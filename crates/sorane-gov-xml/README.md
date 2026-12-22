@@ -4,7 +4,7 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`), `#![forbid(unsafe_code)]`
 
 ## Design Principles
 
-- **Optional verification dependencies**. XMLDSig verification enables Bergshamra canonicalization and RustCrypto signature checking. The default Rust library build uses the inspection and rendering dependencies.
+- **Optional verification dependencies**. XMLDSig verification enables Bergshamra canonicalization, RustCrypto signature checking, and certval for offline certificate validation. The default Rust library build uses the inspection and rendering dependencies.
 - **Zero bloat to `sorane-mark`**: `sorane-mark` does not depend on `sorane-gov-xml`; opt in from your host by enabling the `sorane-mark` feature on `sorane-gov-xml`.
 - **Safe by default**: DTD internal subsets rejected (external-only `<!DOCTYPE ... SYSTEM>` stripped), Zip-Slip and decompression-bomb limits enforced, XSLT recursion/step/output budgets enforced, and transformed HTML sanitized for sandboxed iframe rendering (preserving Quirks Mode without forcing `<!doctype html>`).
 
@@ -39,7 +39,7 @@ Inspection surfaces the subject, issuer, Japanese CA hint (JPKI / MOJ Legal Affa
 | `xslt` | `XsltEngine` trait, `PureRustXslt1Engine`, `sanitize_form_html`, `render_xml_with_xsl` |
 | `zip` | Central-Directory ZIP reader (`CP932` filenames, Zip-Slip guard, nested ZIP expansion) |
 | `sorane-mark` | Exposes `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` |
-| `signature-verification` | Enables the Rust `verify_xml_signatures` API |
+| `signature-verification` | Enables XMLDSig and optional offline certificate validation |
 | `cli` | Builds the `sorane-gov-xml` CLI, including `verify` |
 | `wasm` | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` |
 
@@ -84,6 +84,7 @@ cargo run --locked -p sorane-gov-xml --features cli -- validate-view views/
 cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json --views-dir views/
 cargo run --locked -p sorane-gov-xml --features cli -- inspect package.zip --json
 cargo run --locked -p sorane-gov-xml --features cli -- verify signed-notice.xml
+cargo run --locked -p sorane-gov-xml --features cli -- verify signed-notice.xml --trust-anchor root.pem --intermediate issuing-ca.pem --at 2026-12-23T00:00:00Z
 cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --out-dir dist/
 cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --view views/custom.json --views-dir views/ --out-dir dist/
 ```
@@ -112,6 +113,9 @@ import {
 
 const summary = JSON.parse(await inspectXmlJson(xmlBytes));
 const signatures = JSON.parse(await verifyXmlSignaturesJson(xmlBytes));
+const trusted = JSON.parse(await verifyXmlSignaturesJson(xmlBytes, {
+  trust: { trustAnchors: [rootDer], intermediates: [issuingCaDer] },
+}));
 const custom = JSON.parse(await inspectXmlWithViewsJson(xmlBytes, viewDef));
 const formats = JSON.parse(await listFormatsJson({ views: [viewDef] }));
 const valid = JSON.parse(await validateViewJson(viewDef));

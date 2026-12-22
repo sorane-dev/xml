@@ -63,9 +63,19 @@ The inspection result shows descriptive metadata. Use the original XML bytes for
 
 Enable `signature-verification` for the Rust API `sorane_gov_xml::verify_xml_signatures`, or use the CLI's `verify` command or the full Wasm bundle. The verifier checks RSA-SHA256 with embedded X.509 certificates and SHA-256 digests for same-document references. It handles empty URIs, local ID fragments (including percent-encoded Japanese IDs), canonical XML 1.0 and 1.1, exclusive canonicalization, and the enveloped-signature transform. The original document encoding is decoded without replacing invalid bytes.
 
-Each signature report gives the `signature_value` check and each reference's `digest` check, with its resolved target and any exclusion of the containing signature. `match`, `mismatch`, `unsupported`, and `unavailable` describe these checks. `signer_trust` is `not_evaluated`. Issuer trust, certificate validity and revocation, and XAdES timestamps require further validation. Files referenced outside the XML and XMLDSig manifests are reported as unsupported.
+Each signature report gives the `signature_value` check and each reference's `digest` check, with its resolved target and any exclusion of the containing signature. `match`, `mismatch`, `unsupported`, and `unavailable` describe these checks. `xades_signer_certificate` reports the SHA-2 digest binding in a verified `SigningCertificateV2` property when present. Files referenced outside the XML and XMLDSig manifests are reported as unsupported.
 
 The CLI prints the reports as a JSON array in document order. Its exit code is zero when at least one signature is present and all signature values and all direct reference digests match. Check the reported targets to tell whether the data you need were covered.
+
+#### Certificate path and revocation
+
+Use one or more `--trust-anchor` files to request path validation. Embedded certificates and files passed with `--intermediate` are untrusted intermediate candidates. The CLI reads DER or PEM and uses current UTC time unless you provide `--at` as RFC 3339 or Unix seconds. Rust callers create a `CertificateValidator` with explicit DER anchors and a verification time, then pass it to `verify_xml_signatures_with_trust`. Wasm callers pass DER bytes in `options.trust` to `verifyXmlSignaturesJson`.
+
+The validator checks paths to the supplied anchors, validity windows, usage constraints, and the signatures on the certificate chain. RSA keys must be at least 2048 bits. An EKU extension, when present, must permit document signing (RFC 9336). A signed and verified XAdES signer certificate digest can distinguish certificates that share a signing key. If several embedded certificates still match, the signer identity is reported as indeterminate.
+
+Pass issuer CRLs with `--crl` or OCSP responses with `--ocsp`. Supplying either requests revocation checks for every certificate below the anchor. Use `--require-revocation` to require evidence even when no files are available. The report distinguishes `good`, `revoked`, `unknown`, and `not_checked`. With trust options the CLI also requires satisfactory path and requested revocation results for a zero exit code. Trust inputs are local and neither the system root store nor certificate-provided URLs are consulted.
+
+The result applies at the chosen verification time. XAdES signing times and timestamps are metadata for this check, and full XAdES profile validation is a separate operation.
 
 ## Public Sniffing, Character Encodings, and Bounded XML Parsing
 
@@ -221,6 +231,7 @@ cargo run --locked -p sorane-gov-xml --features cli -- inspect map.xml --svg > m
 
 # Verify signature values and reference digests on original XML bytes
 cargo run --locked -p sorane-gov-xml --features cli -- verify signed-notice.xml
+cargo run --locked -p sorane-gov-xml --features cli -- verify signed-notice.xml --trust-anchor ca.der --at 2026-12-23T00:00:00Z --crl issuing-ca.crl --require-revocation
 
 # Render XML + XSL or ZIP packages to sanitized HTML output
 cargo run --locked -p sorane-gov-xml --features cli -- render notice.xml --xsl notice.xsl --out-dir dist/

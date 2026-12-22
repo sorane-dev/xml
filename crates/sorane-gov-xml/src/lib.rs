@@ -107,7 +107,7 @@ pub use render::DEFAULT_PRINT_CSS;
 #[cfg(feature = "xslt")]
 pub use sandbox::{SandboxOptions, SanitizedHtml, build_sandboxed_iframe_tag, sanitize_form_html};
 #[cfg(feature = "signature-verification")]
-pub use signature::xml::verify_xml_signatures;
+pub use signature::xml::{verify_xml_signatures, verify_xml_signatures_with_trust};
 pub use xml_util::{
     DoctypePolicy, ParsedXml, PreparedXml, XmlParseOptions, canonical_element_path, looks_like_xml,
     parse_xml_with_options, sniff_head,

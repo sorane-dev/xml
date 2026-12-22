@@ -24,13 +24,18 @@ use x509_cert::{
     der::{Decode, referenced::OwnedToRef},
 };
 
-use super::{SignatureCheck, SignerTrust};
+use super::{
+    SignatureCheck, SignerTrust,
+    pki::{CertificatePathReport, CertificatePathStatus, CertificateValidator, RevocationStatus},
+};
 use crate::{
     GovXmlError,
     xml_util::{
         DoctypePolicy, XMLDSIG_NS, XmlParseOptions, decode_signed_xml, parse_xml_with_options,
     },
 };
+
+mod xades;
 
 const RSA_SHA256: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
 const SHA256: &str = "http://www.w3.org/2001/04/xmlenc#sha256";
@@ -88,6 +93,12 @@ pub struct XmlSignatureVerification {
     pub references: Vec<XmlReferenceCheck>,
     /// Trust assessment of the certificate, independent of the integrity checks.
     pub signer_trust: SignerTrust,
+    /// Digest binding of the matching signer certificate in signed XAdES properties.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xades_signer_certificate: Option<SignatureCheck>,
+    /// Path and revocation evidence when a certificate validator was supplied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate_path: Option<CertificatePathReport>,
 }
 
 impl XmlSignatureVerification {
@@ -111,6 +122,25 @@ impl XmlSignatureVerification {
 /// Results describe local integrity. PKI trust, XAdES policy, and referenced
 /// manifests require additional validation. No external resources are resolved.
 pub fn verify_xml_signatures(bytes: &[u8]) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
+    verify_xml(bytes, None)
+}
+
+/// Verify XML signature integrity and assess the matching document-signing certificate
+/// with explicit trust inputs and a caller-supplied evaluation time.
+///
+/// Certificate path results do not imply that any particular reference or document
+/// content matched. XML signing times and XAdES timestamps are not used as a clock.
+pub fn verify_xml_signatures_with_trust(
+    bytes: &[u8],
+    validator: &CertificateValidator,
+) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
+    verify_xml(bytes, Some(validator))
+}
+
+fn verify_xml(
+    bytes: &[u8],
+    validator: Option<&CertificateValidator>,
+) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
     if bytes.len() > MAX_XML_SIGNATURE_INPUT_BYTES {
         return Err(GovXmlError::SizeLimit(format!(
             "signature verification accepts at most {MAX_XML_SIGNATURE_INPUT_BYTES} input bytes"
@@ -150,7 +180,7 @@ pub fn verify_xml_signatures(bytes: &[u8]) -> Result<Vec<XmlSignatureVerificatio
     let mut count = 0;
     signatures
         .into_iter()
-        .map(|signature| verify_signature(&doc, &ids, signature, &mut count))
+        .map(|signature| verify_signature(&doc, &ids, signature, &mut count, validator))
         .collect()
 }
 
@@ -159,6 +189,7 @@ fn verify_signature(
     ids: &HashMap<String, NodeId>,
     signature: NodeId,
     count: &mut usize,
+    validator: Option<&CertificateValidator>,
 ) -> Result<XmlSignatureVerification, GovXmlError> {
     let mut result = XmlSignatureVerification {
         id: attr(doc, signature, "Id").map(str::to_owned),
@@ -166,6 +197,8 @@ fn verify_signature(
         matching_certificate_sha256: None,
         references: Vec::new(),
         signer_trust: SignerTrust::NotEvaluated,
+        xades_signer_certificate: None,
+        certificate_path: None,
     };
     let Ok(signed_info) = required_child(doc, signature, "SignedInfo") else {
         return Ok(result);
@@ -196,13 +229,65 @@ fn verify_signature(
         .map(|&reference| verify_reference(doc, ids, signature, reference))
         .collect();
     match verify_signature_value(doc, signature, signed_info, *canonicalization, *method) {
-        Ok(certificate) => {
+        Ok(mut certificates) => {
             result.signature_value = SignatureCheck::Match;
-            result.matching_certificate_sha256 = Some(certificate);
+            let key_match = match certificates.matching.as_slice() {
+                [der] => Some(hex::encode(Sha256::digest(der))),
+                _ => None,
+            };
+            result.xades_signer_certificate = xades::bind_signer(
+                doc,
+                signature,
+                references.iter().copied().zip(&result.references),
+                &mut certificates.matching,
+            );
+            if let Some(check) = result.xades_signer_certificate.as_ref()
+                && *check != SignatureCheck::Match
+            {
+                result.matching_certificate_sha256 = key_match;
+                if let Some(validator) = validator {
+                    result.certificate_path = Some(validator.indeterminate(
+                        "XAdES signer certificate binding could not be established",
+                    ));
+                    result.signer_trust = if *check == SignatureCheck::Mismatch {
+                        SignerTrust::Rejected
+                    } else {
+                        SignerTrust::Indeterminate
+                    };
+                }
+                return Ok(result);
+            }
+            let unique_signer = match certificates.matching.as_slice() {
+                [signer] => Some(signer),
+                _ => None,
+            };
+            result.matching_certificate_sha256 =
+                unique_signer.map(|der| hex::encode(Sha256::digest(der)));
+            if let Some(validator) = validator {
+                let report = match unique_signer {
+                    Some(der) => validator.validate_signer(der, &certificates.other),
+                    None => validator
+                        .indeterminate("multiple embedded certificates match the signature key"),
+                };
+                result.signer_trust = match (report.status, report.revocation) {
+                    (CertificatePathStatus::Rejected, _) | (_, RevocationStatus::Revoked) => {
+                        SignerTrust::Rejected
+                    }
+                    _ if report.meets_trust_requirements() => SignerTrust::PathValidated,
+                    _ => SignerTrust::Indeterminate,
+                };
+                result.certificate_path = Some(report);
+            }
         }
         Err(check) => result.signature_value = check,
     }
     Ok(result)
+}
+
+#[derive(Default)]
+struct SignatureCertificates {
+    matching: Vec<Vec<u8>>,
+    other: Vec<Vec<u8>>,
 }
 
 fn verify_signature_value(
@@ -211,7 +296,7 @@ fn verify_signature_value(
     signed_info: NodeId,
     canonicalization: NodeId,
     method: NodeId,
-) -> Result<String, SignatureCheck> {
+) -> Result<SignatureCertificates, SignatureCheck> {
     require_algorithm(doc, method, RSA_SHA256)?;
     let (mode, prefixes) = canonicalization_parameters(doc, canonicalization)?;
     let value = required_child(doc, signature, "SignatureValue")?;
@@ -238,6 +323,7 @@ fn verify_signature_value(
         &prefixes,
     )?;
     let mut checked = false;
+    let mut result = SignatureCertificates::default();
     for node in certificates {
         let Ok(der) = decode_base64(doc, node, MAX_CERTIFICATE_TEXT_BYTES) else {
             continue;
@@ -246,18 +332,27 @@ fn verify_signature_value(
             continue;
         };
         let spki = cert.tbs_certificate().subject_public_key_info();
-        let Ok(key) = PublicKey::try_from(spki.owned_to_ref()) else {
-            continue;
+        let matching = match PublicKey::try_from(spki.owned_to_ref()) {
+            Ok(key) => {
+                checked = true;
+                VerifyingKey::<Sha256>::new(key)
+                    .verify_prehash(&digest, &signature_value)
+                    .is_ok()
+            }
+            Err(_) => false,
         };
-        checked = true;
-        if VerifyingKey::<Sha256>::new(key)
-            .verify_prehash(&digest, &signature_value)
-            .is_ok()
-        {
-            return Ok(hex::encode(Sha256::digest(&der)));
+        let pool = if matching {
+            &mut result.matching
+        } else {
+            &mut result.other
+        };
+        if !pool.contains(&der) {
+            pool.push(der);
         }
     }
-    if checked {
+    if !result.matching.is_empty() {
+        Ok(result)
+    } else if checked {
         Err(SignatureCheck::Mismatch)
     } else {
         Err(unavailable("no usable embedded RSA certificate"))

@@ -1,0 +1,621 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Offline certificate path and revocation checks for document-signing keys.
+
+use certval::{
+    CertificationPath, CertificationPathSettings, Error, MemoryCrlSource, PDVCertificate,
+    PDVTrustAnchorChoice, PathValidationStatus, PkiEnvironment, SubjectNameAndKey, TimeOfInterest,
+    cert_ids_from_response, check_revocation_local, compare_names, covers_certificate,
+    validate_one_path_local,
+};
+use rsa::{PublicKey, traits::PublicKeyParts};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use x509_cert::{
+    Certificate,
+    der::{Decode, asn1::ObjectIdentifier, referenced::OwnedToRef},
+    ext::pkix::{BasicConstraints, ExtendedKeyUsage, KeyUsage},
+    name::Name,
+};
+
+use crate::GovXmlError;
+
+const DOCUMENT_SIGNING: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.36");
+const OCSP_NO_CHECK: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.48.1.5");
+const MIN_RSA_BITS: usize = 2048;
+const MAX_INTERMEDIATES: usize = 8;
+const PATH_SEARCH_STEPS: usize = 128;
+/// Maximum number of files of each trust-input type.
+pub const MAX_TRUST_INPUTS_PER_TYPE: usize = 32;
+/// Maximum decoded size of a certificate.
+pub const MAX_CERTIFICATE_BYTES: usize = 64 * 1024;
+/// Maximum decoded size of a CRL or OCSP response.
+pub const MAX_REVOCATION_EVIDENCE_BYTES: usize = 16 * 1024 * 1024;
+/// Combined decoded size limit for all trust inputs.
+pub const MAX_TOTAL_TRUST_INPUT_BYTES: usize = 32 * 1024 * 1024;
+
+/// Input for offline validation of a document-signing certificate.
+#[derive(Debug, Clone)]
+pub struct CertificateValidationOptions {
+    /// The evaluation time in UTC seconds since the Unix epoch.
+    pub verification_time_unix_seconds: u64,
+    /// Explicitly trusted CA certificates, DER encoded.
+    pub trust_anchors: Vec<Vec<u8>>,
+    /// Additional untrusted intermediate certificates, DER encoded.
+    pub intermediates: Vec<Vec<u8>>,
+    /// Issuer-signed CRLs, DER encoded.
+    pub crls: Vec<Vec<u8>>,
+    /// OCSP responses, DER encoded.
+    pub ocsp_responses: Vec<Vec<u8>>,
+    /// Require complete revocation evidence, including when none was supplied.
+    pub require_revocation: bool,
+}
+
+impl CertificateValidationOptions {
+    /// Create a configuration for a specific time and explicit trust anchors.
+    pub fn new(verification_time_unix_seconds: u64, trust_anchors: Vec<Vec<u8>>) -> Self {
+        Self {
+            verification_time_unix_seconds,
+            trust_anchors,
+            intermediates: Vec::new(),
+            crls: Vec::new(),
+            ocsp_responses: Vec::new(),
+            require_revocation: false,
+        }
+    }
+}
+
+/// Result of finding and validating a path to an explicit trust anchor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CertificatePathStatus {
+    /// A candidate chain passed path validation.
+    Validated,
+    /// A candidate chain was rejected by the validation policy.
+    Rejected,
+    /// The available inputs did not establish a valid or invalid path.
+    Indeterminate,
+}
+
+/// Revocation assessment of the selected certificate path below the anchor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RevocationStatus {
+    /// Revocation checking was not requested or a path could not be validated.
+    NotChecked,
+    /// Applicable, authenticated evidence covers every certificate below the anchor.
+    Good,
+    /// Applicable, authenticated evidence identifies a revoked certificate.
+    Revoked,
+    /// The supplied evidence did not establish the status of the full path.
+    Unknown,
+}
+
+/// A certificate in the reported path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CertificatePathEntry {
+    /// SHA-256 of the full DER certificate, in lowercase hexadecimal.
+    pub sha256: String,
+    /// Subject distinguished name as recorded in the certificate.
+    pub subject: String,
+}
+
+/// Certificate-path evidence kept separate from the document's integrity checks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CertificatePathReport {
+    /// The caller's evaluation time, independent of any claimed signing time.
+    pub verification_time_unix_seconds: u64,
+    /// Outcome of path validation.
+    pub status: CertificatePathStatus,
+    /// Certificates from the signing certificate to the explicit trust anchor.
+    pub chain: Vec<CertificatePathEntry>,
+    /// Outcome of checking local revocation evidence.
+    pub revocation: RevocationStatus,
+    /// Explanation of a rejection or an incomplete check.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub reason: Option<String>,
+}
+
+impl CertificatePathReport {
+    /// Whether path validation and any requested revocation checks succeeded.
+    pub fn meets_trust_requirements(&self) -> bool {
+        self.status == CertificatePathStatus::Validated
+            && matches!(
+                self.revocation,
+                RevocationStatus::NotChecked | RevocationStatus::Good
+            )
+    }
+}
+
+/// A prepared, offline validator for document-signing certificate paths.
+///
+/// The caller supplies the leaf certificate that authenticated the document's
+/// signature. The validator checks X.509 path and revocation evidence only.
+pub struct CertificateValidator {
+    env: PkiEnvironment,
+    settings: CertificationPathSettings,
+    anchors: Vec<(Certificate, PDVTrustAnchorChoice)>,
+    intermediates: Vec<PDVCertificate>,
+    ocsp_responses: Vec<(Vec<certval::ocsp::CertId>, Vec<u8>)>,
+    has_crls: bool,
+    check_revocation: bool,
+}
+
+impl CertificateValidator {
+    /// Parse and bound the explicitly supplied trust inputs.
+    pub fn new(options: &CertificateValidationOptions) -> Result<Self, GovXmlError> {
+        check_input_sizes(options)?;
+        let toi = TimeOfInterest::from_unix_secs(options.verification_time_unix_seconds)
+            .map_err(|err| invalid_input(format!("invalid verification time: {err}")))?;
+        if toi.is_disabled() {
+            return Err(invalid_input(
+                "verification time must be after the Unix epoch",
+            ));
+        }
+        if options.trust_anchors.is_empty() {
+            return Err(invalid_input(
+                "at least one explicit CA trust anchor is required",
+            ));
+        }
+
+        let mut settings = CertificationPathSettings::new();
+        settings.set_time_of_interest(toi);
+        settings.set_enforce_trust_anchor_constraints(true);
+        settings.set_enforce_trust_anchor_validity(true);
+        settings.set_min_rsa_modulus_bits(MIN_RSA_BITS as u16);
+        // Every candidate passed to certval uses an anchor from our explicit input list.
+        // Validate the whole path even if the signer happens to carry the same public key.
+        settings.set_require_ta_store(false);
+        settings.set_check_revocation_status(false);
+
+        let anchors = options
+            .trust_anchors
+            .iter()
+            .map(|der| {
+                let cert = Certificate::from_der(der).map_err(|err| {
+                    invalid_input(format!("invalid trust-anchor certificate: {err}"))
+                })?;
+                let tbs = cert.tbs_certificate();
+                let constraints = tbs.get_extension::<BasicConstraints>().map_err(|err| {
+                    invalid_input(format!("invalid CA constraints on trust anchor: {err}"))
+                })?;
+                if !constraints.is_some_and(|(_, bc)| bc.ca) {
+                    return Err(invalid_input("a trust anchor must be a CA certificate"));
+                }
+                let usage = tbs.get_extension::<KeyUsage>().map_err(|err| {
+                    invalid_input(format!("invalid trust-anchor key usage: {err}"))
+                })?;
+                if usage.is_some_and(|(_, key_usage)| !key_usage.key_cert_sign()) {
+                    return Err(invalid_input(
+                        "trust-anchor key usage does not permit signing certificates",
+                    ));
+                }
+                let anchor = PDVTrustAnchorChoice::try_from(der.as_slice())
+                    .map_err(|err| invalid_input(format!("invalid trust anchor: {err}")))?;
+                Ok((cert, anchor))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let intermediates = options
+            .intermediates
+            .iter()
+            .map(|der| {
+                PDVCertificate::try_from(der.as_slice()).map_err(|err| {
+                    invalid_input(format!("invalid intermediate certificate: {err}"))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut env = PkiEnvironment::new();
+        env.populate_5280_pki_environment();
+        let crls = MemoryCrlSource::new();
+        for bytes in &options.crls {
+            if !crls.add(bytes) {
+                return Err(invalid_input("could not parse a supplied CRL"));
+            }
+        }
+        env.add_crl_source(Box::new(crls));
+        let mut ocsp_responses = Vec::new();
+        for bytes in &options.ocsp_responses {
+            if !ocsp_responses.iter().any(|(_, existing)| existing == bytes) {
+                let ids = cert_ids_from_response(bytes).map_err(|err| {
+                    invalid_input(format!("invalid supplied OCSP response: {err}"))
+                })?;
+                ocsp_responses.push((ids, bytes.clone()));
+            }
+        }
+
+        Ok(Self {
+            env,
+            settings,
+            anchors,
+            intermediates,
+            ocsp_responses,
+            has_crls: !options.crls.is_empty(),
+            check_revocation: options.require_revocation
+                || !options.crls.is_empty()
+                || !options.ocsp_responses.is_empty(),
+        })
+    }
+
+    /// Assess the single certificate that supplied the matching signature key.
+    /// Embedded certificates may extend the untrusted intermediate pool.
+    pub fn validate_signer(
+        &self,
+        leaf_der: &[u8],
+        embedded_intermediates: &[Vec<u8>],
+    ) -> CertificatePathReport {
+        if leaf_der.len() > MAX_CERTIFICATE_BYTES
+            || embedded_intermediates.len() > MAX_TRUST_INPUTS_PER_TYPE
+            || embedded_intermediates
+                .iter()
+                .any(|der| der.len() > MAX_CERTIFICATE_BYTES)
+        {
+            return self.indeterminate("certificate inputs exceed processing limits");
+        }
+        let Ok(leaf) = PDVCertificate::try_from(leaf_der) else {
+            return self.indeterminate("invalid signer certificate encoding");
+        };
+        if let Err(reason) = check_signing_certificate(&leaf) {
+            return self.result(CertificatePathStatus::Rejected, Some(reason));
+        }
+        let mut intermediates = self.intermediates.clone();
+        for der in embedded_intermediates {
+            if let Ok(cert) = PDVCertificate::try_from(der.as_slice()) {
+                intermediates.push(cert);
+            }
+        }
+        intermediates.sort_unstable_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+        intermediates.dedup_by(|a, b| a.as_bytes() == b.as_bytes());
+        intermediates.retain(|cert| {
+            cert.as_bytes() != leaf_der
+                && !self
+                    .anchors
+                    .iter()
+                    .any(|(_, anchor)| anchor.as_bytes() == cert.as_bytes())
+        });
+        let mut search = PathSearch {
+            validator: self,
+            leaf: &leaf,
+            intermediates: &intermediates,
+            path: Vec::new(),
+            budget: PATH_SEARCH_STEPS,
+            best: None,
+            limited: false,
+        };
+        if let Some(report) = search.visit(&leaf) {
+            return report;
+        }
+        if search.limited
+            && !search
+                .best
+                .as_ref()
+                .is_some_and(|best| best.status == CertificatePathStatus::Validated)
+        {
+            return self.indeterminate("certificate path search reached its processing limit");
+        }
+        search
+            .best
+            .unwrap_or_else(|| self.indeterminate("no path to a supplied trust anchor"))
+    }
+
+    pub(crate) fn indeterminate(&self, reason: impl Into<String>) -> CertificatePathReport {
+        self.result(CertificatePathStatus::Indeterminate, Some(reason.into()))
+    }
+
+    fn result(
+        &self,
+        status: CertificatePathStatus,
+        reason: Option<String>,
+    ) -> CertificatePathReport {
+        CertificatePathReport {
+            verification_time_unix_seconds: self.settings.get_time_of_interest().as_unix_secs(),
+            status,
+            chain: Vec::new(),
+            revocation: RevocationStatus::NotChecked,
+            reason,
+        }
+    }
+
+    fn evaluate_path(
+        &self,
+        leaf: &PDVCertificate,
+        intermediates: Vec<PDVCertificate>,
+        anchor: &(Certificate, PDVTrustAnchorChoice),
+    ) -> CertificatePathReport {
+        let (cert, anchor) = anchor;
+        if !allows_document_signing(cert.tbs_certificate()) {
+            return self.result(
+                CertificatePathStatus::Rejected,
+                Some("trust-anchor EKU excludes document signing".into()),
+            );
+        }
+        for intermediate in &intermediates {
+            let tbs = intermediate.decoded().tbs_certificate();
+            if !allows_document_signing(tbs) {
+                return self.result(
+                    CertificatePathStatus::Rejected,
+                    Some("intermediate EKU excludes document signing".into()),
+                );
+            }
+            if has_ocsp_no_check(tbs) {
+                return self.result(
+                    CertificatePathStatus::Rejected,
+                    Some("OCSP responder no-check extension on an intermediate CA".into()),
+                );
+            }
+        }
+        let mut path = CertificationPath::new(anchor.clone(), intermediates, leaf.clone());
+        let (mut settings, mut diagnostics, basic) =
+            validate_one_path_local(&self.env, &self.settings, &path);
+        if let Err(error) = basic {
+            return self.result(path_failure_status(error), Some(error.to_string()));
+        }
+
+        let mut report = self.result(CertificatePathStatus::Validated, None);
+        report.chain = std::iter::once(leaf)
+            .chain(path.intermediates.iter().rev())
+            .map(|cert| entry(cert.as_bytes(), cert.decoded().tbs_certificate().subject()))
+            .chain(std::iter::once(entry(
+                anchor.as_bytes(),
+                cert.tbs_certificate().subject(),
+            )))
+            .collect();
+        if !self.check_revocation {
+            return report;
+        }
+        settings.set_check_revocation_status(true);
+
+        // A valid OCSP response must not hide an applicable, authenticated CRL
+        // that reports revocation. Evaluate the CRL-only view first.
+        if self.has_crls
+            && !self.ocsp_responses.is_empty()
+            && let Err(error) =
+                check_revocation_local(&self.env, &settings, &path, &mut diagnostics)
+            && revoked(error)
+        {
+            report.revocation = RevocationStatus::Revoked;
+            report.reason = Some(error.to_string());
+            return report;
+        }
+        if let Err(reason) = self.attach_ocsp(&mut path) {
+            report.revocation = RevocationStatus::Unknown;
+            report.reason = Some(reason.into());
+            return report;
+        }
+        match check_revocation_local(&self.env, &settings, &path, &mut diagnostics) {
+            Ok(()) => report.revocation = RevocationStatus::Good,
+            Err(error) => {
+                report.revocation = if revoked(error) {
+                    RevocationStatus::Revoked
+                } else {
+                    RevocationStatus::Unknown
+                };
+                report.reason = Some(error.to_string());
+            }
+        }
+        report
+    }
+
+    fn attach_ocsp(&self, path: &mut CertificationPath) -> Result<(), &'static str> {
+        let mut issuer: &dyn SubjectNameAndKey = path.trust_anchor.decoded();
+        let mut matched = Vec::with_capacity(path.intermediates.len() + 1);
+        for cert in path
+            .intermediates
+            .iter()
+            .chain(std::iter::once(&path.target))
+        {
+            let mut responses = self
+                .ocsp_responses
+                .iter()
+                .filter(|(ids, _)| covers_certificate(ids, cert, issuer));
+            let compatible = responses.next().map(|(_, response)| response.clone());
+            if responses.next().is_some() {
+                return Err("multiple OCSP responses apply to a certificate in the path");
+            }
+            matched.push(compatible);
+            issuer = cert.decoded();
+        }
+        path.ocsp_responses = matched;
+        Ok(())
+    }
+}
+
+struct PathSearch<'a> {
+    validator: &'a CertificateValidator,
+    leaf: &'a PDVCertificate,
+    intermediates: &'a [PDVCertificate],
+    // Candidate intermediates in leaf-to-anchor order.
+    path: Vec<usize>,
+    budget: usize,
+    best: Option<CertificatePathReport>,
+    limited: bool,
+}
+
+impl PathSearch<'_> {
+    fn visit(&mut self, child: &PDVCertificate) -> Option<CertificatePathReport> {
+        let issuer = child.decoded().tbs_certificate().issuer();
+        let validator = self.validator;
+        for anchor in &validator.anchors {
+            if !compare_names(issuer, anchor.0.tbs_certificate().subject()) {
+                continue;
+            }
+            if !self.take_step() {
+                return None;
+            }
+            let intermediates = self
+                .path
+                .iter()
+                .rev()
+                .map(|&idx| self.intermediates[idx].clone())
+                .collect();
+            let report = validator.evaluate_path(self.leaf, intermediates, anchor);
+            if report.meets_trust_requirements() {
+                return Some(report);
+            }
+            if self
+                .best
+                .as_ref()
+                .is_none_or(|best| rank(&report) > rank(best))
+            {
+                self.best = Some(report);
+            }
+        }
+        let candidates = self.intermediates;
+        for (index, parent) in candidates.iter().enumerate() {
+            if self.path.contains(&index)
+                || !compare_names(issuer, parent.decoded().tbs_certificate().subject())
+            {
+                continue;
+            }
+            if self.path.len() == MAX_INTERMEDIATES || !self.take_step() {
+                self.limited = true;
+                return None;
+            }
+            self.path.push(index);
+            let result = self.visit(parent);
+            self.path.pop();
+            if result.is_some() {
+                return result;
+            }
+        }
+        None
+    }
+
+    fn take_step(&mut self) -> bool {
+        if self.budget == 0 {
+            self.limited = true;
+            return false;
+        }
+        self.budget -= 1;
+        true
+    }
+}
+
+fn rank(report: &CertificatePathReport) -> u8 {
+    match (report.status, report.revocation) {
+        (CertificatePathStatus::Validated, RevocationStatus::Revoked) => 3,
+        (CertificatePathStatus::Validated, _) => 2,
+        (CertificatePathStatus::Indeterminate, _) => 1,
+        (CertificatePathStatus::Rejected, _) => 0,
+    }
+}
+
+fn allows_document_signing<P: x509_cert::certificate::Profile>(
+    tbs: &x509_cert::certificate::TbsCertificateInner<P>,
+) -> bool {
+    match tbs.get_extension::<ExtendedKeyUsage>() {
+        Ok(None) => true,
+        Ok(Some((_, usages))) => usages.0.contains(&DOCUMENT_SIGNING),
+        Err(_) => false,
+    }
+}
+
+fn check_signing_certificate(certificate: &PDVCertificate) -> Result<(), String> {
+    let tbs = certificate.decoded().tbs_certificate();
+    if has_ocsp_no_check(tbs) {
+        return Err("OCSP responder no-check extension on the document signer".into());
+    }
+    let constraints = tbs
+        .get_extension::<BasicConstraints>()
+        .map_err(|err| format!("invalid signer basic constraints: {err}"))?;
+    if constraints.is_some_and(|(_, constraints)| constraints.ca) {
+        return Err("a CA certificate cannot be the document signer".into());
+    }
+    let usage = tbs
+        .get_extension::<KeyUsage>()
+        .map_err(|err| format!("invalid signer key usage: {err}"))?;
+    if usage.is_some_and(|(_, usage)| !(usage.digital_signature() || usage.non_repudiation())) {
+        return Err("signer key usage does not permit document signing".into());
+    }
+    if !allows_document_signing(tbs) {
+        return Err("signer EKU excludes document signing".into());
+    }
+    if let Ok(key) = PublicKey::try_from(tbs.subject_public_key_info().owned_to_ref())
+        && key.n().as_ref().bit_width() < MIN_RSA_BITS as u32
+    {
+        return Err(format!(
+            "signer RSA key is shorter than {MIN_RSA_BITS} bits"
+        ));
+    }
+    Ok(())
+}
+
+fn has_ocsp_no_check<P: x509_cert::certificate::Profile>(
+    tbs: &x509_cert::certificate::TbsCertificateInner<P>,
+) -> bool {
+    tbs.extensions()
+        .is_some_and(|extensions| extensions.iter().any(|ext| ext.extn_id == OCSP_NO_CHECK))
+}
+
+fn entry(der: &[u8], subject: &Name) -> CertificatePathEntry {
+    CertificatePathEntry {
+        sha256: hex::encode(Sha256::digest(der)),
+        subject: subject.to_string(),
+    }
+}
+
+fn revoked(error: Error) -> bool {
+    matches!(
+        error,
+        Error::PathValidation(
+            PathValidationStatus::CertificateRevoked
+                | PathValidationStatus::CertificateRevokedEndEntity
+                | PathValidationStatus::CertificateRevokedIntermediateCa
+                | PathValidationStatus::CertificateOnHold
+        )
+    )
+}
+
+fn path_failure_status(error: Error) -> CertificatePathStatus {
+    match error {
+        Error::PathValidation(
+            PathValidationStatus::NameChainingFailure
+            | PathValidationStatus::SignatureVerificationFailure
+            | PathValidationStatus::InvalidNotBeforeDate
+            | PathValidationStatus::InvalidNotAfterDate
+            | PathValidationStatus::MissingBasicConstraints
+            | PathValidationStatus::InvalidBasicConstraints
+            | PathValidationStatus::InvalidPathLength
+            | PathValidationStatus::InvalidKeyUsage
+            | PathValidationStatus::NullPolicySet
+            | PathValidationStatus::NameConstraintsViolation
+            | PathValidationStatus::UnprocessedCriticalExtension
+            | PathValidationStatus::InsufficientKeySize
+            | PathValidationStatus::ProhibitedAlg
+            | PathValidationStatus::InvalidPolicyMapping
+            | PathValidationStatus::ExcludedKey,
+        ) => CertificatePathStatus::Rejected,
+        _ => CertificatePathStatus::Indeterminate,
+    }
+}
+
+fn check_input_sizes(options: &CertificateValidationOptions) -> Result<(), GovXmlError> {
+    let inputs = [
+        (&options.trust_anchors, MAX_CERTIFICATE_BYTES),
+        (&options.intermediates, MAX_CERTIFICATE_BYTES),
+        (&options.crls, MAX_REVOCATION_EVIDENCE_BYTES),
+        (&options.ocsp_responses, MAX_REVOCATION_EVIDENCE_BYTES),
+    ];
+    let mut total = 0;
+    for (group, max_file_size) in inputs {
+        if group.len() > MAX_TRUST_INPUTS_PER_TYPE
+            || group.iter().any(|bytes| bytes.len() > max_file_size)
+        {
+            return Err(GovXmlError::SizeLimit(
+                "certificate validation inputs exceed per-type limits".into(),
+            ));
+        }
+        total += group.iter().map(Vec::len).sum::<usize>();
+    }
+    if total > MAX_TOTAL_TRUST_INPUT_BYTES {
+        return Err(GovXmlError::SizeLimit(
+            "certificate validation inputs exceed combined size limit".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn invalid_input(message: impl Into<String>) -> GovXmlError {
+    GovXmlError::CertificateValidation(message.into())
+}

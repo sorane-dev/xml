@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod pki;
 pub mod xml;
 
 /// Result of one check against the supplied document bytes.
@@ -26,4 +27,10 @@ pub enum SignatureCheck {
 pub enum SignerTrust {
     /// Certificate chain, validity period, and revocation were not evaluated.
     NotEvaluated,
+    /// A path to a supplied trust anchor and any requested revocation checks succeeded.
+    PathValidated,
+    /// A path was rejected or authenticated evidence indicates revocation.
+    Rejected,
+    /// A path or requested revocation checks could not be completed.
+    Indeterminate,
 }

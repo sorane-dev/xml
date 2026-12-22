@@ -21,6 +21,8 @@ pub enum GovXmlError {
     InvalidDefinition(String),
     /// A requested feature or format operation is not supported.
     Unsupported(String),
+    /// Invalid inputs or policy settings for certificate validation.
+    CertificateValidation(String),
 }
 
 impl fmt::Display for GovXmlError {
@@ -33,6 +35,9 @@ impl fmt::Display for GovXmlError {
             Self::Xslt(msg) => write!(f, "XSLT error: {msg}"),
             Self::InvalidDefinition(msg) => write!(f, "invalid XML view definition: {msg}"),
             Self::Unsupported(msg) => write!(f, "unsupported operation: {msg}"),
+            Self::CertificateValidation(msg) => {
+                write!(f, "certificate validation input error: {msg}")
+            }
         }
     }
 }

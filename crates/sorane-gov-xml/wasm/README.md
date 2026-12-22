@@ -39,6 +39,18 @@ const svg = await inspectXmlSvg(xmlBytes);
 // Check original file bytes with the full variant.
 const signatures = JSON.parse(await verifyXmlSignaturesJson(xmlBytes));
 
+// Check the signer against explicit DER trust anchors and offline revocation evidence.
+const checked = JSON.parse(await verifyXmlSignaturesJson(xmlBytes, {
+  trust: {
+    trustAnchors: [rootDer],
+    intermediates: [issuingCaDer],
+    crls: [issuerCrlDer],
+    ocspResponses: [signerOcspDer],
+    verificationTimeUnixSeconds: 1797984000,
+    requireRevocation: true,
+  },
+}));
+
 // Inspect with custom xml_view v1/v2 JSON definitions (object, array, or JSON string)
 const customJson = await inspectXmlWithViewsJson(xmlBytes, viewDef);
 const customMd = await inspectXmlWithViewsMarkdown(xmlBytes, [viewDef]);

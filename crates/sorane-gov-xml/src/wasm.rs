@@ -4,6 +4,12 @@
 
 use wasm_bindgen::prelude::*;
 
+#[cfg(feature = "signature-verification")]
+use crate::signature::pki::{
+    CertificateValidationOptions, CertificateValidator, MAX_CERTIFICATE_BYTES,
+    MAX_REVOCATION_EVIDENCE_BYTES, MAX_TOTAL_TRUST_INPUT_BYTES, MAX_TRUST_INPUTS_PER_TYPE,
+};
+
 /// Verify the XMLDSig signature values and same-document reference digests.
 #[cfg(feature = "signature-verification")]
 #[wasm_bindgen]
@@ -11,6 +17,67 @@ pub fn verify_xml_signatures_json(bytes: &[u8]) -> Result<String, JsValue> {
     let report =
         crate::verify_xml_signatures(bytes).map_err(|err| JsValue::from_str(&err.to_string()))?;
     serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
+}
+
+/// Verify XMLDSig integrity and certificate paths using offline DER inputs.
+#[cfg(feature = "signature-verification")]
+#[wasm_bindgen]
+pub fn verify_xml_signatures_with_trust_json(
+    bytes: &[u8],
+    trust_anchors: js_sys::Array,
+    intermediates: js_sys::Array,
+    crls: js_sys::Array,
+    ocsp_responses: js_sys::Array,
+    verification_time_unix_seconds: u64,
+    require_revocation: bool,
+) -> Result<String, JsValue> {
+    let mut remaining = MAX_TOTAL_TRUST_INPUT_BYTES;
+    let options = CertificateValidationOptions {
+        verification_time_unix_seconds,
+        trust_anchors: trust_buffers(trust_anchors, MAX_CERTIFICATE_BYTES, &mut remaining)?,
+        intermediates: trust_buffers(intermediates, MAX_CERTIFICATE_BYTES, &mut remaining)?,
+        crls: trust_buffers(crls, MAX_REVOCATION_EVIDENCE_BYTES, &mut remaining)?,
+        ocsp_responses: trust_buffers(
+            ocsp_responses,
+            MAX_REVOCATION_EVIDENCE_BYTES,
+            &mut remaining,
+        )?,
+        require_revocation,
+    };
+    let validator =
+        CertificateValidator::new(&options).map_err(|err| JsValue::from_str(&err.to_string()))?;
+    let report = crate::verify_xml_signatures_with_trust(bytes, &validator)
+        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+    serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
+}
+
+#[cfg(feature = "signature-verification")]
+fn trust_buffers(
+    values: js_sys::Array,
+    limit: usize,
+    remaining: &mut usize,
+) -> Result<Vec<Vec<u8>>, JsValue> {
+    use wasm_bindgen::JsCast;
+
+    if values.length() as usize > MAX_TRUST_INPUTS_PER_TYPE {
+        return Err(JsValue::from_str("too many certificate validation inputs"));
+    }
+    values
+        .iter()
+        .map(|value| {
+            let bytes = value
+                .dyn_into::<js_sys::Uint8Array>()
+                .map_err(|_| JsValue::from_str("expected a Uint8Array of DER bytes"))?;
+            let size = bytes.length() as usize;
+            if size == 0 || size > limit || size > *remaining {
+                return Err(JsValue::from_str(
+                    "certificate validation input size outside supported limits",
+                ));
+            }
+            *remaining -= size;
+            Ok(bytes.to_vec())
+        })
+        .collect()
 }
 
 /// Inspect raw XML or ZIP bytes and return a JSON-serialized [`crate::GovDocument`].

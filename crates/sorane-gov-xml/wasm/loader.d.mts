@@ -18,9 +18,24 @@ export function inspectXmlJson(
   options?: InitGovXmlOptions,
 ): Promise<string>;
 
+export type GovXmlDerInput = Uint8Array | ArrayBuffer | ArrayBufferView;
+
+export interface CertificateValidationOptions {
+  trustAnchors: GovXmlDerInput[];
+  intermediates?: GovXmlDerInput[];
+  crls?: GovXmlDerInput[];
+  ocspResponses?: GovXmlDerInput[];
+  verificationTimeUnixSeconds?: number;
+  requireRevocation?: boolean;
+}
+
+export interface VerifyXmlSignaturesOptions extends InitGovXmlOptions {
+  trust?: CertificateValidationOptions;
+}
+
 export function verifyXmlSignaturesJson(
-  input: Uint8Array | ArrayBuffer | ArrayBufferView,
-  options?: InitGovXmlOptions,
+  input: GovXmlDerInput,
+  options?: VerifyXmlSignaturesOptions,
 ): Promise<string>;
 
 export function inspectXmlMarkdown(

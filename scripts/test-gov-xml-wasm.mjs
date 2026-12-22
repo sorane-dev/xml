@@ -330,6 +330,51 @@ try {
       assert.deepEqual(changedSignatures, JSON.parse(invalid.stdout));
     }
 
+    const pkiFixtures = new URL(
+      "../crates/sorane-gov-xml/tests/signature-fixtures/pki/",
+      import.meta.url,
+    );
+    const fixture = (name) => readFileSync(new URL(name, pkiFixtures));
+    const trustedInput = fixture("xades-bound.xml");
+    const trust = {
+      trustAnchors: [fixture("root.der")],
+      crls: [fixture("root.crl")],
+      ocspResponses: [fixture("good.ocsp")],
+      verificationTimeUnixSeconds: Number(fixture("time.txt").toString("utf8").trim()),
+      requireRevocation: true,
+    };
+    const verified = JSON.parse(await verifyXmlSignaturesJson(trustedInput, { variant, trust }));
+    assert.equal(verified[0].xades_signer_certificate.status, "match");
+    assert.equal(verified[0].signer_trust, "path_validated");
+    assert.equal(verified[0].certificate_path.chain.length, 3);
+    assert.equal(verified[0].certificate_path.revocation, "good");
+    const revokedTrust = { ...trust, ocspResponses: [fixture("revoked.ocsp")] };
+    const revoked = JSON.parse(await verifyXmlSignaturesJson(trustedInput, { variant, trust: revokedTrust }));
+    assert.equal(revoked[0].signature_value.status, "match");
+    assert.equal(revoked[0].signer_trust, "rejected");
+    assert.equal(revoked[0].certificate_path.revocation, "revoked");
+
+    if (nativeBinary) {
+      const inputPath = join(tmpDir, "xades-bound.xml");
+      const rootPath = join(tmpDir, "root.der");
+      const crlPath = join(tmpDir, "root.crl");
+      const ocspPath = join(tmpDir, "signer.ocsp");
+      await writeFile(inputPath, trustedInput);
+      await writeFile(rootPath, trust.trustAnchors[0]);
+      await writeFile(crlPath, trust.crls[0]);
+      await writeFile(ocspPath, trust.ocspResponses[0]);
+      const verifyArgs = [
+        "verify", inputPath, "--trust-anchor", rootPath, "--crl", crlPath,
+        "--ocsp", ocspPath, "--at", new Date(trust.verificationTimeUnixSeconds * 1000).toISOString(),
+        "--require-revocation",
+      ];
+      assert.deepEqual(verified, JSON.parse(runNative(verifyArgs)));
+      await writeFile(ocspPath, revokedTrust.ocspResponses[0]);
+      const nativeRevoked = spawnSync(nativeBinary, verifyArgs, { encoding: "utf8" });
+      assert.equal(nativeRevoked.status, 1, nativeRevoked.stderr);
+      assert.deepEqual(revoked, JSON.parse(nativeRevoked.stdout));
+    }
+
     const rendered = JSON.parse(await renderXmlWithXslJson(sampleXml, sampleXsl, { variant }));
     assert.equal(rendered.rendered_via_xslt, true);
     assert.equal(rendered.quirks_mode, true);
@@ -375,7 +420,7 @@ try {
     assert.equal(viewPkg.documents[0].title, "給付金通知書");
     assert.ok(viewPkg.documents[0].html.includes("50,000円"));
     assert.ok(viewPkg.documents[0].html.includes("基本給付"));
-    console.log("[full] inspection, formats, views, XMLDSig, XSLT, and ZIP package parity OK");
+    console.log("[full] inspection, formats, views, XMLDSig and PKI, XSLT, and ZIP package parity OK");
   }
 } finally {
   await rm(tmpDir, { recursive: true, force: true });

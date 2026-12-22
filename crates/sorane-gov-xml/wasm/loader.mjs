@@ -83,7 +83,38 @@ export async function verifyXmlSignaturesJson(input, options = {}) {
   if (typeof mod.verify_xml_signatures_json !== "function") {
     throw new Error('verifyXmlSignaturesJson requires the @sorane/gov-xml "full" variant');
   }
-  return mod.verify_xml_signatures_json(toBytes(input));
+  const bytes = toBytes(input);
+  if (options.trust === undefined) {
+    return mod.verify_xml_signatures_json(bytes);
+  }
+  const {
+    trustAnchors,
+    intermediates = [],
+    crls = [],
+    ocspResponses = [],
+    verificationTimeUnixSeconds = Math.floor(Date.now() / 1000),
+    requireRevocation = false,
+  } = options.trust;
+  if (!Number.isSafeInteger(verificationTimeUnixSeconds) || verificationTimeUnixSeconds <= 0) {
+    throw new TypeError("verificationTimeUnixSeconds must be a positive safe integer");
+  }
+  return mod.verify_xml_signatures_with_trust_json(
+    bytes,
+    toDerArray(trustAnchors),
+    toDerArray(intermediates),
+    toDerArray(crls),
+    toDerArray(ocspResponses),
+    BigInt(verificationTimeUnixSeconds),
+    requireRevocation,
+  );
+}
+
+function toDerArray(input) {
+  if (!Array.isArray(input)) throw new TypeError("expected an array of DER byte buffers");
+  return input.map((item) => {
+    if (typeof item === "string") throw new TypeError("trust inputs require DER bytes");
+    return toBytes(item);
+  });
 }
 
 /**

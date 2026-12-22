@@ -213,6 +213,7 @@ fn opaque_custom_handler_without_fingerprint_is_not_cached_stale() {
                 fields: Vec::new(),
                 signatures: Vec::new(),
                 package_entries: Vec::new(),
+                preview_svg: None,
                 diagnostics: Vec::new(),
             })
         }
@@ -349,6 +350,10 @@ fn renders_examples_gov_xml_showcase_with_zero_diagnostics() {
         "気象特別警報・警報・注意報（サンプル）",
         "架空デジタル行政手続モデル法",
         "GRANT-2026-042",
+        "千代田区霞が関一丁目（サンプル）",
+        "<polygon ",
+        "株式会社そらねホールディングス",
+        "1,250,000,000円",
     ] {
         assert!(
             doc.html.contains(expected),

@@ -157,6 +157,7 @@ pub(crate) fn inspect_xml_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, 
         fields,
         signatures,
         package_entries: Vec::new(),
+        preview_svg: None,
         diagnostics,
     })
 }
@@ -285,6 +286,7 @@ pub fn inspect_zip_with_registry(
         fields: combined_fields,
         signatures: combined_signatures,
         package_entries,
+        preview_svg: None,
         diagnostics,
     })
 }

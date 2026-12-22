@@ -45,8 +45,10 @@ Back to [README](../README.md) · [sorane-gov-xml crate README](../crates/sorane
 | 240 | `l-alert-commons` | `LAlertCommons` | `l-alert` | L-Alert / Public Information Commons EDXL XML |
 | 245 | `egov-law` | `EgovLaw` | `egov-law-xml`, `law-xml` | e-Gov standard Japanese law XML (`<Law>` / `<LawFullText>`) |
 | 250 | `jpo-patent` | `JpoPatent` | `jpo-xml` | JPO / WIPO ST.96 and ST.36 patent XML |
+| 252 | `edinet-xbrl` | `EdinetXbrl` | `edinet-xbrl`, `xbrl-xml` | FSA EDINET / XBRL financial disclosure XML (DEI metadata, unit/context resolution, concept labels) |
 | 255 | `iso20022` | `Iso20022` | `iso20022`, `zengin-xml` | ISO 20022 / Zengin EDI (ZEDI) financial XML (`pain.001`/`002`, `camt.052`–`054`) |
 | 260 | `cals-ec` | `CalsEc` | `cals-xml` | MLIT, MAFF, and municipal CALS/EC electronic delivery XML |
+| 295 | `moj-cadastral-map` | `MojCadastralMap` | `moj-map`, `chizu-xml` | MOJ cadastral map XML (登記所備付地図 XML; parcel table, shoelace area, North-up SVG boundary preview) |
 | 300 | `moj-touki` | `MojTouki` | `moj-touki`, `touki-xml` | MOJ Online Registration & Deposit XML (completion certificates, real estate/commercial/corporate/movable/receivables registration, deposit, electronic notarization) |
 | 400 | `egov-official` | `EgovOfficial` | `egov-xml`, `egov-notice` | e-Gov and Japan Pension Service official notices and applications |
 | Fallback | `generic` | `GenericXml` | `gov-xml` | Arbitrary well-formed XML (automatic title, key metadata, compact/era date, and repeating sibling table inference) |
@@ -163,6 +165,7 @@ Custom Rust `XmlFormatHandler` implementations supply a `config_fingerprint(&sel
 With the `xslt` feature enabled, `sorane-gov-xml` executes embedded `.xsl` stylesheets without native C libraries or external processes:
 
 - **`PureRustXslt1Engine` and `XsltOptions`**: implements the `XsltEngine` trait with default resource limits (`max_depth: 64`, `max_steps: 200_000`, `max_output_bytes: 8 MiB`, `allow_document_fn: false`).
+- **In-stylesheet lookup and RTF node-set extensions**: `document('')` resolves inline lookup tables in the stylesheet itself even with `allow_document_fn: false`. When `allow_document_fn: true`, relative `document(uri)` calls resolve through `ResourceResolver` with `normalize_rel_path` traversal guards and a 32-document cache cap. `exsl:node-set()`, `msxsl:node-set()`, and `xalan:nodeset()` convert result-tree fragments into full XPath-navigable node-sets backed by bounded `OwnedDoc` trees.
 - **`ResourceResolver` and `MemoryResourceResolver`**: resolves relative `.xsl` imports/includes inside ZIP packages through `normalize_rel_path` to prevent path traversal.
 - **`sanitize_form_html`, `SandboxOptions`, and `build_sandboxed_iframe_tag`**: strips active scripts, event handlers, and unsafe URI schemes while preserving Quirks Mode (without injecting `<!doctype html>`) for legacy Japanese government table layouts. Output is wrapped in a sandboxed base64 `data:text/html` `<iframe>` tag with `sandbox="allow-same-origin allow-modals"` and `data-quirks-mode="true"`.
 - **`render_xml_with_xsl_with_registry` and `render_official_package_with_registry`**: route package XML entries through your `FormatRegistry` while expanding nested ZIP archives safely with CP932 filename decoding, Zip-Slip rejection, and decompression ratio caps.
@@ -182,13 +185,13 @@ let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?
 
 ### Supported Fence Languages and Attributes
 
-`SUPPORTED_FENCE_LANGUAGES` registers 21 language tags: `gov-xml`, `egov-xml`, `egov-notice`, `etax`, `eltax`, `tax-deduction`, `kojo-xml`, `moj-touki`, `touki-xml`, `myna-xml`, `fhir-xml`, `jp-fhir`, `jp-pint`, `jma-xml`, `l-alert`, `egov-law-xml`, `law-xml`, `jpo-xml`, `iso20022`, `zengin-xml`, and `cals-xml`.
+`SUPPORTED_FENCE_LANGUAGES` registers 25 language tags: `gov-xml`, `egov-xml`, `egov-notice`, `etax`, `eltax`, `tax-deduction`, `kojo-xml`, `moj-touki`, `touki-xml`, `moj-map`, `chizu-xml`, `myna-xml`, `fhir-xml`, `jp-fhir`, `jp-pint`, `jma-xml`, `l-alert`, `egov-law-xml`, `law-xml`, `jpo-xml`, `edinet-xbrl`, `xbrl-xml`, `iso20022`, `zengin-xml`, and `cals-xml`.
 
 `egov-law-xml` and `law-xml` intentionally omit bare `egov-law` so `sorane-mark`'s built-in YAML/XML legal provision renderer stays unshadowed.
 
 | Attribute | Values | Behavior |
 | --- | --- | --- |
-| `layout=` | `table` (default), `svg`, `markdown`, `form`, `source` | Selects structured HTML tables, summary SVG figure, rendered Markdown IR, sandboxed XSLT iframe (`xslt` feature required), or escaped XML source. |
+| `layout=` | `table` (default), `svg`, `markdown`, `form`, `source` | Selects structured HTML tables, summary/domain SVG figure (including MOJ cadastral boundary maps via `preview_svg`), rendered Markdown IR, sandboxed XSLT iframe (`xslt` feature required), or escaped XML source. |
 | `xsl=` | Relative path | Stylesheet path resolved via `ResourceResolver` when `layout=form` is active (overrides `<?xml-stylesheet href="..."?>`). |
 | `source=` | `full` | Appends a collapsed `<details class="sorane-gov-source-disclosure">` block containing the raw XML input. |
 
@@ -202,18 +205,19 @@ let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?
 
 ### Deterministic XML-to-PDF Output with `sorane-typeset`
 
-Rendered HTML produced by `GovXmlFenceRenderer` passes directly into `sorane-typeset` (see [Pure Rust CSS Paged Media Typesetting](../crates/sorane-typeset/README.md)) to generate deterministic, browser-free PDF archives containing structured metadata tables, SVG summaries, and Japanese typography.
+`GovDocument::to_printable_html()` wraps `to_html()` (including domain `preview_svg` figures such as MOJ cadastral boundary maps) with `DEFAULT_PRINT_CSS` (`@page { size: A4; margin: 18mm; }`). Output from either `to_printable_html()` or `render_official_package()` passes directly into `sorane-typeset` (see [Pure Rust CSS Paged Media Typesetting](../crates/sorane-typeset/README.md)) to generate deterministic, browser-free PDFs.
 
 ## CLI Reference (`sorane-gov-xml`)
 
 Build and invoke the CLI with `--features cli`:
 
 ```sh
-# Inspect XML or ZIP archives as Markdown (default), JSON, HTML, or summary SVG
+# Inspect XML or ZIP archives as Markdown (default), JSON, HTML, printable HTML, or SVG
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --json --view views/custom.json
 cargo run --locked -p sorane-gov-xml --features cli -- inspect package.zip --html --views-dir views/
-cargo run --locked -p sorane-gov-xml --features cli -- inspect invoice.xml --svg
+cargo run --locked -p sorane-gov-xml --features cli -- inspect map.xml --print-html > map-print.html
+cargo run --locked -p sorane-gov-xml --features cli -- inspect map.xml --svg > map.svg
 
 # Verify signature values and reference digests on original XML bytes
 cargo run --locked -p sorane-gov-xml --features cli -- verify signed-notice.xml

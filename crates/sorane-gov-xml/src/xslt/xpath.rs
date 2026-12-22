@@ -2,13 +2,20 @@
 
 //! Clean-room XPath 1.0 lexer, parser, evaluator, and XSLT match-pattern engine over `roxmltree`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use roxmltree::{Document, Node};
 
 use crate::{
     error::GovXmlError,
-    xslt::serialize::{OutNode, nodes_plain_text},
+    xml_util::{DEFAULT_MAX_XML_NODES, parse_xml_stripped, strip_external_doctype},
+    xslt::{
+        ResourceResolver, normalize_rel_path,
+        serialize::{OutNode, nodes_plain_text},
+    },
 };
 
 /// Decimal formatting symbols configured via `xsl:decimal-format`.
@@ -133,40 +140,442 @@ pub fn should_strip_whitespace_text(node: Node<'_, '_>, rules: &[SpaceRule]) -> 
     best.is_some_and(|(_, _, _, _, strip)| strip)
 }
 
-/// Wrapper for either a `roxmltree::Node` or a synthesized attribute node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum XNode<'a, 'i> {
-    Node(Node<'a, 'i>),
-    Attr { owner: Node<'a, 'i>, index: usize },
+/// Immutable owned XML tree backing `exsl:node-set()` result-tree fragments and
+/// external documents loaded via `document(uri)`.
+#[derive(Debug)]
+pub struct OwnedDoc {
+    pub id: u64,
+    pub nodes: Vec<OwnedNode>,
 }
 
+/// Single node inside an [`OwnedDoc`].
+#[derive(Debug)]
+pub struct OwnedNode {
+    pub parent: Option<usize>,
+    pub children: Vec<usize>,
+    pub kind: OwnedNodeKind,
+}
+
+/// Node kind payload for an [`OwnedNode`].
+#[derive(Debug)]
+pub enum OwnedNodeKind {
+    Root,
+    Element {
+        local: String,
+        prefix: Option<String>,
+        namespace: Option<String>,
+        attrs: Vec<OwnedAttr>,
+    },
+    Text(String),
+    Comment(String),
+    Pi {
+        target: String,
+        value: Option<String>,
+    },
+}
+
+/// Attribute payload stored on an [`OwnedNodeKind::Element`].
+#[derive(Debug)]
+pub struct OwnedAttr {
+    pub local: String,
+    pub prefix: Option<String>,
+    pub namespace: Option<String>,
+    pub value: String,
+}
+
+impl OwnedDoc {
+    /// Build an [`OwnedDoc`] from XSLT result-tree fragment [`OutNode`] items.
+    pub fn from_out_nodes(
+        nodes: &[OutNode],
+        id: u64,
+        max_nodes: usize,
+    ) -> Result<Arc<Self>, GovXmlError> {
+        let mut owned = Self {
+            id,
+            nodes: vec![OwnedNode {
+                parent: None,
+                children: Vec::new(),
+                kind: OwnedNodeKind::Root,
+            }],
+        };
+        let ns_map = BTreeMap::new();
+        for n in nodes {
+            owned.append_out_node(0, n, &ns_map, max_nodes)?;
+        }
+        Ok(Arc::new(owned))
+    }
+
+    fn push_node(
+        &mut self,
+        parent: usize,
+        kind: OwnedNodeKind,
+        max_nodes: usize,
+    ) -> Result<usize, GovXmlError> {
+        if self.nodes.len() >= max_nodes {
+            return Err(GovXmlError::SizeLimit(format!(
+                "owned XML node count exceeds limit ({max_nodes})"
+            )));
+        }
+        let idx = self.nodes.len();
+        self.nodes.push(OwnedNode {
+            parent: Some(parent),
+            children: Vec::new(),
+            kind,
+        });
+        self.nodes[parent].children.push(idx);
+        Ok(idx)
+    }
+
+    fn append_out_node(
+        &mut self,
+        parent: usize,
+        node: &OutNode,
+        parent_ns: &BTreeMap<String, String>,
+        max_nodes: usize,
+    ) -> Result<(), GovXmlError> {
+        match node {
+            OutNode::Text { text, .. } => {
+                self.push_node(parent, OwnedNodeKind::Text(text.clone()), max_nodes)?;
+            }
+            OutNode::Comment(text) => {
+                self.push_node(parent, OwnedNodeKind::Comment(text.clone()), max_nodes)?;
+            }
+            OutNode::Element {
+                tag,
+                attrs,
+                children,
+            } => {
+                let mut scope_ns = parent_ns.clone();
+                for (k, v) in attrs {
+                    if k == "xmlns" {
+                        if v.is_empty() {
+                            scope_ns.remove("");
+                        } else {
+                            scope_ns.insert(String::new(), v.clone());
+                        }
+                    } else if let Some(prefix) = k.strip_prefix("xmlns:") {
+                        if v.is_empty() {
+                            scope_ns.remove(prefix);
+                        } else {
+                            scope_ns.insert(prefix.to_owned(), v.clone());
+                        }
+                    }
+                }
+                let (prefix, local) = match tag.split_once(':') {
+                    Some((p, l)) => (Some(p.to_owned()), l.to_owned()),
+                    None => (None, tag.clone()),
+                };
+                let namespace = match prefix.as_deref() {
+                    Some(p) => scope_ns.get(p).cloned(),
+                    None => scope_ns.get("").cloned(),
+                };
+                let mut owned_attrs = Vec::new();
+                for (k, v) in attrs {
+                    if k == "xmlns" || k.starts_with("xmlns:") {
+                        continue;
+                    }
+                    let (ap, al) = match k.split_once(':') {
+                        Some((p, l)) => (Some(p.to_owned()), l.to_owned()),
+                        None => (None, k.clone()),
+                    };
+                    // Per XML Namespaces 1.0, default namespace does not apply to unprefixed attributes.
+                    let ans = match ap.as_deref() {
+                        Some("xml") => Some(roxmltree::NS_XML_URI.to_owned()),
+                        Some(p) => scope_ns.get(p).cloned(),
+                        None => None,
+                    };
+                    owned_attrs.push(OwnedAttr {
+                        local: al,
+                        prefix: ap,
+                        namespace: ans,
+                        value: v.clone(),
+                    });
+                }
+                let elem_idx = self.push_node(
+                    parent,
+                    OwnedNodeKind::Element {
+                        local,
+                        prefix,
+                        namespace,
+                        attrs: owned_attrs,
+                    },
+                    max_nodes,
+                )?;
+                for child in children {
+                    self.append_out_node(elem_idx, child, &scope_ns, max_nodes)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Build an [`OwnedDoc`] from a parsed `roxmltree::Document` (used for external `document(uri)`).
+    pub fn from_roxml_doc(
+        doc: &Document<'_>,
+        id: u64,
+        max_nodes: usize,
+    ) -> Result<Arc<Self>, GovXmlError> {
+        let mut owned = Self {
+            id,
+            nodes: vec![OwnedNode {
+                parent: None,
+                children: Vec::new(),
+                kind: OwnedNodeKind::Root,
+            }],
+        };
+        for child in doc.root().children() {
+            owned.append_roxml_node(0, child, max_nodes)?;
+        }
+        Ok(Arc::new(owned))
+    }
+
+    fn append_roxml_node(
+        &mut self,
+        parent: usize,
+        node: Node<'_, '_>,
+        max_nodes: usize,
+    ) -> Result<(), GovXmlError> {
+        if node.is_text() {
+            self.push_node(
+                parent,
+                OwnedNodeKind::Text(node.text().unwrap_or("").to_owned()),
+                max_nodes,
+            )?;
+        } else if node.is_comment() {
+            self.push_node(
+                parent,
+                OwnedNodeKind::Comment(node.text().unwrap_or("").to_owned()),
+                max_nodes,
+            )?;
+        } else if node.is_pi() {
+            if let Some(pi) = node.pi() {
+                self.push_node(
+                    parent,
+                    OwnedNodeKind::Pi {
+                        target: pi.target.to_owned(),
+                        value: pi.value.map(str::to_owned),
+                    },
+                    max_nodes,
+                )?;
+            }
+        } else if node.is_element() {
+            let local = node.tag_name().name().to_owned();
+            let namespace = node.tag_name().namespace().map(str::to_owned);
+            let prefix = namespace
+                .as_deref()
+                .and_then(|ns| node.lookup_prefix(ns))
+                .filter(|p| !p.is_empty())
+                .map(str::to_owned);
+            let attrs: Vec<OwnedAttr> = node
+                .attributes()
+                .map(|a| {
+                    let ans = a.namespace().map(str::to_owned);
+                    let ap = ans
+                        .as_deref()
+                        .and_then(|ns| node.lookup_prefix(ns))
+                        .filter(|p| !p.is_empty())
+                        .map(str::to_owned);
+                    OwnedAttr {
+                        local: a.name().to_owned(),
+                        prefix: ap,
+                        namespace: ans,
+                        value: a.value().to_owned(),
+                    }
+                })
+                .collect();
+            let elem_idx = self.push_node(
+                parent,
+                OwnedNodeKind::Element {
+                    local,
+                    prefix,
+                    namespace,
+                    attrs,
+                },
+                max_nodes,
+            )?;
+            for child in node.children() {
+                self.append_roxml_node(elem_idx, child, max_nodes)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn string_value(&self, idx: usize) -> String {
+        match &self.nodes[idx].kind {
+            OwnedNodeKind::Text(t) | OwnedNodeKind::Comment(t) => t.clone(),
+            OwnedNodeKind::Pi { value, .. } => value.clone().unwrap_or_default(),
+            OwnedNodeKind::Root | OwnedNodeKind::Element { .. } => {
+                let mut out = String::new();
+                self.collect_text(idx, &mut out);
+                out
+            }
+        }
+    }
+
+    fn collect_text(&self, idx: usize, out: &mut String) {
+        let node = &self.nodes[idx];
+        match &node.kind {
+            OwnedNodeKind::Text(t) => out.push_str(t),
+            OwnedNodeKind::Root | OwnedNodeKind::Element { .. } => {
+                for &c in &node.children {
+                    self.collect_text(c, out);
+                }
+            }
+            OwnedNodeKind::Comment(_) | OwnedNodeKind::Pi { .. } => {}
+        }
+    }
+
+    fn collect_descendants(&self, idx: usize, include_self: bool, out: &mut Vec<usize>) {
+        if include_self {
+            out.push(idx);
+        }
+        for &c in &self.nodes[idx].children {
+            self.collect_descendants(c, true, out);
+        }
+    }
+
+    fn collect_descendants_rev(&self, idx: usize, out: &mut Vec<usize>) {
+        for &c in self.nodes[idx].children.iter().rev() {
+            self.collect_descendants_rev(c, out);
+        }
+        out.push(idx);
+    }
+
+    fn lookup_attr(&self, elem_idx: usize, local: &str, ns: Option<&str>) -> Option<&str> {
+        let OwnedNodeKind::Element { attrs, .. } = &self.nodes[elem_idx].kind else {
+            return None;
+        };
+        attrs
+            .iter()
+            .find(|a| a.local == local && a.namespace.as_deref() == ns)
+            .map(|a| a.value.as_str())
+    }
+}
+
+/// Wrapper for a `roxmltree::Node`, attribute node, or owned node from `exsl:node-set()` / `document()`.
+#[derive(Debug, Clone)]
+pub enum XNode<'a, 'i> {
+    Node(Node<'a, 'i>),
+    Attr {
+        owner: Node<'a, 'i>,
+        index: usize,
+    },
+    Owned {
+        doc: Arc<OwnedDoc>,
+        idx: usize,
+    },
+    OwnedAttr {
+        doc: Arc<OwnedDoc>,
+        owner: usize,
+        index: usize,
+    },
+}
+
+impl PartialEq for XNode<'_, '_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.doc_order_key() == other.doc_order_key()
+    }
+}
+
+impl Eq for XNode<'_, '_> {}
+
 impl<'a, 'i> XNode<'a, 'i> {
-    /// Return a deterministic document-order key `(node_id, attr_rank)`.
-    pub fn doc_order_key(self) -> (u32, usize) {
+    /// Return a deterministic document-order key `(kind_tag, doc_id, node_id, attr_rank)`.
+    pub fn doc_order_key(&self) -> (u8, usize, u32, usize) {
         match self {
-            Self::Node(n) => (n.id().get(), 0),
-            Self::Attr { owner, index } => (owner.id().get(), index + 1),
+            Self::Node(n) => (
+                0,
+                std::ptr::from_ref(n.document()) as usize,
+                n.id().get(),
+                0,
+            ),
+            Self::Attr { owner, index } => (
+                0,
+                std::ptr::from_ref(owner.document()) as usize,
+                owner.id().get(),
+                *index + 1,
+            ),
+            Self::Owned { doc, idx } => (1, doc.id as usize, *idx as u32, 0),
+            Self::OwnedAttr { doc, owner, index } => {
+                (1, doc.id as usize, *owner as u32, *index + 1)
+            }
+        }
+    }
+
+    /// Return the root node of the document owning this node.
+    pub fn root_node(&self) -> Self {
+        match self {
+            Self::Node(n) => Self::Node(n.document().root()),
+            Self::Attr { owner, .. } => Self::Node(owner.document().root()),
+            Self::Owned { doc, .. } | Self::OwnedAttr { doc, .. } => Self::Owned {
+                doc: Arc::clone(doc),
+                idx: 0,
+            },
+        }
+    }
+
+    /// Return the parent node of this node, if any.
+    pub fn parent_node(&self) -> Option<Self> {
+        match self {
+            Self::Node(n) => n.parent().map(Self::Node),
+            Self::Attr { owner, .. } => Some(Self::Node(*owner)),
+            Self::Owned { doc, idx } => doc.nodes[*idx].parent.map(|p| Self::Owned {
+                doc: Arc::clone(doc),
+                idx: p,
+            }),
+            Self::OwnedAttr { doc, owner, .. } => Some(Self::Owned {
+                doc: Arc::clone(doc),
+                idx: *owner,
+            }),
+        }
+    }
+
+    /// Return true if this node is a document root node.
+    pub fn is_root(&self) -> bool {
+        match self {
+            Self::Node(n) => n.is_root(),
+            Self::Owned { doc, idx } => matches!(doc.nodes[*idx].kind, OwnedNodeKind::Root),
+            Self::Attr { .. } | Self::OwnedAttr { .. } => false,
+        }
+    }
+
+    /// Return true if this node is an element node.
+    pub fn is_element(&self) -> bool {
+        match self {
+            Self::Node(n) => n.is_element(),
+            Self::Owned { doc, idx } => {
+                matches!(doc.nodes[*idx].kind, OwnedNodeKind::Element { .. })
+            }
+            Self::Attr { .. } | Self::OwnedAttr { .. } => false,
         }
     }
 
     /// Return the string-value of this node as defined by XPath 1.0.
-    pub fn string_value(self) -> String {
+    pub fn string_value(&self) -> String {
         match self {
             Self::Attr { owner, index } => owner
                 .attributes()
-                .nth(index)
+                .nth(*index)
                 .map(|a| a.value().to_owned())
                 .unwrap_or_default(),
-            Self::Node(n) => node_string_value(n),
+            Self::Node(n) => node_string_value(*n),
+            Self::Owned { doc, idx } => doc.string_value(*idx),
+            Self::OwnedAttr { doc, owner, index } => match &doc.nodes[*owner].kind {
+                OwnedNodeKind::Element { attrs, .. } => attrs
+                    .get(*index)
+                    .map(|a| a.value.clone())
+                    .unwrap_or_default(),
+                _ => String::new(),
+            },
         }
     }
 
     /// Return the local name of this node (empty for root/text/comment).
-    pub fn local_name(self) -> &'a str {
+    pub fn local_name(&self) -> &str {
         match self {
             Self::Attr { owner, index } => owner
                 .attributes()
-                .nth(index)
+                .nth(*index)
                 .map(|a| a.name())
                 .unwrap_or(""),
             Self::Node(n) => {
@@ -178,15 +587,26 @@ impl<'a, 'i> XNode<'a, 'i> {
                     ""
                 }
             }
+            Self::Owned { doc, idx } => match &doc.nodes[*idx].kind {
+                OwnedNodeKind::Element { local, .. } => local.as_str(),
+                OwnedNodeKind::Pi { target, .. } => target.as_str(),
+                _ => "",
+            },
+            Self::OwnedAttr { doc, owner, index } => match &doc.nodes[*owner].kind {
+                OwnedNodeKind::Element { attrs, .. } => {
+                    attrs.get(*index).map(|a| a.local.as_str()).unwrap_or("")
+                }
+                _ => "",
+            },
         }
     }
 
     /// Return the qualified name (`prefix:local` when prefixed, otherwise `local`).
-    pub fn qualified_name(self) -> String {
+    pub fn qualified_name(&self) -> String {
         match self {
             Self::Attr { owner, index } => owner
                 .attributes()
-                .nth(index)
+                .nth(*index)
                 .map(|a| {
                     if let Some(ns) = a.namespace()
                         && let Some(prefix) = owner.lookup_prefix(ns)
@@ -214,15 +634,33 @@ impl<'a, 'i> XNode<'a, 'i> {
                     String::new()
                 }
             }
+            Self::Owned { doc, idx } => match &doc.nodes[*idx].kind {
+                OwnedNodeKind::Element { prefix, local, .. } => match prefix.as_deref() {
+                    Some(p) if !p.is_empty() => format!("{p}:{local}"),
+                    _ => local.clone(),
+                },
+                OwnedNodeKind::Pi { target, .. } => target.clone(),
+                _ => String::new(),
+            },
+            Self::OwnedAttr { doc, owner, index } => match &doc.nodes[*owner].kind {
+                OwnedNodeKind::Element { attrs, .. } => attrs
+                    .get(*index)
+                    .map(|a| match a.prefix.as_deref() {
+                        Some(p) if !p.is_empty() => format!("{p}:{}", a.local),
+                        _ => a.local.clone(),
+                    })
+                    .unwrap_or_default(),
+                _ => String::new(),
+            },
         }
     }
 
     /// Return the namespace URI of this node (empty if none).
-    pub fn namespace_uri(self) -> &'a str {
+    pub fn namespace_uri(&self) -> &str {
         match self {
             Self::Attr { owner, index } => owner
                 .attributes()
-                .nth(index)
+                .nth(*index)
                 .and_then(|a| a.namespace())
                 .unwrap_or(""),
             Self::Node(n) => {
@@ -232,6 +670,17 @@ impl<'a, 'i> XNode<'a, 'i> {
                     ""
                 }
             }
+            Self::Owned { doc, idx } => match &doc.nodes[*idx].kind {
+                OwnedNodeKind::Element { namespace, .. } => namespace.as_deref().unwrap_or(""),
+                _ => "",
+            },
+            Self::OwnedAttr { doc, owner, index } => match &doc.nodes[*owner].kind {
+                OwnedNodeKind::Element { attrs, .. } => attrs
+                    .get(*index)
+                    .and_then(|a| a.namespace.as_deref())
+                    .unwrap_or(""),
+                _ => "",
+            },
         }
     }
 }
@@ -344,6 +793,11 @@ pub fn parse_xpath_number(s: &str) -> f64 {
 /// Evaluation context passed to [`eval_expr`].
 pub struct EvalContext<'a, 'i, 'e> {
     pub doc: &'a Document<'i>,
+    pub stylesheet_doc: Option<&'a Document<'i>>,
+    pub resolver: Option<&'e dyn ResourceResolver>,
+    pub allow_document_fn: bool,
+    pub next_owned_doc_id: &'e mut u64,
+    pub loaded_docs: &'e mut BTreeMap<String, Arc<OwnedDoc>>,
     pub node: XNode<'a, 'i>,
     pub current_node: XNode<'a, 'i>,
     pub position: usize,
@@ -1222,9 +1676,9 @@ pub fn eval_expr<'a, 'i, 'e>(
         Expr::Binary { op, left, right } => eval_binary(*op, left, right, ctx),
         Expr::Path { absolute, steps } => {
             let start = if *absolute {
-                vec![XNode::Node(ctx.doc.root())]
+                vec![ctx.node.root_node()]
             } else {
-                vec![ctx.node]
+                vec![ctx.node.clone()]
             };
             let result = eval_steps(start, steps, ctx)?;
             Ok(XVal::NodeSet(result))
@@ -1286,13 +1740,13 @@ fn apply_predicate<'a, 'i, 'e>(
 ) -> Result<Vec<XNode<'a, 'i>>, GovXmlError> {
     let last = nodes.len();
     let mut kept = Vec::new();
-    let saved_node = ctx.node;
+    let saved_node = ctx.node.clone();
     let saved_pos = ctx.position;
     let saved_last = ctx.last;
 
-    for (idx, &candidate) in nodes.iter().enumerate() {
+    for (idx, candidate) in nodes.into_iter().enumerate() {
         let pos = idx + 1;
-        ctx.node = candidate;
+        ctx.node = candidate.clone();
         ctx.position = pos;
         ctx.last = last;
         let val = eval_expr(pred, ctx)?;
@@ -1324,189 +1778,297 @@ fn select_axis_nodes<'a, 'i>(
             return;
         }
         let xn = XNode::Node(n);
-        if matches_test(xn, test, axis, namespaces) {
+        if matches_test(&xn, test, axis, namespaces) {
+            out.push(xn);
+        }
+    };
+    let push_owned_if_match = |doc: &Arc<OwnedDoc>, idx: usize, out: &mut Vec<XNode<'a, 'i>>| {
+        let xn = XNode::Owned {
+            doc: Arc::clone(doc),
+            idx,
+        };
+        if matches_test(&xn, test, axis, namespaces) {
             out.push(xn);
         }
     };
     match axis {
         Axis::SelfAxis => {
-            if matches_test(node, test, Axis::SelfAxis, namespaces) {
+            if matches_test(&node, test, Axis::SelfAxis, namespaces) {
                 out.push(node);
             }
         }
-        Axis::Parent => match node {
-            XNode::Attr { owner, .. } => {
-                let p = XNode::Node(owner);
-                if matches_test(p, test, Axis::Parent, namespaces) {
-                    out.push(p);
-                }
-            }
-            XNode::Node(n) => {
-                if let Some(p) = n.parent() {
-                    let xn = XNode::Node(p);
-                    if matches_test(xn, test, Axis::Parent, namespaces) {
-                        out.push(xn);
-                    }
-                }
-            }
-        },
-        Axis::Attribute => {
-            if let XNode::Node(n) = node
-                && n.is_element()
+        Axis::Parent => {
+            if let Some(p) = node.parent_node()
+                && matches_test(&p, test, Axis::Parent, namespaces)
             {
-                for idx in 0..n.attributes().len() {
-                    let xn = XNode::Attr {
-                        owner: n,
-                        index: idx,
-                    };
-                    if matches_test(xn, test, Axis::Attribute, namespaces) {
-                        out.push(xn);
-                    }
-                }
+                out.push(p);
             }
         }
-        Axis::Child => {
-            if let XNode::Node(n) = node {
+        Axis::Attribute => match &node {
+            XNode::Node(n) if n.is_element() => {
+                for idx in 0..n.attributes().len() {
+                    let xn = XNode::Attr {
+                        owner: *n,
+                        index: idx,
+                    };
+                    if matches_test(&xn, test, Axis::Attribute, namespaces) {
+                        out.push(xn);
+                    }
+                }
+            }
+            XNode::Owned { doc, idx } => {
+                if let OwnedNodeKind::Element { attrs, .. } = &doc.nodes[*idx].kind {
+                    for a_idx in 0..attrs.len() {
+                        let xn = XNode::OwnedAttr {
+                            doc: Arc::clone(doc),
+                            owner: *idx,
+                            index: a_idx,
+                        };
+                        if matches_test(&xn, test, Axis::Attribute, namespaces) {
+                            out.push(xn);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        },
+        Axis::Child => match &node {
+            XNode::Node(n) => {
                 for c in n.children() {
                     push_if_match(c, &mut out);
                 }
             }
-        }
-        Axis::Descendant => {
-            if let XNode::Node(n) = node {
+            XNode::Owned { doc, idx } => {
+                for &c in &doc.nodes[*idx].children {
+                    push_owned_if_match(doc, c, &mut out);
+                }
+            }
+            _ => {}
+        },
+        Axis::Descendant => match &node {
+            XNode::Node(n) => {
                 for d in n.descendants().skip(1) {
                     push_if_match(d, &mut out);
                 }
             }
-        }
-        Axis::DescendantOrSelf => {
-            if let XNode::Node(n) = node {
+            XNode::Owned { doc, idx } => {
+                let mut desc = Vec::new();
+                doc.collect_descendants(*idx, false, &mut desc);
+                for d in desc {
+                    push_owned_if_match(doc, d, &mut out);
+                }
+            }
+            _ => {}
+        },
+        Axis::DescendantOrSelf => match &node {
+            XNode::Node(n) => {
                 for d in n.descendants() {
                     push_if_match(d, &mut out);
                 }
             }
-        }
-        Axis::Ancestor => match node {
-            XNode::Attr { owner, .. } => {
-                for a in owner.ancestors() {
-                    let xn = XNode::Node(a);
-                    if matches_test(xn, test, Axis::Ancestor, namespaces) {
-                        out.push(xn);
-                    }
+            XNode::Owned { doc, idx } => {
+                let mut desc = Vec::new();
+                doc.collect_descendants(*idx, true, &mut desc);
+                for d in desc {
+                    push_owned_if_match(doc, d, &mut out);
                 }
             }
-            XNode::Node(n) => {
-                for a in n.ancestors().skip(1) {
-                    let xn = XNode::Node(a);
-                    if matches_test(xn, test, Axis::Ancestor, namespaces) {
-                        out.push(xn);
-                    }
-                }
-            }
+            _ => {}
         },
-        Axis::AncestorOrSelf => {
-            if matches_test(node, test, Axis::AncestorOrSelf, namespaces) {
-                out.push(node);
-            }
-            let base = match node {
-                XNode::Attr { owner, .. } => Some(owner),
-                XNode::Node(n) => n.parent(),
-            };
-            if let Some(start) = base {
-                for a in start.ancestors() {
-                    let xn = XNode::Node(a);
-                    if matches_test(xn, test, Axis::AncestorOrSelf, namespaces) {
-                        out.push(xn);
-                    }
+        Axis::Ancestor => {
+            let mut cur = node.parent_node();
+            while let Some(a) = cur {
+                let next = a.parent_node();
+                if matches_test(&a, test, Axis::Ancestor, namespaces) {
+                    out.push(a);
                 }
+                cur = next;
             }
         }
-        Axis::FollowingSibling => {
-            if let XNode::Node(n) = node {
+        Axis::AncestorOrSelf => {
+            let mut cur = Some(node);
+            while let Some(a) = cur {
+                let next = a.parent_node();
+                if matches_test(&a, test, Axis::AncestorOrSelf, namespaces) {
+                    out.push(a);
+                }
+                cur = next;
+            }
+        }
+        Axis::FollowingSibling => match &node {
+            XNode::Node(n) => {
                 for sib in n.next_siblings().skip(1) {
                     push_if_match(sib, &mut out);
                 }
             }
-        }
-        Axis::PrecedingSibling => {
-            if let XNode::Node(n) = node {
+            XNode::Owned { doc, idx } => {
+                if let Some(parent_idx) = doc.nodes[*idx].parent {
+                    let sibs = &doc.nodes[parent_idx].children;
+                    if let Some(pos) = sibs.iter().position(|&c| c == *idx) {
+                        for &sib in &sibs[pos + 1..] {
+                            push_owned_if_match(doc, sib, &mut out);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        },
+        Axis::PrecedingSibling => match &node {
+            XNode::Node(n) => {
                 // Reverse axis: keep closest-first order so positional predicates evaluate per XPath 1.0.
                 for sib in n.prev_siblings().skip(1) {
                     push_if_match(sib, &mut out);
                 }
             }
-        }
-        Axis::Following => {
-            let anchor = match node {
-                XNode::Attr { owner, .. } => {
-                    for d in owner.descendants().skip(1) {
-                        push_if_match(d, &mut out);
-                    }
-                    owner
-                }
-                XNode::Node(n) => n,
-            };
-            for a in anchor.ancestors() {
-                for sib in a.next_siblings().skip(1) {
-                    for d in sib.descendants() {
-                        push_if_match(d, &mut out);
+            XNode::Owned { doc, idx } => {
+                if let Some(parent_idx) = doc.nodes[*idx].parent {
+                    let sibs = &doc.nodes[parent_idx].children;
+                    if let Some(pos) = sibs.iter().position(|&c| c == *idx) {
+                        for &sib in sibs[..pos].iter().rev() {
+                            push_owned_if_match(doc, sib, &mut out);
+                        }
                     }
                 }
             }
-        }
-        Axis::Preceding => {
-            let anchor = match node {
-                XNode::Attr { owner, .. } => owner,
-                XNode::Node(n) => n,
-            };
-            // Reverse axis: yield closest preceding nodes first so positional predicates work per XPath 1.0.
-            for a in anchor.ancestors() {
-                for sib in a.prev_siblings().skip(1) {
-                    let desc: Vec<_> = sib.descendants().collect();
-                    for d in desc.into_iter().rev() {
-                        push_if_match(d, &mut out);
+            _ => {}
+        },
+        Axis::Following => match &node {
+            XNode::Node(_) | XNode::Attr { .. } => {
+                let anchor = match &node {
+                    XNode::Attr { owner, .. } => {
+                        for d in owner.descendants().skip(1) {
+                            push_if_match(d, &mut out);
+                        }
+                        *owner
+                    }
+                    XNode::Node(n) => *n,
+                    _ => unreachable!(),
+                };
+                for a in anchor.ancestors() {
+                    for sib in a.next_siblings().skip(1) {
+                        for d in sib.descendants() {
+                            push_if_match(d, &mut out);
+                        }
                     }
                 }
             }
-        }
+            XNode::Owned { doc, idx }
+            | XNode::OwnedAttr {
+                doc, owner: idx, ..
+            } => {
+                if matches!(node, XNode::OwnedAttr { .. }) {
+                    let mut desc = Vec::new();
+                    doc.collect_descendants(*idx, false, &mut desc);
+                    for d in desc {
+                        push_owned_if_match(doc, d, &mut out);
+                    }
+                }
+                let mut cur = *idx;
+                while let Some(parent_idx) = doc.nodes[cur].parent {
+                    let sibs = &doc.nodes[parent_idx].children;
+                    if let Some(pos) = sibs.iter().position(|&c| c == cur) {
+                        for &sib in &sibs[pos + 1..] {
+                            let mut desc = Vec::new();
+                            doc.collect_descendants(sib, true, &mut desc);
+                            for d in desc {
+                                push_owned_if_match(doc, d, &mut out);
+                            }
+                        }
+                    }
+                    cur = parent_idx;
+                }
+            }
+        },
+        Axis::Preceding => match &node {
+            XNode::Node(_) | XNode::Attr { .. } => {
+                let anchor = match &node {
+                    XNode::Attr { owner, .. } => *owner,
+                    XNode::Node(n) => *n,
+                    _ => unreachable!(),
+                };
+                // Reverse axis: yield closest preceding nodes first so positional predicates work per XPath 1.0.
+                for a in anchor.ancestors() {
+                    for sib in a.prev_siblings().skip(1) {
+                        let desc: Vec<_> = sib.descendants().collect();
+                        for d in desc.into_iter().rev() {
+                            push_if_match(d, &mut out);
+                        }
+                    }
+                }
+            }
+            XNode::Owned { doc, idx }
+            | XNode::OwnedAttr {
+                doc, owner: idx, ..
+            } => {
+                let mut cur = *idx;
+                while let Some(parent_idx) = doc.nodes[cur].parent {
+                    let sibs = &doc.nodes[parent_idx].children;
+                    if let Some(pos) = sibs.iter().position(|&c| c == cur) {
+                        for &sib in sibs[..pos].iter().rev() {
+                            let mut desc = Vec::new();
+                            doc.collect_descendants_rev(sib, &mut desc);
+                            for d in desc {
+                                push_owned_if_match(doc, d, &mut out);
+                            }
+                        }
+                    }
+                    cur = parent_idx;
+                }
+            }
+        },
     }
     out
 }
 
 fn matches_test(
-    node: XNode<'_, '_>,
+    node: &XNode<'_, '_>,
     test: &NodeTest,
     axis: Axis,
     namespaces: &BTreeMap<String, String>,
 ) -> bool {
     match test {
         NodeTest::Node => match axis {
-            Axis::Attribute => matches!(node, XNode::Attr { .. }),
-            Axis::Child => matches!(node, XNode::Node(n) if !n.is_root()),
+            Axis::Attribute => matches!(node, XNode::Attr { .. } | XNode::OwnedAttr { .. }),
+            Axis::Child => !node.is_root(),
             _ => true,
         },
-        NodeTest::Text => matches!(node, XNode::Node(n) if n.is_text()),
-        NodeTest::Comment => matches!(node, XNode::Node(n) if n.is_comment()),
+        NodeTest::Text => match node {
+            XNode::Node(n) => n.is_text(),
+            XNode::Owned { doc, idx } => matches!(doc.nodes[*idx].kind, OwnedNodeKind::Text(_)),
+            _ => false,
+        },
+        NodeTest::Comment => match node {
+            XNode::Node(n) => n.is_comment(),
+            XNode::Owned { doc, idx } => matches!(doc.nodes[*idx].kind, OwnedNodeKind::Comment(_)),
+            _ => false,
+        },
         NodeTest::ProcessingInstruction(target) => match node {
             XNode::Node(n) if n.is_pi() => match target {
                 Some(want) => n.pi().is_some_and(|p| p.target == want),
                 None => true,
             },
+            XNode::Owned { doc, idx } => match &doc.nodes[*idx].kind {
+                OwnedNodeKind::Pi { target: t, .. } => match target {
+                    Some(want) => t == want,
+                    None => true,
+                },
+                _ => false,
+            },
             _ => false,
         },
         NodeTest::Any => match axis {
-            Axis::Attribute => matches!(node, XNode::Attr { .. }),
-            _ => matches!(node, XNode::Node(n) if n.is_element()),
+            Axis::Attribute => matches!(node, XNode::Attr { .. } | XNode::OwnedAttr { .. }),
+            _ => node.is_element(),
         },
         NodeTest::PrefixWildcard(prefix) => {
             let Some(uri) = namespaces.get(prefix) else {
                 return false;
             };
             match node {
-                XNode::Attr { owner, index } => {
-                    owner.attributes().nth(index).and_then(|a| a.namespace()) == Some(uri.as_str())
+                XNode::Attr { .. } | XNode::OwnedAttr { .. } => {
+                    node.namespace_uri() == uri.as_str()
                 }
-                XNode::Node(n) if n.is_element() => n.tag_name().namespace() == Some(uri.as_str()),
+                _ if node.is_element() => node.namespace_uri() == uri.as_str(),
                 _ => false,
             }
         }
@@ -1518,18 +2080,20 @@ fn matches_test(
                 },
                 None => None,
             };
+            let actual_ns = {
+                let uri = node.namespace_uri();
+                (!uri.is_empty()).then_some(uri)
+            };
             match node {
-                XNode::Attr { owner, index } => {
+                XNode::Attr { .. } | XNode::OwnedAttr { .. } => {
                     axis == Axis::Attribute
-                        && owner
-                            .attributes()
-                            .nth(index)
-                            .is_some_and(|a| a.name() == local && a.namespace() == expected_ns)
+                        && node.local_name() == local.as_str()
+                        && actual_ns == expected_ns
                 }
-                XNode::Node(n) if n.is_element() => {
+                _ if node.is_element() => {
                     axis != Axis::Attribute
-                        && n.tag_name().name() == local
-                        && n.tag_name().namespace() == expected_ns
+                        && node.local_name() == local.as_str()
+                        && actual_ns == expected_ns
                 }
                 _ => false,
             }
@@ -1670,14 +2234,14 @@ fn eval_func<'a, 'i, 'e>(
             if let Some(a) = args.first() {
                 eval_expr(a, ctx)
             } else {
-                Ok(XVal::NodeSet(vec![ctx.node]))
+                Ok(XVal::NodeSet(vec![ctx.node.clone()]))
             }
         };
 
     match name {
         "last" => Ok(XVal::Number(ctx.last as f64)),
         "position" => Ok(XVal::Number(ctx.position as f64)),
-        "current" => Ok(XVal::NodeSet(vec![ctx.current_node])),
+        "current" => Ok(XVal::NodeSet(vec![ctx.current_node.clone()])),
         "true" => Ok(XVal::Bool(true)),
         "false" => Ok(XVal::Bool(false)),
         "count" => {
@@ -1694,18 +2258,24 @@ fn eval_func<'a, 'i, 'e>(
         "local-name" => {
             let v = arg_or_self(args, ctx)?;
             let name = match v {
-                XVal::NodeSet(ns) => ns.first().map(|n| n.local_name()).unwrap_or(""),
-                _ => "",
+                XVal::NodeSet(ns) => ns
+                    .first()
+                    .map(|n| n.local_name().to_owned())
+                    .unwrap_or_default(),
+                _ => String::new(),
             };
-            Ok(XVal::String(name.to_owned()))
+            Ok(XVal::String(name))
         }
         "namespace-uri" => {
             let v = arg_or_self(args, ctx)?;
             let uri = match v {
-                XVal::NodeSet(ns) => ns.first().map(|n| n.namespace_uri()).unwrap_or(""),
-                _ => "",
+                XVal::NodeSet(ns) => ns
+                    .first()
+                    .map(|n| n.namespace_uri().to_owned())
+                    .unwrap_or_default(),
+                _ => String::new(),
             };
-            Ok(XVal::String(uri.to_owned()))
+            Ok(XVal::String(uri))
         }
         "name" => {
             let v = arg_or_self(args, ctx)?;
@@ -1910,8 +2480,12 @@ fn eval_func<'a, 'i, 'e>(
                 XVal::NodeSet(ns) => ns
                     .first()
                     .map(|n| {
-                        let (nid, rank) = n.doc_order_key();
-                        format!("id-{nid}-{rank}")
+                        let (kind, doc_id, nid, rank) = n.doc_order_key();
+                        if kind == 0 {
+                            format!("id-{nid}-{rank}")
+                        } else {
+                            format!("id-o{doc_id}-{nid}-{rank}")
+                        }
                     })
                     .unwrap_or_default(),
                 _ => String::new(),
@@ -1929,14 +2503,14 @@ fn eval_func<'a, 'i, 'e>(
                 XVal::NodeSet(ns) => {
                     for n in ns {
                         if let Some(items) = ctx.keys.get(&(key_name.clone(), n.string_value())) {
-                            matched.extend(items.iter().copied());
+                            matched.extend(items.iter().cloned());
                         }
                     }
                     sort_dedup(&mut matched);
                 }
                 other => {
                     if let Some(items) = ctx.keys.get(&(key_name, other.to_xpath_string())) {
-                        matched.extend(items.iter().copied());
+                        matched.extend(items.iter().cloned());
                     }
                 }
             }
@@ -1964,13 +2538,36 @@ fn eval_func<'a, 'i, 'e>(
             }
             let mut matched = Vec::new();
             if !wanted.is_empty() {
-                for n in ctx.doc.descendants().filter(Node::is_element) {
-                    let hit = n.attribute("id").is_some_and(|v| wanted.contains(v.trim()))
-                        || n.attribute((roxmltree::NS_XML_URI, "id"))
-                            .is_some_and(|v| wanted.contains(v.trim()));
-                    if hit {
-                        matched.push(XNode::Node(n));
+                match ctx.node.root_node() {
+                    XNode::Node(root) => {
+                        for n in root.descendants().filter(Node::is_element) {
+                            let hit = n.attribute("id").is_some_and(|v| wanted.contains(v.trim()))
+                                || n.attribute((roxmltree::NS_XML_URI, "id"))
+                                    .is_some_and(|v| wanted.contains(v.trim()));
+                            if hit {
+                                matched.push(XNode::Node(n));
+                            }
+                        }
                     }
+                    XNode::Owned { doc, .. } => {
+                        for (idx, node) in doc.nodes.iter().enumerate() {
+                            if matches!(node.kind, OwnedNodeKind::Element { .. }) {
+                                let hit = doc
+                                    .lookup_attr(idx, "id", None)
+                                    .is_some_and(|v| wanted.contains(v.trim()))
+                                    || doc
+                                        .lookup_attr(idx, "id", Some(roxmltree::NS_XML_URI))
+                                        .is_some_and(|v| wanted.contains(v.trim()));
+                                if hit {
+                                    matched.push(XNode::Owned {
+                                        doc: Arc::clone(&doc),
+                                        idx,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
             Ok(XVal::NodeSet(matched))
@@ -1980,23 +2577,33 @@ fn eval_func<'a, 'i, 'e>(
                 .first()
                 .ok_or_else(|| GovXmlError::Xslt("lang() requires 1 argument".into()))?;
             let target = eval_expr(expr, ctx)?.to_xpath_string().to_ascii_lowercase();
-            let start = match ctx.node {
-                XNode::Attr { owner, .. } => Some(owner),
-                XNode::Node(n) => {
-                    if n.is_element() {
-                        Some(n)
-                    } else {
-                        n.parent()
-                    }
-                }
+            let mut cur = if ctx.node.is_element() {
+                Some(ctx.node.clone())
+            } else {
+                ctx.node.parent_node()
             };
-            let found = start.and_then(|s| {
-                s.ancestors().find_map(|anc| {
-                    anc.is_element()
-                        .then(|| anc.attribute((roxmltree::NS_XML_URI, "lang")))
-                        .flatten()
-                })
-            });
+            let mut found: Option<String> = None;
+            while let Some(c) = cur {
+                match &c {
+                    XNode::Node(n) if n.is_element() => {
+                        if let Some(v) = n.attribute((roxmltree::NS_XML_URI, "lang")) {
+                            found = Some(v.to_owned());
+                            break;
+                        }
+                    }
+                    XNode::Owned { doc, idx }
+                        if matches!(doc.nodes[*idx].kind, OwnedNodeKind::Element { .. }) =>
+                    {
+                        if let Some(v) = doc.lookup_attr(*idx, "lang", Some(roxmltree::NS_XML_URI))
+                        {
+                            found = Some(v.to_owned());
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                cur = c.parent_node();
+            }
             let ok = found.is_some_and(|raw| {
                 let val = raw.trim().to_ascii_lowercase();
                 !target.is_empty() && (val == target || val.starts_with(&format!("{target}-")))
@@ -2037,8 +2644,10 @@ fn eval_func<'a, 'i, 'e>(
             })?;
             let qname = eval_expr(expr, ctx)?.to_xpath_string();
             let qname = qname.trim();
-            let available = !qname.contains(':')
-                && matches!(
+            let available = if qname.contains(':') {
+                is_node_set_extension(qname, ctx.namespaces)
+            } else {
+                matches!(
                     qname,
                     "last"
                         | "position"
@@ -2074,7 +2683,9 @@ fn eval_func<'a, 'i, 'e>(
                         | "system-property"
                         | "function-available"
                         | "element-available"
-                );
+                        | "document"
+                )
+            };
             Ok(XVal::Bool(available))
         }
         "element-available" => {
@@ -2117,13 +2728,117 @@ fn eval_func<'a, 'i, 'e>(
             };
             Ok(XVal::Bool(available))
         }
-        "document" => Err(GovXmlError::Xslt(
-            "XPath document() is disabled in pure-Rust sandbox mode".into(),
-        )),
+        "document" => {
+            if args.is_empty() || args.len() > 2 {
+                return Err(GovXmlError::Xslt(
+                    "document() requires 1 or 2 arguments".into(),
+                ));
+            }
+            let first = eval_expr(&args[0], ctx)?;
+            let uris: Vec<String> = match first {
+                XVal::NodeSet(ns) => ns.into_iter().map(|n| n.string_value()).collect(),
+                other => vec![other.to_xpath_string()],
+            };
+            let mut result = Vec::new();
+            for raw_uri in uris {
+                let uri = raw_uri.trim();
+                if uri.is_empty() {
+                    if let Some(sdoc) = ctx.stylesheet_doc {
+                        result.push(XNode::Node(sdoc.root()));
+                    }
+                    continue;
+                }
+                if !ctx.allow_document_fn {
+                    return Err(GovXmlError::Xslt(
+                        "XPath document() is disabled in pure-Rust sandbox mode".into(),
+                    ));
+                }
+                let norm = normalize_rel_path("", uri)?;
+                let doc = if let Some(cached) = ctx.loaded_docs.get(&norm) {
+                    Arc::clone(cached)
+                } else {
+                    if ctx.loaded_docs.len() >= 32 {
+                        return Err(GovXmlError::Xslt(
+                            "XPath document() cache limit exceeded (32 documents)".into(),
+                        ));
+                    }
+                    let Some(resolver) = ctx.resolver else {
+                        return Err(GovXmlError::Xslt(format!(
+                            "XPath document('{norm}') requires a ResourceResolver"
+                        )));
+                    };
+                    let Some(text) = resolver.resolve_utf8(&norm)? else {
+                        return Err(GovXmlError::Xslt(format!(
+                            "XPath document('{norm}') not found in ResourceResolver"
+                        )));
+                    };
+                    let clean = strip_external_doctype(&text);
+                    let parsed = parse_xml_stripped(&clean, DEFAULT_MAX_XML_NODES)?;
+                    let id = *ctx.next_owned_doc_id;
+                    *ctx.next_owned_doc_id = ctx.next_owned_doc_id.saturating_add(1);
+                    let owned =
+                        OwnedDoc::from_roxml_doc(&parsed, id, DEFAULT_MAX_XML_NODES as usize)?;
+                    ctx.loaded_docs.insert(norm, Arc::clone(&owned));
+                    owned
+                };
+                result.push(XNode::Owned { doc, idx: 0 });
+            }
+            sort_dedup(&mut result);
+            Ok(XVal::NodeSet(result))
+        }
+        other if is_node_set_extension(other, ctx.namespaces) => {
+            if args.len() != 1 {
+                return Err(GovXmlError::Xslt(format!("{other}() requires 1 argument")));
+            }
+            let val = eval_expr(&args[0], ctx)?;
+            match val {
+                XVal::NodeSet(ns) => Ok(XVal::NodeSet(ns)),
+                XVal::Rtf(nodes) => {
+                    let id = *ctx.next_owned_doc_id;
+                    *ctx.next_owned_doc_id = ctx.next_owned_doc_id.saturating_add(1);
+                    let owned =
+                        OwnedDoc::from_out_nodes(&nodes, id, DEFAULT_MAX_XML_NODES as usize)?;
+                    Ok(XVal::NodeSet(vec![XNode::Owned { doc: owned, idx: 0 }]))
+                }
+                scalar => {
+                    let id = *ctx.next_owned_doc_id;
+                    *ctx.next_owned_doc_id = ctx.next_owned_doc_id.saturating_add(1);
+                    let owned = OwnedDoc::from_out_nodes(
+                        &[OutNode::Text {
+                            text: scalar.to_xpath_string(),
+                            disable_escaping: false,
+                        }],
+                        id,
+                        DEFAULT_MAX_XML_NODES as usize,
+                    )?;
+                    Ok(XVal::NodeSet(vec![XNode::Owned { doc: owned, idx: 0 }]))
+                }
+            }
+        }
         other => Err(GovXmlError::Xslt(format!(
             "unsupported XPath function '{other}()'"
         ))),
     }
+}
+
+fn is_node_set_extension(qname: &str, namespaces: &BTreeMap<String, String>) -> bool {
+    let Some((prefix, local)) = qname.split_once(':') else {
+        return false;
+    };
+    let ns = namespaces.get(prefix).map(String::as_str);
+    matches!(
+        (ns, prefix, local),
+        (Some("http://exslt.org/common"), _, "node-set")
+            | (None, "exsl" | "common", "node-set")
+            | (Some("urn:schemas-microsoft-com:xslt"), _, "node-set")
+            | (None, "msxsl", "node-set")
+            | (
+                Some("http://xml.apache.org/xalan"),
+                _,
+                "nodeset" | "node-set"
+            )
+            | (None, "xalan", "nodeset" | "node-set")
+    )
 }
 
 fn xpath_round(n: f64) -> f64 {
@@ -2266,7 +2981,7 @@ pub fn matches_pattern_branch<'a, 'i, 'e>(
     ctx: &mut EvalContext<'a, 'i, 'e>,
 ) -> Result<bool, GovXmlError> {
     if branch.absolute && branch.steps.is_empty() {
-        return Ok(matches!(node, XNode::Node(n) if n.is_root()));
+        return Ok(node.is_root());
     }
     if branch.steps.is_empty() {
         return Ok(false);
@@ -2282,27 +2997,33 @@ fn matches_step_chain<'a, 'i, 'e>(
 ) -> Result<bool, GovXmlError> {
     let last_idx = steps.len() - 1;
     let step = &steps[last_idx];
-    if !matches_test(node, &step.test, step.axis, ctx.namespaces) {
+    if !matches_test(&node, &step.test, step.axis, ctx.namespaces) {
         return Ok(false);
     }
     if !step.predicates.is_empty() {
-        let siblings = match node {
+        let siblings = match &node {
             XNode::Attr { owner, .. } => select_axis_nodes(
-                XNode::Node(owner),
+                XNode::Node(*owner),
                 Axis::Attribute,
                 &step.test,
                 ctx.namespaces,
                 ctx.space_rules,
             ),
-            XNode::Node(n) => match n.parent() {
-                Some(p) => select_axis_nodes(
-                    XNode::Node(p),
-                    Axis::Child,
-                    &step.test,
-                    ctx.namespaces,
-                    ctx.space_rules,
-                ),
-                None => vec![node],
+            XNode::OwnedAttr { doc, owner, .. } => select_axis_nodes(
+                XNode::Owned {
+                    doc: Arc::clone(doc),
+                    idx: *owner,
+                },
+                Axis::Attribute,
+                &step.test,
+                ctx.namespaces,
+                ctx.space_rules,
+            ),
+            _ => match node.parent_node() {
+                Some(p) => {
+                    select_axis_nodes(p, Axis::Child, &step.test, ctx.namespaces, ctx.space_rules)
+                }
+                None => vec![node.clone()],
             },
         };
         let mut filtered = siblings;
@@ -2319,20 +3040,13 @@ fn matches_step_chain<'a, 'i, 'e>(
 
     if last_idx == 0 {
         if absolute {
-            return match node {
-                XNode::Node(n) => Ok(n.parent().is_some_and(|p| p.is_root())),
-                XNode::Attr { owner, .. } => Ok(owner.parent().is_some_and(|p| p.is_root())),
-            };
+            return Ok(node.parent_node().is_some_and(|p| p.is_root()));
         }
         return Ok(true);
     }
 
     let prev = &steps[last_idx - 1];
-    let parent = match node {
-        XNode::Attr { owner, .. } => Some(XNode::Node(owner)),
-        XNode::Node(n) => n.parent().map(XNode::Node),
-    };
-    let Some(parent_node) = parent else {
+    let Some(parent_node) = node.parent_node() else {
         return Ok(false);
     };
 
@@ -2346,13 +3060,10 @@ fn matches_step_chain<'a, 'i, 'e>(
         }
         let mut cur = Some(parent_node);
         while let Some(c) = cur {
-            if matches_step_chain(c, prefix, absolute, ctx)? {
+            if matches_step_chain(c.clone(), prefix, absolute, ctx)? {
                 return Ok(true);
             }
-            cur = match c {
-                XNode::Node(n) => n.parent().map(XNode::Node),
-                XNode::Attr { owner, .. } => Some(XNode::Node(owner)),
-            };
+            cur = c.parent_node();
         }
         return Ok(false);
     }

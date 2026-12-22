@@ -191,7 +191,14 @@ assert.ok(viewedHtml.includes("50,000円"), `${variant} custom view html missing
 
 // Format listing, view validation, and multi-match inspection
 const builtinFormats = JSON.parse(await listFormatsJson({ variant }));
-for (const expectedId of ["egov-law", "fhir-document", "iso20022", "tax-deduction-cert"]) {
+for (const expectedId of [
+  "egov-law",
+  "fhir-document",
+  "iso20022",
+  "tax-deduction-cert",
+  "moj-cadastral-map",
+  "edinet-xbrl",
+]) {
   assert.ok(
     builtinFormats.some((entry) => entry.id === expectedId),
     `${variant} listFormatsJson missing built-in id '${expectedId}'`,

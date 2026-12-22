@@ -206,6 +206,15 @@ impl FormatRegistry {
             inspect_fn: formats::jpo::inspect_parsed,
         });
         reg.register(BuiltinHandler {
+            id: "edinet-xbrl",
+            label: "EDINET / XBRL 財務報告 XML",
+            kind: DocKind::EdinetXbrl,
+            priority: 252,
+            fences: &["edinet-xbrl", "xbrl-xml"],
+            match_fn: formats::edinet_xbrl::is_edinet_xbrl_xml,
+            inspect_fn: formats::edinet_xbrl::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
             id: "iso20022",
             label: "ISO 20022 / 全銀 XML",
             kind: DocKind::Iso20022,
@@ -222,6 +231,15 @@ impl FormatRegistry {
             fences: &["cals-xml"],
             match_fn: formats::cals::is_cals_xml,
             inspect_fn: formats::cals::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "moj-cadastral-map",
+            label: "法務省 登記所備付地図 XML",
+            kind: DocKind::MojCadastralMap,
+            priority: 295,
+            fences: &["moj-map", "chizu-xml"],
+            match_fn: formats::moj_map::is_moj_map_xml,
+            inspect_fn: formats::moj_map::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "moj-touki",

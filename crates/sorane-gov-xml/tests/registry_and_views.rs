@@ -219,6 +219,7 @@ impl XmlFormatHandler for OverrideEtaxHandler {
             fields: Vec::new(),
             signatures: parsed.signatures(),
             package_entries: Vec::new(),
+            preview_svg: None,
             diagnostics: Vec::new(),
         })
     }

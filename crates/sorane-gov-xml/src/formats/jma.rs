@@ -122,6 +122,7 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
             fields: Vec::new(),
             signatures,
             package_entries: Vec::new(),
+            preview_svg: None,
             diagnostics: Vec::new(),
         })
     } else {
@@ -154,6 +155,7 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
             fields: Vec::new(),
             signatures,
             package_entries: Vec::new(),
+            preview_svg: None,
             diagnostics: Vec::new(),
         })
     }

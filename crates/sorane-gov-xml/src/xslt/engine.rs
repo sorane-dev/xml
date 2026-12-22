@@ -5,6 +5,7 @@
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
+    sync::Arc,
 };
 
 use roxmltree::{Document, Node};
@@ -18,9 +19,9 @@ use crate::{
             OutNode, detect_output_method, nodes_plain_text, serialize_nodes_with_doctype,
         },
         xpath::{
-            DecimalFormat, EvalContext, Expr, PatternBranch, SpaceNameTest, SpaceRule, XNode, XVal,
-            eval_expr, matches_pattern_branch, node_string_value, parse_expr, parse_pattern,
-            should_strip_whitespace_text,
+            DecimalFormat, EvalContext, Expr, OwnedDoc, OwnedNodeKind, PatternBranch,
+            SpaceNameTest, SpaceRule, XNode, XVal, eval_expr, matches_pattern_branch,
+            node_string_value, parse_expr, parse_pattern, should_strip_whitespace_text,
         },
     },
 };
@@ -49,17 +50,32 @@ impl XsltEngine for PureRustXslt1Engine {
     ) -> Result<XsltOutput, GovXmlError> {
         let xml_clean = strip_external_doctype(xml);
         let xml_doc = parse_xml_stripped(&xml_clean, DEFAULT_MAX_XML_NODES)?;
+        let xsl_clean = strip_external_doctype(xsl);
+        let xsl_doc = parse_xml_stripped(&xsl_clean, DEFAULT_MAX_XML_NODES)?;
 
         let mut sheet = CompiledStylesheet::default();
         let mut visited = BTreeSet::new();
         visited.insert("<root>".to_owned());
-        compile_stylesheet_text(xsl, "", 1, resolver, options, &mut sheet, &mut visited, 0)?;
+        compile_stylesheet_doc(
+            &xsl_doc,
+            "",
+            1,
+            resolver,
+            options,
+            &mut sheet,
+            &mut visited,
+            0,
+        )?;
 
         let mut rt = Runtime {
             xml_doc: &xml_doc,
+            stylesheet_doc: &xsl_doc,
+            resolver,
             sheet: &sheet,
             options,
             steps: 0,
+            next_owned_doc_id: 1,
+            loaded_docs: BTreeMap::new(),
             keys: build_keys(&xml_doc, &sheet, options.max_steps)?,
             active_templates: Vec::new(),
         };
@@ -288,6 +304,34 @@ fn compile_stylesheet_text(
     }
     let clean = strip_external_doctype(xsl);
     let doc = parse_xml_stripped(&clean, DEFAULT_MAX_XML_NODES)?;
+    compile_stylesheet_doc(
+        &doc,
+        base_dir,
+        import_precedence,
+        resolver,
+        options,
+        sheet,
+        visited,
+        depth,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_stylesheet_doc(
+    doc: &Document<'_>,
+    base_dir: &str,
+    import_precedence: usize,
+    resolver: Option<&dyn ResourceResolver>,
+    options: &XsltOptions,
+    sheet: &mut CompiledStylesheet,
+    visited: &mut BTreeSet<String>,
+    depth: usize,
+) -> Result<(), GovXmlError> {
+    if depth > options.max_depth {
+        return Err(GovXmlError::Xslt(
+            "xsl:include/import depth exceeded".into(),
+        ));
+    }
     let root = doc.root_element();
     if root.tag_name().namespace() != Some(XSLT_NS)
         || !matches!(root.tag_name().name(), "stylesheet" | "transform")
@@ -957,11 +1001,15 @@ fn first_char_attr(node: Node<'_, '_>, name: &str) -> Option<char> {
 // Evaluator
 // ---------------------------------------------------------------------------
 
-struct Runtime<'a, 'i, 's> {
+struct Runtime<'a, 'i, 's, 'r> {
     xml_doc: &'a Document<'i>,
+    stylesheet_doc: &'a Document<'i>,
+    resolver: Option<&'r dyn ResourceResolver>,
     sheet: &'s CompiledStylesheet,
     options: &'s XsltOptions,
     steps: usize,
+    next_owned_doc_id: u64,
+    loaded_docs: BTreeMap<String, Arc<OwnedDoc>>,
     keys: BTreeMap<(String, String), Vec<XNode<'a, 'i>>>,
     active_templates: Vec<(usize, Option<String>)>,
 }
@@ -978,13 +1026,20 @@ fn build_keys<'a, 'i>(
     let empty_vars = BTreeMap::new();
     let empty_keys = BTreeMap::new();
     let mut steps = 0usize;
+    let mut next_owned_doc_id = 1u64;
+    let mut loaded_docs = BTreeMap::new();
     for key_def in &sheet.keys {
         for node in doc.descendants() {
             let xn = XNode::Node(node);
             let mut ctx = EvalContext {
                 doc,
-                node: xn,
-                current_node: xn,
+                stylesheet_doc: None,
+                resolver: None,
+                allow_document_fn: false,
+                next_owned_doc_id: &mut next_owned_doc_id,
+                loaded_docs: &mut loaded_docs,
+                node: xn.clone(),
+                current_node: xn.clone(),
                 position: 1,
                 last: 1,
                 vars: &empty_vars,
@@ -998,7 +1053,7 @@ fn build_keys<'a, 'i>(
             let matched = key_def
                 .match_branches
                 .iter()
-                .any(|b| matches_pattern_branch(xn, b, &mut ctx).unwrap_or(false));
+                .any(|b| matches_pattern_branch(xn.clone(), b, &mut ctx).unwrap_or(false));
             if matched {
                 let val = eval_expr(&key_def.use_expr, &mut ctx)?;
                 match val {
@@ -1007,7 +1062,7 @@ fn build_keys<'a, 'i>(
                             table
                                 .entry((key_def.name.clone(), item.string_value()))
                                 .or_default()
-                                .push(xn);
+                                .push(xn.clone());
                         }
                     }
                     other => {
@@ -1023,7 +1078,7 @@ fn build_keys<'a, 'i>(
     Ok(table)
 }
 
-impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
+impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
     fn tick(&mut self) -> Result<(), GovXmlError> {
         self.steps += 1;
         if self.steps > self.options.max_steps {
@@ -1048,6 +1103,11 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
     ) -> Result<XVal<'a, 'i>, GovXmlError> {
         let mut ctx = EvalContext {
             doc: self.xml_doc,
+            stylesheet_doc: Some(self.stylesheet_doc),
+            resolver: self.resolver,
+            allow_document_fn: self.options.allow_document_fn,
+            next_owned_doc_id: &mut self.next_owned_doc_id,
+            loaded_docs: &mut self.loaded_docs,
             node,
             current_node,
             position,
@@ -1122,8 +1182,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 AvtPart::Expr(expr) => {
                     let v = self.eval_xpath(
                         expr,
-                        node,
-                        current_node,
+                        node.clone(),
+                        current_node.clone(),
                         position,
                         last,
                         vars,
@@ -1171,8 +1231,13 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
             for branch in &tpl.match_branches {
                 let mut ctx = EvalContext {
                     doc: self.xml_doc,
-                    node,
-                    current_node: node,
+                    stylesheet_doc: Some(self.stylesheet_doc),
+                    resolver: self.resolver,
+                    allow_document_fn: self.options.allow_document_fn,
+                    next_owned_doc_id: &mut self.next_owned_doc_id,
+                    loaded_docs: &mut self.loaded_docs,
+                    node: node.clone(),
+                    current_node: node.clone(),
                     position,
                     last,
                     vars: global_vars,
@@ -1183,7 +1248,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     steps: &mut self.steps,
                     max_steps: self.options.max_steps,
                 };
-                if matches_pattern_branch(node, branch, &mut ctx)? {
+                if matches_pattern_branch(node.clone(), branch, &mut ctx)? {
                     let prio = tpl.explicit_priority.unwrap_or(branch.priority);
                     let score = (tpl.import_precedence, prio, tpl.order);
                     let replace = match best {
@@ -1209,8 +1274,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
             for p in &tpl.params {
                 let val = self.eval_binding(
                     p,
-                    node,
-                    node,
+                    node.clone(),
+                    node.clone(),
                     position,
                     last,
                     &local_vars,
@@ -1223,7 +1288,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 .push((tpl.import_precedence, tpl.mode.clone()));
             let res = self.exec_body(
                 &tpl.body,
-                node,
+                node.clone(),
                 node,
                 position,
                 last,
@@ -1237,8 +1302,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
         }
 
         // XSLT 1.0 built-in template rules
-        match node {
-            XNode::Attr { .. } => {
+        match &node {
+            XNode::Attr { .. } | XNode::OwnedAttr { .. } => {
                 out.push(OutNode::Text {
                     text: node.string_value(),
                     disable_escaping: false,
@@ -1273,6 +1338,41 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     )?;
                 }
             }
+            XNode::Owned { doc, idx } => match &doc.nodes[*idx].kind {
+                OwnedNodeKind::Text(t) => {
+                    out.push(OutNode::Text {
+                        text: t.clone(),
+                        disable_escaping: false,
+                    });
+                }
+                OwnedNodeKind::Root | OwnedNodeKind::Element { .. } => {
+                    let children: Vec<XNode<'a, 'i>> = doc.nodes[*idx]
+                        .children
+                        .iter()
+                        .map(|&c| XNode::Owned {
+                            doc: Arc::clone(doc),
+                            idx: c,
+                        })
+                        .collect();
+                    let total = children.len();
+                    for (i, child) in children.into_iter().enumerate() {
+                        let mut child_attrs = Vec::new();
+                        self.apply_templates_to_node(
+                            child,
+                            i + 1,
+                            total,
+                            mode,
+                            None,
+                            global_vars,
+                            &BTreeMap::new(),
+                            out,
+                            &mut child_attrs,
+                            depth + 1,
+                        )?;
+                    }
+                }
+                _ => {}
+            },
             _ => {}
         }
         Ok(())
@@ -1291,13 +1391,13 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
         }
         let total = nodes.len();
         let mut keyed: Vec<(XNode<'a, 'i>, Vec<String>)> = Vec::with_capacity(total);
-        for (i, &n) in nodes.iter().enumerate() {
+        for (i, n) in nodes.iter().enumerate() {
             let mut vals = Vec::with_capacity(sorts.len());
             for s in sorts {
                 let v = self.eval_xpath(
                     &s.select,
-                    n,
-                    current_node,
+                    n.clone(),
+                    current_node.clone(),
                     i + 1,
                     total,
                     vars,
@@ -1305,7 +1405,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 )?;
                 vals.push(v.to_xpath_string());
             }
-            keyed.push((n, vals));
+            keyed.push((n.clone(), vals));
         }
         keyed.sort_by(|a, b| {
             for (idx, s) in sorts.iter().enumerate() {
@@ -1345,8 +1445,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
             let val = if let Some(ref expr) = wp.select {
                 self.eval_xpath(
                     expr,
-                    node,
-                    current_node,
+                    node.clone(),
+                    current_node.clone(),
                     position,
                     last,
                     vars,
@@ -1357,8 +1457,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 let mut attrs = Vec::new();
                 self.exec_body(
                     &wp.body,
-                    node,
-                    current_node,
+                    node.clone(),
+                    current_node.clone(),
                     position,
                     last,
                     vars,
@@ -1410,8 +1510,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 } => {
                     let v = self.eval_xpath(
                         select,
-                        node,
-                        current_node,
+                        node.clone(),
+                        current_node.clone(),
                         position,
                         last,
                         &local_vars,
@@ -1433,8 +1533,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                         let mut seen = BTreeSet::new();
                         self.apply_attribute_sets(
                             use_attribute_sets,
-                            node,
-                            current_node,
+                            node.clone(),
+                            current_node.clone(),
                             position,
                             last,
                             &local_vars,
@@ -1444,15 +1544,21 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                         )?;
                     }
                     for (k, avt) in attrs {
-                        let val =
-                            self.eval_avt(avt, node, current_node, position, last, &local_vars)?;
+                        let val = self.eval_avt(
+                            avt,
+                            node.clone(),
+                            current_node.clone(),
+                            position,
+                            last,
+                            &local_vars,
+                        )?;
                         upsert_attr(&mut rendered_attrs, k.clone(), val);
                     }
                     let mut rendered_children = Vec::new();
                     self.exec_body(
                         children,
-                        node,
-                        current_node,
+                        node.clone(),
+                        current_node.clone(),
                         position,
                         last,
                         &local_vars,
@@ -1471,15 +1577,21 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     use_attribute_sets,
                     children,
                 } => {
-                    let tag =
-                        self.eval_avt(name, node, current_node, position, last, &local_vars)?;
+                    let tag = self.eval_avt(
+                        name,
+                        node.clone(),
+                        current_node.clone(),
+                        position,
+                        last,
+                        &local_vars,
+                    )?;
                     let mut rendered_attrs = Vec::new();
                     if !use_attribute_sets.is_empty() {
                         let mut seen = BTreeSet::new();
                         self.apply_attribute_sets(
                             use_attribute_sets,
-                            node,
-                            current_node,
+                            node.clone(),
+                            current_node.clone(),
                             position,
                             last,
                             &local_vars,
@@ -1491,8 +1603,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     let mut rendered_children = Vec::new();
                     self.exec_body(
                         children,
-                        node,
-                        current_node,
+                        node.clone(),
+                        current_node.clone(),
                         position,
                         last,
                         &local_vars,
@@ -1507,14 +1619,20 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     });
                 }
                 Instr::Attribute { name, body } => {
-                    let attr_name =
-                        self.eval_avt(name, node, current_node, position, last, &local_vars)?;
+                    let attr_name = self.eval_avt(
+                        name,
+                        node.clone(),
+                        current_node.clone(),
+                        position,
+                        last,
+                        &local_vars,
+                    )?;
                     let mut temp = Vec::new();
                     let mut dummy = Vec::new();
                     self.exec_body(
                         body,
-                        node,
-                        current_node,
+                        node.clone(),
+                        current_node.clone(),
                         position,
                         last,
                         &local_vars,
@@ -1530,8 +1648,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     let mut dummy = Vec::new();
                     self.exec_body(
                         body,
-                        node,
-                        current_node,
+                        node.clone(),
+                        current_node.clone(),
                         position,
                         last,
                         &local_vars,
@@ -1544,8 +1662,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 Instr::Variable(binding) => {
                     let val = self.eval_binding(
                         binding,
-                        node,
-                        current_node,
+                        node.clone(),
+                        current_node.clone(),
                         position,
                         last,
                         &local_vars,
@@ -1562,8 +1680,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     let ok = self
                         .eval_xpath(
                             test,
-                            node,
-                            current_node,
+                            node.clone(),
+                            current_node.clone(),
                             position,
                             last,
                             &local_vars,
@@ -1573,8 +1691,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     if ok {
                         self.exec_body(
                             body,
-                            node,
-                            current_node,
+                            node.clone(),
+                            current_node.clone(),
                             position,
                             last,
                             &local_vars,
@@ -1590,8 +1708,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                         if self
                             .eval_xpath(
                                 test,
-                                node,
-                                current_node,
+                                node.clone(),
+                                current_node.clone(),
                                 position,
                                 last,
                                 &local_vars,
@@ -1602,8 +1720,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                             matched = true;
                             self.exec_body(
                                 wbody,
-                                node,
-                                current_node,
+                                node.clone(),
+                                current_node.clone(),
                                 position,
                                 last,
                                 &local_vars,
@@ -1617,8 +1735,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     if !matched {
                         self.exec_body(
                             otherwise,
-                            node,
-                            current_node,
+                            node.clone(),
+                            current_node.clone(),
                             position,
                             last,
                             &local_vars,
@@ -1636,8 +1754,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 } => {
                     let mut nodes = match self.eval_xpath(
                         select,
-                        node,
-                        current_node,
+                        node.clone(),
+                        current_node.clone(),
                         position,
                         last,
                         &local_vars,
@@ -1646,12 +1764,12 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                         XVal::NodeSet(ns) => ns,
                         _ => Vec::new(),
                     };
-                    self.sort_nodes(&mut nodes, sorts, current_node, &local_vars)?;
+                    self.sort_nodes(&mut nodes, sorts, current_node.clone(), &local_vars)?;
                     let total = nodes.len();
                     for (i, n) in nodes.into_iter().enumerate() {
                         self.exec_body(
                             body,
-                            n,
+                            n.clone(),
                             n,
                             i + 1,
                             total,
@@ -1671,8 +1789,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 } => {
                     let params = self.eval_with_params(
                         with_params,
-                        node,
-                        current_node,
+                        node.clone(),
+                        current_node.clone(),
                         position,
                         last,
                         &local_vars,
@@ -1681,8 +1799,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     let mut nodes = match select {
                         Some(expr) => match self.eval_xpath(
                             expr,
-                            node,
-                            current_node,
+                            node.clone(),
+                            current_node.clone(),
                             position,
                             last,
                             &local_vars,
@@ -1691,7 +1809,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                             XVal::NodeSet(ns) => ns,
                             _ => Vec::new(),
                         },
-                        None => match node {
+                        None => match &node {
                             XNode::Node(n) => n
                                 .children()
                                 .filter(|c| {
@@ -1699,10 +1817,18 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                                 })
                                 .map(XNode::Node)
                                 .collect(),
-                            XNode::Attr { .. } => Vec::new(),
+                            XNode::Owned { doc, idx } => doc.nodes[*idx]
+                                .children
+                                .iter()
+                                .map(|&c| XNode::Owned {
+                                    doc: Arc::clone(doc),
+                                    idx: c,
+                                })
+                                .collect(),
+                            XNode::Attr { .. } | XNode::OwnedAttr { .. } => Vec::new(),
                         },
                     };
-                    self.sort_nodes(&mut nodes, sorts, current_node, &local_vars)?;
+                    self.sort_nodes(&mut nodes, sorts, current_node.clone(), &local_vars)?;
                     let total = nodes.len();
                     for (i, n) in nodes.into_iter().enumerate() {
                         self.apply_templates_to_node(
@@ -1722,7 +1848,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 Instr::ApplyImports => {
                     if let Some((prec, mode)) = self.active_templates.last().cloned() {
                         self.apply_templates_to_node(
-                            node,
+                            node.clone(),
                             position,
                             last,
                             mode.as_deref(),
@@ -1746,8 +1872,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                         })?;
                     let params = self.eval_with_params(
                         with_params,
-                        node,
-                        current_node,
+                        node.clone(),
+                        current_node.clone(),
                         position,
                         last,
                         &local_vars,
@@ -1758,8 +1884,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     for p in &tpl.params {
                         let val = self.eval_binding(
                             p,
-                            node,
-                            current_node,
+                            node.clone(),
+                            current_node.clone(),
                             position,
                             last,
                             &callee_vars,
@@ -1770,8 +1896,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     }
                     self.exec_body(
                         &tpl.body,
-                        node,
-                        current_node,
+                        node.clone(),
+                        current_node.clone(),
                         position,
                         last,
                         &callee_vars,
@@ -1783,10 +1909,17 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 Instr::Copy {
                     use_attribute_sets,
                     body,
-                } => match node {
+                } => match &node {
                     XNode::Attr { owner, index } => {
-                        if let Some(a) = owner.attributes().nth(index) {
+                        if let Some(a) = owner.attributes().nth(*index) {
                             upsert_attr(elem_attrs, a.name().to_owned(), a.value().to_owned());
+                        }
+                    }
+                    XNode::OwnedAttr { doc, owner, index } => {
+                        if let OwnedNodeKind::Element { attrs, .. } = &doc.nodes[*owner].kind
+                            && let Some(a) = attrs.get(*index)
+                        {
+                            upsert_attr(elem_attrs, a.local.clone(), a.value.clone());
                         }
                     }
                     XNode::Node(n) if n.is_text() => out.push(OutNode::Text {
@@ -1802,8 +1935,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                             let mut seen = BTreeSet::new();
                             self.apply_attribute_sets(
                                 use_attribute_sets,
-                                node,
-                                current_node,
+                                node.clone(),
+                                current_node.clone(),
                                 position,
                                 last,
                                 &local_vars,
@@ -1815,8 +1948,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                         let mut rendered_children = Vec::new();
                         self.exec_body(
                             body,
-                            node,
-                            current_node,
+                            node.clone(),
+                            current_node.clone(),
                             position,
                             last,
                             &local_vars,
@@ -1830,10 +1963,62 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                             children: rendered_children,
                         });
                     }
+                    XNode::Owned { doc, idx } => match &doc.nodes[*idx].kind {
+                        OwnedNodeKind::Text(t) => out.push(OutNode::Text {
+                            text: t.clone(),
+                            disable_escaping: false,
+                        }),
+                        OwnedNodeKind::Comment(c) => out.push(OutNode::Comment(c.clone())),
+                        OwnedNodeKind::Element { local, .. } => {
+                            let mut rendered_attrs = Vec::new();
+                            if !use_attribute_sets.is_empty() {
+                                let mut seen = BTreeSet::new();
+                                self.apply_attribute_sets(
+                                    use_attribute_sets,
+                                    node.clone(),
+                                    current_node.clone(),
+                                    position,
+                                    last,
+                                    &local_vars,
+                                    &mut rendered_attrs,
+                                    &mut seen,
+                                    depth + 1,
+                                )?;
+                            }
+                            let mut rendered_children = Vec::new();
+                            self.exec_body(
+                                body,
+                                node.clone(),
+                                current_node.clone(),
+                                position,
+                                last,
+                                &local_vars,
+                                &mut rendered_children,
+                                &mut rendered_attrs,
+                                depth + 1,
+                            )?;
+                            out.push(OutNode::Element {
+                                tag: local.clone(),
+                                attrs: rendered_attrs,
+                                children: rendered_children,
+                            });
+                        }
+                        _ => self.exec_body(
+                            body,
+                            node.clone(),
+                            current_node.clone(),
+                            position,
+                            last,
+                            &local_vars,
+                            out,
+                            elem_attrs,
+                            depth + 1,
+                        )?,
+                    },
                     _ => self.exec_body(
                         body,
-                        node,
-                        current_node,
+                        node.clone(),
+                        current_node.clone(),
                         position,
                         last,
                         &local_vars,
@@ -1845,8 +2030,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                 Instr::CopyOf { select, namespaces } => {
                     match self.eval_xpath(
                         select,
-                        node,
-                        current_node,
+                        node.clone(),
+                        current_node.clone(),
                         position,
                         last,
                         &local_vars,
@@ -1876,8 +2061,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                         let n = self
                             .eval_xpath(
                                 expr,
-                                node,
-                                current_node,
+                                node.clone(),
+                                current_node.clone(),
                                 position,
                                 last,
                                 &local_vars,
@@ -1891,7 +2076,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                         }
                     } else {
                         self.compute_numbers(
-                            node,
+                            node.clone(),
                             count.as_deref(),
                             from.as_deref(),
                             *level,
@@ -1940,8 +2125,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     if !def.use_attribute_sets.is_empty() {
                         self.apply_attribute_sets(
                             &def.use_attribute_sets,
-                            node,
-                            current_node,
+                            node.clone(),
+                            current_node.clone(),
                             position,
                             last,
                             vars,
@@ -1953,8 +2138,8 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
                     let mut dummy = Vec::new();
                     self.exec_body(
                         &def.attrs,
-                        node,
-                        current_node,
+                        node.clone(),
+                        current_node.clone(),
                         position,
                         last,
                         vars,
@@ -1979,8 +2164,13 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
         let xn = XNode::Node(n);
         let mut ctx = EvalContext {
             doc: self.xml_doc,
-            node: xn,
-            current_node: xn,
+            stylesheet_doc: Some(self.stylesheet_doc),
+            resolver: self.resolver,
+            allow_document_fn: self.options.allow_document_fn,
+            next_owned_doc_id: &mut self.next_owned_doc_id,
+            loaded_docs: &mut self.loaded_docs,
+            node: xn.clone(),
+            current_node: xn.clone(),
             position: 1,
             last: 1,
             vars: &empty_vars,
@@ -1993,7 +2183,7 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
         };
         branches
             .iter()
-            .any(|b| matches_pattern_branch(xn, b, &mut ctx).unwrap_or(false))
+            .any(|b| matches_pattern_branch(xn.clone(), b, &mut ctx).unwrap_or(false))
     }
 
     fn count_preceding_siblings(
@@ -2032,8 +2222,31 @@ impl<'a, 'i, 's> Runtime<'a, 'i, 's> {
         level: NumberLevel,
         namespaces: &BTreeMap<String, String>,
     ) -> Vec<usize> {
-        let XNode::Node(target) = node else {
-            return vec![1];
+        let target = match node {
+            XNode::Node(t) => t,
+            XNode::Owned { doc, idx } => {
+                // Basic single-level sibling element counting for owned node-sets.
+                let Some(parent_idx) = doc.nodes[idx].parent else {
+                    return vec![1];
+                };
+                let target_local = match &doc.nodes[idx].kind {
+                    OwnedNodeKind::Element { local, .. } => Some(local.as_str()),
+                    _ => None,
+                };
+                let mut n = 1usize;
+                for &sib in &doc.nodes[parent_idx].children {
+                    if sib == idx {
+                        break;
+                    }
+                    if let Some(want) = target_local
+                        && matches!(&doc.nodes[sib].kind, OwnedNodeKind::Element { local, .. } if local == want)
+                    {
+                        n += 1;
+                    }
+                }
+                return vec![n];
+            }
+            _ => return vec![1],
         };
 
         match level {
@@ -2145,6 +2358,13 @@ fn copy_xnode(
                 upsert_attr(elem_attrs, a.name().to_owned(), a.value().to_owned());
             }
         }
+        XNode::OwnedAttr { doc, owner, index } => {
+            if let OwnedNodeKind::Element { attrs, .. } = &doc.nodes[owner].kind
+                && let Some(a) = attrs.get(index)
+            {
+                upsert_attr(elem_attrs, a.local.clone(), a.value.clone());
+            }
+        }
         XNode::Node(n) if n.is_text() => out.push(OutNode::Text {
             text: n.text().unwrap_or("").to_owned(),
             disable_escaping: false,
@@ -2176,6 +2396,52 @@ fn copy_xnode(
                 disable_escaping: false,
             });
         }
+        XNode::Owned { doc, idx } => match &doc.nodes[idx].kind {
+            OwnedNodeKind::Text(t) => out.push(OutNode::Text {
+                text: t.clone(),
+                disable_escaping: false,
+            }),
+            OwnedNodeKind::Comment(c) => out.push(OutNode::Comment(c.clone())),
+            OwnedNodeKind::Element { local, attrs, .. } => {
+                let out_attrs = attrs
+                    .iter()
+                    .map(|a| (a.local.clone(), a.value.clone()))
+                    .collect();
+                let mut children = Vec::new();
+                let mut dummy = Vec::new();
+                for &c in &doc.nodes[idx].children {
+                    copy_xnode(
+                        XNode::Owned {
+                            doc: Arc::clone(&doc),
+                            idx: c,
+                        },
+                        space_rules,
+                        &mut children,
+                        &mut dummy,
+                    );
+                }
+                out.push(OutNode::Element {
+                    tag: local.clone(),
+                    attrs: out_attrs,
+                    children,
+                });
+            }
+            OwnedNodeKind::Root => {
+                let mut dummy = Vec::new();
+                for &c in &doc.nodes[idx].children {
+                    copy_xnode(
+                        XNode::Owned {
+                            doc: Arc::clone(&doc),
+                            idx: c,
+                        },
+                        space_rules,
+                        out,
+                        &mut dummy,
+                    );
+                }
+            }
+            OwnedNodeKind::Pi { .. } => {}
+        },
     }
 }
 

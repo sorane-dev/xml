@@ -228,6 +228,7 @@ fn inspect_cda(
         fields: Vec::new(),
         signatures,
         package_entries: Vec::new(),
+        preview_svg: None,
         diagnostics: Vec::new(),
     }
 }
@@ -304,6 +305,7 @@ fn inspect_medical(
         fields,
         signatures,
         package_entries: Vec::new(),
+        preview_svg: None,
         diagnostics: Vec::new(),
     }
 }

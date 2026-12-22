@@ -9,6 +9,34 @@ use crate::{
     xml_util::{escape_html, escape_md_cell, escape_xml, short_algorithm_name, truncate_chars},
 };
 
+/// Default CSS Paged Media stylesheet used by [`GovDocument::to_printable_html`] and compatible
+/// with deterministic PDF engines such as `sorane-typeset`.
+pub const DEFAULT_PRINT_CSS: &str = r#"@page { size: A4; margin: 18mm; }
+body { font-family: sans-serif; font-size: 9.5pt; line-height: 1.45; color: #0f172a; margin: 0; }
+.sorane-gov-doc { max-width: 100%; }
+.sorane-gov-header { border-bottom: 1.5pt solid #0f172a; padding-bottom: 6pt; margin-bottom: 10pt; }
+.sorane-gov-header h3 { font-size: 14pt; margin: 4pt 0 0 0; }
+.sorane-gov-kind { display: inline-block; font-size: 8pt; font-weight: bold; color: #1e293b; background: #e2e8f0; padding: 1.5pt 6pt; border-radius: 3pt; margin-right: 6pt; }
+.sorane-gov-sig { display: inline-block; font-size: 8pt; font-weight: bold; padding: 1.5pt 6pt; border-radius: 3pt; }
+.sorane-gov-sig-none { color: #475569; background: #f1f5f9; }
+.sorane-gov-sig-present { color: #92400e; background: #fef3c7; }
+.sorane-gov-meta { display: block; border: 0.75pt solid #cbd5e1; background: #f8fafc; padding: 6pt 10pt; margin: 8pt 0; }
+.sorane-gov-meta dt { font-weight: bold; font-size: 8.5pt; color: #334155; margin-top: 3pt; }
+.sorane-gov-meta dd { margin: 0 0 2pt 8pt; color: #0f172a; }
+.sorane-gov-preview-svg { margin: 10pt 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
+.sorane-gov-preview-svg svg { max-width: 100%; height: auto; border: 0.5pt solid #cbd5e1; }
+.sorane-gov-section { margin-top: 12pt; }
+.sorane-gov-section h4 { font-size: 11pt; margin: 0 0 4pt 0; border-left: 3pt solid #1d4ed8; padding-left: 6pt; }
+.sorane-gov-section h5 { font-size: 9.5pt; margin: 6pt 0 3pt 0; }
+table { border-collapse: collapse; width: 100%; margin: 4pt 0 8pt 0; font-size: 8.5pt; }
+thead { display: table-header-group; }
+tr { page-break-inside: avoid; break-inside: avoid; }
+th, td { border: 0.5pt solid #94a3b8; padding: 3pt 5pt; text-align: left; vertical-align: top; }
+th { background: #e2e8f0; color: #0f172a; font-weight: bold; }
+code { font-family: monospace; font-size: 8pt; }
+.sorane-gov-diagnostics { margin-top: 8pt; padding-left: 16pt; color: #475569; font-size: 8.5pt; }
+"#;
+
 impl GovDocument {
     /// Render this document as clean GitHub-flavored Markdown.
     pub fn to_markdown(&self) -> String {
@@ -204,6 +232,15 @@ impl GovDocument {
         md
     }
 
+    /// Render a standalone print-ready HTML document embedding [`DEFAULT_PRINT_CSS`].
+    pub fn to_printable_html(&self) -> String {
+        format!(
+            "<!doctype html><html lang=\"ja\"><head><meta charset=\"UTF-8\"><title>{}</title><style>{DEFAULT_PRINT_CSS}</style></head><body>{}</body></html>",
+            escape_html(&self.title),
+            self.to_html()
+        )
+    }
+
     /// Render this document as a self-contained semantic HTML fragment (`<section class="sorane-gov-doc">`).
     pub fn to_html(&self) -> String {
         let mut html = String::new();
@@ -241,6 +278,13 @@ impl GovDocument {
                 );
             }
             html.push_str("</dl>");
+        }
+
+        if let Some(svg) = self.preview_svg.as_deref() {
+            let _ = write!(
+                html,
+                r#"<figure class="sorane-gov-preview-svg">{svg}</figure>"#
+            );
         }
 
         if !self.package_entries.is_empty() {
@@ -379,8 +423,12 @@ impl GovDocument {
         html
     }
 
-    /// Render a clean, self-contained 800px-wide structured summary SVG card.
+    /// Render a clean, self-contained 800px-wide structured summary SVG card,
+    /// or return the format-specific [`Self::preview_svg`] when present.
     pub fn to_summary_svg(&self) -> String {
+        if let Some(svg) = self.preview_svg.as_deref() {
+            return svg.to_owned();
+        }
         let visible_meta: Vec<_> = self.metadata.iter().take(4).collect();
         let visible_fields: Vec<_> = self.fields.iter().take(16).collect();
         let rows = visible_fields.len().max(1);

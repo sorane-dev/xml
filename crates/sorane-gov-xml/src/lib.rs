@@ -103,6 +103,7 @@ pub use package::{
     RenderedPackage, render_official_package, render_official_package_with_registry,
 };
 pub use registry::{FormatRegistry, XmlFormatHandler};
+pub use render::DEFAULT_PRINT_CSS;
 #[cfg(feature = "xslt")]
 pub use sandbox::{SandboxOptions, SanitizedHtml, build_sandboxed_iframe_tag, sanitize_form_html};
 #[cfg(feature = "signature-verification")]

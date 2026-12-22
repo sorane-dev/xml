@@ -240,3 +240,50 @@ updated: 2026-12-22
   <GrantAmount>250000</GrantAmount>
 </GrantNotice>
 ```
+
+## 11. 法務省 登記所備付地図 XML (`moj-map layout=svg`)
+
+`GM_Point` / `GM_Curve` / `GM_Surface` から筆ポリゴンと面積を抽出し、北を上に揃えた境界図 SVG（`preview_svg`）を生成します。
+
+```moj-map layout=svg
+<?xml version="1.0" encoding="UTF-8"?>
+<地図 xmlns="http://www.moj.go.jp/MINJI/tizu/v1">
+  <地図名>千代田区霞が関一丁目（サンプル）</地図名>
+  <市区町村名>千代田区</市区町村名>
+  <座標系>公共座標9系</座標系>
+  <空間属性>
+    <GM_Point id="P1"><GM_Point.position><DirectPosition><X>100</X><Y>200</Y></DirectPosition></GM_Point.position></GM_Point>
+    <GM_Point id="P2"><GM_Point.position><DirectPosition><X>100</X><Y>220</Y></DirectPosition></GM_Point.position></GM_Point>
+    <GM_Point id="P3"><GM_Point.position><DirectPosition><X>115</X><Y>220</Y></DirectPosition></GM_Point.position></GM_Point>
+    <GM_Point id="P4"><GM_Point.position><DirectPosition><X>115</X><Y>200</Y></DirectPosition></GM_Point.position></GM_Point>
+    <GM_Curve id="C1"><GM_Curve.segment><GM_LineStringSegment><GM_LineStringSegment.controlPoint><GM_PointArray.column><GM_Position.indirect><GM_PointRef idref="P1"/></GM_Position.indirect></GM_PointArray.column><GM_PointArray.column><GM_Position.indirect><GM_PointRef idref="P2"/></GM_Position.indirect></GM_PointArray.column><GM_PointArray.column><GM_Position.indirect><GM_PointRef idref="P3"/></GM_Position.indirect></GM_PointArray.column><GM_PointArray.column><GM_Position.indirect><GM_PointRef idref="P4"/></GM_Position.indirect></GM_PointArray.column><GM_PointArray.column><GM_Position.indirect><GM_PointRef idref="P1"/></GM_Position.indirect></GM_PointArray.column></GM_LineStringSegment.controlPoint></GM_LineStringSegment></GM_Curve.segment></GM_Curve>
+    <GM_Surface id="S1"><GM_Surface.patch><GM_Polygon><GM_Polygon.boundary><GM_SurfaceBoundary><GM_SurfaceBoundary.exterior><GM_Ring><GM_CompositeCurve.generator idref="C1"/></GM_Ring></GM_SurfaceBoundary.exterior></GM_SurfaceBoundary></GM_Polygon.boundary></GM_Polygon></GM_Surface.patch></GM_Surface>
+  </空間属性>
+  <主題属性>
+    <筆 id="H1"><大字名>霞が関</大字名><地番>1-1</地番><形状 idref="S1"/></筆>
+  </主題属性>
+</地図>
+```
+
+## 12. 金融庁 EDINET / XBRL 財務報告 XML (`edinet-xbrl`)
+
+`jpdei_cor` の DEI メタデータと `context` / `unit` を解決し、主要財務項目を日本語ラベル・単位付きテーブルとして抽出します。
+
+```edinet-xbrl
+<?xml version="1.0" encoding="UTF-8"?>
+<xbrli:xbrl
+  xmlns:xbrli="http://www.xbrl.org/2003/instance"
+  xmlns:iso4217="http://www.xbrl.org/2003/iso4217"
+  xmlns:jpdei_cor="http://disclosure.edinet-fsa.go.jp/taxonomy/jpdei/2023-11-01/jpdei_cor"
+  xmlns:jppfs_cor="http://disclosure.edinet-fsa.go.jp/taxonomy/jppfs/2023-11-01/jppfs_cor">
+  <xbrli:context id="CYD">
+    <xbrli:entity><xbrli:identifier scheme="http://disclosure.edinet-fsa.go.jp">E99999-000</xbrli:identifier></xbrli:entity>
+    <xbrli:period><xbrli:startDate>2025-04-01</xbrli:startDate><xbrli:endDate>2026-03-31</xbrli:endDate></xbrli:period>
+  </xbrli:context>
+  <xbrli:unit id="JPY"><xbrli:measure>iso4217:JPY</xbrli:measure></xbrli:unit>
+  <jpdei_cor:DocumentTypeDEI contextRef="CYD">有価証券報告書</jpdei_cor:DocumentTypeDEI>
+  <jpdei_cor:FilerNameInJapaneseDEI contextRef="CYD">株式会社そらねホールディングス</jpdei_cor:FilerNameInJapaneseDEI>
+  <jppfs_cor:NetSales contextRef="CYD" unitRef="JPY">1250000000</jppfs_cor:NetSales>
+</xbrli:xbrl>
+```
+

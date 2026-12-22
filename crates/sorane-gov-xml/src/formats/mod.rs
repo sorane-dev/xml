@@ -4,6 +4,7 @@
 
 pub mod cals;
 pub mod deduction_cert;
+pub mod edinet_xbrl;
 pub mod egov;
 pub mod egov_law;
 pub mod etax;
@@ -13,6 +14,7 @@ pub mod iso20022;
 pub mod jma;
 pub mod jp_pint;
 pub mod jpo;
+pub mod moj_map;
 pub mod moj_touki;
 pub mod myna;
 pub mod xml_view;

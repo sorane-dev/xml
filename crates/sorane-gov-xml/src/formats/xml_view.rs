@@ -693,6 +693,7 @@ impl XmlFormatHandler for XmlViewDefinition {
             fields,
             signatures: parsed.signatures(),
             package_entries: Vec::new(),
+            preview_svg: None,
             diagnostics,
         })
     }

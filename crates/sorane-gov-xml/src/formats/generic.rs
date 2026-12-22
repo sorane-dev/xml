@@ -125,6 +125,7 @@ pub fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError
         fields,
         signatures,
         package_entries: Vec::new(),
+        preview_svg: None,
         diagnostics,
     })
 }

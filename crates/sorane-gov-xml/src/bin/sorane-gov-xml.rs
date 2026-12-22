@@ -50,7 +50,7 @@ fn run(args: &[String]) -> Result<(), String> {
 fn print_usage() {
     eprintln!(
         "Usage:\n\
-         \x20 sorane-gov-xml inspect <file.xml|file.zip> [--json|--html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
+         \x20 sorane-gov-xml inspect <file.xml|file.zip> [--json|--html|--print-html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 sorane-gov-xml verify <file.xml>\n\
          \x20 sorane-gov-xml render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 sorane-gov-xml validate-view <view.json|dir>...\n\
@@ -184,6 +184,7 @@ fn run_inspect(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--json" => mode = "json",
             "--html" => mode = "html",
+            "--print-html" => mode = "print-html",
             "--svg" => mode = "svg",
             "--markdown" | "--md" => mode = "markdown",
             "--view" => {
@@ -217,6 +218,7 @@ fn run_inspect(args: &[String]) -> Result<(), String> {
     let out = match mode {
         "json" => serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())?,
         "html" => doc.to_html(),
+        "print-html" => doc.to_printable_html(),
         "svg" => doc.to_summary_svg(),
         _ => doc.to_markdown(),
     };

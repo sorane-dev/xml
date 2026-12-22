@@ -17,10 +17,12 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`), `#![forbid(unsafe_code)]`
 | NTA e-Tax (`.xtx` / XML) & eLTAX | `Etax` / `Eltax` | `etax`, `eltax` |
 | NTA electronic tax deduction certificates & payment reports (`TEG800`–`TEG913`, `HSZ361`, `HSZ401`, `HSZ831`, `HSZ841`, `HSZ941`) | `TaxDeductionCert` | `tax-deduction`, `kojo-xml` |
 | MOJ Online Registration & Deposit XML (登記完了証・登記識別情報通知・不動産/商業/法人/動産/債権譲渡登記・供託・電子公証) | `MojTouki` | `moj-touki`, `touki-xml` |
+| MOJ Cadastral Map XML (登記所備付地図 XML; parcel table, shoelace area, North-up SVG boundary map) | `MojCadastralMap` | `moj-map`, `chizu-xml` |
 | MynaPortal HL7 CDA 特定健診・電子処方箋 & 医療費通知 | `MynaHealthCheck` / `MynaMedicalExpense` | `myna-xml` |
 | HL7 FHIR R4 / JP Core clinical XML (`Bundle`, `Composition`, `MedicationRequest`, etc.) | `FhirDocument` | `fhir-xml`, `jp-fhir` |
 | JP PINT / UBL 2.1 Invoice & CreditNote | `JpPintInvoice` | `jp-pint` |
 | ISO 20022 / Zengin EDI (ZEDI) financial XML (`pain.001`/`002`, `camt.052`–`054`) | `Iso20022` | `iso20022`, `zengin-xml` |
+| FSA EDINET / XBRL financial disclosure XML (DEI metadata, units, contexts, facts) | `EdinetXbrl` | `edinet-xbrl`, `xbrl-xml` |
 | JMA disaster XML & L-Alert / EDXL | `JmaDisaster` / `LAlertCommons` | `jma-xml`, `l-alert` |
 | JPO / WIPO ST.96 & ST.36 patent XML | `JpoPatent` | `jpo-xml` |
 | MLIT/MAFF/municipal CALS/EC XML | `CalsEc` | `cals-xml` |

@@ -41,6 +41,10 @@ pub enum DocKind {
     FhirDocument,
     /// ISO 20022 / Zengin EDI (ZEDI) financial XML (`pain.001`, `pain.002`, `camt.052`–`054`).
     Iso20022,
+    /// MOJ cadastral map XML (登記所備付地図 XML).
+    MojCadastralMap,
+    /// FSA EDINET / XBRL financial disclosure XML.
+    EdinetXbrl,
     /// Arbitrary XML mapped through a declarative JSON view definition.
     CustomXmlView,
     /// Fallback summary for arbitrary well-formed XML.
@@ -67,6 +71,8 @@ impl DocKind {
             Self::EgovLaw => "e-Gov 法令標準 XML",
             Self::FhirDocument => "HL7 FHIR / JP Core 医療文書 XML",
             Self::Iso20022 => "ISO 20022 / 全銀 XML",
+            Self::MojCadastralMap => "法務省 登記所備付地図 XML",
+            Self::EdinetXbrl => "EDINET / XBRL 財務報告 XML",
             Self::CustomXmlView => "カスタム XML ビュー",
             Self::GenericXml => "XML 文書",
         }
@@ -91,6 +97,8 @@ impl DocKind {
             Self::EgovLaw => "egov-law",
             Self::FhirDocument => "fhir-document",
             Self::Iso20022 => "iso20022",
+            Self::MojCadastralMap => "moj-cadastral-map",
+            Self::EdinetXbrl => "edinet-xbrl",
             Self::CustomXmlView => "custom-xml-view",
             Self::GenericXml => "generic-xml",
         }
@@ -259,6 +267,9 @@ pub struct GovDocument {
     pub signatures: Vec<SignatureSummary>,
     /// Files bundled inside a ZIP package (empty for standalone XML).
     pub package_entries: Vec<PackageEntry>,
+    /// Optional domain-specific SVG visualization (for example, a cadastral parcel boundary map).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_svg: Option<String>,
     /// Non-fatal warnings or processing notes.
     pub diagnostics: Vec<String>,
 }

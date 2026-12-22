@@ -123,6 +123,9 @@ fn apply_imports_invokes_lower_precedence_template_and_introspection_works() {
       <p id="vendor"><xsl:value-of select="system-property('xsl:vendor')"/></p>
       <p id="fn-ok"><xsl:value-of select="function-available('format-number')"/></p>
       <p id="fn-doc"><xsl:value-of select="function-available('document')"/></p>
+      <p id="fn-bad"><xsl:value-of select="function-available('no-such-fn')"/></p>
+      <p id="fn-exsl"><xsl:value-of select="function-available('exsl:node-set')"/></p>
+      <p id="fn-msxsl"><xsl:value-of select="function-available('msxsl:node-set')"/></p>
       <p id="el-ok"><xsl:value-of select="element-available('xsl:apply-imports')"/></p>
       <p id="el-bad"><xsl:value-of select="element-available('xsl:unknown-inst')"/></p>
     </body></html>
@@ -158,7 +161,22 @@ fn apply_imports_invokes_lower_precedence_template_and_introspection_works() {
         out.content
     );
     assert!(
-        out.content.contains(r#"<p id="fn-doc">false</p>"#),
+        out.content.contains(r#"<p id="fn-doc">true</p>"#),
+        "{}",
+        out.content
+    );
+    assert!(
+        out.content.contains(r#"<p id="fn-bad">false</p>"#),
+        "{}",
+        out.content
+    );
+    assert!(
+        out.content.contains(r#"<p id="fn-exsl">true</p>"#),
+        "{}",
+        out.content
+    );
+    assert!(
+        out.content.contains(r#"<p id="fn-msxsl">true</p>"#),
         "{}",
         out.content
     );
@@ -326,4 +344,160 @@ fn realworld_egov_and_moj_form_xsl_renders_cleanly_through_sandbox() {
     assert!(html.contains(r#"<td class="num">320,000円</td>"#), "{html}");
     assert!(html.contains("<td>01</td>"), "{html}");
     assert!(html.contains("<td>02</td>"), "{html}");
+}
+
+#[test]
+fn document_self_inline_lookup_works_with_default_sandbox_options() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Notice><Item code="01"/><Item code="02"/></Notice>"#;
+    let xsl = r#"<?xml version="1.0" encoding="UTF-8"?>
+<xsl:stylesheet version="1.0"
+  xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+  xmlns:tbl="urn:example:codes">
+  <xsl:output method="html"/>
+  <tbl:codes>
+    <tbl:entry code="01">健康保険</tbl:entry>
+    <tbl:entry code="02">厚生年金</tbl:entry>
+  </tbl:codes>
+  <xsl:template match="/Notice">
+    <html><body><ul>
+      <xsl:for-each select="Item">
+        <xsl:variable name="k" select="@code"/>
+        <li><xsl:value-of select="$k"/>: <xsl:value-of select="document('')//tbl:codes/tbl:entry[@code=$k]"/></li>
+      </xsl:for-each>
+    </ul></body></html>
+  </xsl:template>
+</xsl:stylesheet>"#;
+
+    let engine = PureRustXslt1Engine::new();
+    let out = engine
+        .transform(xml, xsl, None, &XsltOptions::default())
+        .expect("document('') should work even when allow_document_fn is false");
+    assert!(
+        out.content.contains("<li>01: 健康保険</li>"),
+        "{}",
+        out.content
+    );
+    assert!(
+        out.content.contains("<li>02: 厚生年金</li>"),
+        "{}",
+        out.content
+    );
+}
+
+#[test]
+fn document_external_uri_respects_allow_flag_and_path_traversal_guard() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?><Doc/>"#;
+    let xsl_ok = r#"<?xml version="1.0" encoding="UTF-8"?>
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+  <xsl:output method="html"/>
+  <xsl:template match="/Doc">
+    <html><body><p><xsl:value-of select="document('codes.xml')/Codes/Label"/></p></body></html>
+  </xsl:template>
+</xsl:stylesheet>"#;
+    let xsl_traversal = r#"<?xml version="1.0" encoding="UTF-8"?>
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+  <xsl:output method="html"/>
+  <xsl:template match="/Doc">
+    <html><body><p><xsl:value-of select="document('../secret.xml')/Secret"/></p></body></html>
+  </xsl:template>
+</xsl:stylesheet>"#;
+
+    let mut resolver = MemoryResourceResolver::new();
+    resolver.insert("codes.xml", "<Codes><Label>外部辞書OK</Label></Codes>");
+    let engine = PureRustXslt1Engine::new();
+
+    // Disabled by default
+    let err = engine
+        .transform(xml, xsl_ok, Some(&resolver), &XsltOptions::default())
+        .expect_err("external document() must fail when allow_document_fn is false");
+    assert!(err.to_string().contains("disabled"), "{err}");
+
+    // Allowed when explicitly enabled
+    let opts = XsltOptions {
+        allow_document_fn: true,
+        ..XsltOptions::default()
+    };
+    let ok = engine
+        .transform(xml, xsl_ok, Some(&resolver), &opts)
+        .expect("external relative document() should succeed when allowed");
+    assert!(ok.content.contains("<p>外部辞書OK</p>"), "{}", ok.content);
+
+    // Path traversal still rejected even when enabled
+    assert!(
+        engine
+            .transform(xml, xsl_traversal, Some(&resolver), &opts)
+            .is_err(),
+        "path traversal must remain rejected"
+    );
+}
+
+#[test]
+fn exsl_and_msxsl_node_set_support_xpath_templates_and_aggregates() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Order>
+  <Row><Qty>2</Qty><Price>1500</Price></Row>
+  <Row><Qty>3</Qty><Price>800</Price></Row>
+</Order>"#;
+    let xsl = r#"<?xml version="1.0" encoding="UTF-8"?>
+<xsl:stylesheet version="1.0"
+  xmlns:xsl="http://www.w3.org/1999/XSL/Transform"
+  xmlns:exsl="http://exslt.org/common"
+  xmlns:msxsl="urn:schemas-microsoft-com:xslt">
+  <xsl:output method="html"/>
+  <xsl:template match="Line" mode="rtf">
+    <li><xsl:number/>:<xsl:value-of select="@label"/>=<xsl:value-of select="."/></li>
+  </xsl:template>
+  <xsl:template match="/Order">
+    <xsl:variable name="subtotals">
+      <xsl:for-each select="Row">
+        <Line label="小計"><xsl:value-of select="Qty * Price"/></Line>
+      </xsl:for-each>
+    </xsl:variable>
+    <xsl:variable name="ns" select="exsl:node-set($subtotals)"/>
+    <xsl:variable name="ns2" select="msxsl:node-set($subtotals)"/>
+    <html><body>
+      <p id="cnt"><xsl:value-of select="count($ns/Line)"/></p>
+      <p id="sum"><xsl:value-of select="sum($ns/Line)"/></p>
+      <p id="pred"><xsl:value-of select="$ns2/Line[2]"/></p>
+      <p id="gid"><xsl:value-of select="string-length(generate-id($ns/Line[1])) &gt; 0"/></p>
+      <ul><xsl:apply-templates select="$ns/Line" mode="rtf"/></ul>
+    </body></html>
+  </xsl:template>
+</xsl:stylesheet>"#;
+
+    let engine = PureRustXslt1Engine::new();
+    let out = engine
+        .transform(xml, xsl, None, &XsltOptions::default())
+        .expect("exsl:node-set and msxsl:node-set transform");
+    assert!(
+        out.content.contains(r#"<p id="cnt">2</p>"#),
+        "{}",
+        out.content
+    );
+    assert!(
+        out.content.contains(r#"<p id="sum">5400</p>"#),
+        "{}",
+        out.content
+    );
+    assert!(
+        out.content.contains(r#"<p id="pred">2400</p>"#),
+        "{}",
+        out.content
+    );
+    assert!(
+        out.content.contains(r#"<p id="gid">true</p>"#),
+        "{}",
+        out.content
+    );
+    assert!(
+        out.content.contains("<li>1:小計=3000</li>"),
+        "{}",
+        out.content
+    );
+    assert!(
+        out.content.contains("<li>2:小計=2400</li>"),
+        "{}",
+        out.content
+    );
 }

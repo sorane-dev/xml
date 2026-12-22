@@ -1,0 +1,454 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Pure-Rust bounded ZIP reader using the Central Directory, with CP932/Shift_JIS
+//! filename decoding, Zip-Slip protection, and bounded nested-ZIP expansion.
+
+use std::collections::BTreeMap;
+
+use encoding_rs::SHIFT_JIS;
+use miniz_oxide::inflate::decompress_to_vec_with_limit;
+
+use crate::error::GovXmlError;
+
+/// Maximum number of entries allowed in a single ZIP archive.
+pub const MAX_ZIP_ENTRIES: usize = 256;
+/// Maximum uncompressed size allowed for a single ZIP entry (16 MiB).
+pub const MAX_ENTRY_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum cumulative uncompressed bytes allowed across an archive (64 MiB).
+pub const MAX_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+
+const EOCD_SIG: [u8; 4] = [0x50, 0x4B, 0x05, 0x06];
+const CD_SIG: [u8; 4] = [0x50, 0x4B, 0x01, 0x02];
+const LFH_SIG: [u8; 4] = [0x50, 0x4B, 0x03, 0x04];
+const UTF8_FLAG: u16 = 0x0800;
+
+/// Metadata for a single file entry inside a [`ZipArchive`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZipEntryInfo {
+    /// Normalized forward-slash relative path within the archive.
+    pub name: String,
+    /// Compression method (`0` = stored, `8` = deflate).
+    pub method: u16,
+    /// Compressed byte length declared in the Central Directory.
+    pub compressed_size: usize,
+    /// Uncompressed byte length declared in the Central Directory.
+    pub uncompressed_size: usize,
+    local_header_offset: usize,
+    is_dir: bool,
+}
+
+/// Bounded read-only ZIP archive backed by an in-memory byte slice.
+#[derive(Debug, Clone)]
+pub struct ZipArchive<'a> {
+    data: &'a [u8],
+    entries: Vec<ZipEntryInfo>,
+}
+
+impl<'a> ZipArchive<'a> {
+    /// Parse the Central Directory of a ZIP archive and validate all entry paths and limits.
+    pub fn open(data: &'a [u8]) -> Result<Self, GovXmlError> {
+        if !data.starts_with(&LFH_SIG) && !data.starts_with(&EOCD_SIG) {
+            return Err(GovXmlError::Zip("missing ZIP magic bytes".into()));
+        }
+        let eocd_pos = find_eocd(data)
+            .ok_or_else(|| GovXmlError::Zip("end-of-central-directory record not found".into()))?;
+        if eocd_pos + 22 > data.len() {
+            return Err(GovXmlError::Zip("truncated EOCD record".into()));
+        }
+        let total_entries = read_u16(data, eocd_pos + 10) as usize;
+        if total_entries > MAX_ZIP_ENTRIES {
+            return Err(GovXmlError::SizeLimit(format!(
+                "ZIP contains {total_entries} entries (limit {MAX_ZIP_ENTRIES})"
+            )));
+        }
+        let cd_size = read_u32(data, eocd_pos + 12) as usize;
+        let cd_offset = read_u32(data, eocd_pos + 16) as usize;
+        let cd_end = cd_offset
+            .checked_add(cd_size)
+            .ok_or_else(|| GovXmlError::Zip("central directory offset overflow".into()))?;
+        if cd_end > eocd_pos || cd_end > data.len() {
+            return Err(GovXmlError::Zip("central directory out of bounds".into()));
+        }
+
+        let mut entries = Vec::with_capacity(total_entries);
+        let mut pos = cd_offset;
+        let mut total_uncompressed: usize = 0;
+
+        for _ in 0..total_entries {
+            if pos + 46 > cd_end {
+                return Err(GovXmlError::Zip("truncated central directory entry".into()));
+            }
+            if data[pos..pos + 4] != CD_SIG {
+                return Err(GovXmlError::Zip(
+                    "invalid central directory signature".into(),
+                ));
+            }
+            let flags = read_u16(data, pos + 8);
+            let method = read_u16(data, pos + 10);
+            let compressed_size = read_u32(data, pos + 20) as usize;
+            let uncompressed_size = read_u32(data, pos + 24) as usize;
+            let name_len = read_u16(data, pos + 28) as usize;
+            let extra_len = read_u16(data, pos + 30) as usize;
+            let comment_len = read_u16(data, pos + 32) as usize;
+            let local_header_offset = read_u32(data, pos + 42) as usize;
+
+            let meta_end = pos + 46;
+            let name_end = meta_end
+                .checked_add(name_len)
+                .ok_or_else(|| GovXmlError::Zip("entry name length overflow".into()))?;
+            let next_pos = name_end
+                .checked_add(extra_len)
+                .and_then(|v| v.checked_add(comment_len))
+                .ok_or_else(|| GovXmlError::Zip("entry record overflow".into()))?;
+            if next_pos > cd_end {
+                return Err(GovXmlError::Zip("central directory entry overflows".into()));
+            }
+
+            let raw_name = &data[meta_end..name_end];
+            let decoded_name = decode_entry_name(raw_name, (flags & UTF8_FLAG) != 0);
+            let is_dir = decoded_name.ends_with('/') || decoded_name.ends_with('\\');
+            let name = normalize_entry_path(&decoded_name, is_dir)?;
+
+            if !is_dir {
+                if uncompressed_size > MAX_ENTRY_BYTES {
+                    return Err(GovXmlError::SizeLimit(format!(
+                        "ZIP entry '{name}' declares {uncompressed_size} bytes (limit {MAX_ENTRY_BYTES})"
+                    )));
+                }
+                total_uncompressed = total_uncompressed
+                    .checked_add(uncompressed_size)
+                    .ok_or_else(|| GovXmlError::SizeLimit("ZIP total size overflow".into()))?;
+                if total_uncompressed > MAX_TOTAL_BYTES {
+                    return Err(GovXmlError::SizeLimit(format!(
+                        "ZIP total uncompressed size exceeds {MAX_TOTAL_BYTES} bytes"
+                    )));
+                }
+            }
+
+            entries.push(ZipEntryInfo {
+                name,
+                method,
+                compressed_size,
+                uncompressed_size,
+                local_header_offset,
+                is_dir,
+            });
+            pos = next_pos;
+        }
+
+        Ok(Self { data, entries })
+    }
+
+    /// Return metadata for all non-directory entries in archive order.
+    pub fn entries(&self) -> impl Iterator<Item = &ZipEntryInfo> {
+        self.entries.iter().filter(|e| !e.is_dir)
+    }
+
+    /// Return sorted non-directory entry paths.
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.entries().map(|e| e.name.clone()).collect();
+        names.sort();
+        names
+    }
+
+    /// Extract and decompress a single entry by its normalized path.
+    pub fn read_entry(&self, name: &str) -> Result<Option<Vec<u8>>, GovXmlError> {
+        let Some(entry) = self.entries.iter().find(|e| !e.is_dir && e.name == name) else {
+            return Ok(None);
+        };
+        let lfh = entry.local_header_offset;
+        if lfh + 30 > self.data.len() {
+            return Err(GovXmlError::Zip(format!(
+                "local file header out of bounds for '{name}'"
+            )));
+        }
+        if self.data[lfh..lfh + 4] != LFH_SIG {
+            return Err(GovXmlError::Zip(format!(
+                "invalid local file header signature for '{name}'"
+            )));
+        }
+        let name_len = read_u16(self.data, lfh + 26) as usize;
+        let extra_len = read_u16(self.data, lfh + 28) as usize;
+        let data_start = lfh
+            .checked_add(30)
+            .and_then(|v| v.checked_add(name_len))
+            .and_then(|v| v.checked_add(extra_len))
+            .ok_or_else(|| GovXmlError::Zip("local file data offset overflow".into()))?;
+        let data_end = data_start
+            .checked_add(entry.compressed_size)
+            .ok_or_else(|| GovXmlError::Zip("compressed data end overflow".into()))?;
+        if data_end > self.data.len() {
+            return Err(GovXmlError::Zip(format!(
+                "compressed payload out of bounds for '{name}'"
+            )));
+        }
+        let compressed = &self.data[data_start..data_end];
+        match entry.method {
+            0 => {
+                if compressed.len() > MAX_ENTRY_BYTES {
+                    return Err(GovXmlError::SizeLimit(format!(
+                        "ZIP entry '{name}' exceeds {MAX_ENTRY_BYTES} bytes"
+                    )));
+                }
+                Ok(Some(compressed.to_vec()))
+            }
+            8 => {
+                let bytes =
+                    decompress_to_vec_with_limit(compressed, MAX_ENTRY_BYTES).map_err(|err| {
+                        GovXmlError::SizeLimit(format!(
+                            "deflate decompression failed or exceeded limit for '{name}': {err:?}"
+                        ))
+                    })?;
+                Ok(Some(bytes))
+            }
+            other => Err(GovXmlError::Unsupported(format!(
+                "unsupported ZIP compression method {other} for '{name}'"
+            ))),
+        }
+    }
+
+    /// Expand all entries into a sorted map, recursively expanding nested `.zip` archives
+    /// up to `max_depth` levels (for e-Gov bulk download double-ZIPs).
+    pub fn expand_nested_zips(
+        &self,
+        max_depth: usize,
+    ) -> Result<BTreeMap<String, Vec<u8>>, GovXmlError> {
+        let mut out = BTreeMap::new();
+        let mut total_bytes: usize = 0;
+        let mut file_count: usize = 0;
+        self.expand_into("", max_depth, &mut out, &mut total_bytes, &mut file_count)?;
+        Ok(out)
+    }
+
+    fn expand_into(
+        &self,
+        prefix: &str,
+        remaining_depth: usize,
+        out: &mut BTreeMap<String, Vec<u8>>,
+        total_bytes: &mut usize,
+        file_count: &mut usize,
+    ) -> Result<(), GovXmlError> {
+        for entry in self.entries() {
+            let bytes = self
+                .read_entry(&entry.name)?
+                .ok_or_else(|| GovXmlError::Zip(format!("missing entry '{}'", entry.name)))?;
+            let virtual_path = if prefix.is_empty() {
+                entry.name.clone()
+            } else {
+                format!("{prefix}/{}", entry.name)
+            };
+
+            if remaining_depth > 0
+                && virtual_path.to_ascii_lowercase().ends_with(".zip")
+                && bytes.starts_with(&LFH_SIG)
+            {
+                let stem = virtual_path
+                    .strip_suffix(".zip")
+                    .or_else(|| virtual_path.strip_suffix(".ZIP"))
+                    .unwrap_or(&virtual_path);
+                let inner = ZipArchive::open(&bytes)?;
+                inner.expand_into(stem, remaining_depth - 1, out, total_bytes, file_count)?;
+                continue;
+            }
+
+            *file_count += 1;
+            if *file_count > MAX_ZIP_ENTRIES {
+                return Err(GovXmlError::SizeLimit(format!(
+                    "expanded archive exceeds {MAX_ZIP_ENTRIES} files"
+                )));
+            }
+            *total_bytes = total_bytes
+                .checked_add(bytes.len())
+                .ok_or_else(|| GovXmlError::SizeLimit("expanded archive size overflow".into()))?;
+            if *total_bytes > MAX_TOTAL_BYTES {
+                return Err(GovXmlError::SizeLimit(format!(
+                    "expanded archive exceeds {MAX_TOTAL_BYTES} bytes"
+                )));
+            }
+            out.insert(virtual_path, bytes);
+        }
+        Ok(())
+    }
+}
+
+/// Returns true if bytes start with a ZIP local file header magic.
+pub fn is_zip_bytes(data: &[u8]) -> bool {
+    data.starts_with(&LFH_SIG)
+}
+
+fn find_eocd(data: &[u8]) -> Option<usize> {
+    if data.len() < 22 {
+        return None;
+    }
+    let search_start = data.len().saturating_sub(22 + 65_535);
+    let mut i = data.len() - 22;
+    loop {
+        if data[i..i + 4] == EOCD_SIG {
+            let comment_len = read_u16(data, i + 20) as usize;
+            if i + 22 + comment_len == data.len() {
+                return Some(i);
+            }
+        }
+        if i == search_start {
+            break;
+        }
+        i -= 1;
+    }
+    None
+}
+
+fn decode_entry_name(raw: &[u8], utf8_flag: bool) -> String {
+    if utf8_flag {
+        return String::from_utf8_lossy(raw).into_owned();
+    }
+    if let Ok(s) = std::str::from_utf8(raw) {
+        return s.to_owned();
+    }
+    SHIFT_JIS.decode(raw).0.into_owned()
+}
+
+fn normalize_entry_path(raw: &str, is_dir: bool) -> Result<String, GovXmlError> {
+    if raw.is_empty() || raw.chars().any(|c| c.is_control()) {
+        return Err(GovXmlError::Zip(format!("unsafe ZIP entry path: {raw:?}")));
+    }
+    let normalized = raw.replace('\\', "/");
+    if normalized.starts_with('/') {
+        return Err(GovXmlError::Zip(format!(
+            "absolute ZIP entry path rejected: {raw:?}"
+        )));
+    }
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Err(GovXmlError::Zip(format!(
+            "drive-prefixed ZIP entry path rejected: {raw:?}"
+        )));
+    }
+    let trimmed = normalized.trim_end_matches('/');
+    if trimmed.is_empty() {
+        if is_dir {
+            return Ok(String::new());
+        }
+        return Err(GovXmlError::Zip("empty ZIP entry path".into()));
+    }
+    let mut clean_parts = Vec::new();
+    for seg in trimmed.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                return Err(GovXmlError::Zip(format!(
+                    "parent traversal ZIP entry rejected: {raw:?}"
+                )));
+            }
+            other => clean_parts.push(other),
+        }
+    }
+    if clean_parts.is_empty() {
+        return Err(GovXmlError::Zip(format!("empty ZIP entry path: {raw:?}")));
+    }
+    Ok(clean_parts.join("/"))
+}
+
+fn read_u16(data: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes([data[offset], data[offset + 1]])
+}
+
+fn read_u32(data: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([
+        data[offset],
+        data[offset + 1],
+        data[offset + 2],
+        data[offset + 3],
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc: u32 = 0xFFFF_FFFF;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    fn build_zip(entries: &[(&[u8], bool, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut cd = Vec::new();
+        for &(name, utf8, body) in entries {
+            let offset = out.len() as u32;
+            let crc = crc32(body);
+            let flags: u16 = if utf8 { UTF8_FLAG } else { 0 };
+            let name_len = name.len() as u16;
+            let size = body.len() as u32;
+            out.extend_from_slice(&LFH_SIG);
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&flags.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&name_len.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name);
+            out.extend_from_slice(body);
+
+            cd.extend_from_slice(&CD_SIG);
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&flags.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&crc.to_le_bytes());
+            cd.extend_from_slice(&size.to_le_bytes());
+            cd.extend_from_slice(&size.to_le_bytes());
+            cd.extend_from_slice(&name_len.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&offset.to_le_bytes());
+            cd.extend_from_slice(name);
+        }
+        let cd_offset = out.len() as u32;
+        let cd_size = cd.len() as u32;
+        out.extend_from_slice(&cd);
+        let count = entries.len() as u16;
+        out.extend_from_slice(&EOCD_SIG);
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn rejects_zip_slip_paths() {
+        let zip = build_zip(&[(b"../evil.xml", true, b"<x/>")]);
+        assert!(matches!(ZipArchive::open(&zip), Err(GovXmlError::Zip(_))));
+    }
+
+    #[test]
+    fn decodes_cp932_filenames() {
+        let (encoded, _, _) = SHIFT_JIS.encode("通知書.xml");
+        let zip = build_zip(&[(encoded.as_ref(), false, b"<notice/>")]);
+        let archive = ZipArchive::open(&zip).unwrap();
+        assert_eq!(archive.names(), vec!["通知書.xml"]);
+        assert_eq!(
+            archive.read_entry("通知書.xml").unwrap().as_deref(),
+            Some(b"<notice/>".as_slice())
+        );
+    }
+}

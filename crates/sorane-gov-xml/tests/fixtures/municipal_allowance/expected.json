@@ -1,0 +1,18 @@
+{
+  "kind": "custom-xml-view",
+  "format_id": "municipal-allowance",
+  "title": "令和8年度 児童手当支給決定通知書",
+  "stylesheet_href": "allowance.xsl",
+  "metadata": [
+    { "label": "支給対象者", "value": "そらね 花子" },
+    { "label": "支給合計額", "value": "120,000円" }
+  ],
+  "fields_contains": [
+    { "path": "発行日", "value": "令和8年12月15日" }
+  ],
+  "section_title": "支給明細",
+  "section_rows": [
+    ["基本支給", "90,000円", "6 か月"],
+    ["加算額", "30,000円", "6 か月"]
+  ]
+}

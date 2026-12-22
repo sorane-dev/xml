@@ -1,0 +1,233 @@
+---
+title: Japanese Official XML and XSLT 1.0 Guide (sorane-gov-xml)
+description: Architecture, supported Japanese official XML formats, FormatRegistry, xml_view v2 schemas, bounded XML parsing and DoctypePolicy, pure-Rust XSLT 1.0 form rendering, sorane-mark FenceRenderer caching, CLI, and @sorane/gov-xml WebAssembly reference.
+lang: en
+section: Guides
+---
+
+# Japanese Official XML and XSLT 1.0 Guide (`sorane-gov-xml`)
+
+Back to [README](../README.md) · [sorane-gov-xml crate README](../crates/sorane-gov-xml/README.md) · [Runnable Showcase](../examples/gov-xml-showcase.md).
+
+`sorane-gov-xml` is a clean-room companion crate (`MIT OR Apache-2.0`, `#![forbid(unsafe_code)]`) for inspecting Japanese official XML documents and ZIP archives, transforming official forms with a pure-Rust XSLT 1.0 engine, and optionally rendering XML code fences inside `sorane-mark` documents.
+
+## Design Principles and Feature Flags
+
+- **Zero extra crates.io dependencies**: reuses only crates already pinned in the workspace `Cargo.lock` (`roxmltree`, `encoding_rs`, `miniz_oxide`, `serde`, `serde_json`, `base64`, and optional `wasm-bindgen`).
+- **Zero bloat to `sorane-mark`**: `sorane-mark` does not depend on `sorane-gov-xml`. Host applications opt in by enabling the `sorane-mark` feature on `sorane-gov-xml`.
+- **Safe offline defaults**: DTD internal subsets are rejected (`allow_dtd = false`), external-only `<!DOCTYPE ...>` declarations are stripped or rejected based on `DoctypePolicy`, ZIP readers enforce Zip-Slip and decompression-bomb limits, XSLT execution enforces depth/step/output budgets, and transformed form HTML is sanitized for sandboxed iframe rendering.
+- **No-default-features compatibility**: the inspection core builds with `--no-default-features` on both native targets and `wasm32-unknown-unknown`.
+
+| Feature flag | Default | Purpose |
+| --- | --- | --- |
+| `default` | Enabled | Enables `xslt` and `zip`. |
+| `xslt` | Yes | Exposes `XsltEngine`, `PureRustXslt1Engine`, `sanitize_form_html`, `build_sandboxed_iframe_tag`, and `render_xml_with_xsl*`. |
+| `zip` | Yes | Enables the bounded Central-Directory ZIP reader (`CP932` filenames, Zip-Slip guard, nested ZIP expansion) and `render_official_package*`. |
+| `sorane-mark` | No | Exposes `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` and `SUPPORTED_FENCE_LANGUAGES`. |
+| `cli` | No | Builds the `sorane-gov-xml` command-line binary (`inspect`, `render`, `validate-view`, `list-formats`). |
+| `wasm` | No | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` (`@sorane/gov-xml`). |
+
+## Supported Japanese Official XML Formats and Dispatch Precedence
+
+`FormatRegistry::builtin()` dispatches handlers in ascending `(priority, registration_order)` order. When a document matches multiple handlers, the lowest priority number wins.
+
+| Priority | Handler ID | `DocKind` | Fence languages | Format scope |
+| ---: | --- | --- | --- | --- |
+| 100 | `eltax` | `Eltax` | `eltax` | Local tax eLTAX electronic filing XML |
+| 110 | `tax-deduction-cert` | `TaxDeductionCert` | `tax-deduction`, `kojo-xml` | NTA electronic tax deduction certificates and payment reports (`TEG800`–`TEG913`, `HSZ361`, `HSZ401`, `HSZ831`, `HSZ841`, `HSZ941`) |
+| 120 | `etax` | `Etax` | `etax` | NTA e-Tax (`.xtx` / XML) national tax filing XML |
+| 200 | `jp-pint-invoice` | `JpPintInvoice` | `jp-pint` | JP PINT / UBL 2.1 Invoice and CreditNote |
+| 210 | `myna-health-check` | `MynaHealthCheck` | `myna-xml` | MynaPortal HL7 CDA health checkup and electronic prescription XML |
+| 215 | `fhir-document` | `FhirDocument` | `fhir-xml`, `jp-fhir` | HL7 FHIR R4 / JP Core clinical XML (`Bundle`, `Composition`, `MedicationRequest`, `Observation`) |
+| 220 | `myna-medical-expense` | `MynaMedicalExpense` | `myna-xml` | MynaPortal medical expense notice XML |
+| 230 | `jma-disaster` | `JmaDisaster` | `jma-xml` | JMA disaster prevention information XML |
+| 240 | `l-alert-commons` | `LAlertCommons` | `l-alert` | L-Alert / Public Information Commons EDXL XML |
+| 245 | `egov-law` | `EgovLaw` | `egov-law-xml`, `law-xml` | e-Gov standard Japanese law XML (`<Law>` / `<LawFullText>`) |
+| 250 | `jpo-patent` | `JpoPatent` | `jpo-xml` | JPO / WIPO ST.96 and ST.36 patent XML |
+| 255 | `iso20022` | `Iso20022` | `iso20022`, `zengin-xml` | ISO 20022 / Zengin EDI (ZEDI) financial XML (`pain.001`/`002`, `camt.052`–`054`) |
+| 260 | `cals-ec` | `CalsEc` | `cals-xml` | MLIT, MAFF, and municipal CALS/EC electronic delivery XML |
+| 300 | `moj-touki` | `MojTouki` | `moj-touki`, `touki-xml` | MOJ Online Registration & Deposit XML (completion certificates, real estate/commercial/corporate/movable/receivables registration, deposit, electronic notarization) |
+| 400 | `egov-official` | `EgovOfficial` | `egov-xml`, `egov-notice` | e-Gov and Japan Pension Service official notices and applications |
+| Fallback | `generic` | `GenericXml` | `gov-xml` | Arbitrary well-formed XML (automatic title, key metadata, compact/era date, and repeating sibling table inference) |
+
+### Embedded XMLDSig X.509 Certificate Metadata Inspection
+
+Embedded `<X509Certificate>` elements inside XMLDSig signatures are parsed in pure Rust via `sorane_gov_xml::x509` with zero extra dependencies. The parser extracts Subject, Issuer, serial number, validity period, signature algorithm, and Japanese certificate authority hints (JPKI, MOJ Legal Affairs Bureau, LGPKI, GPKI, NTA, and JPS).
+
+This inspection extracts descriptive metadata only and performs no cryptographic signature verification or certificate revocation checking.
+
+## Public Sniffing, Character Encodings, and Bounded XML Parsing
+
+The crate root re-exports lightweight sniffing and bounded parsing helpers that work under `--no-default-features`:
+
+- **`looks_like_xml(data)`**: detects optional UTF-8/UTF-16 BOMs, BOM-less UTF-16LE/BE `<?` declarations, and leading ASCII whitespace followed by `<`.
+- **`sniff_head(data, max_bytes)`**: decodes a bounded prefix for fast format classification without decoding the entire payload.
+- **`decode_xml_bytes(data)`**: honors UTF-8/UTF-16 BOMs and `<?xml ... encoding="..."?>` declarations covering UTF-8, UTF-16LE/BE, Shift_JIS, CP932, MS932, Windows-31J, EUC-JP, and ISO-2022-JP.
+- **`DoctypePolicy`**:
+  - `DoctypePolicy::StripExternal` (default): strips external-only `<!DOCTYPE ...>` declarations while rejecting any declaration containing an internal DTD subset (`[`).
+  - `DoctypePolicy::RejectAll`: rejects every `<!DOCTYPE ...>` declaration, including external-only declarations.
+  - Both policies keep `roxmltree::ParsingOptions::allow_dtd` set to `false`.
+- **`XmlParseOptions`**, **`parse_xml_with_options`**, and **`PreparedXml::{from_bytes_with_options, parse_with_options}`**: enforce input size, node count, and DOCTYPE policy in a single DOM parse pass.
+
+| Constant | Default value | Meaning |
+| --- | ---: | --- |
+| `DEFAULT_MAX_XML_BYTES` | 16 MiB | Maximum raw XML input size accepted by inspection and parsing. |
+| `DEFAULT_MAX_XML_NODES` | 65,536 | Maximum XML node count passed to `roxmltree`. |
+| `DEFAULT_MAX_FIELDS` | 500 | Maximum flattened leaf fields collected into a `GovDocument`. |
+
+```rust
+use sorane_gov_xml::{DoctypePolicy, PreparedXml, XmlParseOptions, looks_like_xml, sniff_head};
+
+fn parse_strict(bytes: &[u8]) -> Result<PreparedXml, sorane_gov_xml::GovXmlError> {
+    assert!(looks_like_xml(bytes));
+    let _prefix = sniff_head(bytes, 512);
+    let opts = XmlParseOptions {
+        max_bytes: 2 * 1024 * 1024,
+        max_nodes: 16_384,
+        doctype_policy: DoctypePolicy::RejectAll,
+    };
+    PreparedXml::from_bytes_with_options(bytes, opts)
+}
+```
+
+## Extending Formats with `FormatRegistry` and Declarative `xml_view` v2
+
+Built-in readers, custom Rust `XmlFormatHandler` implementations, and declarative JSON `xml_view` definitions share the same priority-ordered `FormatRegistry`. Single-pass `PreparedXml` / `ParsedXml` reuse avoids re-parsing the XML DOM across matchers and inspectors.
+
+### Declarative `xml_view` v2 Definitions
+
+`xml_view` accepts JSON definitions validated against [schemas/xml-view.schema.json](../schemas/xml-view.schema.json) (`version: 1` or `2`):
+
+- **Root matchers**: match by `name` or `names`, `namespace`, `namespace_prefix`, `stylesheet_contains`, `any_elements`, `attributes`, or exact `elements` values.
+- **Entry kinds**: `field` (key-value metadata or leaf field), `group` (nested container), and `table` (repeating sibling elements mapped to columns).
+- **Formatting and labels**: `code_map` translations, `format` (`jp-era-date`, `compact-date`, `jpy`, `comma-int`), `title_path`, `include_unmapped_fields`, and custom `fence_languages`.
+- **Canonical source paths**: every view-extracted `FieldEntry` preserves its display label in `path` and populates `source_path` using `canonical_element_path` (expanded namespace names and sibling indices) for host jump-to-source features.
+- **Conflict detection**: `match_xml_views`, `match_xml_views_parsed`, `match_xml_views_with_options`, and `FormatRegistry::match_views*` return `XmlViewMatch` (`None`, `Unique`, or `Multiple`) so hosts detect ambiguous custom views cleanly.
+
+```json
+{
+  "version": 2,
+  "id": "municipal-subsidy-notice",
+  "title": "自治体補助金交付決定通知書",
+  "priority": 40,
+  "fence_languages": ["subsidy-xml"],
+  "root": {
+    "names": ["SubsidyNotice"],
+    "any_elements": ["DecisionNo"]
+  },
+  "title_path": ["Header", "NoticeTitle"],
+  "include_unmapped_fields": true,
+  "entries": [
+    { "kind": "field", "path": ["DecisionNo"], "label": "決定番号", "metadata": true },
+    { "kind": "field", "path": ["DecisionDate"], "label": "決定日", "format": "jp-era-date" },
+    { "kind": "field", "path": ["GrantAmount"], "label": "交付決定額", "format": "jpy" },
+    {
+      "kind": "table",
+      "path": ["Items", "Item"],
+      "title": "対象経費明細",
+      "columns": [
+        { "path": ["Category"], "label": "区分" },
+        { "path": ["Amount"], "label": "金額", "format": "jpy" }
+      ]
+    }
+  ]
+}
+```
+
+### Registering Custom Views and Rust Handlers
+
+```rust
+use std::path::Path;
+use sorane_gov_xml::{FormatRegistry, GovXmlFenceRenderer};
+
+let mut registry = FormatRegistry::builtin();
+registry.register_views_dir(Path::new("views"))?;
+
+let doc = registry.inspect(xml_bytes)?;
+let renderer = GovXmlFenceRenderer::new().with_registry(&registry);
+```
+
+Custom Rust `XmlFormatHandler` implementations supply a `config_fingerprint(&self) -> Option<String>` when deterministic caching is safe. Handlers returning `None` (the default for opaque handlers) automatically opt out of fence caching.
+
+## Pure-Rust XSLT 1.0 Form Rendering, Quirks-Mode Sandbox, and ZIP Packages
+
+With the `xslt` feature enabled, `sorane-gov-xml` executes embedded `.xsl` stylesheets without native C libraries or external processes:
+
+- **`PureRustXslt1Engine` and `XsltOptions`**: implements the `XsltEngine` trait with default resource limits (`max_depth: 64`, `max_steps: 200_000`, `max_output_bytes: 8 MiB`, `allow_document_fn: false`).
+- **`ResourceResolver` and `MemoryResourceResolver`**: resolves relative `.xsl` imports/includes inside ZIP packages through `normalize_rel_path` to prevent path traversal.
+- **`sanitize_form_html`, `SandboxOptions`, and `build_sandboxed_iframe_tag`**: strips active scripts, event handlers, and unsafe URI schemes while preserving Quirks Mode (without injecting `<!doctype html>`) for legacy Japanese government table layouts. Output is wrapped in a sandboxed base64 `data:text/html` `<iframe>` tag with `sandbox="allow-same-origin allow-modals"` and `data-quirks-mode="true"`.
+- **`render_xml_with_xsl_with_registry` and `render_official_package_with_registry`**: route package XML entries through your `FormatRegistry` while expanding nested ZIP archives safely with CP932 filename decoding, Zip-Slip rejection, and decompression ratio caps.
+
+## `sorane-mark` Integration, Fence Caching, and PDF Output
+
+Enable `features = ["sorane-mark"]` on `sorane-gov-xml` to register `GovXmlFenceRenderer` before `sorane-mark`'s built-in fence renderers:
+
+```rust
+use sorane_gov_xml::GovXmlFenceRenderer;
+use sorane_mark::{RenderExtensions, RenderOptions, render_with_extensions};
+
+let renderer = GovXmlFenceRenderer::new();
+let mut ext = RenderExtensions::new().before_builtin(renderer);
+let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?;
+```
+
+### Supported Fence Languages and Attributes
+
+`SUPPORTED_FENCE_LANGUAGES` registers 21 language tags: `gov-xml`, `egov-xml`, `egov-notice`, `etax`, `eltax`, `tax-deduction`, `kojo-xml`, `moj-touki`, `touki-xml`, `myna-xml`, `fhir-xml`, `jp-fhir`, `jp-pint`, `jma-xml`, `l-alert`, `egov-law-xml`, `law-xml`, `jpo-xml`, `iso20022`, `zengin-xml`, and `cals-xml`.
+
+`egov-law-xml` and `law-xml` intentionally omit bare `egov-law` so `sorane-mark`'s built-in YAML/XML legal provision renderer stays unshadowed.
+
+| Attribute | Values | Behavior |
+| --- | --- | --- |
+| `layout=` | `table` (default), `svg`, `markdown`, `form`, `source` | Selects structured HTML tables, summary SVG figure, rendered Markdown IR, sandboxed XSLT iframe (`xslt` feature required), or escaped XML source. |
+| `xsl=` | Relative path | Stylesheet path resolved via `ResourceResolver` when `layout=form` is active (overrides `<?xml-stylesheet href="..."?>`). |
+| `source=` | `full` | Appends a collapsed `<details class="sorane-gov-source-disclosure">` block containing the raw XML input. |
+
+### Config-Aware Fence Caching
+
+`GovXmlFenceRenderer` implements `sorane_mark::FenceRenderer::cache_key` using `FormatRegistry::config_fingerprint()` (pure-Rust SHA-256 over registered handler IDs and view definitions):
+
+- Changing a registered `xml_view` JSON definition produces a new cache key automatically, so shared `MemoryFenceCache` / `DiskFenceCache` instances never serve stale XML tables while built-in `sorane-mark` fences continue hitting cache.
+- Opaque custom `XmlFormatHandler` implementations returning `config_fingerprint() == None` bypass the cache.
+- `layout=form` fences bypass the cache whenever an external `resolver` or `engine` is attached.
+
+### Deterministic XML-to-PDF Output with `sorane-typeset`
+
+Rendered HTML produced by `GovXmlFenceRenderer` passes directly into `sorane-typeset` (see [Pure Rust CSS Paged Media Typesetting](../crates/sorane-typeset/README.md)) to generate deterministic, browser-free PDF archives containing structured metadata tables, SVG summaries, and Japanese typography.
+
+## CLI Reference (`sorane-gov-xml`)
+
+Build and invoke the CLI with `--features cli`:
+
+```sh
+# Inspect XML or ZIP archives as Markdown (default), JSON, HTML, or summary SVG
+cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml
+cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --json --view views/custom.json
+cargo run --locked -p sorane-gov-xml --features cli -- inspect package.zip --html --views-dir views/
+cargo run --locked -p sorane-gov-xml --features cli -- inspect invoice.xml --svg
+
+# Render XML + XSL or ZIP packages to sanitized HTML output
+cargo run --locked -p sorane-gov-xml --features cli -- render notice.xml --xsl notice.xsl --out-dir dist/
+cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --views-dir views/ --out-dir dist/
+
+# Validate custom xml_view JSON files or directories
+cargo run --locked -p sorane-gov-xml --features cli -- validate-view views/
+
+# List all registered handlers and dispatch priorities
+cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json --views-dir views/
+```
+
+## WebAssembly Reference (`@sorane/gov-xml`)
+
+Build both `full` (inspection + XSLT 1.0 + ZIP) and `compact` (inspection only) WebAssembly variants with:
+
+```sh
+crates/sorane-gov-xml/wasm/build.sh target/gov-xml-wasm
+```
+
+| Variant | Exports | Included capabilities |
+| --- | --- | --- |
+| `full` (default) | `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson` | Format inspection, `xml_view` v1/v2, conflict detection, pure-Rust XSLT 1.0 engine, HTML sanitizer, and ZIP package reader. |
+| `compact` | `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson` | Smaller inspection-only bundle without XSLT or ZIP dependencies. |
+
+See [crates/sorane-gov-xml/wasm/README.md](../crates/sorane-gov-xml/wasm/README.md) for complete TypeScript/ES module usage examples.

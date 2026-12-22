@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "id": "resident-tax-notice",
+  "title": "特別徴収税額通知書",
+  "priority": 45,
+  "include_unmapped_fields": true,
+  "root": {
+    "stylesheet_contains": "juminzei",
+    "any_elements": ["TaxpayerCode"]
+  },
+  "entries": [
+    { "kind": "field", "path": ["NoticeDate"], "label": "通知日", "format": "compact-date", "metadata": true },
+    { "kind": "field", "path": ["AnnualTax"], "label": "年税額", "format": "comma-int", "unit": "円", "metadata": true }
+  ]
+}

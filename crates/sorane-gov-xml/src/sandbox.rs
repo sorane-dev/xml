@@ -1,0 +1,731 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Safe HTML sanitizer and Quirks-Mode-preserving sandbox `<iframe>` builder for XSLT output.
+
+use std::collections::BTreeSet;
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+use crate::{xml_util::escape_html, xslt::normalize_rel_path};
+
+/// Policy options for sanitizing XSLT-generated HTML forms.
+#[derive(Debug, Clone)]
+pub struct SandboxOptions {
+    /// Do not inject `<!doctype html>` when absent, so legacy e-Gov table layouts keep Quirks Mode.
+    pub preserve_quirks_mode: bool,
+    /// Ensure `<meta charset="UTF-8">` is present near the top of the document.
+    pub inject_utf8_meta: bool,
+    /// Allow inline raster `data:image/png|jpeg|gif|webp` URIs inside `<img>` / CSS `url()`.
+    pub allow_data_uri_images: bool,
+    /// Normalized in-package relative paths whose `<a href="...">` links are rewritten for host routing.
+    pub rewrite_package_links: BTreeSet<String>,
+    /// Base directory of the source XML inside the package (used when resolving relative `<a href>`).
+    pub base_dir: String,
+}
+
+impl Default for SandboxOptions {
+    fn default() -> Self {
+        Self {
+            preserve_quirks_mode: true,
+            inject_utf8_meta: true,
+            allow_data_uri_images: true,
+            rewrite_package_links: BTreeSet::new(),
+            base_dir: String::new(),
+        }
+    }
+}
+
+/// Sanitized HTML output together with audit counters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SanitizedHtml {
+    /// Sanitized HTML string ready for a sandboxed iframe / Blob URL.
+    pub html: String,
+    /// Number of disallowed elements dropped (`<script>`, `<iframe>`, etc.).
+    pub stripped_elements: usize,
+    /// Number of disallowed attributes dropped (`on*`, `javascript:`, external `src`, etc.).
+    pub stripped_attributes: usize,
+    /// Number of internal package links rewritten to `data-sorane-package-href`.
+    pub rewritten_links: usize,
+    /// True when the sanitized HTML has no `<!doctype ...>` declaration.
+    pub quirks_mode: bool,
+}
+
+const DROPPED_BLOCK_TAGS: &[&str] = &["script", "iframe", "object", "applet"];
+const DROPPED_EMPTY_TAGS: &[&str] = &["embed", "base"];
+
+/// Sanitize HTML produced by an XSLT stylesheet for safe isolated display.
+pub fn sanitize_form_html(raw_html: &str, options: &SandboxOptions) -> SanitizedHtml {
+    let mut out = String::with_capacity(raw_html.len() + 64);
+    let mut stripped_elements = 0usize;
+    let mut stripped_attributes = 0usize;
+    let mut rewritten_links = 0usize;
+    let mut has_doctype = false;
+    let mut has_charset_meta = false;
+    let mut meta_injected = false;
+
+    let bytes = raw_html.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let Some(rel_lt) = bytes[i..].iter().position(|&b| b == b'<') else {
+            out.push_str(&raw_html[i..]);
+            break;
+        };
+        let lt = i + rel_lt;
+        out.push_str(&raw_html[i..lt]);
+
+        if bytes[lt..].starts_with(b"<!--") {
+            let end = bytes[lt + 4..]
+                .windows(3)
+                .position(|w| w == b"-->")
+                .map_or(bytes.len(), |p| lt + 4 + p + 3);
+            out.push_str(&raw_html[lt..end]);
+            i = end;
+            continue;
+        }
+        if bytes[lt..].starts_with(b"<!") {
+            let end = find_tag_end(bytes, lt + 2).map_or(bytes.len(), |p| p + 1);
+            let decl = &raw_html[lt..end];
+            if decl.len() >= 9 && decl[..9].eq_ignore_ascii_case("<!doctype") {
+                has_doctype = true;
+                out.push_str(decl);
+            }
+            i = end;
+            continue;
+        }
+        if bytes[lt..].starts_with(b"<?") {
+            let end = bytes[lt + 2..]
+                .windows(2)
+                .position(|w| w == b"?>")
+                .map_or(bytes.len(), |p| lt + 2 + p + 2);
+            i = end;
+            continue;
+        }
+
+        let Some(gt) = find_tag_end(bytes, lt + 1) else {
+            out.push_str(&raw_html[lt..]);
+            break;
+        };
+        let raw_tag = &raw_html[lt + 1..gt];
+        let trimmed = raw_tag.trim_start();
+        if let Some(close_rest) = trimmed.strip_prefix('/') {
+            let name = parse_tag_name(close_rest.trim_start());
+            let lower = name.to_ascii_lowercase();
+            if DROPPED_BLOCK_TAGS.contains(&lower.as_str())
+                || DROPPED_EMPTY_TAGS.contains(&lower.as_str())
+            {
+                stripped_elements += 1;
+            } else {
+                out.push_str(&raw_html[lt..=gt]);
+            }
+            i = gt + 1;
+            continue;
+        }
+
+        let tag_name = parse_tag_name(trimmed);
+        if tag_name.is_empty() {
+            out.push_str(&raw_html[lt..=gt]);
+            i = gt + 1;
+            continue;
+        }
+        let lower = tag_name.to_ascii_lowercase();
+        let after_name = &trimmed[tag_name.len()..];
+        let self_closing = after_name.trim_end().ends_with('/');
+        let attr_str = if self_closing {
+            let t = after_name.trim_end();
+            &t[..t.len().saturating_sub(1)]
+        } else {
+            after_name
+        };
+
+        if DROPPED_BLOCK_TAGS.contains(&lower.as_str()) {
+            stripped_elements += 1;
+            if self_closing {
+                i = gt + 1;
+            } else {
+                i = skip_raw_block(raw_html, gt + 1, &lower);
+            }
+            continue;
+        }
+        if DROPPED_EMPTY_TAGS.contains(&lower.as_str()) {
+            stripped_elements += 1;
+            i = gt + 1;
+            continue;
+        }
+
+        if lower == "style" {
+            let body_start = gt + 1;
+            let (body_end, next_i) = find_closing_tag(raw_html, body_start, "style");
+            let sanitized_css = sanitize_style_block(&raw_html[body_start..body_end], options);
+            let attrs = sanitize_attrs(
+                "style",
+                attr_str,
+                options,
+                &mut stripped_attributes,
+                &mut rewritten_links,
+            );
+            out.push_str("<style");
+            out.push_str(&attrs);
+            out.push('>');
+            out.push_str(&sanitized_css);
+            out.push_str("</style>");
+            i = next_i;
+            continue;
+        }
+
+        if lower == "meta" {
+            let parsed = parse_attrs(attr_str);
+            let is_refresh = parsed.iter().any(|(k, v)| {
+                k.eq_ignore_ascii_case("http-equiv") && v.eq_ignore_ascii_case("refresh")
+            });
+            if is_refresh {
+                stripped_elements += 1;
+                i = gt + 1;
+                continue;
+            }
+            let declares_charset = parsed
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("charset"))
+                || parsed.iter().any(|(k, v)| {
+                    k.eq_ignore_ascii_case("http-equiv") && v.eq_ignore_ascii_case("content-type")
+                });
+            if declares_charset {
+                if options.inject_utf8_meta {
+                    // Replace legacy Shift_JIS content-type meta with a single UTF-8 meta tag.
+                    if !meta_injected {
+                        out.push_str(r#"<meta charset="UTF-8">"#);
+                        meta_injected = true;
+                    }
+                    has_charset_meta = true;
+                    i = gt + 1;
+                    continue;
+                }
+                has_charset_meta = true;
+            }
+        }
+
+        if lower == "link" {
+            let parsed = parse_attrs(attr_str);
+            let rel_blocked = parsed.iter().any(|(k, v)| {
+                if !k.eq_ignore_ascii_case("rel") {
+                    return false;
+                }
+                let rl = v.to_ascii_lowercase();
+                rl.contains("preload")
+                    || rl.contains("preconnect")
+                    || rl.contains("dns-prefetch")
+                    || rl.contains("import")
+            });
+            let href_blocked = parsed.iter().any(|(k, v)| {
+                if !k.eq_ignore_ascii_case("href") {
+                    return false;
+                }
+                let c = compact_decoded_url(v);
+                c.starts_with("http://")
+                    || c.starts_with("https://")
+                    || c.starts_with("//")
+                    || c.starts_with("javascript:")
+                    || c.starts_with("vbscript:")
+                    || c.starts_with("data:")
+                    || c.starts_with("file:")
+            });
+            if rel_blocked || href_blocked {
+                stripped_elements += 1;
+                i = gt + 1;
+                continue;
+            }
+        }
+
+        let attrs = sanitize_attrs(
+            &lower,
+            attr_str,
+            options,
+            &mut stripped_attributes,
+            &mut rewritten_links,
+        );
+        out.push('<');
+        out.push_str(tag_name);
+        out.push_str(&attrs);
+        if self_closing {
+            out.push_str(" />");
+        } else {
+            out.push('>');
+        }
+        if lower == "head" && options.inject_utf8_meta && !meta_injected {
+            out.push_str(r#"<meta charset="UTF-8">"#);
+            meta_injected = true;
+            has_charset_meta = true;
+        }
+        i = gt + 1;
+    }
+
+    if options.inject_utf8_meta && !has_charset_meta {
+        if has_doctype
+            && out.len() >= 9
+            && out[..9].eq_ignore_ascii_case("<!doctype")
+            && let Some(gt) = find_tag_end(out.as_bytes(), 9)
+        {
+            let mut insert_at = gt + 1;
+            if out.as_bytes().get(insert_at) == Some(&b'\n') {
+                insert_at += 1;
+            }
+            out.insert_str(insert_at, r#"<meta charset="UTF-8">"#);
+        } else {
+            out.insert_str(0, r#"<meta charset="UTF-8">"#);
+        }
+    }
+
+    let quirks_mode = if !options.preserve_quirks_mode && !has_doctype {
+        out.insert_str(0, "<!doctype html>\n");
+        false
+    } else {
+        !has_doctype
+    };
+
+    SanitizedHtml {
+        html: out,
+        stripped_elements,
+        stripped_attributes,
+        rewritten_links,
+        quirks_mode,
+    }
+}
+
+/// Wrap [`SanitizedHtml`] inside an isolated `<iframe sandbox="allow-same-origin allow-modals">`
+/// using a base64 `data:text/html;charset=utf-8` URL (preserving Quirks Mode without `srcdoc`).
+pub fn build_sandboxed_iframe_tag(sanitized: &SanitizedHtml, title: &str) -> String {
+    let b64 = STANDARD.encode(sanitized.html.as_bytes());
+    format!(
+        r#"<iframe class="sorane-gov-form-frame" sandbox="allow-same-origin allow-modals" title="{}" data-quirks-mode="{}" src="data:text/html;charset=utf-8;base64,{}" style="width:100%;min-height:480px;border:1px solid #cbd5e1;background:#fff;"></iframe>"#,
+        escape_html(title),
+        if sanitized.quirks_mode {
+            "true"
+        } else {
+            "false"
+        },
+        b64
+    )
+}
+
+fn find_tag_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut quote: Option<u8> = None;
+    for (idx, &b) in bytes[start..].iter().enumerate() {
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None => match b {
+                b'"' | b'\'' => quote = Some(b),
+                b'>' => return Some(start + idx),
+                _ => {}
+            },
+        }
+    }
+    None
+}
+
+fn parse_tag_name(s: &str) -> &str {
+    let end = s
+        .bytes()
+        .position(|b| !(b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b':'))
+        .unwrap_or(s.len());
+    &s[..end]
+}
+
+fn skip_raw_block(html: &str, from: usize, tag_lower: &str) -> usize {
+    let (_, next_i) = find_closing_tag(html, from, tag_lower);
+    next_i
+}
+
+fn find_closing_tag(html: &str, from: usize, tag_lower: &str) -> (usize, usize) {
+    let lower = html[from..].to_ascii_lowercase();
+    let needle = format!("</{tag_lower}");
+    let mut pos = 0usize;
+    while let Some(rel) = lower[pos..].find(&needle) {
+        let abs = pos + rel;
+        let after = abs + needle.len();
+        let valid_end = lower
+            .as_bytes()
+            .get(after)
+            .is_none_or(|&b| b.is_ascii_whitespace() || b == b'>' || b == b'/');
+        if valid_end && let Some(gt_rel) = lower[after..].find('>') {
+            return (from + abs, from + after + gt_rel + 1);
+        }
+        pos = abs + needle.len();
+    }
+    (html.len(), html.len())
+}
+
+fn parse_attrs(raw: &str) -> Vec<(String, String)> {
+    let mut attrs = Vec::new();
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let name_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        let name = &raw[name_start..i];
+        if name.is_empty() {
+            i += 1;
+            continue;
+        }
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let val = if bytes.get(i) == Some(&b'=') {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            match bytes.get(i) {
+                Some(&q @ (b'"' | b'\'')) => {
+                    i += 1;
+                    let vstart = i;
+                    while i < bytes.len() && bytes[i] != q {
+                        i += 1;
+                    }
+                    let v = raw[vstart..i].to_owned();
+                    if i < bytes.len() {
+                        i += 1;
+                    }
+                    v
+                }
+                Some(_) => {
+                    let vstart = i;
+                    while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                        i += 1;
+                    }
+                    raw[vstart..i].to_owned()
+                }
+                None => String::new(),
+            }
+        } else {
+            String::new()
+        };
+        attrs.push((name.to_owned(), val));
+    }
+    attrs
+}
+
+fn sanitize_attrs(
+    tag_lower: &str,
+    attr_str: &str,
+    options: &SandboxOptions,
+    stripped_attrs: &mut usize,
+    rewritten_links: &mut usize,
+) -> String {
+    let mut out = String::new();
+    for (name, val) in parse_attrs(attr_str) {
+        let lower_name = name.to_ascii_lowercase();
+        if lower_name.starts_with("on") || lower_name == "srcdoc" {
+            *stripped_attrs += 1;
+            continue;
+        }
+        if lower_name == "style" {
+            let safe_css = sanitize_inline_css(&val, options);
+            if safe_css.is_empty() {
+                *stripped_attrs += 1;
+                continue;
+            }
+            out.push_str(&format!(r#" style="{}""#, escape_html(&safe_css)));
+            continue;
+        }
+        if matches!(
+            lower_name.as_str(),
+            "href" | "src" | "action" | "formaction" | "xlink:href" | "background" | "poster"
+        ) {
+            let compact = compact_decoded_url(&val);
+            if compact.starts_with("javascript:")
+                || compact.starts_with("vbscript:")
+                || compact.starts_with("file:")
+            {
+                *stripped_attrs += 1;
+                continue;
+            }
+
+            if matches!(lower_name.as_str(), "src" | "background" | "poster") {
+                if is_external_url(&compact)
+                    || (compact.starts_with("data:") && !is_allowed_data_image(&compact, options))
+                {
+                    *stripped_attrs += 1;
+                    continue;
+                }
+            } else if compact.starts_with("data:") {
+                *stripped_attrs += 1;
+                continue;
+            }
+
+            if tag_lower == "a" && lower_name == "href" {
+                let is_external = compact.starts_with("http://")
+                    || compact.starts_with("https://")
+                    || compact.starts_with("mailto:")
+                    || compact.starts_with('#');
+                if !is_external
+                    && !options.rewrite_package_links.is_empty()
+                    && let Ok(norm) = normalize_rel_path(&options.base_dir, &val)
+                    && options.rewrite_package_links.contains(&norm)
+                {
+                    *rewritten_links += 1;
+                    out.push_str(&format!(
+                        r##" href="#sorane-package-link" data-sorane-package-href="{}""##,
+                        escape_html(&norm)
+                    ));
+                    continue;
+                }
+            }
+        }
+        if lower_name == "srcset" {
+            let blocked = val.split(',').any(|candidate| {
+                let url = candidate.split_whitespace().next().unwrap_or("");
+                let compact = compact_decoded_url(url);
+                compact.starts_with("javascript:")
+                    || compact.starts_with("vbscript:")
+                    || compact.starts_with("file:")
+                    || is_external_url(&compact)
+                    || (compact.starts_with("data:") && !is_allowed_data_image(&compact, options))
+            });
+            if blocked {
+                *stripped_attrs += 1;
+                continue;
+            }
+        }
+        out.push(' ');
+        out.push_str(&name);
+        out.push_str(r#"=""#);
+        out.push_str(&escape_html(&val));
+        out.push('"');
+    }
+    out
+}
+
+fn is_external_url(compact_lower: &str) -> bool {
+    compact_lower.starts_with("http://")
+        || compact_lower.starts_with("https://")
+        || compact_lower.starts_with("//")
+}
+
+fn compact_decoded_url(raw: &str) -> String {
+    let decoded = decode_html_entities(raw);
+    decoded
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| !c.is_control() && !c.is_whitespace())
+        .collect()
+}
+
+fn decode_html_entities(input: &str) -> String {
+    if !input.contains('&') {
+        return input.to_owned();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        let Some(semi) = after.find(';').filter(|&p| p <= 12) else {
+            out.push('&');
+            rest = after;
+            continue;
+        };
+        let entity = &after[..semi];
+        let decoded = if let Some(hex) = entity
+            .strip_prefix("#x")
+            .or_else(|| entity.strip_prefix("#X"))
+        {
+            u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+        } else if let Some(dec) = entity.strip_prefix('#') {
+            dec.parse::<u32>().ok().and_then(char::from_u32)
+        } else {
+            match entity.to_ascii_lowercase().as_str() {
+                "colon" => Some(':'),
+                "tab" => Some('\t'),
+                "newline" => Some('\n'),
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                _ => None,
+            }
+        };
+        if let Some(ch) = decoded {
+            out.push(ch);
+            rest = &after[semi + 1..];
+        } else {
+            out.push('&');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn is_allowed_data_image(compact_lower: &str, options: &SandboxOptions) -> bool {
+    if !options.allow_data_uri_images {
+        return false;
+    }
+    compact_lower.starts_with("data:image/png")
+        || compact_lower.starts_with("data:image/jpeg")
+        || compact_lower.starts_with("data:image/jpg")
+        || compact_lower.starts_with("data:image/gif")
+        || compact_lower.starts_with("data:image/webp")
+}
+
+fn strip_css_comments(css: &str) -> String {
+    if !css.contains("/*") {
+        return css.to_owned();
+    }
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(start) = rest.find("/*") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        match after.find("*/") {
+            Some(end) => {
+                out.push(' ');
+                rest = &after[end + 2..];
+            }
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn strip_css_at_imports(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while !rest.is_empty() {
+        let lower = rest.to_ascii_lowercase();
+        let Some(idx) = lower.find("@import") else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..idx]);
+        let after = &rest[idx..];
+        let semi = after.find(';');
+        let nl = after.find('\n');
+        let skip = match (semi, nl) {
+            (Some(s), Some(n)) => (s + 1).min(n + 1),
+            (Some(s), None) => s + 1,
+            (None, Some(n)) => n + 1,
+            (None, None) => after.len(),
+        };
+        rest = &after[skip..];
+    }
+    out
+}
+
+fn sanitize_style_block(css: &str, options: &SandboxOptions) -> String {
+    let decoded = decode_html_entities(css);
+    let no_comments = strip_css_comments(&decoded);
+    let no_imports = strip_css_at_imports(&no_comments);
+    let mut cleaned = String::with_capacity(no_imports.len());
+    for line in no_imports.lines() {
+        let trimmed = line.trim_start();
+        if trimmed == "<!--" || trimmed == "-->" || trimmed.is_empty() {
+            continue;
+        }
+        let body = trimmed.strip_prefix("<!--").unwrap_or(line);
+        cleaned.push_str(&sanitize_inline_css_clean(body, options));
+        cleaned.push('\n');
+    }
+    cleaned
+}
+
+fn contains_css_func_call(lower: &str, name: &str) -> bool {
+    let mut rest = lower;
+    while let Some(idx) = rest.find(name) {
+        let prev_ok = idx == 0
+            || rest.as_bytes()[idx - 1].is_ascii_whitespace()
+            || matches!(
+                rest.as_bytes()[idx - 1],
+                b':' | b';' | b'{' | b',' | b'(' | b'"' | b'\''
+            );
+        let after = &rest[idx + name.len()..];
+        if prev_ok && after.trim_start().starts_with('(') {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
+fn sanitize_inline_css(css: &str, options: &SandboxOptions) -> String {
+    let decoded = decode_html_entities(css);
+    let no_comments = strip_css_comments(&decoded);
+    sanitize_inline_css_clean(&no_comments, options)
+}
+
+fn sanitize_inline_css_clean(css: &str, options: &SandboxOptions) -> String {
+    let lower = css.to_ascii_lowercase();
+    let compact: String = lower
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect();
+    if contains_css_func_call(&lower, "expression")
+        || compact.contains("behavior:")
+        || compact.contains("-moz-binding:")
+        || compact.contains("javascript:")
+        || compact.contains("vbscript:")
+    {
+        return String::new();
+    }
+
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while !rest.is_empty() {
+        let rest_lower = rest.to_ascii_lowercase();
+        let Some(idx) = rest_lower.find("url") else {
+            out.push_str(rest);
+            break;
+        };
+        let prev_ok = idx == 0
+            || rest_lower.as_bytes()[idx - 1].is_ascii_whitespace()
+            || matches!(
+                rest_lower.as_bytes()[idx - 1],
+                b':' | b';' | b'{' | b',' | b'(' | b'"' | b'\''
+            );
+        let after_url = &rest[idx + 3..];
+        let ws_len = after_url.len() - after_url.trim_start().len();
+        if !prev_ok || !after_url[ws_len..].starts_with('(') {
+            out.push_str(&rest[..idx + 3]);
+            rest = after_url;
+            continue;
+        }
+        out.push_str(&rest[..idx]);
+        let after_paren = &after_url[ws_len + 1..];
+        let Some(end_rel) = after_paren.find(')') else {
+            break;
+        };
+        let raw_target = after_paren[..end_rel].trim().trim_matches(['"', '\'']);
+        let target_compact = compact_decoded_url(raw_target);
+        let allowed = if target_compact.starts_with("data:") {
+            is_allowed_data_image(&target_compact, options)
+        } else {
+            !is_external_url(&target_compact)
+                && !target_compact.starts_with("file:")
+                && !target_compact.starts_with("javascript:")
+                && !target_compact.starts_with("vbscript:")
+        };
+        if allowed {
+            out.push_str(&rest[idx..idx + 3 + ws_len + 1 + end_rel + 1]);
+        } else {
+            out.push_str("none");
+        }
+        rest = &after_paren[end_rel + 1..];
+    }
+    out
+}

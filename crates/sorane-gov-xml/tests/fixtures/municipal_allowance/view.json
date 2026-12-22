@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "id": "municipal-allowance",
+  "label": "自治体 児童手当・給付金通知 XML",
+  "title": "給付金支給決定通知書",
+  "priority": 40,
+  "fence_languages": ["allowance-xml"],
+  "title_path": ["Header", "NoticeTitle"],
+  "root": {
+    "namespace_prefix": "https://example.lg.jp/schema/allowance",
+    "names": ["AllowanceNotice", "BenefitDecision"]
+  },
+  "entries": [
+    { "kind": "field", "path": ["Header", "IssuedOn"], "label": "発行日", "format": "jp-era-date" },
+    { "kind": "field", "path": ["Header", "Recipient"], "label": "支給対象者", "metadata": true },
+    { "kind": "field", "path": ["Summary", "TotalAmount"], "label": "支給合計額", "format": "jpy", "metadata": true },
+    {
+      "kind": "table",
+      "path": ["Items", "Item"],
+      "title": "支給明細",
+      "columns": [
+        { "path": ["Category"], "label": "区分", "code_map": { "01": "基本支給", "02": "加算額" } },
+        { "path": ["Amount"], "label": "金額", "format": "jpy" },
+        { "path": ["Months"], "label": "対象月数", "unit": "か月", "format": "comma-int" }
+      ]
+    }
+  ]
+}

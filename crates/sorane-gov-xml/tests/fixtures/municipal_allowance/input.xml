@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/xsl" href="allowance.xsl"?>
+<AllowanceNotice xmlns="https://example.lg.jp/schema/allowance/v2">
+  <Header>
+    <NoticeTitle>令和8年度 児童手当支給決定通知書</NoticeTitle>
+    <IssuedOn><era>5</era><yy>8</yy><mm>12</mm><dd>15</dd></IssuedOn>
+    <Recipient>そらね 花子</Recipient>
+  </Header>
+  <Summary>
+    <TotalAmount>120000</TotalAmount>
+  </Summary>
+  <Items>
+    <Item>
+      <Category>01</Category>
+      <Amount>90000</Amount>
+      <Months>6</Months>
+    </Item>
+    <Item>
+      <Category>02</Category>
+      <Amount>30000</Amount>
+      <Months>6</Months>
+    </Item>
+  </Items>
+</AllowanceNotice>

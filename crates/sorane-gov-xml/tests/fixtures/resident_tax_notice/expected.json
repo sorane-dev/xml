@@ -1,0 +1,14 @@
+{
+  "kind": "custom-xml-view",
+  "format_id": "resident-tax-notice",
+  "title": "特別徴収税額通知書",
+  "stylesheet_href": "styles/juminzei_notice.xsl",
+  "metadata": [
+    { "label": "通知日", "value": "2026-05-15" },
+    { "label": "年税額", "value": "245,000 円" }
+  ],
+  "fields_contains": [
+    { "path": "Municipality", "value": "千代田区" },
+    { "path": "TaxpayerCode", "value": "TX-2026-8899" }
+  ]
+}

@@ -1,0 +1,242 @@
+---
+title: 日本の公文書 XML レンダリング ショーケース (sorane-gov-xml)
+description: e-Gov・e-Tax・電子的控除証明書・登記完了証・JP PINT・HL7 FHIR・ISO 20022/全銀・気象庁防災・e-Gov 法令 XML および xml_view v2 の実行可能サンプル集。
+lang: ja
+author: soraneMark Team
+date: 2026-12-22
+updated: 2026-12-22
+---
+
+# 日本の公文書 XML レンダリング ショーケース
+
+本サンプルは、コンパニオンクレート [`sorane-gov-xml`](../docs/gov-xml-guide.md) の `GovXmlFenceRenderer` を有効にしてレンダリングすると、各 XML フェンスを構造化テーブル・サマリー SVG・Markdown IR・折りたたみ元 XML ソースとして安全に表示します。既定の `sorane-mark` 単体でも、通常の XML/JSON コードブロックとして診断ゼロで表示されます。
+
+## 1. e-Gov 通知書 (`egov-xml source=full`)
+
+`source=full` を付けると、構造化テーブルの下に元の XML を `<details>` で折りたたみ表示します。
+
+```egov-xml source=full
+<?xml version="1.0" encoding="UTF-8"?>
+<公文書>
+  <通知書名称>資格取得確認および標準報酬決定通知書（サンプル）</通知書名称>
+  <発行機関>日本年金機構（架空データ）</発行機関>
+  <通知日>2026-12-22</通知日>
+  <整理番号>EGOV-2026-0001</整理番号>
+</公文書>
+```
+
+## 2. 国税庁 e-Tax 申告データ (`etax`)
+
+国税庁名前空間の XML 申告データ（`.xtx` 相当）を自動識別します。
+
+```etax
+<?xml version="1.0" encoding="UTF-8"?>
+<DATA xmlns="http://xml.e-tax.nta.go.jp/XSD/shotoku" VR="1.0">
+  <IT>
+    <ZEIMUSHO>架空税務署</ZEIMUSHO>
+    <NOZEISYA_NM>そらね 太郎</NOZEISYA_NM>
+    <SHINKOKU_NEN>2026</SHINKOKU_NEN>
+  </IT>
+</DATA>
+```
+
+## 3. 電子的控除証明書 (`tax-deduction`)
+
+`TEG800` 等の生命保険料控除証明書や住宅ローン控除・支払調書 XML を `tax-deduction-cert` として優先ディスパッチします。
+
+```tax-deduction
+<?xml version="1.0" encoding="UTF-8"?>
+<TEG800 xmlns="http://xml.e-tax.nta.go.jp/XSD/kyotsu" VR="1.0">
+  <syomeisyoNo>LIFE-2026-001</syomeisyoNo>
+  <支払者名称>架空生命保険株式会社</支払者名称>
+  <契約者氏名>そらね 太郎</契約者氏名>
+  <koujoGaku>50000</koujoGaku>
+</TEG800>
+```
+
+## 4. 法務省 登記完了証 (`moj-touki`)
+
+不動産登記・商業登記の完了証や申請情報から不動産表示・当事者・添付情報を抽出します。
+
+```moj-touki
+<?xml version="1.0" encoding="UTF-8"?>
+<登記完了証 xmlns="https://www.touki-kyoutaku-online.moj.go.jp/schema/touki">
+  <登記完了証名称>登記完了証（不動産登記）</登記完了証名称>
+  <申請受付年月日>令和8年12月10日</申請受付年月日>
+  <申請受付番号>12345</申請受付番号>
+  <登記の目的>所有権移転</登記の目的>
+  <不動産の表示>
+    <不動産>
+      <不動産番号>0101000012345</不動産番号>
+      <所在>東京都千代田区霞が関一丁目</所在>
+      <地番>1番1</地番>
+      <地目>宅地</地目>
+    </不動産>
+  </不動産の表示>
+  <申請人>
+    <区分>登記権利者</区分>
+    <氏名>法務 花子</氏名>
+    <住所>東京都港区赤坂1-1-1</住所>
+  </申請人>
+</登記完了証>
+```
+
+## 5. JP PINT / UBL 2.1 インボイス (`jp-pint layout=svg`)
+
+`layout=svg` を指定すると、構造化サマリーを `<figure class="sorane-gov-svg">` の静的 SVG として埋め込みます。
+
+```jp-pint layout=svg
+<?xml version="1.0" encoding="UTF-8"?>
+<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+         xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:CustomizationID>urn:peppol:pint:billing-1@jp-1</cbc:CustomizationID>
+  <cbc:ID>INV-2026-0099</cbc:ID>
+  <cbc:IssueDate>2026-12-22</cbc:IssueDate>
+  <cbc:DocumentCurrencyCode>JPY</cbc:DocumentCurrencyCode>
+</Invoice>
+```
+
+## 6. HL7 FHIR R4 / JP Core 医療文書 (`fhir-xml`)
+
+`Bundle` 配下の `Composition`・`Patient`・`Organization`・`MedicationRequest`・`Observation` をテーブル化します。
+
+```fhir-xml
+<?xml version="1.0" encoding="UTF-8"?>
+<Bundle xmlns="http://hl7.org/fhir">
+  <type value="document"/>
+  <timestamp value="2026-12-22T09:00:00+09:00"/>
+  <entry>
+    <resource>
+      <Composition>
+        <title value="処方箋（サンプル）"/>
+        <section>
+          <title value="処方指示"/>
+          <text><div xmlns="http://www.w3.org/1999/xhtml"><p>内服薬1剤</p></div></text>
+        </section>
+      </Composition>
+    </resource>
+  </entry>
+  <entry>
+    <resource>
+      <Patient>
+        <name><text value="そらね 花子"/></name>
+        <gender value="female"/>
+        <birthDate value="1990-05-15"/>
+      </Patient>
+    </resource>
+  </entry>
+  <entry>
+    <resource>
+      <Organization>
+        <name value="そらね総合クリニック"/>
+      </Organization>
+    </resource>
+  </entry>
+  <entry>
+    <resource>
+      <MedicationRequest>
+        <status value="active"/>
+        <medicationCodeableConcept>
+          <coding><code value="123456789"/><display value="架空錠 10mg"/></coding>
+        </medicationCodeableConcept>
+        <dosageInstruction><text value="1日3回 毎食後 7日分"/></dosageInstruction>
+      </MedicationRequest>
+    </resource>
+  </entry>
+</Bundle>
+```
+
+## 7. ISO 20022 / 全銀 XML 振込指図 (`iso20022`)
+
+全銀 EDI（ZEDI）互換の `pain.001` 電文から電文 ID・合計金額・明細テーブルを抽出します。
+
+```iso20022
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.09">
+  <CstmrCdtTrfInitn>
+    <GrpHdr>
+      <MsgId>ZEDI-20261222-001</MsgId>
+      <CreDtTm>2026-12-22T10:00:00+09:00</CreDtTm>
+      <NbOfTxs>1</NbOfTxs>
+      <CtrlSum>150000</CtrlSum>
+      <InitgPty><Nm>ソラネ カブシキガイシャ</Nm></InitgPty>
+    </GrpHdr>
+    <PmtInf>
+      <ReqdExctnDt><Dt>2026-12-25</Dt></ReqdExctnDt>
+      <CdtTrfTxInf>
+        <PmtId><EndToEndId>INV-2026-101</EndToEndId></PmtId>
+        <Amt><InstdAmt Ccy="JPY">150000</InstdAmt></Amt>
+        <Cdtr><Nm>カブシキガイシャ テスト商事</Nm></Cdtr>
+        <RmtInf><Ustrd>請求書 INV-2026-101 決済</Ustrd></RmtInf>
+      </CdtTrfTxInf>
+    </PmtInf>
+  </CstmrCdtTrfInitn>
+</Document>
+```
+
+## 8. 気象庁防災情報 XML (`jma-xml`)
+
+気象庁防災情報 XML の制御ヘッダ・発表タイトル・本文要素を抽出します。
+
+```jma-xml
+<?xml version="1.0" encoding="UTF-8"?>
+<Report xmlns="http://xml.kishou.go.jp/jmaxml1/">
+  <Control>
+    <Title>気象特別警報・警報・注意報（サンプル）</Title>
+    <DateTime>2026-12-22T12:00:00Z</DateTime>
+    <PublishingOffice>架空気象台</PublishingOffice>
+  </Control>
+</Report>
+```
+
+## 9. e-Gov 標準法令 XML (`egov-law-xml layout=markdown`)
+
+`sorane-mark` 組み込みの `egov-law` フェンスと衝突しないよう、`sorane-gov-xml` では `egov-law-xml` / `law-xml` を使用します。`layout=markdown` は抽出 IR を Markdown へ変換して再レンダリングします。
+
+```egov-law-xml layout=markdown
+<?xml version="1.0" encoding="UTF-8"?>
+<Law Era="Reiwa" Year="8" Num="001" LawType="Act" PromulgateMonth="4" PromulgateDay="1" Lang="ja">
+  <LawNum>令和八年法律第一号</LawNum>
+  <LawBody>
+    <LawTitle>架空デジタル行政手続モデル法</LawTitle>
+    <MainProvision>
+      <Article Num="1">
+        <ArticleCaption>（目的）</ArticleCaption>
+        <ArticleTitle>第一条</ArticleTitle>
+        <Paragraph Num="1">
+          <ParagraphSentence>
+            <Sentence>この法律は、電子公文書の安全な閲覧及び保存を目的とする。</Sentence>
+          </ParagraphSentence>
+        </Paragraph>
+      </Article>
+    </MainProvision>
+  </LawBody>
+</Law>
+```
+
+## 10. 宣言的 `xml_view` v2 定義と汎用フォールバック (`gov-xml`)
+
+独自の行政・業界 XML は、Rust コードを追加せずに JSON 定義（[xml-view.schema.json](../schemas/xml-view.schema.json)）を `FormatRegistry` に登録できます。
+
+```json
+{
+  "version": 2,
+  "id": "municipal-grant-notice",
+  "title": "自治体補助金交付決定通知書",
+  "root": { "names": ["GrantNotice"] },
+  "entries": [
+    { "kind": "field", "path": ["DecisionNo"], "label": "決定番号", "metadata": true },
+    { "kind": "field", "path": ["GrantAmount"], "label": "交付決定額", "format": "jpy" }
+  ]
+}
+```
+
+定義未登録の XML でも `gov-xml` フェンスで汎用フォールバックが働き、タイトル・メタデータ・繰り返し要素の表を自動推定します。
+
+```gov-xml
+<?xml version="1.0" encoding="UTF-8"?>
+<GrantNotice>
+  <DecisionNo>GRANT-2026-042</DecisionNo>
+  <GrantAmount>250000</GrantAmount>
+</GrantNotice>
+```

@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sorane.dev/schemas/xml-view.schema.json",
+  "title": "sorane-gov-xml XmlViewDefinition",
+  "description": "Declarative XML view definition schema (v1 and v2) for sorane-gov-xml FormatRegistry.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "title", "root", "entries"],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "enum": [1, 2],
+      "description": "Schema version (1 for legacy strict root matching, 2 for flexible matchers, table sections, formatters, and code maps)."
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Stable identifier reported in GovDocument.format_id."
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable handler label (defaults to title)."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Display title for the rendered document."
+    },
+    "priority": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535,
+      "default": 50,
+      "description": "Registry dispatch priority (lower runs first)."
+    },
+    "fence_languages": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "default": [],
+      "description": "Markdown code-fence language tags claimed by this view."
+    },
+    "title_path": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "minItems": 1,
+      "description": "Optional path to a leaf element overriding title when non-empty."
+    },
+    "include_unmapped_fields": {
+      "type": "boolean",
+      "default": false,
+      "description": "Append remaining flattened leaf fields after mapped entries."
+    },
+    "root": {
+      "$ref": "#/$defs/rootMatcher"
+    },
+    "namespaces": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "default": {},
+      "description": "Prefix-to-URI namespace map used by element and attribute selectors."
+    },
+    "entries": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/viewEntry" }
+    }
+  },
+  "$defs": {
+    "valueFormat": {
+      "type": "string",
+      "enum": ["jp-era-date", "compact-date", "jpy", "comma-int"]
+    },
+    "elementSelector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "value"],
+      "properties": {
+        "path": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        },
+        "value": { "type": "string" }
+      }
+    },
+    "rootMatcher": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": { "type": "string", "default": "" },
+        "namespace_prefix": { "type": "string" },
+        "name": { "type": "string", "default": "" },
+        "names": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "default": []
+        },
+        "stylesheet_contains": { "type": "string" },
+        "any_elements": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "default": []
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "default": {}
+        },
+        "elements": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/elementSelector" },
+          "default": []
+        }
+      }
+    },
+    "tableColumn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "label"],
+      "properties": {
+        "path": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        },
+        "label": { "type": "string", "minLength": 1 },
+        "unit": { "type": "string", "default": "" },
+        "group_digits": { "type": "boolean", "default": false },
+        "format": { "$ref": "#/$defs/valueFormat" },
+        "code_map": {
+          "type": "object",
+          "additionalProperties": { "type": "string" },
+          "default": {}
+        }
+      }
+    },
+    "viewEntry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "path", "label"],
+          "properties": {
+            "kind": { "const": "field" },
+            "path": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "minItems": 1
+            },
+            "label": { "type": "string", "minLength": 1 },
+            "unit": { "type": "string", "default": "" },
+            "group_digits": { "type": "boolean", "default": false },
+            "format": { "$ref": "#/$defs/valueFormat" },
+            "code_map": {
+              "type": "object",
+              "additionalProperties": { "type": "string" },
+              "default": {}
+            },
+            "metadata": { "type": "boolean" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "path", "label", "entries"],
+          "properties": {
+            "kind": { "const": "group" },
+            "path": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "minItems": 1
+            },
+            "label": { "type": "string", "minLength": 1 },
+            "entries": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/viewEntry" }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "path", "title", "columns"],
+          "properties": {
+            "kind": { "const": "table" },
+            "path": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "minItems": 1
+            },
+            "title": { "type": "string", "minLength": 1 },
+            "columns": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/tableColumn" }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,121 @@
+# sorane-gov-xml
+
+Clean-room, permissive-licensed (`MIT OR Apache-2.0`), `#![forbid(unsafe_code)]` Japanese official XML reader, pure-Rust XSLT 1.0 form renderer, and optional `sorane-mark` [`FenceRenderer`](https://github.com/sorane-dev/mark/blob/main/src/ext.rs) adapter.
+
+## Design Principles
+
+- **Zero extra crates.io dependencies**: reuses only crates already pinned in the workspace `Cargo.lock` (`roxmltree`, `encoding_rs`, `miniz_oxide`, `serde`, `serde_json`, `base64`, optional `wasm-bindgen`).
+- **Zero bloat to `sorane-mark`**: `sorane-mark` does not depend on `sorane-gov-xml`; opt in from your host by enabling the `sorane-mark` feature on `sorane-gov-xml`.
+- **Safe by default**: DTD internal subsets rejected (external-only `<!DOCTYPE ... SYSTEM>` stripped), Zip-Slip and decompression-bomb limits enforced, XSLT recursion/step/output budgets enforced, and transformed HTML sanitized for sandboxed iframe rendering (preserving Quirks Mode without forcing `<!doctype html>`).
+
+## Supported Formats
+
+| Format | `DocKind` | Fence Language |
+| --- | --- | --- |
+| e-Gov / Japan Pension Service XML & ZIP (incl. nested ZIP, CP932) | `EgovOfficial` / `EgovPackage` | `egov-xml`, `egov-notice` |
+| e-Gov standard Japanese law XML (`<Law>` / `<LawFullText>`) | `EgovLaw` | `egov-law-xml`, `law-xml` |
+| NTA e-Tax (`.xtx` / XML) & eLTAX | `Etax` / `Eltax` | `etax`, `eltax` |
+| NTA electronic tax deduction certificates & payment reports (`TEG800`–`TEG913`, `HSZ361`, `HSZ401`, `HSZ831`, `HSZ841`, `HSZ941`) | `TaxDeductionCert` | `tax-deduction`, `kojo-xml` |
+| MOJ Online Registration & Deposit XML (登記完了証・登記識別情報通知・不動産/商業/法人/動産/債権譲渡登記・供託・電子公証) | `MojTouki` | `moj-touki`, `touki-xml` |
+| MynaPortal HL7 CDA 特定健診・電子処方箋 & 医療費通知 | `MynaHealthCheck` / `MynaMedicalExpense` | `myna-xml` |
+| HL7 FHIR R4 / JP Core clinical XML (`Bundle`, `Composition`, `MedicationRequest`, etc.) | `FhirDocument` | `fhir-xml`, `jp-fhir` |
+| JP PINT / UBL 2.1 Invoice & CreditNote | `JpPintInvoice` | `jp-pint` |
+| ISO 20022 / Zengin EDI (ZEDI) financial XML (`pain.001`/`002`, `camt.052`–`054`) | `Iso20022` | `iso20022`, `zengin-xml` |
+| JMA disaster XML & L-Alert / EDXL | `JmaDisaster` / `LAlertCommons` | `jma-xml`, `l-alert` |
+| JPO / WIPO ST.96 & ST.36 patent XML | `JpoPatent` | `jpo-xml` |
+| MLIT/MAFF/municipal CALS/EC XML | `CalsEc` | `cals-xml` |
+| Declarative JSON XML view definitions | `CustomXmlView` | — (`formats::xml_view::apply_xml_view`) |
+| Arbitrary well-formed XML | `GenericXml` | `gov-xml` |
+
+Embedded `<X509Certificate>` elements inside XMLDSig signatures are decoded in pure Rust (zero extra dependencies, metadata only — no cryptographic verification) to surface Subject, Issuer, Japanese CA hint (JPKI / MOJ Legal Affairs Bureau / LGPKI / GPKI / NTA / JPS), serial number, validity period, and signature algorithm.
+
+## Feature Flags
+
+| Feature | Purpose |
+| --- | --- |
+| `default` (`xslt`, `zip`) | Pure-Rust XSLT 1.0 engine, HTML sanitizer, and bounded ZIP reader |
+| `xslt` | `XsltEngine` trait, `PureRustXslt1Engine`, `sanitize_form_html`, `render_xml_with_xsl` |
+| `zip` | Central-Directory ZIP reader (`CP932` filenames, Zip-Slip guard, nested ZIP expansion) |
+| `sorane-mark` | Exposes `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` |
+| `cli` | Builds the `sorane-gov-xml` CLI (`inspect` / `render`) |
+| `wasm` | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` |
+
+## `sorane-mark` Adapter Example
+
+```rust
+use sorane_gov_xml::GovXmlFenceRenderer;
+use sorane_mark::{RenderExtensions, RenderOptions, render_with_extensions};
+
+let renderer = GovXmlFenceRenderer::new();
+let mut ext = RenderExtensions::new().before_builtin(renderer);
+let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?;
+```
+
+Supported fence attributes: `layout=table|svg|markdown|form|source`, `xsl=<rel_path>` (for `layout=form`), and `source=full`.
+
+## Extensibility (`FormatRegistry` & `xml_view` v2)
+
+All built-in readers, custom Rust [`XmlFormatHandler`](https://github.com/sorane-dev/mark/blob/main/crates/sorane-gov-xml/src/registry.rs) implementations, and declarative JSON views (`version: 1` or `2`) share a single priority-ordered `FormatRegistry`.
+
+- **Zero-code format additions (`xml_view` v2)**: match by `names`, `namespace_prefix`, `stylesheet_contains`, `any_elements`, or attributes; map `field`, `group`, and `table` sections with `code_map`, `format` (`jp-era-date`, `compact-date`, `jpy`, `comma-int`), `title_path`, `include_unmapped_fields`, and custom `fence_languages`. View-extracted `FieldEntry` items retain display labels in `path` and populate canonical namespace/sibling-indexed `source_path` values (`canonical_element_path`). Use `XmlViewMatch` / `match_xml_views*` / `FormatRegistry::match_views*` to distinguish 0, 1, or multiple matching definitions. Schema: [`schemas/xml-view.schema.json`](https://github.com/sorane-dev/mark/blob/main/schemas/xml-view.schema.json).
+- **Public sniffing, bounded parsing & config-aware caching**: `looks_like_xml`, `sniff_head`, `XmlParseOptions`, `DoctypePolicy` (`StripExternal` / `RejectAll`, both keeping `allow_dtd = false`), `parse_xml_with_options`, and `PreparedXml::{from_bytes_with_options, parse_with_options}` are exposed at crate root (compatible with `default-features = false`). `FormatRegistry::config_fingerprint` integrates with `sorane_mark::FenceRenderer::cache_key` so `GovXmlFenceRenderer` never serves stale cached HTML when views change.
+- **Single-pass `PreparedXml` / `ParsedXml` & registry-aware ZIP packages**: built-in handlers reuse a single parsed DOM; `render_xml_with_xsl_with_registry` and `render_official_package_with_registry` route package XML entries through your `FormatRegistry`.
+- **Smart `generic` fallback**: automatically infers titles, key metadata, compact/era dates, and repeating sibling tables for unknown well-formed XMLs.
+
+```rust
+use sorane_gov_xml::{FormatRegistry, GovXmlFenceRenderer};
+
+let mut registry = FormatRegistry::builtin();
+registry.register_views_dir(std::path::Path::new("views"))?;
+let doc = registry.inspect(xml_bytes)?;
+let renderer = GovXmlFenceRenderer::new().with_registry(&registry);
+```
+
+## CLI Usage
+
+```sh
+cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml
+cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --view views/custom.json --json
+cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --views-dir views/
+cargo run --locked -p sorane-gov-xml --features cli -- validate-view views/
+cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json --views-dir views/
+cargo run --locked -p sorane-gov-xml --features cli -- inspect package.zip --json
+cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --out-dir dist/
+cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --view views/custom.json --views-dir views/ --out-dir dist/
+```
+
+## WebAssembly (`@sorane/gov-xml`)
+
+Build both `full` (inspection + XSLT 1.0 + ZIP) and `compact` (inspection only) variants:
+
+```sh
+crates/sorane-gov-xml/wasm/build.sh target/gov-xml-wasm
+```
+
+```js
+import {
+  inspectXmlJson,
+  inspectXmlWithViewsJson,
+  listFormatsJson,
+  validateViewJson,
+  matchViewsJson,
+  renderXmlWithXslJson,
+  renderXmlWithXslWithViewsJson,
+  renderPackageJson,
+  renderPackageWithViewsJson,
+} from "@sorane/gov-xml";
+
+const summary = JSON.parse(await inspectXmlJson(xmlBytes));
+const custom = JSON.parse(await inspectXmlWithViewsJson(xmlBytes, viewDef));
+const formats = JSON.parse(await listFormatsJson({ views: [viewDef] }));
+const valid = JSON.parse(await validateViewJson(viewDef));
+const match = JSON.parse(await matchViewsJson(xmlBytes, [viewDef]));
+const rendered = JSON.parse(await renderXmlWithXslJson(xmlBytes, xslBytes));
+const renderedWithView = JSON.parse(await renderXmlWithXslWithViewsJson(xmlBytes, xslBytes, [viewDef]));
+const pkg = JSON.parse(await renderPackageJson(zipBytes));
+const pkgWithView = JSON.parse(await renderPackageWithViewsJson(zipBytes, [viewDef]));
+```
+
+## License
+
+Licensed under either the [MIT license](https://github.com/sorane-dev/mark/blob/main/LICENSE-MIT) or the [Apache License, Version 2.0](https://github.com/sorane-dev/mark/blob/main/LICENSE-APACHE), at your option.

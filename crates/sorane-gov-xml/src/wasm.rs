@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! WebAssembly entry points for `sorane-gov-xml`.
+
+use wasm_bindgen::prelude::*;
+
+/// Inspect raw XML or ZIP bytes and return a JSON-serialized [`crate::GovDocument`].
+#[wasm_bindgen]
+pub fn inspect_xml_json(bytes: &[u8]) -> Result<String, JsValue> {
+    let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    serde_json::to_string(&doc).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Inspect raw XML or ZIP bytes and return rendered Markdown.
+#[wasm_bindgen]
+pub fn inspect_xml_markdown(bytes: &[u8]) -> Result<String, JsValue> {
+    let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    Ok(doc.to_markdown())
+}
+
+/// Inspect raw XML or ZIP bytes and return rendered HTML summary markup.
+#[wasm_bindgen]
+pub fn inspect_xml_html(bytes: &[u8]) -> Result<String, JsValue> {
+    let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    Ok(doc.to_html())
+}
+
+/// Inspect raw XML or ZIP bytes and return a summary SVG card.
+#[wasm_bindgen]
+pub fn inspect_xml_svg(bytes: &[u8]) -> Result<String, JsValue> {
+    let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    Ok(doc.to_summary_svg())
+}
+
+fn registry_with_views(views_json: &str) -> Result<crate::FormatRegistry, JsValue> {
+    let mut reg = crate::FormatRegistry::builtin();
+    reg.register_views_json_str(views_json)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    Ok(reg)
+}
+
+fn inspect_with_views_inner(bytes: &[u8], views_json: &str) -> Result<crate::GovDocument, JsValue> {
+    registry_with_views(views_json)?
+        .inspect(bytes)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Inspect raw XML or ZIP bytes with one or more custom JSON view definitions (object or array)
+/// and return a JSON-serialized [`crate::GovDocument`].
+#[wasm_bindgen]
+pub fn inspect_xml_with_views_json(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
+    let doc = inspect_with_views_inner(bytes, views_json)?;
+    serde_json::to_string(&doc).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Inspect raw XML or ZIP bytes with custom JSON view definitions and return rendered Markdown.
+#[wasm_bindgen]
+pub fn inspect_xml_with_views_markdown(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
+    Ok(inspect_with_views_inner(bytes, views_json)?.to_markdown())
+}
+
+/// Inspect raw XML or ZIP bytes with custom JSON view definitions and return rendered HTML summary markup.
+#[wasm_bindgen]
+pub fn inspect_xml_with_views_html(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
+    Ok(inspect_with_views_inner(bytes, views_json)?.to_html())
+}
+
+/// List registered format handlers (optionally including custom JSON view definitions)
+/// as a JSON array matching `sorane-gov-xml list-formats --json`.
+#[wasm_bindgen]
+pub fn list_formats_json(views_json: Option<String>) -> Result<String, JsValue> {
+    let mut reg = crate::FormatRegistry::builtin();
+    if let Some(json) = views_json.as_deref()
+        && !json.trim().is_empty()
+    {
+        reg.register_views_json_str(json)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    }
+    let entries: Vec<serde_json::Value> = reg
+        .handlers()
+        .map(|h| {
+            serde_json::json!({
+                "priority": h.priority(),
+                "id": h.id(),
+                "kind": h.doc_kind().as_str(),
+                "label": h.label(),
+            })
+        })
+        .collect();
+    serde_json::to_string(&entries).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Validate one or more declarative JSON view definitions (object or array) and return
+/// a JSON summary `{ "valid": true, "count": N, "ids": [...] }`.
+#[wasm_bindgen]
+pub fn validate_view_json(views_json: &str) -> Result<String, JsValue> {
+    let mut reg = crate::FormatRegistry::empty();
+    let count = reg
+        .register_views_json_str(views_json)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let ids: Vec<String> = reg.handlers().map(|h| h.id().to_owned()).collect();
+    let payload = serde_json::json!({
+        "valid": true,
+        "count": count,
+        "ids": ids,
+    });
+    serde_json::to_string(&payload).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Match raw XML bytes against one or more declarative JSON view definitions (object or array),
+/// returning a discriminated JSON object with `status` set to `"none"`, `"unique"`, or `"multiple"`.
+#[wasm_bindgen]
+pub fn match_views_json(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
+    let mut reg = crate::FormatRegistry::empty();
+    reg.register_views_json_str(views_json)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let outcome = reg
+        .match_views(bytes)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let payload = match outcome {
+        crate::XmlViewMatch::None => serde_json::json!({ "status": "none" }),
+        crate::XmlViewMatch::Unique { id, document } => serde_json::json!({
+            "status": "unique",
+            "id": id,
+            "document": document,
+        }),
+        crate::XmlViewMatch::Multiple { ids } => serde_json::json!({
+            "status": "multiple",
+            "ids": ids,
+        }),
+    };
+    serde_json::to_string(&payload).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[cfg(feature = "xslt")]
+fn rendered_form_to_json(doc: crate::RenderedFormDocument) -> serde_json::Value {
+    serde_json::json!({
+        "path": doc.path,
+        "title": doc.title,
+        "doc_kind": doc.doc_kind,
+        "stylesheet_used": doc.stylesheet_used,
+        "rendered_via_xslt": doc.rendered_via_xslt,
+        "html": doc.sanitized_html.html,
+        "quirks_mode": doc.sanitized_html.quirks_mode,
+        "stripped_elements": doc.sanitized_html.stripped_elements,
+        "stripped_attributes": doc.sanitized_html.stripped_attributes,
+        "rewritten_links": doc.sanitized_html.rewritten_links,
+        "diagnostics": doc.diagnostics,
+    })
+}
+
+/// Transform a single XML document using an explicit XSL stylesheet and return a JSON summary.
+#[cfg(feature = "xslt")]
+#[wasm_bindgen]
+pub fn render_xml_with_xsl_json(xml_bytes: &[u8], xsl_bytes: &[u8]) -> Result<String, JsValue> {
+    let engine = crate::xslt::PureRustXslt1Engine::new();
+    let doc = crate::package::render_xml_with_xsl(
+        xml_bytes,
+        xsl_bytes,
+        None,
+        &engine,
+        &crate::xslt::XsltOptions::default(),
+        &crate::sandbox::SandboxOptions::default(),
+    )
+    .map_err(|e| JsValue::from_str(&e.to_string()))?;
+
+    serde_json::to_string(&rendered_form_to_json(doc))
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Transform a single XML document using an explicit XSL stylesheet and custom JSON view
+/// definitions, returning a JSON summary.
+#[cfg(feature = "xslt")]
+#[wasm_bindgen]
+pub fn render_xml_with_xsl_with_views_json(
+    xml_bytes: &[u8],
+    xsl_bytes: &[u8],
+    views_json: &str,
+) -> Result<String, JsValue> {
+    let reg = registry_with_views(views_json)?;
+    let engine = crate::xslt::PureRustXslt1Engine::new();
+    let doc = crate::package::render_xml_with_xsl_with_registry(
+        xml_bytes,
+        xsl_bytes,
+        None,
+        &engine,
+        &crate::xslt::XsltOptions::default(),
+        &crate::sandbox::SandboxOptions::default(),
+        &reg,
+    )
+    .map_err(|e| JsValue::from_str(&e.to_string()))?;
+
+    serde_json::to_string(&rendered_form_to_json(doc))
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[cfg(all(feature = "xslt", feature = "zip"))]
+fn rendered_package_to_json(pkg: crate::RenderedPackage) -> serde_json::Value {
+    let items: Vec<serde_json::Value> = pkg
+        .documents
+        .into_iter()
+        .map(rendered_form_to_json)
+        .collect();
+    serde_json::json!({
+        "documents": items,
+        "package_entries": pkg.package_entries,
+        "diagnostics": pkg.diagnostics,
+    })
+}
+
+/// Transform and sanitize an official document ZIP package and return a JSON summary object.
+#[cfg(all(feature = "xslt", feature = "zip"))]
+#[wasm_bindgen]
+pub fn render_package_json(bytes: &[u8]) -> Result<String, JsValue> {
+    let engine = crate::xslt::PureRustXslt1Engine::new();
+    let pkg = crate::package::render_official_package(
+        bytes,
+        &engine,
+        &crate::xslt::XsltOptions::default(),
+        &crate::sandbox::SandboxOptions::default(),
+    )
+    .map_err(|e| JsValue::from_str(&e.to_string()))?;
+
+    serde_json::to_string(&rendered_package_to_json(pkg))
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Transform and sanitize an official document ZIP package using custom JSON view definitions
+/// and return a JSON summary object.
+#[cfg(all(feature = "xslt", feature = "zip"))]
+#[wasm_bindgen]
+pub fn render_package_with_views_json(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
+    let reg = registry_with_views(views_json)?;
+    let engine = crate::xslt::PureRustXslt1Engine::new();
+    let pkg = crate::package::render_official_package_with_registry(
+        bytes,
+        &engine,
+        &crate::xslt::XsltOptions::default(),
+        &crate::sandbox::SandboxOptions::default(),
+        &reg,
+    )
+    .map_err(|e| JsValue::from_str(&e.to_string()))?;
+
+    serde_json::to_string(&rendered_package_to_json(pkg))
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}

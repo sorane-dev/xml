@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Error types returned by `sorane-gov-xml`.
+
+use std::{error::Error, fmt};
+
+/// Errors produced during XML decoding, archive extraction, schema inspection, or XSLT rendering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GovXmlError {
+    /// Input or expanded payload exceeded a configured safety limit.
+    SizeLimit(String),
+    /// Text decoding failed or encountered an unsupported encoding.
+    Encoding(String),
+    /// XML parsing failed or rejected a disallowed construct (such as internal DTD entities).
+    XmlParse(String),
+    /// ZIP archive parsing, path validation, or decompression failed.
+    Zip(String),
+    /// XSLT compilation, XPath evaluation, or transformation failed.
+    Xslt(String),
+    /// A custom XML view definition was invalid or did not match the document.
+    InvalidDefinition(String),
+    /// A requested feature or format operation is not supported.
+    Unsupported(String),
+}
+
+impl fmt::Display for GovXmlError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SizeLimit(msg) => write!(f, "size limit exceeded: {msg}"),
+            Self::Encoding(msg) => write!(f, "encoding error: {msg}"),
+            Self::XmlParse(msg) => write!(f, "XML parse error: {msg}"),
+            Self::Zip(msg) => write!(f, "ZIP error: {msg}"),
+            Self::Xslt(msg) => write!(f, "XSLT error: {msg}"),
+            Self::InvalidDefinition(msg) => write!(f, "invalid XML view definition: {msg}"),
+            Self::Unsupported(msg) => write!(f, "unsupported operation: {msg}"),
+        }
+    }
+}
+
+impl Error for GovXmlError {}

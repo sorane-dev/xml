@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Result-tree serializer for HTML (non-void empty elements explicitly closed), XML, and Text.
+
+use crate::{error::GovXmlError, xml_util::escape_xml, xslt::OutputMethod};
+
+/// Result-tree node produced by the XSLT 1.0 evaluator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OutNode {
+    /// Output element with ordered attributes and child nodes.
+    Element {
+        tag: String,
+        attrs: Vec<(String, String)>,
+        children: Vec<OutNode>,
+    },
+    /// Output text node with optional `disable-output-escaping`.
+    Text {
+        text: String,
+        disable_escaping: bool,
+    },
+    /// Output XML/HTML comment.
+    Comment(String),
+}
+
+const HTML_VOID_ELEMENTS: &[&str] = &[
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
+    "track", "wbr",
+];
+
+const HTML_RAW_TEXT_ELEMENTS: &[&str] = &["style", "script"];
+
+/// Determine the effective output method when `xsl:output` omits `method`.
+pub fn detect_output_method(explicit: Option<OutputMethod>, nodes: &[OutNode]) -> OutputMethod {
+    if let Some(m) = explicit {
+        return m;
+    }
+    for node in nodes {
+        match node {
+            OutNode::Element { tag, .. } => {
+                return if tag.eq_ignore_ascii_case("html") {
+                    OutputMethod::Html
+                } else {
+                    OutputMethod::Xml
+                };
+            }
+            OutNode::Text { text, .. } if text.trim().is_empty() => continue,
+            OutNode::Comment(_) => continue,
+            OutNode::Text { .. } => return OutputMethod::Xml,
+        }
+    }
+    OutputMethod::Xml
+}
+
+/// Serialize a result tree according to `method`, enforcing `max_output_bytes`.
+pub fn serialize_nodes(
+    nodes: &[OutNode],
+    method: OutputMethod,
+    max_output_bytes: usize,
+) -> Result<String, GovXmlError> {
+    serialize_nodes_with_doctype(nodes, method, None, None, max_output_bytes)
+}
+
+/// Serialize a result tree with an optional explicit `<!DOCTYPE ...>` declaration from `xsl:output`.
+///
+/// When both `doctype_public` and `doctype_system` are `None`, no DOCTYPE is emitted so legacy
+/// HTML forms preserve Quirks Mode.
+pub fn serialize_nodes_with_doctype(
+    nodes: &[OutNode],
+    method: OutputMethod,
+    doctype_public: Option<&str>,
+    doctype_system: Option<&str>,
+    max_output_bytes: usize,
+) -> Result<String, GovXmlError> {
+    let mut out = String::new();
+    if matches!(method, OutputMethod::Html | OutputMethod::Xml)
+        && (doctype_public.is_some() || doctype_system.is_some())
+        && let Some(root_tag) = nodes.iter().find_map(|n| match n {
+            OutNode::Element { tag, .. } => Some(tag.as_str()),
+            _ => None,
+        })
+    {
+        let decl = match (doctype_public, doctype_system) {
+            (Some(pub_id), Some(sys_id)) => {
+                format!("<!DOCTYPE {root_tag} PUBLIC \"{pub_id}\" \"{sys_id}\">\n")
+            }
+            (Some(pub_id), None) => format!("<!DOCTYPE {root_tag} PUBLIC \"{pub_id}\">\n"),
+            (None, Some(sys_id)) => format!("<!DOCTYPE {root_tag} SYSTEM \"{sys_id}\">\n"),
+            (None, None) => String::new(),
+        };
+        push_checked(&mut out, &decl, max_output_bytes)?;
+    }
+    match method {
+        OutputMethod::Text => {
+            for node in nodes {
+                write_text_only(node, &mut out, max_output_bytes)?;
+            }
+        }
+        OutputMethod::Html => {
+            for node in nodes {
+                write_html(node, &mut out, false, max_output_bytes)?;
+            }
+        }
+        OutputMethod::Xml => {
+            for node in nodes {
+                write_xml(node, &mut out, max_output_bytes)?;
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn push_checked(out: &mut String, s: &str, limit: usize) -> Result<(), GovXmlError> {
+    if out.len().saturating_add(s.len()) > limit {
+        return Err(GovXmlError::SizeLimit(format!(
+            "XSLT output exceeds {limit} bytes"
+        )));
+    }
+    out.push_str(s);
+    Ok(())
+}
+
+fn write_text_only(node: &OutNode, out: &mut String, limit: usize) -> Result<(), GovXmlError> {
+    match node {
+        OutNode::Text { text, .. } => push_checked(out, text, limit)?,
+        OutNode::Element { children, .. } => {
+            for child in children {
+                write_text_only(child, out, limit)?;
+            }
+        }
+        OutNode::Comment(_) => {}
+    }
+    Ok(())
+}
+
+fn write_html(
+    node: &OutNode,
+    out: &mut String,
+    in_raw_text: bool,
+    limit: usize,
+) -> Result<(), GovXmlError> {
+    match node {
+        OutNode::Text {
+            text,
+            disable_escaping,
+        } => {
+            if in_raw_text || *disable_escaping {
+                push_checked(out, text, limit)?;
+            } else {
+                push_checked(out, &escape_html_text(text), limit)?;
+            }
+        }
+        OutNode::Comment(body) => {
+            push_checked(out, "<!--", limit)?;
+            push_checked(out, body, limit)?;
+            push_checked(out, "-->", limit)?;
+        }
+        OutNode::Element {
+            tag,
+            attrs,
+            children,
+        } => {
+            let lower = tag.to_ascii_lowercase();
+            push_checked(out, "<", limit)?;
+            push_checked(out, tag, limit)?;
+            for (k, v) in attrs {
+                push_checked(out, " ", limit)?;
+                push_checked(out, k, limit)?;
+                push_checked(out, "=\"", limit)?;
+                push_checked(out, &escape_html_attr(v), limit)?;
+                push_checked(out, "\"", limit)?;
+            }
+            push_checked(out, ">", limit)?;
+            if HTML_VOID_ELEMENTS.contains(&lower.as_str()) {
+                return Ok(());
+            }
+            let raw_child = HTML_RAW_TEXT_ELEMENTS.contains(&lower.as_str());
+            for child in children {
+                write_html(child, out, raw_child, limit)?;
+            }
+            // Non-void empty elements (e.g. <span>, <td>, <div>) always emit explicit closing tags.
+            push_checked(out, "</", limit)?;
+            push_checked(out, tag, limit)?;
+            push_checked(out, ">", limit)?;
+        }
+    }
+    Ok(())
+}
+
+fn write_xml(node: &OutNode, out: &mut String, limit: usize) -> Result<(), GovXmlError> {
+    match node {
+        OutNode::Text {
+            text,
+            disable_escaping,
+        } => {
+            if *disable_escaping {
+                push_checked(out, text, limit)?;
+            } else {
+                push_checked(out, &escape_xml_text(text), limit)?;
+            }
+        }
+        OutNode::Comment(body) => {
+            push_checked(out, "<!--", limit)?;
+            push_checked(out, body, limit)?;
+            push_checked(out, "-->", limit)?;
+        }
+        OutNode::Element {
+            tag,
+            attrs,
+            children,
+        } => {
+            push_checked(out, "<", limit)?;
+            push_checked(out, tag, limit)?;
+            for (k, v) in attrs {
+                push_checked(out, " ", limit)?;
+                push_checked(out, k, limit)?;
+                push_checked(out, "=\"", limit)?;
+                push_checked(out, &escape_xml(v), limit)?;
+                push_checked(out, "\"", limit)?;
+            }
+            if children.is_empty() {
+                push_checked(out, "/>", limit)?;
+            } else {
+                push_checked(out, ">", limit)?;
+                for child in children {
+                    write_xml(child, out, limit)?;
+                }
+                push_checked(out, "</", limit)?;
+                push_checked(out, tag, limit)?;
+                push_checked(out, ">", limit)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn escape_html_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn escape_html_attr(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn escape_xml_text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            c if c.is_control() && !matches!(c, '\n' | '\r' | '\t') => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Concatenate the plain-text content of a result-tree node list (skipping comments).
+pub(crate) fn nodes_plain_text(nodes: &[OutNode]) -> String {
+    let mut out = String::new();
+    for node in nodes {
+        match node {
+            OutNode::Text { text, .. } => out.push_str(text),
+            OutNode::Element { children, .. } => out.push_str(&nodes_plain_text(children)),
+            OutNode::Comment(_) => {}
+        }
+    }
+    out
+}

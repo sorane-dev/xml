@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Offline XMLDSig core verification for same-document references.
+//! Offline XMLDSig verification for standalone XML and package-local references.
 
 use std::collections::HashMap;
 
@@ -25,8 +25,10 @@ use x509_cert::{
 };
 
 use super::{
-    SignatureCheck, SignerTrust,
-    pki::{CertificatePathReport, CertificatePathStatus, CertificateValidator, RevocationStatus},
+    SignatureCheck, SignatureValidation, SignerTrust,
+    pki::CertificatePathReport,
+    pki::CertificateValidator,
+    timestamp::{TimestampEvidence, signer_paths},
 };
 use crate::{
     GovXmlError,
@@ -56,6 +58,11 @@ const MAX_XML_DEPTH: usize = 128;
 pub enum XmlReferenceTarget {
     /// The document node selected by an empty URI.
     Document,
+    /// A file selected by a detached reference within the supplied ZIP.
+    PackageEntry {
+        /// Exact normalized ZIP entry name.
+        name: String,
+    },
     /// An element selected by an ID fragment.
     Element {
         /// ID used to resolve the fragment.
@@ -99,6 +106,12 @@ pub struct XmlSignatureVerification {
     /// Path and revocation evidence when a certificate validator was supplied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub certificate_path: Option<CertificatePathReport>,
+    /// XAdES timestamps over the canonicalized SignatureValue element.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timestamps: Vec<TimestampEvidence>,
+    /// Certificate assessment at TSA-authenticated time, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub historical_certificate_path: Option<CertificatePathReport>,
 }
 
 impl XmlSignatureVerification {
@@ -122,7 +135,7 @@ impl XmlSignatureVerification {
 /// Results describe local integrity. PKI trust, XAdES policy, and referenced
 /// manifests require additional validation. No external resources are resolved.
 pub fn verify_xml_signatures(bytes: &[u8]) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
-    verify_xml(bytes, None)
+    verify_xml_signatures_with_policy(bytes, SignatureValidation::default())
 }
 
 /// Verify XML signature integrity and assess the matching document-signing certificate
@@ -134,12 +147,30 @@ pub fn verify_xml_signatures_with_trust(
     bytes: &[u8],
     validator: &CertificateValidator,
 ) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
-    verify_xml(bytes, Some(validator))
+    verify_xml_signatures_with_policy(
+        bytes,
+        SignatureValidation {
+            signer: Some(validator),
+            tsa: None,
+        },
+    )
 }
 
-fn verify_xml(
+/// Verify standalone XML with separately configured signer and TSA trust.
+pub fn verify_xml_signatures_with_policy(
     bytes: &[u8],
-    validator: Option<&CertificateValidator>,
+    policy: SignatureValidation<'_>,
+) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
+    verify_xml(bytes, policy, None)
+}
+
+pub(super) type PackageDigest<'a> =
+    dyn FnMut(&str) -> Result<Option<[u8; 32]>, SignatureCheck> + 'a;
+
+pub(super) fn verify_xml(
+    bytes: &[u8],
+    policy: SignatureValidation<'_>,
+    mut package_digest: Option<&mut PackageDigest<'_>>,
 ) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
     if bytes.len() > MAX_XML_SIGNATURE_INPUT_BYTES {
         return Err(GovXmlError::SizeLimit(format!(
@@ -168,9 +199,14 @@ fn verify_xml(
     if signatures.is_empty() {
         return Ok(Vec::new());
     }
-    if signatures.len() > MAX_SIGNATURES {
+    let (signature_limit, reference_limit) = if package_digest.is_some() {
+        (99, 256)
+    } else {
+        (MAX_SIGNATURES, MAX_REFERENCES)
+    };
+    if signatures.len() > signature_limit {
         return Err(GovXmlError::SizeLimit(format!(
-            "XML contains more than {MAX_SIGNATURES} signatures"
+            "XML contains more than {signature_limit} signatures"
         )));
     }
     validate_document_qnames(&doc).map_err(|error| GovXmlError::XmlParse(error.to_string()))?;
@@ -180,7 +216,17 @@ fn verify_xml(
     let mut count = 0;
     signatures
         .into_iter()
-        .map(|signature| verify_signature(&doc, &ids, signature, &mut count, validator))
+        .map(|signature| {
+            verify_signature(
+                &doc,
+                &ids,
+                signature,
+                &mut count,
+                reference_limit,
+                policy,
+                &mut package_digest,
+            )
+        })
         .collect()
 }
 
@@ -189,7 +235,9 @@ fn verify_signature(
     ids: &HashMap<String, NodeId>,
     signature: NodeId,
     count: &mut usize,
-    validator: Option<&CertificateValidator>,
+    reference_limit: usize,
+    policy: SignatureValidation<'_>,
+    package_digest: &mut Option<&mut PackageDigest<'_>>,
 ) -> Result<XmlSignatureVerification, GovXmlError> {
     let mut result = XmlSignatureVerification {
         id: attr(doc, signature, "Id").map(str::to_owned),
@@ -199,6 +247,8 @@ fn verify_signature(
         signer_trust: SignerTrust::NotEvaluated,
         xades_signer_certificate: None,
         certificate_path: None,
+        timestamps: Vec::new(),
+        historical_certificate_path: None,
     };
     let Ok(signed_info) = required_child(doc, signature, "SignedInfo") else {
         return Ok(result);
@@ -219,18 +269,19 @@ fn verify_signature(
         return Ok(result);
     }
     *count += references.len();
-    if *count > MAX_REFERENCES {
+    if *count > reference_limit {
         return Err(GovXmlError::SizeLimit(format!(
-            "XML contains more than {MAX_REFERENCES} signature references"
+            "XML contains more than {reference_limit} signature references"
         )));
     }
     result.references = references
         .iter()
-        .map(|&reference| verify_reference(doc, ids, signature, reference))
+        .map(|&reference| verify_reference(doc, ids, signature, reference, package_digest))
         .collect();
     match verify_signature_value(doc, signature, signed_info, *canonicalization, *method) {
         Ok(mut certificates) => {
             result.signature_value = SignatureCheck::Match;
+            result.timestamps = xades::timestamps(doc, signature, policy.tsa);
             let key_match = match certificates.matching.as_slice() {
                 [der] => Some(hex::encode(Sha256::digest(der))),
                 _ => None,
@@ -245,7 +296,7 @@ fn verify_signature(
                 && *check != SignatureCheck::Match
             {
                 result.matching_certificate_sha256 = key_match;
-                if let Some(validator) = validator {
+                if let Some(validator) = policy.signer {
                     result.certificate_path = Some(validator.indeterminate(
                         "XAdES signer certificate binding could not be established",
                     ));
@@ -263,19 +314,28 @@ fn verify_signature(
             };
             result.matching_certificate_sha256 =
                 unique_signer.map(|der| hex::encode(Sha256::digest(der)));
-            if let Some(validator) = validator {
-                let report = match unique_signer {
-                    Some(der) => validator.validate_signer(der, &certificates.other),
-                    None => validator
-                        .indeterminate("multiple embedded certificates match the signature key"),
+            if let Some(validator) = policy.signer {
+                let interval = (result.integrity_matches()
+                    && result.xades_signer_certificate == Some(SignatureCheck::Match))
+                .then(|| {
+                    result
+                        .timestamps
+                        .iter()
+                        .filter_map(TimestampEvidence::trusted_interval)
+                        .min_by_key(|&(_, end)| end)
+                })
+                .flatten();
+                let (report, historical) = match unique_signer {
+                    Some(der) => signer_paths(validator, der, &certificates.other, interval),
+                    None => (
+                        validator.indeterminate(
+                            "multiple embedded certificates match the signature key",
+                        ),
+                        None,
+                    ),
                 };
-                result.signer_trust = match (report.status, report.revocation) {
-                    (CertificatePathStatus::Rejected, _) | (_, RevocationStatus::Revoked) => {
-                        SignerTrust::Rejected
-                    }
-                    _ if report.meets_trust_requirements() => SignerTrust::PathValidated,
-                    _ => SignerTrust::Indeterminate,
-                };
+                result.signer_trust = SignerTrust::from_path(&report);
+                result.historical_certificate_path = historical;
                 result.certificate_path = Some(report);
             }
         }
@@ -364,6 +424,7 @@ fn verify_reference(
     ids: &HashMap<String, NodeId>,
     signature: NodeId,
     reference: NodeId,
+    package_digest: &mut Option<&mut PackageDigest<'_>>,
 ) -> XmlReferenceCheck {
     let uri = attr(doc, reference, "URI");
     let mut result = XmlReferenceCheck {
@@ -375,7 +436,15 @@ fn verify_reference(
     let Some(uri) = uri else {
         return result;
     };
-    match reference_digest(doc, ids, signature, reference, uri, &mut result) {
+    match reference_digest(
+        doc,
+        ids,
+        signature,
+        reference,
+        uri,
+        &mut result,
+        package_digest,
+    ) {
         Ok(matches) => {
             result.digest = if matches {
                 SignatureCheck::Match
@@ -395,7 +464,29 @@ fn reference_digest(
     reference: NodeId,
     uri: &str,
     report: &mut XmlReferenceCheck,
+    package_digest: &mut Option<&mut PackageDigest<'_>>,
 ) -> Result<bool, SignatureCheck> {
+    let (transforms, expected) = reference_fields(doc, reference)?;
+    if !uri.is_empty() && !uri.starts_with('#') {
+        let resolve = package_digest
+            .as_deref_mut()
+            .ok_or_else(|| unsupported("external reference"))?;
+        if transforms.is_some() {
+            return Err(unsupported("transforms on a package file reference"));
+        }
+        if std::iter::successors(Some(reference), |&node| doc.parent(node)).any(|node| {
+            doc.get_attribute_exact(node, Some("http://www.w3.org/XML/1998/namespace"), "base")
+                .is_some()
+        }) {
+            return Err(unsupported("xml:base on a package file reference"));
+        }
+        let name = package_file_name(uri)?;
+        report.target = Some(XmlReferenceTarget::PackageEntry {
+            name: name.to_string(),
+        });
+        let digest = resolve(&name)?.ok_or_else(|| unavailable("package entry is missing"))?;
+        return Ok(digest == expected);
+    }
     let (target, coverage) = if uri.is_empty() {
         (doc.root(), XmlReferenceTarget::Document)
     } else {
@@ -429,17 +520,6 @@ fn reference_digest(
             },
         )
     };
-    let children: Vec<_> = child_elements(doc, reference).collect();
-    let (transforms, digest_method, digest_value) = match children.as_slice() {
-        [method, value] => (None, *method, *value),
-        [transforms, method, value] if is_dsig(doc, *transforms, "Transforms") => {
-            (Some(*transforms), *method, *value)
-        }
-        _ => return Err(unavailable("invalid Reference structure")),
-    };
-    if !is_dsig(doc, digest_method, "DigestMethod") || !is_dsig(doc, digest_value, "DigestValue") {
-        return Err(unavailable("invalid Reference digest fields"));
-    }
     let (enveloped, mode, prefixes) = reference_transforms(doc, transforms)?;
     let mut nodes = NodeSet::tree_without_comments(target, doc);
     if enveloped && nodes.contains_id(signature) {
@@ -453,12 +533,53 @@ fn reference_digest(
     }
     report.target = Some(coverage);
 
-    require_algorithm(doc, digest_method, SHA256)?;
-    let expected = decode_base64(doc, digest_value, 128)?;
-    if expected.len() != 32 {
-        return Err(unavailable("expected a 32-byte SHA-256 digest value"));
+    Ok(canonical_digest(doc, mode, &nodes, &prefixes)? == expected)
+}
+
+fn reference_fields(
+    doc: &Document<'_>,
+    reference: NodeId,
+) -> Result<(Option<NodeId>, [u8; 32]), SignatureCheck> {
+    let children: Vec<_> = child_elements(doc, reference).collect();
+    let (transforms, digest_method, digest_value) = match children.as_slice() {
+        [method, value] => (None, *method, *value),
+        [transforms, method, value] if is_dsig(doc, *transforms, "Transforms") => {
+            (Some(*transforms), *method, *value)
+        }
+        _ => return Err(unavailable("invalid Reference structure")),
+    };
+    if !is_dsig(doc, digest_method, "DigestMethod") || !is_dsig(doc, digest_value, "DigestValue") {
+        return Err(unavailable("invalid Reference digest fields"));
     }
-    Ok(canonical_digest(doc, mode, &nodes, &prefixes)?.as_slice() == expected)
+    require_algorithm(doc, digest_method, SHA256)?;
+    let expected = decode_base64(doc, digest_value, 128)?
+        .try_into()
+        .map_err(|_| unavailable("expected a 32-byte SHA-256 digest value"))?;
+    Ok((transforms, expected))
+}
+
+fn package_file_name(uri: &str) -> Result<std::borrow::Cow<'_, str>, SignatureCheck> {
+    if uri.bytes().any(|byte| matches!(byte, b'#' | b'?'))
+        || uri.as_bytes().iter().enumerate().any(|(index, &byte)| {
+            byte == b'%'
+                && !uri
+                    .as_bytes()
+                    .get(index + 1..index + 3)
+                    .is_some_and(|digits| digits.iter().all(u8::is_ascii_hexdigit))
+        })
+    {
+        return Err(unsupported("expected a package-local filename URI"));
+    }
+    let name = percent_decode_str(uri)
+        .decode_utf8()
+        .map_err(|_| unavailable("package reference is not valid UTF-8"))?;
+    if matches!(name.as_ref(), "" | "." | "..")
+        || name.contains(['/', '\\', ':'])
+        || name.chars().any(char::is_control)
+    {
+        return Err(unsupported("expected a package-local filename URI"));
+    }
+    Ok(name)
 }
 
 fn reference_transforms(

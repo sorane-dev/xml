@@ -21,6 +21,23 @@ use x509_cert::{
 use crate::GovXmlError;
 
 const DOCUMENT_SIGNING: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.36");
+const TIME_STAMPING: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.8");
+
+#[derive(Clone, Copy)]
+enum SigningPurpose {
+    Document,
+    Timestamp,
+}
+
+impl SigningPurpose {
+    fn oid(self) -> ObjectIdentifier {
+        match self {
+            Self::Document => DOCUMENT_SIGNING,
+            Self::Timestamp => TIME_STAMPING,
+        }
+    }
+}
+
 const OCSP_NO_CHECK: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.48.1.5");
 const MIN_RSA_BITS: usize = 2048;
 const MAX_INTERMEDIATES: usize = 8;
@@ -139,11 +156,19 @@ pub struct CertificateValidator {
     ocsp_responses: Vec<(Vec<certval::ocsp::CertId>, Vec<u8>)>,
     has_crls: bool,
     check_revocation: bool,
+    purpose: SigningPurpose,
 }
 
 impl CertificateValidator {
     /// Parse and bound the explicitly supplied trust inputs.
     pub fn new(options: &CertificateValidationOptions) -> Result<Self, GovXmlError> {
+        Self::for_purpose(options, SigningPurpose::Document)
+    }
+
+    fn for_purpose(
+        options: &CertificateValidationOptions,
+        purpose: SigningPurpose,
+    ) -> Result<Self, GovXmlError> {
         check_input_sizes(options)?;
         let toi = TimeOfInterest::from_unix_secs(options.verification_time_unix_seconds)
             .map_err(|err| invalid_input(format!("invalid verification time: {err}")))?;
@@ -231,6 +256,7 @@ impl CertificateValidator {
             anchors,
             intermediates,
             ocsp_responses,
+            purpose,
             has_crls: !options.crls.is_empty(),
             check_revocation: options.require_revocation
                 || !options.crls.is_empty()
@@ -245,19 +271,63 @@ impl CertificateValidator {
         leaf_der: &[u8],
         embedded_intermediates: &[Vec<u8>],
     ) -> CertificatePathReport {
+        self.validate_at(
+            leaf_der,
+            embedded_intermediates,
+            self.settings.get_time_of_interest(),
+            self.check_revocation,
+        )
+    }
+
+    pub(super) fn verification_time(&self) -> u64 {
+        self.settings.get_time_of_interest().as_unix_secs()
+    }
+
+    pub(super) fn validate_historical(
+        &self,
+        leaf_der: &[u8],
+        embedded_intermediates: &[Vec<u8>],
+        time: u64,
+    ) -> CertificatePathReport {
+        match TimeOfInterest::from_unix_secs(time) {
+            Ok(toi) if !toi.is_disabled() && time <= self.verification_time() => {
+                self.validate_at(leaf_der, embedded_intermediates, toi, true)
+            }
+            _ => path_report(
+                time,
+                CertificatePathStatus::Indeterminate,
+                Some("invalid historical validation time".into()),
+            ),
+        }
+    }
+
+    fn validate_at(
+        &self,
+        leaf_der: &[u8],
+        embedded_intermediates: &[Vec<u8>],
+        toi: TimeOfInterest,
+        check_revocation: bool,
+    ) -> CertificatePathReport {
+        let result = |status, reason| path_report(toi.as_unix_secs(), status, Some(reason));
         if leaf_der.len() > MAX_CERTIFICATE_BYTES
             || embedded_intermediates.len() > MAX_TRUST_INPUTS_PER_TYPE
             || embedded_intermediates
                 .iter()
                 .any(|der| der.len() > MAX_CERTIFICATE_BYTES)
         {
-            return self.indeterminate("certificate inputs exceed processing limits");
+            return result(
+                CertificatePathStatus::Indeterminate,
+                "certificate inputs exceed processing limits".into(),
+            );
         }
         let Ok(leaf) = PDVCertificate::try_from(leaf_der) else {
-            return self.indeterminate("invalid signer certificate encoding");
+            return result(
+                CertificatePathStatus::Indeterminate,
+                "invalid signer certificate encoding".into(),
+            );
         };
-        if let Err(reason) = check_signing_certificate(&leaf) {
-            return self.result(CertificatePathStatus::Rejected, Some(reason));
+        if let Err(reason) = check_signing_certificate(&leaf, self.purpose) {
+            return result(CertificatePathStatus::Rejected, reason);
         }
         let mut intermediates = self.intermediates.clone();
         for der in embedded_intermediates {
@@ -274,8 +344,12 @@ impl CertificateValidator {
                     .iter()
                     .any(|(_, anchor)| anchor.as_bytes() == cert.as_bytes())
         });
+        let mut settings = self.settings.clone();
+        settings.set_time_of_interest(toi);
         let mut search = PathSearch {
             validator: self,
+            settings: &settings,
+            check_revocation,
             leaf: &leaf,
             intermediates: &intermediates,
             path: Vec::new(),
@@ -292,29 +366,25 @@ impl CertificateValidator {
                 .as_ref()
                 .is_some_and(|best| best.status == CertificatePathStatus::Validated)
         {
-            return self.indeterminate("certificate path search reached its processing limit");
+            return result(
+                CertificatePathStatus::Indeterminate,
+                "certificate path search reached its processing limit".into(),
+            );
         }
-        search
-            .best
-            .unwrap_or_else(|| self.indeterminate("no path to a supplied trust anchor"))
+        search.best.unwrap_or_else(|| {
+            result(
+                CertificatePathStatus::Indeterminate,
+                "no path to a supplied trust anchor".into(),
+            )
+        })
     }
 
     pub(crate) fn indeterminate(&self, reason: impl Into<String>) -> CertificatePathReport {
-        self.result(CertificatePathStatus::Indeterminate, Some(reason.into()))
-    }
-
-    fn result(
-        &self,
-        status: CertificatePathStatus,
-        reason: Option<String>,
-    ) -> CertificatePathReport {
-        CertificatePathReport {
-            verification_time_unix_seconds: self.settings.get_time_of_interest().as_unix_secs(),
-            status,
-            chain: Vec::new(),
-            revocation: RevocationStatus::NotChecked,
-            reason,
-        }
+        path_report(
+            self.verification_time(),
+            CertificatePathStatus::Indeterminate,
+            Some(reason.into()),
+        )
     }
 
     fn evaluate_path(
@@ -322,24 +392,33 @@ impl CertificateValidator {
         leaf: &PDVCertificate,
         intermediates: Vec<PDVCertificate>,
         anchor: &(Certificate, PDVTrustAnchorChoice),
+        settings: &CertificationPathSettings,
+        check_revocation: bool,
     ) -> CertificatePathReport {
+        let result = |status, reason| {
+            path_report(
+                settings.get_time_of_interest().as_unix_secs(),
+                status,
+                reason,
+            )
+        };
         let (cert, anchor) = anchor;
-        if !allows_document_signing(cert.tbs_certificate()) {
-            return self.result(
+        if !allows_signing(cert.tbs_certificate(), self.purpose, false) {
+            return result(
                 CertificatePathStatus::Rejected,
-                Some("trust-anchor EKU excludes document signing".into()),
+                Some("trust-anchor EKU excludes the required signing purpose".into()),
             );
         }
         for intermediate in &intermediates {
             let tbs = intermediate.decoded().tbs_certificate();
-            if !allows_document_signing(tbs) {
-                return self.result(
+            if !allows_signing(tbs, self.purpose, false) {
+                return result(
                     CertificatePathStatus::Rejected,
-                    Some("intermediate EKU excludes document signing".into()),
+                    Some("intermediate EKU excludes the required signing purpose".into()),
                 );
             }
             if has_ocsp_no_check(tbs) {
-                return self.result(
+                return result(
                     CertificatePathStatus::Rejected,
                     Some("OCSP responder no-check extension on an intermediate CA".into()),
                 );
@@ -347,12 +426,12 @@ impl CertificateValidator {
         }
         let mut path = CertificationPath::new(anchor.clone(), intermediates, leaf.clone());
         let (mut settings, mut diagnostics, basic) =
-            validate_one_path_local(&self.env, &self.settings, &path);
+            validate_one_path_local(&self.env, settings, &path);
         if let Err(error) = basic {
-            return self.result(path_failure_status(error), Some(error.to_string()));
+            return result(path_failure_status(error), Some(error.to_string()));
         }
 
-        let mut report = self.result(CertificatePathStatus::Validated, None);
+        let mut report = result(CertificatePathStatus::Validated, None);
         report.chain = std::iter::once(leaf)
             .chain(path.intermediates.iter().rev())
             .map(|cert| entry(cert.as_bytes(), cert.decoded().tbs_certificate().subject()))
@@ -361,7 +440,7 @@ impl CertificateValidator {
                 cert.tbs_certificate().subject(),
             )))
             .collect();
-        if !self.check_revocation {
+        if !check_revocation {
             return report;
         }
         settings.set_check_revocation_status(true);
@@ -421,8 +500,35 @@ impl CertificateValidator {
     }
 }
 
+fn path_report(
+    verification_time_unix_seconds: u64,
+    status: CertificatePathStatus,
+    reason: Option<String>,
+) -> CertificatePathReport {
+    CertificatePathReport {
+        verification_time_unix_seconds,
+        status,
+        chain: Vec::new(),
+        revocation: RevocationStatus::NotChecked,
+        reason,
+    }
+}
+
+/// Offline certificate validator limited to RFC 3161 timestamping authorities.
+pub struct TimestampValidator(pub(super) CertificateValidator);
+
+impl TimestampValidator {
+    /// Configure explicit TSA CA anchors and optional offline revocation evidence.
+    /// The verification time bounds how far into the future a token may claim to be issued.
+    pub fn new(options: &CertificateValidationOptions) -> Result<Self, GovXmlError> {
+        CertificateValidator::for_purpose(options, SigningPurpose::Timestamp).map(Self)
+    }
+}
+
 struct PathSearch<'a> {
     validator: &'a CertificateValidator,
+    settings: &'a CertificationPathSettings,
+    check_revocation: bool,
     leaf: &'a PDVCertificate,
     intermediates: &'a [PDVCertificate],
     // Candidate intermediates in leaf-to-anchor order.
@@ -449,7 +555,13 @@ impl PathSearch<'_> {
                 .rev()
                 .map(|&idx| self.intermediates[idx].clone())
                 .collect();
-            let report = validator.evaluate_path(self.leaf, intermediates, anchor);
+            let report = validator.evaluate_path(
+                self.leaf,
+                intermediates,
+                anchor,
+                self.settings,
+                self.check_revocation,
+            );
             if report.meets_trust_requirements() {
                 return Some(report);
             }
@@ -501,17 +613,25 @@ fn rank(report: &CertificatePathReport) -> u8 {
     }
 }
 
-fn allows_document_signing<P: x509_cert::certificate::Profile>(
+fn allows_signing<P: x509_cert::certificate::Profile>(
     tbs: &x509_cert::certificate::TbsCertificateInner<P>,
+    purpose: SigningPurpose,
+    leaf: bool,
 ) -> bool {
     match tbs.get_extension::<ExtendedKeyUsage>() {
+        result if leaf && matches!(purpose, SigningPurpose::Timestamp) => {
+            matches!(result, Ok(Some((true, usages))) if usages.0.as_slice() == [TIME_STAMPING])
+        }
         Ok(None) => true,
-        Ok(Some((_, usages))) => usages.0.contains(&DOCUMENT_SIGNING),
+        Ok(Some((_, usages))) => usages.0.contains(&purpose.oid()),
         Err(_) => false,
     }
 }
 
-fn check_signing_certificate(certificate: &PDVCertificate) -> Result<(), String> {
+fn check_signing_certificate(
+    certificate: &PDVCertificate,
+    purpose: SigningPurpose,
+) -> Result<(), String> {
     let tbs = certificate.decoded().tbs_certificate();
     if has_ocsp_no_check(tbs) {
         return Err("OCSP responder no-check extension on the document signer".into());
@@ -528,8 +648,8 @@ fn check_signing_certificate(certificate: &PDVCertificate) -> Result<(), String>
     if usage.is_some_and(|(_, usage)| !(usage.digital_signature() || usage.non_repudiation())) {
         return Err("signer key usage does not permit document signing".into());
     }
-    if !allows_document_signing(tbs) {
-        return Err("signer EKU excludes document signing".into());
+    if !allows_signing(tbs, purpose, true) {
+        return Err("signer EKU excludes the required signing purpose".into());
     }
     if let Ok(key) = PublicKey::try_from(tbs.subject_public_key_info().owned_to_ref())
         && key.n().as_ref().bit_width() < MIN_RSA_BITS as u32

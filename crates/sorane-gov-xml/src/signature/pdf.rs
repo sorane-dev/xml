@@ -1,0 +1,425 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Verification of detached CMS and RFC 3161 timestamps in PDF signatures.
+
+use std::collections::BTreeSet;
+
+use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId, StringFormat};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::{
+    SignatureCheck, SignatureValidation, SignerTrust,
+    cms::{self, MAX_CMS_BYTES, malformed, oid, unavailable, unsupported},
+    pki::CertificatePathReport,
+    timestamp::{TimestampEvidence, inspect_token, signer_paths},
+};
+use crate::GovXmlError;
+
+/// Maximum PDF input size for signature verification.
+pub const MAX_PDF_SIGNATURE_INPUT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_PDF_STREAM_BYTES: usize = 4 * 1024 * 1024;
+const MAX_FIELDS: usize = 4096;
+const MAX_SIGNATURES: usize = 16;
+const DATA: der::asn1::ObjectIdentifier = oid("1.2.840.113549.1.7.1");
+const SIGNATURE_TIMESTAMP: der::asn1::ObjectIdentifier = oid("1.2.840.113549.1.9.16.2.14");
+
+/// Revision coverage established from the original PDF bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PdfCoverage {
+    /// The ByteRange and Contents binding could not be established.
+    Unverified,
+    /// The signature covers a PDF revision before the end of the supplied file.
+    EarlierRevision,
+    /// The signature covers the supplied PDF through its final byte.
+    CurrentRevision,
+}
+
+/// Result for a signature dictionary reached through the PDF's form fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PdfSignatureVerification {
+    /// Signature dictionary object number and generation.
+    pub object_id: (u32, u16),
+    /// Signature dictionary SubFilter.
+    pub sub_filter: String,
+    /// Whether this entry is a document timestamp.
+    pub document_timestamp: bool,
+    /// Two signed byte ranges as offset/length pairs.
+    pub byte_range: Option<[usize; 4]>,
+    /// End offset of the checked revision.
+    pub signed_revision_end: Option<usize>,
+    /// Scope of the ByteRange, independent of the signature check.
+    pub coverage: PdfCoverage,
+    /// Result of checking CMS or the RFC 3161 token and signed bytes.
+    pub check: SignatureCheck,
+    /// SHA-256 fingerprint of the CMS signing certificate.
+    pub matching_certificate_sha256: Option<String>,
+    /// Document signing certificate trust.
+    pub signer_trust: SignerTrust,
+    /// Document signer path and revocation report, when requested.
+    pub certificate_path: Option<CertificatePathReport>,
+    /// Certificate assessment at authenticated timestamp time, when available.
+    pub historical_certificate_path: Option<CertificatePathReport>,
+    /// A CMS signature-value timestamp or PDF document timestamp, if present.
+    pub timestamp: Option<TimestampEvidence>,
+}
+
+/// Check signatures reachable through the current AcroForm, using original PDF bytes.
+///
+/// The supported profile uses an unencrypted PDF with indirect signature dictionaries,
+/// direct ByteRange arrays and hexadecimal Contents strings.
+pub fn verify_pdf_signatures(
+    bytes: &[u8],
+    policy: SignatureValidation<'_>,
+) -> Result<Vec<PdfSignatureVerification>, GovXmlError> {
+    if bytes.len() > MAX_PDF_SIGNATURE_INPUT_BYTES {
+        return Err(GovXmlError::SizeLimit(
+            "PDF signature input limit exceeded".into(),
+        ));
+    }
+    let doc =
+        load_pdf(bytes).ok_or_else(|| pdf_error("could not read a strict, unencrypted PDF"))?;
+    signature_ids(&doc)?
+        .into_iter()
+        .map(|id| {
+            let dict = doc
+                .objects
+                .get(&id)
+                .and_then(|value| value.as_dict().ok())
+                .ok_or_else(|| pdf_error("signature field does not identify a dictionary"))?;
+            Ok(verify_signature(bytes, id, dict, policy))
+        })
+        .collect()
+}
+
+fn load_pdf(bytes: &[u8]) -> Option<Document> {
+    let xref_offset = footer_xref(bytes)?;
+    let doc = Document::load_mem_with_options(
+        bytes,
+        LoadOptions {
+            strict: true,
+            max_decompressed_size: Some(MAX_PDF_STREAM_BYTES),
+            ..LoadOptions::default()
+        },
+    )
+    .ok()?;
+    (doc.xref_start == xref_offset
+        && doc.xref_recovery.is_none()
+        && !doc.is_encrypted()
+        && doc.encryption_state.is_none())
+    .then_some(doc)
+}
+
+fn footer_xref(bytes: &[u8]) -> Option<usize> {
+    let tail = bytes
+        .get(bytes.len().saturating_sub(1024)..)?
+        .trim_ascii_end();
+    let before_eof = tail.strip_suffix(b"%%EOF")?;
+    if !before_eof.ends_with(b"\n") && !before_eof.ends_with(b"\r") {
+        return None;
+    }
+    let before_eof = before_eof.trim_ascii_end();
+    let separator = before_eof
+        .iter()
+        .rposition(|byte| matches!(*byte, b'\r' | b'\n'))?;
+    let (start, offset) = before_eof.split_at(separator);
+    let keyword = start.trim_ascii_end().strip_suffix(b"startxref")?;
+    if !keyword.ends_with(b"\n") && !keyword.ends_with(b"\r") {
+        return None;
+    }
+    let offset = offset.trim_ascii();
+    if offset.is_empty() || !offset.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let offset = std::str::from_utf8(offset).ok()?.parse().ok()?;
+    (offset < bytes.len()).then_some(offset)
+}
+
+fn signature_ids(doc: &Document) -> Result<BTreeSet<ObjectId>, GovXmlError> {
+    let catalog = doc.catalog().map_err(|_| pdf_error("missing catalog"))?;
+    if !catalog.has(b"AcroForm") {
+        return Ok(BTreeSet::new());
+    }
+    let form = catalog
+        .get_deref(b"AcroForm", doc)
+        .and_then(Object::as_dict)
+        .map_err(|_| pdf_error("invalid AcroForm"))?;
+    let fields = form
+        .get_deref(b"Fields", doc)
+        .and_then(Object::as_array)
+        .map_err(|_| pdf_error("invalid AcroForm fields"))?;
+    if fields.len() > MAX_FIELDS {
+        return Err(GovXmlError::SizeLimit(
+            "PDF form field limit exceeded".into(),
+        ));
+    }
+    let mut pending: Vec<_> = fields.iter().map(|field| (field, false)).collect();
+    let mut visited = BTreeSet::new();
+    let mut signatures = BTreeSet::new();
+    let mut count = 0;
+    while let Some((object, inherits_sig)) = pending.pop() {
+        count += 1;
+        if pending.len() + count > MAX_FIELDS {
+            return Err(GovXmlError::SizeLimit(
+                "PDF form field limit exceeded".into(),
+            ));
+        }
+        let (id, resolved) = doc
+            .dereference(object)
+            .map_err(|_| pdf_error("invalid PDF form field reference"))?;
+        if id.is_some_and(|id| !visited.insert(id)) {
+            return Err(pdf_error("repeated or cyclic PDF form field"));
+        }
+        let field = resolved
+            .as_dict()
+            .map_err(|_| pdf_error("invalid PDF form field"))?;
+        let is_sig = field
+            .get(b"FT")
+            .ok()
+            .map_or(inherits_sig, |kind| kind.as_name().ok() == Some(b"Sig"));
+        if is_sig
+            && let Ok(value) = field.get(b"V")
+            && !matches!(value, Object::Null)
+        {
+            let id = value
+                .as_reference()
+                .map_err(|_| pdf_error("signature dictionary must be indirect"))?;
+            signatures.insert(id);
+            if signatures.len() > MAX_SIGNATURES {
+                return Err(GovXmlError::SizeLimit(
+                    "PDF signature count limit exceeded".into(),
+                ));
+            }
+        }
+        if field.has(b"Kids") {
+            let kids = field
+                .get_deref(b"Kids", doc)
+                .and_then(Object::as_array)
+                .map_err(|_| pdf_error("invalid PDF form field children"))?;
+            if pending.len() + count + kids.len() > MAX_FIELDS {
+                return Err(GovXmlError::SizeLimit(
+                    "PDF form field limit exceeded".into(),
+                ));
+            }
+            pending.extend(kids.iter().map(|child| (child, is_sig)));
+        }
+    }
+    Ok(signatures)
+}
+
+fn verify_signature(
+    bytes: &[u8],
+    id: ObjectId,
+    dict: &Dictionary,
+    policy: SignatureValidation<'_>,
+) -> PdfSignatureVerification {
+    let sub_filter = dict
+        .get(b"SubFilter")
+        .and_then(Object::as_name)
+        .unwrap_or_default();
+    let document_timestamp = sub_filter == b"ETSI.RFC3161";
+    let mut report = PdfSignatureVerification {
+        object_id: id,
+        sub_filter: String::from_utf8_lossy(sub_filter).into_owned(),
+        document_timestamp,
+        byte_range: None,
+        signed_revision_end: None,
+        coverage: PdfCoverage::Unverified,
+        check: unavailable("invalid PDF ByteRange or Contents span"),
+        matching_certificate_sha256: None,
+        signer_trust: SignerTrust::NotEvaluated,
+        certificate_path: None,
+        historical_certificate_path: None,
+        timestamp: None,
+    };
+    let Some([0, gap_start, gap_end, tail]) = byte_range(dict) else {
+        return report;
+    };
+    report.byte_range = Some([0, gap_start, gap_end, tail]);
+    let Some(end) = gap_end.checked_add(tail).filter(|&end| end <= bytes.len()) else {
+        return report;
+    };
+    let Ok(Object::String(contents, StringFormat::Hexadecimal)) = dict.get(b"Contents") else {
+        return report;
+    };
+    if gap_start >= gap_end
+        || tail == 0
+        || !bind_contents(&bytes[..end], id, dict, gap_start, gap_end, contents)
+    {
+        return report;
+    }
+    report.signed_revision_end = Some(end);
+    report.coverage = if end == bytes.len() {
+        PdfCoverage::CurrentRevision
+    } else {
+        PdfCoverage::EarlierRevision
+    };
+
+    let signed = [&bytes[..gap_start], &bytes[gap_end..end]];
+    let kind = match dict.get(b"Type").map(Object::as_name) {
+        Ok(Ok(kind)) => Some(kind),
+        Err(_) => None,
+        Ok(Err(_)) => {
+            report.check = unavailable("invalid PDF signature dictionary Type");
+            return report;
+        }
+    };
+    let checked = match (kind, sub_filter) {
+        (Some(b"DocTimeStamp") | None, b"ETSI.RFC3161") => {
+            let stamp = inspect_token(contents, &signed, true, policy.tsa);
+            let status = stamp.check.clone();
+            report.timestamp = Some(stamp);
+            Ok(status)
+        }
+        (Some(b"Sig") | None, b"ETSI.CAdES.detached" | b"adbe.pkcs7.detached") => {
+            check_detached(contents, &signed, policy, &mut report)
+        }
+        _ => Err(unsupported("PDF signature type or SubFilter")),
+    };
+    report.check = checked.unwrap_or_else(|check| check);
+    report
+}
+
+fn byte_range(dict: &Dictionary) -> Option<[usize; 4]> {
+    let range = dict.get(b"ByteRange").ok()?.as_array().ok()?;
+    let [start, first, second, last] = range.as_slice() else {
+        return None;
+    };
+    let number = |value: &Object| usize::try_from(value.as_i64().ok()?).ok();
+    Some([
+        number(start)?,
+        number(first)?,
+        number(second)?,
+        number(last)?,
+    ])
+}
+
+fn bind_contents(
+    revision: &[u8],
+    id: ObjectId,
+    dict: &Dictionary,
+    gap_start: usize,
+    gap_end: usize,
+    contents: &[u8],
+) -> bool {
+    if contents.is_empty()
+        || contents.len() > MAX_CMS_BYTES
+        || gap_end - gap_start > 3 * MAX_CMS_BYTES
+    {
+        return false;
+    }
+    let gap = &revision[gap_start..gap_end];
+    let Some(hex) = gap
+        .strip_prefix(b"<")
+        .and_then(|bytes| bytes.strip_suffix(b">"))
+    else {
+        return false;
+    };
+    let mut digits = hex
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, byte)| !pdf_whitespace(*byte));
+    let Some((first_index, first)) = digits.next() else {
+        return false;
+    };
+    let filtered: Vec<_> = std::iter::once(first)
+        .chain(digits.map(|(_, digit)| digit))
+        .collect();
+    if hex::decode(filtered).ok().as_deref() != Some(contents) {
+        return false;
+    }
+
+    // Prove that this exact hex token is the selected dictionary's Contents.
+    // Changing a single hex digit preserves PDF lengths, offsets and grammar.
+    // In the parse of the shortened revision, only Contents may differ.
+    let mut probed = revision.to_owned();
+    let new_digit = if first == b'0' { b'1' } else { b'0' };
+    probed[gap_start + 1 + first_index] = new_digit;
+    let mut changed = contents.to_owned();
+    changed[0] = (changed[0] & 0x0f) | ((new_digit - b'0') << 4);
+    let Some(parsed) = load_pdf(&probed) else {
+        return false;
+    };
+    if !signature_ids(&parsed).is_ok_and(|ids| ids.contains(&id)) {
+        return false;
+    }
+    let Some(projected) = parsed.objects.get(&id).and_then(|obj| obj.as_dict().ok()) else {
+        return false;
+    };
+    match projected.get(b"Contents") {
+        Ok(Object::String(actual, StringFormat::Hexadecimal)) if actual == &changed => {}
+        _ => return false,
+    }
+    dict.len() == projected.len()
+        && dict
+            .iter()
+            .all(|(key, value)| key == b"Contents" || projected.get(key).ok() == Some(value))
+}
+
+fn pdf_whitespace(byte: u8) -> bool {
+    matches!(byte, 0 | b'\t' | b'\n' | b'\x0c' | b'\r' | b' ')
+}
+
+fn check_detached(
+    contents: &[u8],
+    signed: &[&[u8]],
+    policy: SignatureValidation<'_>,
+    report: &mut PdfSignatureVerification,
+) -> Result<SignatureCheck, SignatureCheck> {
+    let cms = cms::decode_signed_data(contents, true)?;
+    if cms.encap_content_info.econtent_type != DATA || cms.encap_content_info.econtent.is_some() {
+        return Err(unsupported("expected detached CMS data"));
+    }
+    let signer = cms
+        .signer_infos
+        .0
+        .get(0)
+        .filter(|_| cms.signer_infos.0.len() == 1)
+        .ok_or_else(|| unavailable("expected one CMS signer in PDF signature"))?;
+    let verified = cms::verify_signer(&cms, signer, signed)?;
+    if report.sub_filter == "ETSI.CAdES.detached" && !verified.has_certificate_binding {
+        return Err(unavailable(
+            "PAdES signer has no signed certificate binding",
+        ));
+    }
+    report.matching_certificate_sha256 = Some(hex::encode(Sha256::digest(&verified.certificate)));
+    if let Some(attrs) = &signer.unsigned_attrs {
+        report.timestamp = match cms::attribute(attrs, SIGNATURE_TIMESTAMP) {
+            Ok(Some(token)) => {
+                use der::Encode;
+                let encoded = token.to_der().map_err(|_| malformed())?;
+                Some(inspect_token(
+                    &encoded,
+                    &[signer.signature.as_bytes()],
+                    false,
+                    policy.tsa,
+                ))
+            }
+            Ok(None) => None,
+            Err(check) => Some(TimestampEvidence::failed(check)),
+        };
+    }
+    if let Some(validator) = policy.signer {
+        let interval = report
+            .timestamp
+            .as_ref()
+            .filter(|_| verified.has_certificate_binding)
+            .and_then(TimestampEvidence::trusted_interval);
+        let (selected, historical) = signer_paths(
+            validator,
+            &verified.certificate,
+            &verified.intermediates,
+            interval,
+        );
+        report.signer_trust = SignerTrust::from_path(&selected);
+        report.certificate_path = Some(selected);
+        report.historical_certificate_path = historical;
+    }
+    Ok(SignatureCheck::Match)
+}
+
+fn pdf_error(reason: &str) -> GovXmlError {
+    GovXmlError::Unsupported(format!("PDF signature verification: {reason}"))
+}

@@ -4,7 +4,7 @@
 
 use std::{
     env, fs,
-    io::Read,
+    io::{BufRead, BufReader, Read},
     path::Path,
     process::ExitCode,
     time::{SystemTime, UNIX_EPOCH},
@@ -14,14 +14,18 @@ use sorane_gov_xml::{
     FormatRegistry, PureRustXslt1Engine, SandboxOptions, XsltOptions, build_sandboxed_iframe_tag,
     render_official_package_with_registry, render_xml_with_xsl_with_registry,
     signature::{
+        SignatureCheck, SignatureValidation,
+        egov::{MAX_EGOV_ZIP_INPUT_BYTES, verify_egov_zip_with_policy},
+        pdf::{MAX_PDF_SIGNATURE_INPUT_BYTES, PdfCoverage, verify_pdf_signatures},
         pki::{
             CertificateValidationOptions, CertificateValidator, MAX_CERTIFICATE_BYTES,
             MAX_REVOCATION_EVIDENCE_BYTES, MAX_TOTAL_TRUST_INPUT_BYTES, MAX_TRUST_INPUTS_PER_TYPE,
+            TimestampValidator,
         },
-        xml::MAX_XML_SIGNATURE_INPUT_BYTES,
+        xml::{MAX_XML_SIGNATURE_INPUT_BYTES, verify_xml_signatures_with_policy},
     },
-    verify_xml_signatures, verify_xml_signatures_with_trust,
     xml_util::escape_html,
+    zip::is_zip_bytes,
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -66,7 +70,8 @@ fn print_usage() {
     eprintln!(
         "Usage:\n\
          \x20 sorane-gov-xml inspect <file.xml|file.zip> [--json|--html|--print-html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
-         \x20 sorane-gov-xml verify <file.xml> [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
+         \x20 sorane-gov-xml verify <file.xml|file.zip|file.pdf> [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
+         \x20     [--tsa-trust-anchor <cert>]... [--tsa-intermediate <cert>]... [--tsa-crl <file>]... [--tsa-ocsp <file>]...\n\
          \x20 sorane-gov-xml render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 sorane-gov-xml validate-view <view.json|dir>...\n\
          \x20 sorane-gov-xml list-formats [--json] [--view <view.json>]... [--views-dir <dir>]"
@@ -77,6 +82,7 @@ fn run_verify(args: &[String]) -> Result<ExitCode, String> {
     let mut path = None;
     let mut at = None;
     let mut options = CertificateValidationOptions::new(0, Vec::new());
+    let mut tsa = CertificateValidationOptions::new(0, Vec::new());
     let mut remaining_bytes = MAX_TOTAL_TRUST_INPUT_BYTES;
     let mut args = args.iter().map(String::as_str);
     while let Some(arg) = args.next() {
@@ -94,6 +100,14 @@ fn run_verify(args: &[String]) -> Result<ExitCode, String> {
             "--crl" => (&mut options.crls, "X509 CRL", MAX_REVOCATION_EVIDENCE_BYTES),
             "--ocsp" => (
                 &mut options.ocsp_responses,
+                "OCSP RESPONSE",
+                MAX_REVOCATION_EVIDENCE_BYTES,
+            ),
+            "--tsa-trust-anchor" => (&mut tsa.trust_anchors, "CERTIFICATE", MAX_CERTIFICATE_BYTES),
+            "--tsa-intermediate" => (&mut tsa.intermediates, "CERTIFICATE", MAX_CERTIFICATE_BYTES),
+            "--tsa-crl" => (&mut tsa.crls, "X509 CRL", MAX_REVOCATION_EVIDENCE_BYTES),
+            "--tsa-ocsp" => (
+                &mut tsa.ocsp_responses,
                 "OCSP RESPONSE",
                 MAX_REVOCATION_EVIDENCE_BYTES,
             ),
@@ -116,7 +130,7 @@ fn run_verify(args: &[String]) -> Result<ExitCode, String> {
             flag if flag.starts_with('-') => return Err(format!("unknown flag '{flag}'")),
             input => {
                 if path.replace(input).is_some() {
-                    return Err("expected a single XML input path".into());
+                    return Err("expected a single input path".into());
                 }
                 continue;
             }
@@ -131,17 +145,27 @@ fn run_verify(args: &[String]) -> Result<ExitCode, String> {
         remaining_bytes -= der.len();
         group.push(der);
     }
-    let path = path.ok_or("missing XML input file path")?;
+    let path = path.ok_or("missing input file path")?;
     let trust_requested = !options.trust_anchors.is_empty();
+    let tsa_requested = !tsa.trust_anchors.is_empty();
     if !trust_requested
-        && (at.is_some()
-            || remaining_bytes != MAX_TOTAL_TRUST_INPUT_BYTES
+        && (!options.intermediates.is_empty()
+            || !options.crls.is_empty()
+            || !options.ocsp_responses.is_empty()
             || options.require_revocation)
     {
         return Err("certificate validation options require --trust-anchor".into());
     }
-    let bytes = read_limited_file(path, MAX_XML_SIGNATURE_INPUT_BYTES)?;
-    let signatures = if trust_requested {
+    if !tsa_requested
+        && (!tsa.intermediates.is_empty() || !tsa.crls.is_empty() || !tsa.ocsp_responses.is_empty())
+    {
+        return Err("timestamp validation options require --tsa-trust-anchor".into());
+    }
+    if at.is_some() && !trust_requested && !tsa_requested {
+        return Err("--at requires certificate or timestamp trust anchors".into());
+    }
+    let bytes = read_signature_input(path)?;
+    if trust_requested || tsa_requested {
         options.verification_time_unix_seconds = match at {
             Some(value) => value,
             None => SystemTime::now()
@@ -149,24 +173,83 @@ fn run_verify(args: &[String]) -> Result<ExitCode, String> {
                 .map_err(|err| err.to_string())?
                 .as_secs(),
         };
-        let validator = CertificateValidator::new(&options).map_err(|err| err.to_string())?;
-        verify_xml_signatures_with_trust(&bytes, &validator)
-    } else {
-        verify_xml_signatures(&bytes)
+        tsa.verification_time_unix_seconds = options.verification_time_unix_seconds;
     }
-    .map_err(|err| err.to_string())?;
-    let json = serde_json::to_string_pretty(&signatures).map_err(|err| err.to_string())?;
-    println!("{json}");
-    if signatures.is_empty()
-        || signatures.iter().any(|sig| {
-            !sig.integrity_matches()
-                || (trust_requested
-                    && !sig
+    let validator = trust_requested
+        .then(|| CertificateValidator::new(&options))
+        .transpose()
+        .map_err(|err| err.to_string())?;
+    let tsa = tsa_requested
+        .then(|| TimestampValidator::new(&tsa))
+        .transpose()
+        .map_err(|err| err.to_string())?;
+    let policy = SignatureValidation {
+        signer: validator.as_ref(),
+        tsa: tsa.as_ref(),
+    };
+    if bytes.starts_with(b"%PDF-") {
+        let reports = verify_pdf_signatures(&bytes, policy).map_err(|err| err.to_string())?;
+        let json = serde_json::to_string_pretty(&reports).map_err(|err| err.to_string())?;
+        println!("{json}");
+        let current = reports.iter().any(|report| {
+            report.coverage == PdfCoverage::CurrentRevision && !report.document_timestamp
+        });
+        let valid = reports.iter().all(|report| {
+            report.check == SignatureCheck::Match
+                && (!tsa_requested
+                    || report
+                        .timestamp
+                        .as_ref()
+                        .is_some_and(|stamp| stamp.trusted_interval().is_some()))
+                && (!trust_requested
+                    || report.document_timestamp
+                    || report
                         .certificate_path
                         .as_ref()
-                        .is_some_and(|p| p.meets_trust_requirements()))
-        })
-    {
+                        .is_some_and(|path| path.meets_trust_requirements()))
+        });
+        return Ok(if current && valid {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
+    let signature_matches = |sig: &sorane_gov_xml::signature::xml::XmlSignatureVerification| {
+        sig.integrity_matches()
+            && (!tsa_requested
+                || sig
+                    .timestamps
+                    .iter()
+                    .any(|stamp| stamp.trusted_interval().is_some()))
+            && (!trust_requested
+                || sig
+                    .certificate_path
+                    .as_ref()
+                    .is_some_and(|path| path.meets_trust_requirements()))
+    };
+    if is_signature_zip(&bytes) {
+        let report = verify_egov_zip_with_policy(&bytes, policy).map_err(|err| err.to_string())?;
+        let json = serde_json::to_string_pretty(&report).map_err(|err| err.to_string())?;
+        println!("{json}");
+        return Ok(
+            if report.integrity_matches()
+                && report
+                    .sources
+                    .iter()
+                    .flat_map(|source| &source.signatures)
+                    .all(signature_matches)
+            {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            },
+        );
+    }
+    let signatures =
+        verify_xml_signatures_with_policy(&bytes, policy).map_err(|err| err.to_string())?;
+    let json = serde_json::to_string_pretty(&signatures).map_err(|err| err.to_string())?;
+    println!("{json}");
+    if signatures.is_empty() || !signatures.iter().all(signature_matches) {
         Ok(ExitCode::FAILURE)
     } else {
         Ok(ExitCode::SUCCESS)
@@ -188,10 +271,34 @@ fn parse_verification_time(text: &str) -> Result<u64, String> {
     Ok(seconds)
 }
 
-fn read_limited_file(path: &str, limit: usize) -> Result<Vec<u8>, String> {
+fn is_signature_zip(bytes: &[u8]) -> bool {
+    is_zip_bytes(bytes) || bytes.starts_with(b"PK\x05\x06")
+}
+
+fn read_signature_input(path: &str) -> Result<Vec<u8>, String> {
+    let mut reader = BufReader::new(open_input(path)?);
+    let head = reader
+        .fill_buf()
+        .map_err(|err| format!("failed to read '{path}': {err}"))?;
+    let limit = if is_signature_zip(head) {
+        MAX_EGOV_ZIP_INPUT_BYTES
+    } else if head.starts_with(b"%PDF-") {
+        MAX_PDF_SIGNATURE_INPUT_BYTES
+    } else {
+        MAX_XML_SIGNATURE_INPUT_BYTES
+    };
+    read_limited(reader, path, limit)
+}
+
+fn open_input(path: &str) -> Result<fs::File, String> {
+    fs::File::open(path).map_err(|err| format!("failed to open '{path}': {err}"))
+}
+
+fn read_limited(reader: impl Read, path: &str, limit: usize) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
-    fs::File::open(path)
-        .and_then(|file| file.take(limit as u64 + 1).read_to_end(&mut bytes))
+    reader
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
         .map_err(|err| format!("failed to read '{path}': {err}"))?;
     if bytes.len() > limit {
         return Err(format!("'{path}' exceeds the {limit}-byte input limit"));
@@ -200,7 +307,7 @@ fn read_limited_file(path: &str, limit: usize) -> Result<Vec<u8>, String> {
 }
 
 fn read_trust_input(path: &str, label: &str, limit: usize) -> Result<Vec<u8>, String> {
-    let bytes = read_limited_file(path, limit * 2 + 256)?;
+    let bytes = read_limited(open_input(path)?, path, limit * 2 + 256)?;
     let der = if bytes.starts_with(b"-----BEGIN ") {
         let (actual, der) = pem_rfc7468::decode_vec(&bytes)
             .map_err(|err| format!("invalid PEM in '{path}': {err}"))?;

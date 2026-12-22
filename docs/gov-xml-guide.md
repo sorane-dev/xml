@@ -24,8 +24,9 @@ Back to [README](../README.md) · [sorane-gov-xml crate README](../crates/sorane
 | `xslt` | Yes | Exposes `XsltEngine`, `PureRustXslt1Engine`, `sanitize_form_html`, `build_sandboxed_iframe_tag`, and `render_xml_with_xsl*`. |
 | `zip` | Yes | Enables the bounded Central-Directory ZIP reader (`CP932` filenames, Zip-Slip guard, nested ZIP expansion) and `render_official_package*`. |
 | `sorane-mark` | No | Exposes `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` and `SUPPORTED_FENCE_LANGUAGES`. |
-| `signature-verification` | No | Enables the XMLDSig integrity verification API. |
-| `cli` | No | Builds the `sorane-gov-xml` CLI, including `verify` for standalone XML. |
+| `signature-verification` | No | Enables XMLDSig, RFC 3161 and offline certificate validation. |
+| `pdf-signature-verification` | No | Enables the PDF signature verification API. |
+| `cli` | No | Builds the `sorane-gov-xml` CLI, including `verify` for XML, e-Gov application ZIPs and PDF. |
 | `wasm` | No | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` (`@sorane/gov-xml`). |
 
 ## Supported Japanese Official XML Formats and Dispatch Precedence
@@ -63,7 +64,7 @@ The inspection result shows descriptive metadata. Use the original XML bytes for
 
 Enable `signature-verification` for the Rust API `sorane_gov_xml::verify_xml_signatures`, or use the CLI's `verify` command or the full Wasm bundle. The verifier checks RSA-SHA256 with embedded X.509 certificates and SHA-256 digests for same-document references. It handles empty URIs, local ID fragments (including percent-encoded Japanese IDs), canonical XML 1.0 and 1.1, exclusive canonicalization, and the enveloped-signature transform. The original document encoding is decoded without replacing invalid bytes.
 
-Each signature report gives the `signature_value` check and each reference's `digest` check, with its resolved target and any exclusion of the containing signature. `match`, `mismatch`, `unsupported`, and `unavailable` describe these checks. `xades_signer_certificate` reports the SHA-2 digest binding in a verified `SigningCertificateV2` property when present. Files referenced outside the XML and XMLDSig manifests are reported as unsupported.
+Each signature report gives the `signature_value` check and each reference's `digest` check, with its resolved target and any exclusion of the containing signature. `match`, `mismatch`, `unsupported`, and `unavailable` describe these checks. `xades_signer_certificate` reports the SHA-2 digest binding in a verified `SigningCertificateV2` property when present. Standalone XML accepts same-document references. e-Gov ZIP verification also accepts sibling file references within the supplied archive.
 
 The CLI prints the reports as a JSON array in document order. Its exit code is zero when at least one signature is present and all signature values and all direct reference digests match. Check the reported targets to tell whether the data you need were covered.
 
@@ -75,7 +76,34 @@ The validator checks paths to the supplied anchors, validity windows, usage cons
 
 Pass issuer CRLs with `--crl` or OCSP responses with `--ocsp`. Supplying either requests revocation checks for every certificate below the anchor. Use `--require-revocation` to require evidence even when no files are available. The report distinguishes `good`, `revoked`, `unknown`, and `not_checked`. With trust options the CLI also requires satisfactory path and requested revocation results for a zero exit code. Trust inputs are local and neither the system root store nor certificate-provided URLs are consulted.
 
-The result applies at the chosen verification time. XAdES signing times and timestamps are metadata for this check, and full XAdES profile validation is a separate operation.
+#### e-Gov application ZIPs
+
+`verify application.zip` checks signatures in `kousei.xml` and
+`kousei<17-digit timestamp>.xml`. A detached reference is resolved by exact
+filename within the same ZIP directory and checked against the original entry
+contents. The report lists `covered_entries` and `uncovered_entries`. Review
+these lists against the files you expect to be signed. The Rust entry points are
+`signature::egov::verify_egov_zip` and `verify_egov_zip_with_policy`.
+
+#### RFC 3161 and PDF verification
+
+The verifier checks the RFC 3161 imprint over the canonicalized XML
+`SignatureValue`, or over the CMS signature value for PDF. The CLI accepts
+separate trust material for timestamp authorities via `--tsa-trust-anchor`,
+`--tsa-intermediate`, `--tsa-crl` and `--tsa-ocsp`. When TSA anchors are
+supplied, a successful exit requires a trusted timestamp for each signature.
+Past-time signer validation uses a signed certificate binding and requires
+applicable revocation evidence for both signing chains. The Rust
+`SignatureValidation` policy accepts independent document and TSA validators.
+
+`verify signed.pdf` checks detached CMS or document timestamps found through
+AcroForm signature fields. The report shows the checked byte range and whether
+it covers the current file or an earlier revision. A successful exit requires a
+valid approval signature covering the current file. Document timestamps supply
+time evidence for their own revision. PDF modification permissions, DSS
+validation material and XAdES archival profiles remain outside the supported
+profile. The Rust entry point is `signature::pdf::verify_pdf_signatures`.
+The PDF parser is enabled by the CLI feature and omitted from the packaged WebAssembly variants.
 
 ## Public Sniffing, Character Encodings, and Bounded XML Parsing
 

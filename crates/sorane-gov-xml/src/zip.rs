@@ -34,6 +34,10 @@ pub struct ZipEntryInfo {
     /// Uncompressed byte length declared in the Central Directory.
     pub uncompressed_size: usize,
     local_header_offset: usize,
+    #[cfg(feature = "signature-verification")]
+    flags: u16,
+    #[cfg(feature = "signature-verification")]
+    name_range: std::ops::Range<usize>,
     is_dir: bool,
 }
 
@@ -131,6 +135,10 @@ impl<'a> ZipArchive<'a> {
                 compressed_size,
                 uncompressed_size,
                 local_header_offset,
+                #[cfg(feature = "signature-verification")]
+                flags,
+                #[cfg(feature = "signature-verification")]
+                name_range: meta_end..name_end,
                 is_dir,
             });
             pos = next_pos;
@@ -205,6 +213,37 @@ impl<'a> ZipArchive<'a> {
                 "unsupported ZIP compression method {other} for '{name}'"
             ))),
         }
+    }
+
+    /// Read an entry for signature verification, requiring consistent ZIP headers.
+    #[cfg(feature = "signature-verification")]
+    pub(crate) fn read_signed_entry(&self, entry: &ZipEntryInfo) -> Result<Vec<u8>, GovXmlError> {
+        let invalid = || GovXmlError::Zip(format!("inconsistent ZIP headers for '{}'", entry.name));
+        let offset = entry.local_header_offset;
+        let header = self
+            .data
+            .get(offset..offset.saturating_add(30))
+            .ok_or_else(invalid)?;
+        let flags = read_u16(header, 6);
+        let length = usize::from(read_u16(header, 26));
+        let name_start = offset + header.len();
+        let local_name = self
+            .data
+            .get(name_start..name_start.saturating_add(length))
+            .ok_or_else(invalid)?;
+        if header[..4] != LFH_SIG
+            || flags & 1 != 0
+            || flags != entry.flags
+            || read_u16(header, 8) != entry.method
+            || local_name != &self.data[entry.name_range.clone()]
+        {
+            return Err(invalid());
+        }
+        let bytes = self.read_entry(&entry.name)?.ok_or_else(invalid)?;
+        if bytes.len() != entry.uncompressed_size {
+            return Err(invalid());
+        }
+        Ok(bytes)
     }
 
     /// Expand all entries into a sorted map, recursively expanding nested `.zip` archives

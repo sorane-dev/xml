@@ -21,7 +21,7 @@ build_variant() {
   fi
 }
 
-build_variant full --features wasm
+build_variant full --features wasm,signature-verification
 build_variant compact --no-default-features --features wasm
 
 cp "$repo/crates/sorane-gov-xml/wasm/loader.mjs" \

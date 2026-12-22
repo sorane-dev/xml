@@ -218,7 +218,7 @@ pub struct SignatureSummary {
     pub xades_has_signing_certificate: bool,
     /// Whether an XAdES timestamp element is present.
     pub xades_has_timestamp: bool,
-    /// Always `false` in this crate because PKI cryptographic verification is external.
+    /// Always `false` in inspection output. Use the separate XMLDSig verification API for integrity checks.
     pub verified: bool,
 }
 

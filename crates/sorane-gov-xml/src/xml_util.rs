@@ -19,7 +19,7 @@ pub const DEFAULT_MAX_XML_NODES: u32 = 65_536;
 /// Default maximum flattened leaf fields collected into a [`crate::GovDocument`].
 pub const DEFAULT_MAX_FIELDS: usize = 500;
 
-const XMLDSIG_NS: &str = "http://www.w3.org/2000/09/xmldsig#";
+pub(crate) const XMLDSIG_NS: &str = "http://www.w3.org/2000/09/xmldsig#";
 const XADES_NS_PREFIX: &str = "http://uri.etsi.org/01903/";
 
 #[derive(Clone, Copy)]
@@ -113,6 +113,65 @@ pub fn decode_xml_bytes(data: &[u8]) -> String {
     SHIFT_JIS.decode(data).0.into_owned()
 }
 
+#[cfg(feature = "signature-verification")]
+pub(crate) fn decode_signed_xml(data: &[u8]) -> Result<Cow<'_, str>, GovXmlError> {
+    use encoding_rs::UTF_8;
+
+    let (encoding, data, detected) = if let Some(rest) = data.strip_prefix(b"\xEF\xBB\xBF") {
+        (UTF_8, rest, true)
+    } else if let Some((endian, rest)) = detect_utf16(data) {
+        let encoding = match endian {
+            Utf16Endian::Le => UTF_16LE,
+            Utf16Endian::Be => UTF_16BE,
+        };
+        (encoding, rest, true)
+    } else {
+        let encoding = xml_declared_encoding(data)
+            .map(|label| signed_xml_encoding(&label))
+            .transpose()?
+            .unwrap_or(UTF_8);
+        if encoding == UTF_16LE || encoding == UTF_16BE {
+            return Err(GovXmlError::Encoding("expected UTF-16 XML bytes".into()));
+        }
+        (encoding, data, false)
+    };
+    let text = encoding
+        .decode_without_bom_handling_and_without_replacement(data)
+        .ok_or_else(|| GovXmlError::Encoding(format!("malformed {} XML", encoding.name())))?;
+    if let Some(label) = xml_declared_encoding(text.as_bytes()) {
+        if label.eq_ignore_ascii_case("us-ascii") && !text.is_ascii() {
+            return Err(GovXmlError::Encoding(
+                "non-ASCII text in US-ASCII XML".into(),
+            ));
+        }
+        if detected
+            && !(label.eq_ignore_ascii_case("utf-16")
+                && (encoding == UTF_16LE || encoding == UTF_16BE))
+            && signed_xml_encoding(&label)? != encoding
+        {
+            return Err(GovXmlError::Encoding(
+                "XML declaration conflicts with the detected encoding".into(),
+            ));
+        }
+    }
+    Ok(text)
+}
+
+#[cfg(feature = "signature-verification")]
+fn signed_xml_encoding(label: &str) -> Result<&'static encoding_rs::Encoding, GovXmlError> {
+    let lower = label.to_ascii_lowercase();
+    match lower.as_str() {
+        "utf-8" | "utf8" | "us-ascii" => Ok(encoding_rs::UTF_8),
+        "utf-16" | "utf-16le" => Ok(UTF_16LE),
+        "utf-16be" => Ok(UTF_16BE),
+        "shift_jis" | "shift-jis" | "sjis" | "cp932" | "ms932" | "windows-31j" => Ok(SHIFT_JIS),
+        "euc-jp" | "euc_jp" => Ok(EUC_JP),
+        "iso-2022-jp" => Ok(ISO_2022_JP),
+        _ => Err(GovXmlError::Encoding(format!(
+            "unsupported XML encoding {label}"
+        ))),
+    }
+}
 /// Decode a bounded text prefix purely for lightweight format sniffing.
 ///
 /// Honors UTF-8/UTF-16 BOMs, BOM-less UTF-16 `<?` declarations, and `<?xml ... encoding="..."?>`
@@ -178,9 +237,12 @@ pub fn looks_like_xml(data: &[u8]) -> bool {
 
 /// Extract the `encoding` attribute from an `<?xml ...?>` declaration in the first 256 ASCII bytes.
 fn sniff_xml_declared_encoding(data: &[u8]) -> Option<String> {
-    let head = &data[..data.len().min(256)];
-    let start_pos = head.iter().position(|b| !b.is_ascii_whitespace())?;
-    let rest = &head[start_pos..];
+    xml_declared_encoding(&data[..data.len().min(256)])
+}
+
+fn xml_declared_encoding(data: &[u8]) -> Option<String> {
+    let start_pos = data.iter().position(|b| !b.is_ascii_whitespace())?;
+    let rest = &data[start_pos..];
     if !rest.starts_with(b"<?xml") {
         return None;
     }

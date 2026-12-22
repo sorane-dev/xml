@@ -13,7 +13,7 @@ Back to [README](../README.md) · [sorane-gov-xml crate README](../crates/sorane
 
 ## Design Principles and Feature Flags
 
-- **Zero extra crates.io dependencies**: reuses only crates already pinned in the workspace `Cargo.lock` (`roxmltree`, `encoding_rs`, `miniz_oxide`, `serde`, `serde_json`, `base64`, and optional `wasm-bindgen`).
+- **Optional signature verification**. Bergshamra canonicalization and RustCrypto verification are enabled by `signature-verification`.
 - **Zero bloat to `sorane-mark`**: `sorane-mark` does not depend on `sorane-gov-xml`. Host applications opt in by enabling the `sorane-mark` feature on `sorane-gov-xml`.
 - **Safe offline defaults**: DTD internal subsets are rejected (`allow_dtd = false`), external-only `<!DOCTYPE ...>` declarations are stripped or rejected based on `DoctypePolicy`, ZIP readers enforce Zip-Slip and decompression-bomb limits, XSLT execution enforces depth/step/output budgets, and transformed form HTML is sanitized for sandboxed iframe rendering.
 - **No-default-features compatibility**: the inspection core builds with `--no-default-features` on both native targets and `wasm32-unknown-unknown`.
@@ -24,7 +24,8 @@ Back to [README](../README.md) · [sorane-gov-xml crate README](../crates/sorane
 | `xslt` | Yes | Exposes `XsltEngine`, `PureRustXslt1Engine`, `sanitize_form_html`, `build_sandboxed_iframe_tag`, and `render_xml_with_xsl*`. |
 | `zip` | Yes | Enables the bounded Central-Directory ZIP reader (`CP932` filenames, Zip-Slip guard, nested ZIP expansion) and `render_official_package*`. |
 | `sorane-mark` | No | Exposes `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` and `SUPPORTED_FENCE_LANGUAGES`. |
-| `cli` | No | Builds the `sorane-gov-xml` command-line binary (`inspect`, `render`, `validate-view`, `list-formats`). |
+| `signature-verification` | No | Enables the XMLDSig integrity verification API. |
+| `cli` | No | Builds the `sorane-gov-xml` CLI, including `verify` for standalone XML. |
 | `wasm` | No | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` (`@sorane/gov-xml`). |
 
 ## Supported Japanese Official XML Formats and Dispatch Precedence
@@ -54,7 +55,15 @@ Back to [README](../README.md) · [sorane-gov-xml crate README](../crates/sorane
 
 Embedded `<X509Certificate>` elements inside XMLDSig signatures are parsed in pure Rust via `sorane_gov_xml::x509` with zero extra dependencies. The parser extracts Subject, Issuer, serial number, validity period, signature algorithm, and Japanese certificate authority hints (JPKI, MOJ Legal Affairs Bureau, LGPKI, GPKI, NTA, and JPS).
 
-This inspection extracts descriptive metadata only and performs no cryptographic signature verification or certificate revocation checking.
+The inspection result shows descriptive metadata. Use the original XML bytes for signature verification.
+
+### XMLDSig Verification
+
+Enable `signature-verification` for the Rust API `sorane_gov_xml::verify_xml_signatures`, or use the CLI's `verify` command or the full Wasm bundle. The verifier checks RSA-SHA256 with embedded X.509 certificates and SHA-256 digests for same-document references. It handles empty URIs, local ID fragments (including percent-encoded Japanese IDs), canonical XML 1.0 and 1.1, exclusive canonicalization, and the enveloped-signature transform. The original document encoding is decoded without replacing invalid bytes.
+
+Each signature report gives the `signature_value` check and each reference's `digest` check, with its resolved target and any exclusion of the containing signature. `match`, `mismatch`, `unsupported`, and `unavailable` describe these checks. `signer_trust` is `not_evaluated`. Issuer trust, certificate validity and revocation, and XAdES timestamps require further validation. Files referenced outside the XML and XMLDSig manifests are reported as unsupported.
+
+The CLI prints the reports as a JSON array in document order. Its exit code is zero when at least one signature is present and all signature values and all direct reference digests match. Check the reported targets to tell whether the data you need were covered.
 
 ## Public Sniffing, Character Encodings, and Bounded XML Parsing
 
@@ -206,6 +215,9 @@ cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --json
 cargo run --locked -p sorane-gov-xml --features cli -- inspect package.zip --html --views-dir views/
 cargo run --locked -p sorane-gov-xml --features cli -- inspect invoice.xml --svg
 
+# Verify signature values and reference digests on original XML bytes
+cargo run --locked -p sorane-gov-xml --features cli -- verify signed-notice.xml
+
 # Render XML + XSL or ZIP packages to sanitized HTML output
 cargo run --locked -p sorane-gov-xml --features cli -- render notice.xml --xsl notice.xsl --out-dir dist/
 cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --views-dir views/ --out-dir dist/
@@ -219,7 +231,7 @@ cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json --vie
 
 ## WebAssembly Reference (`@sorane/gov-xml`)
 
-Build both `full` (inspection + XSLT 1.0 + ZIP) and `compact` (inspection only) WebAssembly variants with:
+Build both WebAssembly variants using the build script.
 
 ```sh
 crates/sorane-gov-xml/wasm/build.sh target/gov-xml-wasm
@@ -227,7 +239,7 @@ crates/sorane-gov-xml/wasm/build.sh target/gov-xml-wasm
 
 | Variant | Exports | Included capabilities |
 | --- | --- | --- |
-| `full` (default) | `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson` | Format inspection, `xml_view` v1/v2, conflict detection, pure-Rust XSLT 1.0 engine, HTML sanitizer, and ZIP package reader. |
+| `full` (default) | Compact exports plus `verifyXmlSignaturesJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson` | XMLDSig verification, pure-Rust XSLT 1.0 engine, HTML sanitizer, and ZIP package reader. |
 | `compact` | `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson` | Smaller inspection-only bundle without XSLT or ZIP dependencies. |
 
 See [crates/sorane-gov-xml/wasm/README.md](../crates/sorane-gov-xml/wasm/README.md) for complete TypeScript/ES module usage examples.

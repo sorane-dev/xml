@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<Notice xmlns="urn:example:notice" xmlns:source="urn:example:source" xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><構成情報 Id="構成情報"><Title>申請書</Title></構成情報><Unsigned>対象外</Unsigned><ds:Signature Id="signature"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"><InclusiveNamespaces xmlns="http://www.w3.org/2001/10/xml-exc-c14n#" PrefixList="source"/></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/><ds:Reference URI="#%E6%A7%8B%E6%88%90%E6%83%85%E5%A0%B1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>W6K5L2nlaJZbBbIQoHHi+bboiarkV3ZWdltg9qXbbbU=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>
+o0LbYl2rp2q8jbeOdvECgzhiOL2bxm3hOESCGIca5Qv1vNPzDNiY1xxDtJfgmFGO
+o7HsN4w+AG5X0W72g000/EljtqxkKpNOvZYJqGb+686azOPQOvCn0EPDyhF2Llx6
+Sbbk6oOuBAxpbR6Jo1m8AdqVSawwH9+mH4TTdnmYYB7qUBpuvcGbrAIdJjswsEpA
+vtyoU3nE9E5mM+BsuJ3E7W5rZwchizt8UyX2vsSksaVZVljaeRwGPOgIhJFops0d
+8/J/KNdQCYZ7cyI/UzWBSMRX6csgX0RB+T2ggso5Neb/OqimcjjBpJjj6xckIVfQ
+7OGJGjD94ofS+NRSD/opew==
+</ds:SignatureValue><ds:KeyInfo><ds:KeyName>review</ds:KeyName><ds:X509Data><ds:X509Certificate>
+MIICtjCCAZ4CCQDkqD9pcScZVzANBgkqhkiG9w0BAQsFADAdMRswGQYDVQQDDBJM
+b2NhbCBYTUxEU2lnIFRlc3QwHhcNMjYxMjIyMTM1NzU1WhcNMjYxMjIzMTM1NzU1
+WjAdMRswGQYDVQQDDBJMb2NhbCBYTUxEU2lnIFRlc3QwggEiMA0GCSqGSIb3DQEB
+AQUAA4IBDwAwggEKAoIBAQDNhG++AK61mTcU+SWmSSzaaYtyo+a8xWXlahRdA1Rz
+gudsmjXu4PLUgZ2CL+hGwnfjOcTmhNMuysIMO6wTJGNw1X7p6PQ+4jSY0SavXvR/
+kqpxRd8wKJbLKqUeqf9XYziujPxhRddLKqacKg2nYPvMuVxAFr5aNub4dPRjoROu
+qzHeWVmjduRWYTdlNeCFrxSPQsoUeKG7gAGzPdmjhAp29ovfLFA9BkJIaj97bfyc
+Ij8tJlOX/vGgmsbZzh1kOaj73UIExt48XSD0l3A/OItMpnxwZHEvBUkwBRdvRCCz
+Bv1EYVGnKKcQv89vRGVd014+hGZ1TRsFCUULa5BZRxVJAgMBAAEwDQYJKoZIhvcN
+AQELBQADggEBAMYaK5tltEyhCqdkkGIYTrSL+GDD+vZfF8LU/Ya2jvs204EkFcVq
+hHlqRQ45PBBeBK/jb9xJAEH0zlBWnZQBIuko/sGUXgT17HGQdpY3w20av10G1LCY
+gkhTWmjsm9sgrwI7PRXVGbgk4iqOCLj5ukopFR2eD5BhhKaMtKkXDR5NVv2LyFWe
+F4LPkC8SIV68Xe56RU1ugQBRPSTKSAlskYe69pDkyoaPijIoHNOGU5XeM7v+3VQW
+KX8iUziD/gPalWdTFmFzOIH8o6jF2vZRIeibxzqAvtKHOoLYdnTKyiNW3dqjQNol
+PWOez7GwYNf8C5ZRp+Jdfa+d5Y6vn8KDE2k=
+</ds:X509Certificate></ds:X509Data></ds:KeyInfo></ds:Signature></Notice>

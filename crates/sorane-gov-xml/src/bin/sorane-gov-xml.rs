@@ -2,21 +2,28 @@
 
 //! Minimal CLI for inspecting and rendering Japanese official XML documents and ZIP packages.
 
-use std::{env, fs, path::Path, process::ExitCode};
+use std::{env, fs, io::Read, path::Path, process::ExitCode};
 
 use sorane_gov_xml::{
     FormatRegistry, PureRustXslt1Engine, SandboxOptions, XsltOptions, build_sandboxed_iframe_tag,
     render_official_package_with_registry, render_xml_with_xsl_with_registry,
-    xml_util::escape_html,
+    signature::xml::MAX_XML_SIGNATURE_INPUT_BYTES, verify_xml_signatures, xml_util::escape_html,
 };
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    if let Err(err) = run(&args) {
-        eprintln!("sorane-gov-xml: {err}");
-        return ExitCode::FAILURE;
+    let result = if args.first().map(String::as_str) == Some("verify") {
+        run_verify(&args[1..])
+    } else {
+        run(&args).map(|()| ExitCode::SUCCESS)
+    };
+    match result {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("sorane-gov-xml: {err}");
+            ExitCode::FAILURE
+        }
     }
-    ExitCode::SUCCESS
 }
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -44,10 +51,32 @@ fn print_usage() {
     eprintln!(
         "Usage:\n\
          \x20 sorane-gov-xml inspect <file.xml|file.zip> [--json|--html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
+         \x20 sorane-gov-xml verify <file.xml>\n\
          \x20 sorane-gov-xml render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 sorane-gov-xml validate-view <view.json|dir>...\n\
          \x20 sorane-gov-xml list-formats [--json] [--view <view.json>]... [--views-dir <dir>]"
     );
+}
+
+fn run_verify(args: &[String]) -> Result<ExitCode, String> {
+    let [path] = args else {
+        return Err("usage: sorane-gov-xml verify <file.xml>".into());
+    };
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| {
+            file.take(MAX_XML_SIGNATURE_INPUT_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|err| format!("failed to read '{path}': {err}"))?;
+    let signatures = verify_xml_signatures(&bytes).map_err(|err| err.to_string())?;
+    let json = serde_json::to_string_pretty(&signatures).map_err(|err| err.to_string())?;
+    println!("{json}");
+    if signatures.is_empty() || signatures.iter().any(|sig| !sig.integrity_matches()) {
+        Ok(ExitCode::FAILURE)
+    } else {
+        Ok(ExitCode::SUCCESS)
+    }
 }
 
 fn build_registry(view_files: &[&str], views_dirs: &[&str]) -> Result<FormatRegistry, String> {

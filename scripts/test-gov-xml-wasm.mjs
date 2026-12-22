@@ -42,6 +42,7 @@ console.log(
 
 const {
   inspectXmlJson,
+  verifyXmlSignaturesJson,
   inspectXmlMarkdown,
   inspectXmlHtml,
   inspectXmlSvg,
@@ -274,6 +275,10 @@ try {
 
   if (compact) {
     await assert.rejects(
+      () => verifyXmlSignaturesJson(new TextEncoder().encode(sampleXml), { variant }),
+      /"full" variant/,
+    );
+    await assert.rejects(
       () => renderXmlWithXslJson(sampleXml, sampleXsl, { variant }),
       /"full" variant/,
     );
@@ -291,6 +296,33 @@ try {
     );
     console.log("[compact] inspection, formats, views, and full-variant guards OK");
   } else {
+    const signedXmlPath = new URL(
+      "../crates/sorane-gov-xml/tests/signature-fixtures/exclusive-id-fragment.xml",
+      import.meta.url,
+    );
+    const signedXml = readFileSync(signedXmlPath);
+    const signatures = JSON.parse(await verifyXmlSignaturesJson(signedXml, { variant }));
+    assert.equal(signatures.length, 1);
+    const [signature] = signatures;
+    assert.equal(signature.signature_value.status, "match");
+    assert.equal(signature.references[0].digest.status, "match");
+    assert.equal(signature.references[0].target.id, "構成情報");
+    assert.equal(signature.signer_trust, "not_evaluated");
+    const changedXml = Buffer.from(signedXml.toString("utf8").replace("申請書", "変更後"));
+    const changedSignatures = JSON.parse(await verifyXmlSignaturesJson(changedXml, { variant }));
+    assert.equal(changedSignatures[0].signature_value.status, "match");
+    assert.equal(changedSignatures[0].references[0].digest.status, "mismatch");
+
+    if (nativeBinary) {
+      const signedXmlFile = join(tmpDir, "signed-notice.xml");
+      await writeFile(signedXmlFile, signedXml);
+      assert.deepEqual(signatures, JSON.parse(runNative(["verify", signedXmlFile])));
+      await writeFile(signedXmlFile, changedXml);
+      const invalid = spawnSync(nativeBinary, ["verify", signedXmlFile], { encoding: "utf8" });
+      assert.equal(invalid.status, 1, invalid.stderr);
+      assert.deepEqual(changedSignatures, JSON.parse(invalid.stdout));
+    }
+
     const rendered = JSON.parse(await renderXmlWithXslJson(sampleXml, sampleXsl, { variant }));
     assert.equal(rendered.rendered_via_xslt, true);
     assert.equal(rendered.quirks_mode, true);
@@ -336,7 +368,7 @@ try {
     assert.equal(viewPkg.documents[0].title, "給付金通知書");
     assert.ok(viewPkg.documents[0].html.includes("50,000円"));
     assert.ok(viewPkg.documents[0].html.includes("基本給付"));
-    console.log("[full] inspection, formats, views, XSLT, and ZIP package parity OK");
+    console.log("[full] inspection, formats, views, XMLDSig, XSLT, and ZIP package parity OK");
   }
 } finally {
   await rm(tmpDir, { recursive: true, force: true });

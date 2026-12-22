@@ -6,7 +6,7 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`) Japanese official XML read
 
 | Variant | Exports | Included Features |
 | --- | --- | --- |
-| `full` (default) | `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson` | XML inspection (incl. custom `xml_view` v1/v2 JSON views, format listing, validation, and multi-match inspection), pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader |
+| `full` (default) | Compact exports plus `verifyXmlSignaturesJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson` | XMLDSig verification, pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader |
 | `compact` | `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson` | XML inspection (incl. custom `xml_view` v1/v2 JSON views, format listing, validation, and multi-match inspection) only (smaller bundle without XSLT or ZIP) |
 
 ## Usage
@@ -17,6 +17,7 @@ import {
   inspectXmlMarkdown,
   inspectXmlHtml,
   inspectXmlSvg,
+  verifyXmlSignaturesJson,
   inspectXmlWithViewsJson,
   inspectXmlWithViewsMarkdown,
   inspectXmlWithViewsHtml,
@@ -34,6 +35,9 @@ const summaryJson = await inspectXmlJson(xmlBytes);
 const markdown = await inspectXmlMarkdown(xmlBytes);
 const html = await inspectXmlHtml(xmlBytes);
 const svg = await inspectXmlSvg(xmlBytes);
+
+// Check original file bytes with the full variant.
+const signatures = JSON.parse(await verifyXmlSignaturesJson(xmlBytes));
 
 // Inspect with custom xml_view v1/v2 JSON definitions (object, array, or JSON string)
 const customJson = await inspectXmlWithViewsJson(xmlBytes, viewDef);

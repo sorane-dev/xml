@@ -72,6 +72,21 @@ export async function inspectXmlJson(input, options = {}) {
 }
 
 /**
+ * Verify XMLDSig signature values and same-document reference digests.
+ * Pass the original file bytes. Requires the full variant.
+ */
+export async function verifyXmlSignaturesJson(input, options = {}) {
+  if (typeof input === "string") {
+    throw new TypeError("XMLDSig verification requires the original file bytes");
+  }
+  const mod = await initGovXml(options);
+  if (typeof mod.verify_xml_signatures_json !== "function") {
+    throw new Error('verifyXmlSignaturesJson requires the @sorane/gov-xml "full" variant');
+  }
+  return mod.verify_xml_signatures_json(toBytes(input));
+}
+
+/**
  * Inspect raw XML or ZIP bytes and return rendered Markdown.
  */
 export async function inspectXmlMarkdown(input, options = {}) {

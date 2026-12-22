@@ -4,6 +4,15 @@
 
 use wasm_bindgen::prelude::*;
 
+/// Verify the XMLDSig signature values and same-document reference digests.
+#[cfg(feature = "signature-verification")]
+#[wasm_bindgen]
+pub fn verify_xml_signatures_json(bytes: &[u8]) -> Result<String, JsValue> {
+    let report =
+        crate::verify_xml_signatures(bytes).map_err(|err| JsValue::from_str(&err.to_string()))?;
+    serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
+}
+
 /// Inspect raw XML or ZIP bytes and return a JSON-serialized [`crate::GovDocument`].
 #[wasm_bindgen]
 pub fn inspect_xml_json(bytes: &[u8]) -> Result<String, JsValue> {

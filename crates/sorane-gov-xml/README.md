@@ -4,7 +4,7 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`), `#![forbid(unsafe_code)]`
 
 ## Design Principles
 
-- **Zero extra crates.io dependencies**: reuses only crates already pinned in the workspace `Cargo.lock` (`roxmltree`, `encoding_rs`, `miniz_oxide`, `serde`, `serde_json`, `base64`, optional `wasm-bindgen`).
+- **Optional verification dependencies**. XMLDSig verification enables Bergshamra canonicalization and RustCrypto signature checking. The default Rust library build uses the inspection and rendering dependencies.
 - **Zero bloat to `sorane-mark`**: `sorane-mark` does not depend on `sorane-gov-xml`; opt in from your host by enabling the `sorane-mark` feature on `sorane-gov-xml`.
 - **Safe by default**: DTD internal subsets rejected (external-only `<!DOCTYPE ... SYSTEM>` stripped), Zip-Slip and decompression-bomb limits enforced, XSLT recursion/step/output budgets enforced, and transformed HTML sanitized for sandboxed iframe rendering (preserving Quirks Mode without forcing `<!doctype html>`).
 
@@ -27,7 +27,7 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`), `#![forbid(unsafe_code)]`
 | Declarative JSON XML view definitions | `CustomXmlView` | — (`formats::xml_view::apply_xml_view`) |
 | Arbitrary well-formed XML | `GenericXml` | `gov-xml` |
 
-Embedded `<X509Certificate>` elements inside XMLDSig signatures are decoded in pure Rust (zero extra dependencies, metadata only — no cryptographic verification) to surface Subject, Issuer, Japanese CA hint (JPKI / MOJ Legal Affairs Bureau / LGPKI / GPKI / NTA / JPS), serial number, validity period, and signature algorithm.
+Inspection surfaces the subject, issuer, Japanese CA hint (JPKI / MOJ Legal Affairs Bureau / LGPKI / GPKI / NTA / JPS), serial number, validity period, and signature algorithm of embedded certificates. Use signature verification for cryptographic checks against the original input.
 
 ## Feature Flags
 
@@ -37,7 +37,8 @@ Embedded `<X509Certificate>` elements inside XMLDSig signatures are decoded in p
 | `xslt` | `XsltEngine` trait, `PureRustXslt1Engine`, `sanitize_form_html`, `render_xml_with_xsl` |
 | `zip` | Central-Directory ZIP reader (`CP932` filenames, Zip-Slip guard, nested ZIP expansion) |
 | `sorane-mark` | Exposes `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` |
-| `cli` | Builds the `sorane-gov-xml` CLI (`inspect` / `render`) |
+| `signature-verification` | Enables the Rust `verify_xml_signatures` API |
+| `cli` | Builds the `sorane-gov-xml` CLI, including `verify` |
 | `wasm` | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` |
 
 ## `sorane-mark` Adapter Example
@@ -80,13 +81,14 @@ cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --view
 cargo run --locked -p sorane-gov-xml --features cli -- validate-view views/
 cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json --views-dir views/
 cargo run --locked -p sorane-gov-xml --features cli -- inspect package.zip --json
+cargo run --locked -p sorane-gov-xml --features cli -- verify signed-notice.xml
 cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --out-dir dist/
 cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --view views/custom.json --views-dir views/ --out-dir dist/
 ```
 
 ## WebAssembly (`@sorane/gov-xml`)
 
-Build both `full` (inspection + XSLT 1.0 + ZIP) and `compact` (inspection only) variants:
+Build both `full` (inspection, XMLDSig verification, XSLT 1.0, ZIP) and `compact` (inspection only) variants.
 
 ```sh
 crates/sorane-gov-xml/wasm/build.sh target/gov-xml-wasm
@@ -95,6 +97,7 @@ crates/sorane-gov-xml/wasm/build.sh target/gov-xml-wasm
 ```js
 import {
   inspectXmlJson,
+  verifyXmlSignaturesJson,
   inspectXmlWithViewsJson,
   listFormatsJson,
   validateViewJson,
@@ -106,6 +109,7 @@ import {
 } from "@sorane/gov-xml";
 
 const summary = JSON.parse(await inspectXmlJson(xmlBytes));
+const signatures = JSON.parse(await verifyXmlSignaturesJson(xmlBytes));
 const custom = JSON.parse(await inspectXmlWithViewsJson(xmlBytes, viewDef));
 const formats = JSON.parse(await listFormatsJson({ views: [viewDef] }));
 const valid = JSON.parse(await validateViewJson(viewDef));

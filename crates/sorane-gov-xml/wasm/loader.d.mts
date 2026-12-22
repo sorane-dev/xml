@@ -18,6 +18,11 @@ export function inspectXmlJson(
   options?: InitGovXmlOptions,
 ): Promise<string>;
 
+export function verifyXmlSignaturesJson(
+  input: Uint8Array | ArrayBuffer | ArrayBufferView,
+  options?: InitGovXmlOptions,
+): Promise<string>;
+
 export function inspectXmlMarkdown(
   input: GovXmlInput,
   options?: InitGovXmlOptions,

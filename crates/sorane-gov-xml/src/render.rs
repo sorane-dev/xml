@@ -96,7 +96,7 @@ impl GovDocument {
 
         if !self.signatures.is_empty() {
             md.push_str("\n## 電子署名メタデータ (XMLDSig / XAdES)\n\n");
-            md.push_str("> 本クレートは署名構造とアルゴリズムを抽出しますが、PKI 暗号検証は行いません。\n\n");
+            md.push_str("> この表示は署名メタデータです。元のXMLファイルは `sorane-gov-xml verify` で照合できます。\n\n");
             for (idx, sig) in self.signatures.iter().enumerate() {
                 let _ = writeln!(md, "### 署名 {}\n", idx + 1);
                 md.push_str("| 項目 | 値 |\n| --- | --- |\n");

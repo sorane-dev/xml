@@ -134,6 +134,14 @@ export async function inspectXmlHtml(input, options = {}) {
 }
 
 /**
+ * Inspect raw XML or ZIP bytes and return a standalone printable HTML document with print CSS.
+ */
+export async function inspectXmlPrintableHtml(input, options = {}) {
+  const mod = await initGovXml(options);
+  return mod.inspect_xml_printable_html(toBytes(input));
+}
+
+/**
  * Inspect raw XML or ZIP bytes and return a summary SVG card.
  */
 export async function inspectXmlSvg(input, options = {}) {
@@ -170,6 +178,14 @@ export async function inspectXmlWithViewsMarkdown(input, views, options = {}) {
 export async function inspectXmlWithViewsHtml(input, views, options = {}) {
   const mod = await initGovXml(options);
   return mod.inspect_xml_with_views_html(toBytes(input), serializeViews(views));
+}
+
+/**
+ * Inspect raw XML or ZIP bytes with custom JSON view definitions and return a standalone printable HTML document.
+ */
+export async function inspectXmlWithViewsPrintableHtml(input, views, options = {}) {
+  const mod = await initGovXml(options);
+  return mod.inspect_xml_with_views_printable_html(toBytes(input), serializeViews(views));
 }
 
 /**

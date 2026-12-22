@@ -101,6 +101,13 @@ pub fn inspect_xml_html(bytes: &[u8]) -> Result<String, JsValue> {
     Ok(doc.to_html())
 }
 
+/// Inspect raw XML or ZIP bytes and return a standalone printable HTML document with `@page` print CSS.
+#[wasm_bindgen]
+pub fn inspect_xml_printable_html(bytes: &[u8]) -> Result<String, JsValue> {
+    let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    Ok(doc.to_printable_html())
+}
+
 /// Inspect raw XML or ZIP bytes and return a summary SVG card.
 #[wasm_bindgen]
 pub fn inspect_xml_svg(bytes: &[u8]) -> Result<String, JsValue> {
@@ -139,6 +146,15 @@ pub fn inspect_xml_with_views_markdown(bytes: &[u8], views_json: &str) -> Result
 #[wasm_bindgen]
 pub fn inspect_xml_with_views_html(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
     Ok(inspect_with_views_inner(bytes, views_json)?.to_html())
+}
+
+/// Inspect raw XML or ZIP bytes with custom JSON view definitions and return a standalone printable HTML document.
+#[wasm_bindgen]
+pub fn inspect_xml_with_views_printable_html(
+    bytes: &[u8],
+    views_json: &str,
+) -> Result<String, JsValue> {
+    Ok(inspect_with_views_inner(bytes, views_json)?.to_printable_html())
 }
 
 /// List registered format handlers (optionally including custom JSON view definitions)

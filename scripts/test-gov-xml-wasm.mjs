@@ -45,10 +45,12 @@ const {
   verifyXmlSignaturesJson,
   inspectXmlMarkdown,
   inspectXmlHtml,
+  inspectXmlPrintableHtml,
   inspectXmlSvg,
   inspectXmlWithViewsJson,
   inspectXmlWithViewsMarkdown,
   inspectXmlWithViewsHtml,
+  inspectXmlWithViewsPrintableHtml,
   listFormatsJson,
   validateViewJson,
   matchViewsJson,
@@ -151,9 +153,14 @@ const parsedDoc = JSON.parse(xmlJson);
 assert.equal(parsedDoc.title, "決定通知書");
 const xmlMd = await inspectXmlMarkdown(sampleXml, { variant });
 const xmlHtml = await inspectXmlHtml(sampleXml, { variant });
+const xmlPrintHtml = await inspectXmlPrintableHtml(sampleXml, { variant });
 const xmlSvg = await inspectXmlSvg(sampleXml, { variant });
 assert.ok(xmlMd.includes("決定通知書"), `${variant} markdown missing title`);
 assert.ok(xmlHtml.includes("決定通知書"), `${variant} html missing title`);
+assert.ok(xmlPrintHtml.startsWith("<!doctype html>"), `${variant} print html missing doctype`);
+assert.ok(xmlPrintHtml.includes("@page"), `${variant} print html missing @page CSS`);
+assert.ok(xmlPrintHtml.includes("sorane-gov-doc"), `${variant} print html missing sorane-gov-doc`);
+assert.ok(xmlPrintHtml.includes("決定通知書"), `${variant} print html missing title`);
 assert.ok(xmlSvg.includes("<svg"), `${variant} svg missing <svg`);
 
 const viewXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -186,8 +193,12 @@ assert.equal(viewed.sections[0]?.rows[0]?.[0], "基本給付", `${variant} code_
 assert.equal(viewed.sections[0]?.rows[0]?.[1], "50,000円", `${variant} jpy format mismatch`);
 const viewedMd = await inspectXmlWithViewsMarkdown(viewXml, viewDef, { variant });
 const viewedHtml = await inspectXmlWithViewsHtml(viewXml, viewDef, { variant });
+const viewedPrintHtml = await inspectXmlWithViewsPrintableHtml(viewXml, viewDef, { variant });
 assert.ok(viewedMd.includes("基本給付"), `${variant} custom view markdown missing code_map`);
 assert.ok(viewedHtml.includes("50,000円"), `${variant} custom view html missing jpy`);
+assert.ok(viewedPrintHtml.startsWith("<!doctype html>"), `${variant} custom view print html missing doctype`);
+assert.ok(viewedPrintHtml.includes("@page"), `${variant} custom view print html missing @page CSS`);
+assert.ok(viewedPrintHtml.includes("50,000円"), `${variant} custom view print html missing jpy`);
 
 // Format listing, view validation, and multi-match inspection
 const builtinFormats = JSON.parse(await listFormatsJson({ variant }));
@@ -272,6 +283,11 @@ try {
       xmlHtml.trimEnd(),
       runNative(["inspect", xmlFile, "--html"]).trimEnd(),
       `${variant} inspect HTML parity mismatch`,
+    );
+    assert.equal(
+      xmlPrintHtml.trimEnd(),
+      runNative(["inspect", xmlFile, "--print-html"]).trimEnd(),
+      `${variant} inspect print HTML parity mismatch`,
     );
     assert.equal(
       xmlSvg.trimEnd(),

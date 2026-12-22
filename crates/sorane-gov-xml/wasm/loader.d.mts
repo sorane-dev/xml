@@ -48,6 +48,11 @@ export function inspectXmlHtml(
   options?: InitGovXmlOptions,
 ): Promise<string>;
 
+export function inspectXmlPrintableHtml(
+  input: GovXmlInput,
+  options?: InitGovXmlOptions,
+): Promise<string>;
+
 export function inspectXmlSvg(
   input: GovXmlInput,
   options?: InitGovXmlOptions,
@@ -71,6 +76,12 @@ export function inspectXmlWithViewsMarkdown(
 ): Promise<string>;
 
 export function inspectXmlWithViewsHtml(
+  input: GovXmlInput,
+  views: GovXmlViewsInput,
+  options?: InitGovXmlOptions,
+): Promise<string>;
+
+export function inspectXmlWithViewsPrintableHtml(
   input: GovXmlInput,
   views: GovXmlViewsInput,
   options?: InitGovXmlOptions,

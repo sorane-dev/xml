@@ -78,6 +78,7 @@ let renderer = GovXmlFenceRenderer::new().with_registry(&registry);
 
 ```sh
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml
+cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --print-html
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --view views/custom.json --json
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --views-dir views/
 cargo run --locked -p sorane-gov-xml --features cli -- validate-view views/
@@ -100,6 +101,7 @@ crates/sorane-gov-xml/wasm/build.sh target/gov-xml-wasm
 ```js
 import {
   inspectXmlJson,
+  inspectXmlPrintableHtml,
   verifyXmlSignaturesJson,
   inspectXmlWithViewsJson,
   listFormatsJson,
@@ -112,6 +114,7 @@ import {
 } from "@sorane/gov-xml";
 
 const summary = JSON.parse(await inspectXmlJson(xmlBytes));
+const printHtml = await inspectXmlPrintableHtml(xmlBytes);
 const signatures = JSON.parse(await verifyXmlSignaturesJson(xmlBytes));
 const trusted = JSON.parse(await verifyXmlSignaturesJson(xmlBytes, {
   trust: { trustAnchors: [rootDer], intermediates: [issuingCaDer] },

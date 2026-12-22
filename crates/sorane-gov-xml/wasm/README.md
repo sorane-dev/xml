@@ -16,11 +16,13 @@ import {
   inspectXmlJson,
   inspectXmlMarkdown,
   inspectXmlHtml,
+  inspectXmlPrintableHtml,
   inspectXmlSvg,
   verifyXmlSignaturesJson,
   inspectXmlWithViewsJson,
   inspectXmlWithViewsMarkdown,
   inspectXmlWithViewsHtml,
+  inspectXmlWithViewsPrintableHtml,
   listFormatsJson,
   validateViewJson,
   matchViewsJson,
@@ -30,10 +32,11 @@ import {
   renderPackageWithViewsJson,
 } from "@sorane/gov-xml";
 
-// Inspect an e-Gov / e-Tax / MynaPortal / JP PINT / JMA / JPO / CALS / MOJ / Law / FHIR / ISO 20022 XML document
+// Inspect an e-Gov / e-Tax / MynaPortal / JP PINT / JMA / JPO / CALS / MOJ / MOJ Map / EDINET XBRL / Law / FHIR / ISO 20022 XML document
 const summaryJson = await inspectXmlJson(xmlBytes);
 const markdown = await inspectXmlMarkdown(xmlBytes);
 const html = await inspectXmlHtml(xmlBytes);
+const printHtml = await inspectXmlPrintableHtml(xmlBytes);
 const svg = await inspectXmlSvg(xmlBytes);
 
 // Check original file bytes with the full variant.
@@ -55,6 +58,7 @@ const checked = JSON.parse(await verifyXmlSignaturesJson(xmlBytes, {
 const customJson = await inspectXmlWithViewsJson(xmlBytes, viewDef);
 const customMd = await inspectXmlWithViewsMarkdown(xmlBytes, [viewDef]);
 const customHtml = await inspectXmlWithViewsHtml(xmlBytes, viewDef);
+const customPrintHtml = await inspectXmlWithViewsPrintableHtml(xmlBytes, viewDef);
 
 // List registered formats, validate view definitions, and detect multi-match conflicts
 const formats = JSON.parse(await listFormatsJson({ views: [viewDef] }));

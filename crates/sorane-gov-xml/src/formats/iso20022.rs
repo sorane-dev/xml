@@ -312,8 +312,7 @@ fn collect_credit_transfers(root: Node<'_, '_>) -> Vec<Vec<String>> {
             let creditor = child_by_local(tx, "Cdtr")
                 .and_then(|c| child_text(c, "Nm"))
                 .unwrap_or("-");
-            let debtor = child_by_local(tx, "Dbtr")
-                .and_then(|d| child_text(d, "Nm"));
+            let debtor = child_by_local(tx, "Dbtr").and_then(|d| child_text(d, "Nm"));
             let party = match debtor {
                 Some(d) => format!("{d} → {creditor}"),
                 None => creditor.to_owned(),

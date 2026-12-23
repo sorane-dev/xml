@@ -34,7 +34,10 @@ const DRUG_SECTION_LABELS: &[(&str, &str)] = &[
     ("ContraIndications", "2. 禁忌"),
     ("CompositionAndProperty", "3. 組成・性状"),
     ("IndicationsOrEfficacy", "4. 効能又は効果"),
-    ("EfficacyRelatedPrecautions", "5. 効能又は効果に関連する注意"),
+    (
+        "EfficacyRelatedPrecautions",
+        "5. 効能又は効果に関連する注意",
+    ),
     ("InfoDoseAdmin", "6. 用法及び用量"),
     ("InfoPrecautionsDosage", "7. 用法及び用量に関連する注意"),
     ("ImportantPrecautions", "8. 重要な基本的注意"),
@@ -114,7 +117,8 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
         "医療用医薬品"
     };
 
-    let brand_names = collect_unique_texts(root, &["ApprovalBrandName", "BrandName"], MAX_BRAND_NAMES);
+    let brand_names =
+        collect_unique_texts(root, &["ApprovalBrandName", "BrandName"], MAX_BRAND_NAMES);
     let generic_name = if is_device {
         first_collapsed_text(root, &["PrimaryGeneralName", "GenericName"])
     } else {
@@ -129,8 +133,8 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
     let reg_class = extract_regulatory_classification(root);
     let storage_method = first_collapsed_text(root, &["StorageMethod"]);
     let shelf_life = first_collapsed_text(root, &["ShelfLife"]);
-    let manufacturer = first_collapsed_text(root, &["NameAddressManufact"])
-        .map(|s| truncate_chars(&s, 140));
+    let manufacturer =
+        first_collapsed_text(root, &["NameAddressManufact"]).map(|s| truncate_chars(&s, 140));
 
     let mut metadata = vec![KeyValue {
         label: "区分".into(),
@@ -253,8 +257,8 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
         .filter(|n| n.is_element() && n.tag_name().name() == "DetailBrandName")
         .take(MAX_DETAIL_ROWS)
     {
-        let name = first_collapsed_text(node, &["ApprovalBrandName", "BrandName"])
-            .unwrap_or_default();
+        let name =
+            first_collapsed_text(node, &["ApprovalBrandName", "BrandName"]).unwrap_or_default();
         let code = first_collapsed_text(node, &["YJCode", "JMDNCode"]).unwrap_or_default();
         let appr = extract_approval_no(node).unwrap_or_default();
         let start = first_collapsed_text(node, &["StartingDateOfMarketing"]).unwrap_or_default();
@@ -290,35 +294,34 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
     // 3. 主要添付文書項目 (prefer direct root children; fall back to descendants, deduplicating labels)
     let mut clinical_rows = Vec::new();
     let mut seen_labels: Vec<&'static str> = Vec::new();
-    let collect_sections = |nodes: &[Node<'_, '_>],
-                            rows: &mut Vec<Vec<String>>,
-                            seen: &mut Vec<&'static str>| {
-        for &child in nodes {
-            if !child.is_element() {
-                continue;
-            }
-            let local = child.tag_name().name();
-            let matched = DRUG_SECTION_LABELS
-                .iter()
-                .find(|&&(tag, _)| tag == local)
-                .or_else(|| DEVICE_SECTION_LABELS.iter().find(|&&(tag, _)| tag == local));
-            if let Some(&(_, label)) = matched
-                && !seen.contains(&label)
-            {
-                let text = collapsed_node_text(child);
-                if !text.is_empty() {
-                    seen.push(label);
-                    rows.push(vec![
-                        label.to_owned(),
-                        truncate_chars(&text, MAX_SECTION_TEXT_CHARS),
-                    ]);
+    let collect_sections =
+        |nodes: &[Node<'_, '_>], rows: &mut Vec<Vec<String>>, seen: &mut Vec<&'static str>| {
+            for &child in nodes {
+                if !child.is_element() {
+                    continue;
+                }
+                let local = child.tag_name().name();
+                let matched = DRUG_SECTION_LABELS
+                    .iter()
+                    .find(|&&(tag, _)| tag == local)
+                    .or_else(|| DEVICE_SECTION_LABELS.iter().find(|&&(tag, _)| tag == local));
+                if let Some(&(_, label)) = matched
+                    && !seen.contains(&label)
+                {
+                    let text = collapsed_node_text(child);
+                    if !text.is_empty() {
+                        seen.push(label);
+                        rows.push(vec![
+                            label.to_owned(),
+                            truncate_chars(&text, MAX_SECTION_TEXT_CHARS),
+                        ]);
+                    }
+                }
+                if rows.len() >= 40 {
+                    break;
                 }
             }
-            if rows.len() >= 40 {
-                break;
-            }
-        }
-    };
+        };
     let direct_children: Vec<Node<'_, '_>> = root.children().filter(Node::is_element).collect();
     collect_sections(&direct_children, &mut clinical_rows, &mut seen_labels);
     if clinical_rows.is_empty() {
@@ -488,9 +491,7 @@ fn collect_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
         has_child_elem = true;
         collect_fields(child, &path, out);
     }
-    if !has_child_elem
-        && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty())
-    {
+    if !has_child_elem && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
         out.push(FieldEntry::new(path, val));
     }
 }

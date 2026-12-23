@@ -37,10 +37,8 @@ pub struct PublicTrustPreset {
 
 const GPKI_JGCA_ROOT_2023_DER: &[u8] =
     include_bytes!("../assets/trust_anchors/gpki-jgca-root-2023.der");
-const GPKI_OSCA_2024_DER: &[u8] =
-    include_bytes!("../assets/trust_anchors/gpki-osca-2024.der");
-const GPKI_OSCA_2019_DER: &[u8] =
-    include_bytes!("../assets/trust_anchors/gpki-osca-2019.der");
+const GPKI_OSCA_2024_DER: &[u8] = include_bytes!("../assets/trust_anchors/gpki-osca-2024.der");
+const GPKI_OSCA_2019_DER: &[u8] = include_bytes!("../assets/trust_anchors/gpki-osca-2019.der");
 const LGPKI_ORG_R2_2023_DER: &[u8] =
     include_bytes!("../assets/trust_anchors/lgpki-organization-r2-2023.der");
 const LGPKI_ORG_R2_2018_DER: &[u8] =

@@ -401,7 +401,9 @@ fn tdnet_ixbrl_extracts_company_name_and_profit() {
 #[cfg(feature = "zip")]
 #[test]
 fn edinet_zip_inspects_ixbrl_htm_and_ignores_plain_html() {
-    use sorane_gov_xml::{PureRustXslt1Engine, SandboxOptions, XsltOptions, render_official_package};
+    use sorane_gov_xml::{
+        PureRustXslt1Engine, SandboxOptions, XsltOptions, render_official_package,
+    };
 
     let ixbrl = r#"<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml"

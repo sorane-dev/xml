@@ -46,7 +46,9 @@ pub fn is_kml_gpx_xml(data: &[u8]) -> bool {
         return true;
     }
     if (head.contains("<kml") || head.contains(":kml"))
-        && (head.contains("<Placemark") || head.contains("<Document") || head.contains("<coordinates"))
+        && (head.contains("<Placemark")
+            || head.contains("<Document")
+            || head.contains("<coordinates"))
     {
         return true;
     }
@@ -130,12 +132,7 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
     if !rows.is_empty() {
         sections.push(TableSection {
             title: "地物一覧".into(),
-            headers: vec![
-                "種別".into(),
-                "名称".into(),
-                "頂点数".into(),
-                "説明".into(),
-            ],
+            headers: vec!["種別".into(), "名称".into(), "頂点数".into(), "説明".into()],
             rows,
         });
     }
@@ -185,7 +182,11 @@ fn gpx_doc_name(root: Node<'_, '_>) -> Option<String> {
     root.children()
         .find(|n| n.is_element() && n.tag_name().name() == "metadata")
         .and_then(|m| child_text(m, "name"))
-        .or_else(|| root.attribute("creator").map(str::trim).filter(|s| !s.is_empty()))
+        .or_else(|| {
+            root.attribute("creator")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
         .map(str::to_owned)
 }
 
@@ -402,7 +403,10 @@ fn render_geo_svg(title: &str, format_label: &str, features: &[GeoFeature]) -> S
         r##"<rect x="{map_left:.0}" y="{map_top:.0}" width="{map_w:.0}" height="{map_h:.0}" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>"##
     );
 
-    for f in features.iter().filter(|f| matches!(f.kind, GeoKind::Polygon)) {
+    for f in features
+        .iter()
+        .filter(|f| matches!(f.kind, GeoKind::Polygon))
+    {
         let pts = format_pts(&f.coords, to_svg);
         let _ = writeln!(
             svg,

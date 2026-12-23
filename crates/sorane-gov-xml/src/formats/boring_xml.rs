@@ -117,7 +117,11 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
 
     let mut strata: Vec<Stratum> = Vec::new();
     for node in root.descendants().filter(|n| {
-        n.is_element() && matches!(n.tag_name().name(), "工学的地質区分名" | "岩盤分類" | "地層区分")
+        n.is_element()
+            && matches!(
+                n.tag_name().name(),
+                "工学的地質区分名" | "岩盤分類" | "地層区分"
+            )
     }) {
         let top_m = first_desc_f64(node, &["上端深度"]);
         let bottom_m = first_desc_f64(node, &["下端深度"]);
@@ -174,7 +178,10 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
         .filter(|v| v.is_finite() && *v > 0.0)
         .unwrap_or_else(|| {
             let s_max = strata.iter().map(|s| s.bottom_m).fold(0.0_f64, f64::max);
-            let n_max = spt_samples.iter().map(|s| s.depth_m).fold(0.0_f64, f64::max);
+            let n_max = spt_samples
+                .iter()
+                .map(|s| s.depth_m)
+                .fold(0.0_f64, f64::max);
             s_max.max(n_max).max(10.0)
         });
     let water_level = water_level_str
@@ -215,11 +222,7 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
     if !spt_samples.is_empty() {
         sections.push(TableSection {
             title: "標準貫入試験 (N値)".into(),
-            headers: vec![
-                "深度 (m)".into(),
-                "N値 (回)".into(),
-                "貫入量 (cm)".into(),
-            ],
+            headers: vec!["深度 (m)".into(), "N値 (回)".into(), "貫入量 (cm)".into()],
             rows: spt_samples
                 .iter()
                 .map(|s| {
@@ -501,9 +504,7 @@ fn collect_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
         has_child_elem = true;
         collect_fields(child, &path, out);
     }
-    if !has_child_elem
-        && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty())
-    {
+    if !has_child_elem && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
         out.push(FieldEntry::new(path, truncate_chars(val, 160)));
     }
 }

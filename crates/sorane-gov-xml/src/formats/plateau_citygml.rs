@@ -98,10 +98,10 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
                 let height_str = height_val
                     .map(|h| format!("{h:.1}"))
                     .unwrap_or_else(|| "-".into());
-                let storeys = direct_child_text(obj, "storeysAboveGround")
-                    .unwrap_or_else(|| "-".into());
-                let year = direct_child_text(obj, "yearOfConstruction")
-                    .unwrap_or_else(|| "-".into());
+                let storeys =
+                    direct_child_text(obj, "storeysAboveGround").unwrap_or_else(|| "-".into());
+                let year =
+                    direct_child_text(obj, "yearOfConstruction").unwrap_or_else(|| "-".into());
                 let mut details = Vec::new();
                 if let Some(bd) = extract_building_detail(obj) {
                     details.push(bd);
@@ -304,7 +304,9 @@ fn detect_iur_modules(root: Node<'_, '_>) -> Vec<String> {
     modules
 }
 
-fn extract_envelope_info(root: Node<'_, '_>) -> (Option<String>, Option<(String, String)>, Option<usize>) {
+fn extract_envelope_info(
+    root: Node<'_, '_>,
+) -> (Option<String>, Option<(String, String)>, Option<usize>) {
     let Some(env) = root
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "Envelope")
@@ -345,7 +347,10 @@ fn srs_hint(srs: &str) -> Option<&'static str> {
     }
 }
 
-fn extract_building_footprint(building: Node<'_, '_>, env_dim: Option<usize>) -> Option<Vec<(f64, f64)>> {
+fn extract_building_footprint(
+    building: Node<'_, '_>,
+    env_dim: Option<usize>,
+) -> Option<Vec<(f64, f64)>> {
     let preferred_containers = [
         "lod0FootPrint",
         "lod0RoofEdge",
@@ -411,7 +416,9 @@ fn parse_pos_list_node(pl: Node<'_, '_>, env_dim: Option<usize>) -> Option<Vec<(
     let stride = match explicit_dim {
         Some(d) => d,
         None => {
-            if nums.len() >= 9 && nums.len() % 3 == 0 && (nums.len() % 2 != 0 || looks_like_triplets(&nums))
+            if nums.len() >= 9
+                && nums.len() % 3 == 0
+                && (nums.len() % 2 != 0 || looks_like_triplets(&nums))
             {
                 3
             } else {
@@ -567,9 +574,7 @@ fn collect_summary_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldE
         has_child_elem = true;
         collect_summary_fields(child, &path, out);
     }
-    if !has_child_elem
-        && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty())
-    {
+    if !has_child_elem && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
         out.push(FieldEntry::new(path, truncate_chars(val, 160)));
     }
 }
@@ -611,8 +616,7 @@ fn render_plateau_svg(
         }
     }
 
-    let projected =
-        super::geo_svg::is_projected_crs(srs_name, min_lat, max_lat, min_lon, max_lon);
+    let projected = super::geo_svg::is_projected_crs(srs_name, min_lat, max_lat, min_lon, max_lon);
     let cos_lat = super::geo_svg::cos_lat_scale(projected, min_lat, max_lat);
     let min_sx = min_lon * cos_lat;
     let max_sx = max_lon * cos_lat;

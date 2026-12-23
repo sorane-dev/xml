@@ -132,7 +132,10 @@ fn pmda_medical_device_packins_inspection() {
 #[test]
 fn non_pmda_xml_does_not_false_positive() {
     let xml = r#"<?xml version="1.0" encoding="UTF-8"?><PackIns><Memo>unrelated</Memo></PackIns>"#;
-    assert_ne!(detect_kind(xml.as_bytes()), Some(DocKind::PmdaPackageInsert));
+    assert_ne!(
+        detect_kind(xml.as_bytes()),
+        Some(DocKind::PmdaPackageInsert)
+    );
 }
 
 #[test]
@@ -333,7 +336,11 @@ fn plateau_citygml_2_and_iur_inspection() {
     let stats = meta_value(&doc, "計測高さ統計").unwrap();
     assert!(stats.contains("9.5") && stats.contains("72.5"));
 
-    let bldgs = doc.sections.iter().find(|s| s.title == "建築物一覧").unwrap();
+    let bldgs = doc
+        .sections
+        .iter()
+        .find(|s| s.title == "建築物一覧")
+        .unwrap();
     assert_eq!(bldgs.rows.len(), 2);
     assert!(bldgs.rows[0][1].contains("業務施設 (401)"));
     assert_eq!(bldgs.rows[0][2], "72.5");
@@ -405,7 +412,11 @@ fn jlandxml_alignment_tin_and_svg() {
     let doc = inspect(xml.as_bytes()).expect("inspect landxml");
     assert_eq!(doc.kind, DocKind::LandXml);
     assert_eq!(doc.format_id.as_deref(), Some("landxml"));
-    assert!(meta_value(&doc, "規格 / バージョン").unwrap().contains("J-LandXML"));
+    assert!(
+        meta_value(&doc, "規格 / バージョン")
+            .unwrap()
+            .contains("J-LandXML")
+    );
     assert!(meta_value(&doc, "座標系").unwrap().contains("EPSG:6677"));
     assert_eq!(meta_value(&doc, "線形数 / サーフェス数"), Some("1 / 1"));
 
@@ -447,7 +458,8 @@ fn zip_archive_with_gml_entry_is_inspected() {
     let pkg = sorane_gov_xml::formats::egov::inspect_zip(&buf).expect("inspect gml zip");
     assert_eq!(pkg.package_entries[0].kind_hint, "xml");
     assert!(pkg.sections.iter().flat_map(|s| &s.rows).any(|row| {
-        row.first().is_some_and(|c| c == "FG-GML-5339-35-ElevPt.gml")
+        row.first()
+            .is_some_and(|c| c == "FG-GML-5339-35-ElevPt.gml")
             && row.get(1).is_some_and(|t| t.contains("基盤地図情報"))
     }));
 }

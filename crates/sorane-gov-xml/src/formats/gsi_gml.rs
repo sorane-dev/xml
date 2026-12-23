@@ -45,7 +45,9 @@ pub fn is_gsi_gml_xml(data: &[u8]) -> bool {
         return false;
     }
     let head = sniff_head(data, 4096);
-    if head.contains("opengis.net/citygml") || head.contains("<CityModel") || head.contains(":CityModel")
+    if head.contains("opengis.net/citygml")
+        || head.contains("<CityModel")
+        || head.contains(":CityModel")
     {
         return false;
     }
@@ -105,8 +107,10 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
     let mut geom_index: HashMap<&str, IndexedGeom> = HashMap::new();
     for child in root.children().filter(Node::is_element) {
         let local = child.tag_name().name();
-        if matches!(local, "Curve" | "LineString" | "Surface" | "Polygon" | "Point")
-            && let Some(id) = gml_id(child)
+        if matches!(
+            local,
+            "Curve" | "LineString" | "Surface" | "Polygon" | "Point"
+        ) && let Some(id) = gml_id(child)
             && let Some((kind, coords)) = extract_inline_geom(child, local)
         {
             geom_index.insert(id, (kind, coords));
@@ -347,8 +351,14 @@ fn extract_dem_summary(node: Node<'_, '_>) -> DemSummary {
         let low = direct_child_text(ge, "low");
         let high = direct_child_text(ge, "high");
         if let (Some(l), Some(h)) = (low, high) {
-            let l_nums: Vec<i64> = l.split_whitespace().filter_map(|s| s.parse().ok()).collect();
-            let h_nums: Vec<i64> = h.split_whitespace().filter_map(|s| s.parse().ok()).collect();
+            let l_nums: Vec<i64> = l
+                .split_whitespace()
+                .filter_map(|s| s.parse().ok())
+                .collect();
+            let h_nums: Vec<i64> = h
+                .split_whitespace()
+                .filter_map(|s| s.parse().ok())
+                .collect();
             if l_nums.len() >= 2 && h_nums.len() >= 2 {
                 let cols = (h_nums[0] - l_nums[0] + 1).max(0);
                 let rows = (h_nums[1] - l_nums[1] + 1).max(0);
@@ -419,7 +429,10 @@ fn extract_feature_geom(
     extract_inline_geom(node, feature_tag)
 }
 
-fn extract_inline_geom(node: Node<'_, '_>, feature_tag: &str) -> Option<(GeomKind, Vec<(f64, f64)>)> {
+fn extract_inline_geom(
+    node: Node<'_, '_>,
+    feature_tag: &str,
+) -> Option<(GeomKind, Vec<(f64, f64)>)> {
     let default_kind = default_geom_kind(feature_tag);
 
     if let Some(pl) = node
@@ -527,7 +540,11 @@ fn extract_envelope(root: Node<'_, '_>) -> Option<((f64, f64), (f64, f64))> {
 
 fn find_srs_name(root: Node<'_, '_>) -> Option<String> {
     for node in root.descendants().filter(Node::is_element) {
-        if let Some(srs) = node.attribute("srsName").map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(srs) = node
+            .attribute("srsName")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             return Some(srs.to_owned());
         }
     }
@@ -654,9 +671,7 @@ fn collect_summary_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldE
         has_child_elem = true;
         collect_summary_fields(child, &path, out);
     }
-    if !has_child_elem
-        && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty())
-    {
+    if !has_child_elem && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
         out.push(FieldEntry::new(path, truncate_chars(val, 160)));
     }
 }
@@ -698,8 +713,7 @@ fn render_gsi_svg(
         max_lon = lc.1.max(uc.1);
     }
 
-    let projected =
-        super::geo_svg::is_projected_crs(srs_name, min_lat, max_lat, min_lon, max_lon);
+    let projected = super::geo_svg::is_projected_crs(srs_name, min_lat, max_lat, min_lon, max_lon);
     let cos_lat = super::geo_svg::cos_lat_scale(projected, min_lat, max_lat);
 
     let min_sx = min_lon * cos_lat;

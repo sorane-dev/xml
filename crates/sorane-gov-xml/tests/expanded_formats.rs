@@ -554,7 +554,10 @@ fn peppol_ubl_trade_documents_and_invoice_reg_no() {
     </cac:LineItem>
   </cac:OrderLine>
 </Order>"#;
-    assert_eq!(detect_kind(order_xml.as_bytes()), Some(DocKind::JpPintInvoice));
+    assert_eq!(
+        detect_kind(order_xml.as_bytes()),
+        Some(DocKind::JpPintInvoice)
+    );
     let order = inspect(order_xml.as_bytes()).expect("inspect Order");
     assert_eq!(order.title, "Peppol 発注書 PO-2026-001");
     assert_eq!(order.sections[0].title, "明細行");
@@ -690,7 +693,11 @@ fn nta_withholding_brokerage_medical_and_etax_form_names() {
         );
         let doc = inspect(xml.as_bytes()).expect("inspect NTA form");
         assert_eq!(doc.kind, DocKind::TaxDeductionCert);
-        assert!(doc.title.contains(label) && doc.title.contains(code), "{}", doc.title);
+        assert!(
+            doc.title.contains(label) && doc.title.contains(code),
+            "{}",
+            doc.title
+        );
         assert!(
             doc.metadata
                 .iter()
@@ -761,7 +768,11 @@ fn sorane_mark_adapter_renders_peppol_ubl_fences() {
     let mut ext = RenderExtensions::new().before_builtin(GovXmlFenceRenderer::new());
     let rendered = render_with_extensions(md, &RenderOptions::default(), &mut ext)
         .expect("render peppol/ubl fences");
-    assert!(rendered.diagnostics.is_empty(), "{:?}", rendered.diagnostics);
+    assert!(
+        rendered.diagnostics.is_empty(),
+        "{:?}",
+        rendered.diagnostics
+    );
     assert!(rendered.html.contains("PO-FENCE-1"));
     assert!(rendered.html.contains("RA-FENCE-1"));
 }

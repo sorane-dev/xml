@@ -213,7 +213,8 @@ fn inspect_order(root: Node<'_, '_>) -> (String, Vec<KeyValue>, Vec<TableSection
     push_child_meta(&mut metadata, root, "ID", "文書番号");
     push_child_meta(&mut metadata, root, "IssueDate", "発行日");
     push_child_meta(&mut metadata, root, "DocumentCurrencyCode", "通貨");
-    if let Some(order_ref) = child_by_local(root, "OrderReference").and_then(|n| child_text(n, "ID"))
+    if let Some(order_ref) =
+        child_by_local(root, "OrderReference").and_then(|n| child_text(n, "ID"))
     {
         metadata.push(KeyValue {
             label: "参照注文番号".into(),
@@ -327,7 +328,8 @@ fn inspect_logistics_advice(root: Node<'_, '_>) -> (String, Vec<KeyValue>, Vec<T
     let mut metadata = Vec::new();
     push_child_meta(&mut metadata, root, "ID", "通知番号");
     push_child_meta(&mut metadata, root, "IssueDate", "発行日");
-    if let Some(order_ref) = child_by_local(root, "OrderReference").and_then(|n| child_text(n, "ID"))
+    if let Some(order_ref) =
+        child_by_local(root, "OrderReference").and_then(|n| child_text(n, "ID"))
     {
         metadata.push(KeyValue {
             label: "参照注文番号".into(),
@@ -458,7 +460,8 @@ fn inspect_application_response(root: Node<'_, '_>) -> (String, Vec<KeyValue>, V
     push_child_meta(&mut metadata, root, "IssueDate", "発行日");
     push_child_meta(&mut metadata, root, "IssueTime", "発行時刻");
     if let Some(party) = child_by_local(root, "SenderParty")
-        && let Some(name) = first_descendant_text(party, &["Name", "RegistrationName", "EndpointID"])
+        && let Some(name) =
+            first_descendant_text(party, &["Name", "RegistrationName", "EndpointID"])
     {
         metadata.push(KeyValue {
             label: "送信者".into(),
@@ -466,7 +469,8 @@ fn inspect_application_response(root: Node<'_, '_>) -> (String, Vec<KeyValue>, V
         });
     }
     if let Some(party) = child_by_local(root, "ReceiverParty")
-        && let Some(name) = first_descendant_text(party, &["Name", "RegistrationName", "EndpointID"])
+        && let Some(name) =
+            first_descendant_text(party, &["Name", "RegistrationName", "EndpointID"])
     {
         metadata.push(KeyValue {
             label: "受信者".into(),

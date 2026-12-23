@@ -37,7 +37,10 @@ fn gsi_projected_crs_and_sister_schemas_dkgd_dkgni() {
     assert_eq!(doc.kind, DocKind::GsiGml);
     assert!(doc.title.contains("数値地図（国土基本情報）"));
     let svg = doc.preview_svg.as_deref().expect("projected SVG");
-    assert!(svg.contains(" m</text>"), "expected metric scale bar in SVG: {svg}");
+    assert!(
+        svg.contains(" m</text>"),
+        "expected metric scale bar in SVG: {svg}"
+    );
 
     let dkgni = r#"<?xml version="1.0" encoding="UTF-8"?>
 <Dataset xmlns="http://gi.gsi.go.jp/spec/2012/DKGNI_GMLSchema" xmlns:gml="http://www.opengis.net/gml/3.2">
@@ -75,7 +78,11 @@ fn plateau_lod1_picks_horizontal_ring_and_building_detail_attribute() {
 </core:CityModel>"#;
     let doc = inspect(xml.as_bytes()).expect("inspect citygml lod1");
     assert_eq!(doc.kind, DocKind::PlateauCityGml);
-    let bldgs = doc.sections.iter().find(|s| s.title == "建築物一覧").unwrap();
+    let bldgs = doc
+        .sections
+        .iter()
+        .find(|s| s.title == "建築物一覧")
+        .unwrap();
     assert!(bldgs.rows[0][5].contains("1234.5㎡"));
     assert!(bldgs.rows[0][5].contains("鉄筋コンクリート造"));
     assert!(doc.preview_svg.as_deref().unwrap().contains("<polygon"));
@@ -128,7 +135,10 @@ fn landxml_interpolates_center_arc_and_scales_millimeters() {
         .unwrap()
         .split_whitespace()
         .count();
-    assert!(coord_count >= 10, "expected interpolated arc points, got {coord_count}");
+    assert!(
+        coord_count >= 10,
+        "expected interpolated arc points, got {coord_count}"
+    );
     assert!(svg.contains(" m</text>"));
 }
 
@@ -318,7 +328,11 @@ fn zip_propagates_first_preview_svg() {
     let buf = stored_zip_single("FG-GML-5339-35-ElevPt.gml", gml.as_bytes());
     let doc = inspect(&buf).expect("inspect ZIP via crate-root inspect");
     assert_eq!(doc.kind, DocKind::EgovPackage);
-    assert!(doc.preview_svg.as_deref().is_some_and(|s| s.contains("<circle")));
+    assert!(
+        doc.preview_svg
+            .as_deref()
+            .is_some_and(|s| s.contains("<circle"))
+    );
 }
 
 #[cfg(feature = "zip")]

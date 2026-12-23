@@ -80,9 +80,9 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
         .descendants()
         .any(|n| n.is_element() && n.tag_name().name() == "Metric");
     let has_jland_hint = is_metric
-        || root
-            .descendants()
-            .any(|n| n.is_element() && matches!(n.tag_name().name(), "Feature" | "CoordinateSystem"));
+        || root.descendants().any(|n| {
+            n.is_element() && matches!(n.tag_name().name(), "Feature" | "CoordinateSystem")
+        });
     let spec_label = if has_jland_hint {
         format!("LandXML {version} (J-LandXML)")
     } else {
@@ -262,8 +262,11 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
                 {
                     let ids: Vec<&str> = text.split_whitespace().collect();
                     if ids.len() >= 3
-                        && let (Some(&p1), Some(&p2), Some(&p3)) =
-                            (pnt_map.get(ids[0]), pnt_map.get(ids[1]), pnt_map.get(ids[2]))
+                        && let (Some(&p1), Some(&p2), Some(&p3)) = (
+                            pnt_map.get(ids[0]),
+                            pnt_map.get(ids[1]),
+                            pnt_map.get(ids[2]),
+                        )
                     {
                         drawn_tris.push(DrawnTriangle { p1, p2, p3 });
                     }
@@ -398,18 +401,19 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
     }
 
     let meters_per_unit = extract_meters_per_unit(root);
-    let preview_svg = if !drawn_aligns.is_empty() || !drawn_tris.is_empty() || !surface_pts_fallback.is_empty() {
-        Some(render_landxml_svg(
-            &title,
-            is_metric,
-            meters_per_unit,
-            &drawn_aligns,
-            &drawn_tris,
-            &surface_pts_fallback,
-        ))
-    } else {
-        None
-    };
+    let preview_svg =
+        if !drawn_aligns.is_empty() || !drawn_tris.is_empty() || !surface_pts_fallback.is_empty() {
+            Some(render_landxml_svg(
+                &title,
+                is_metric,
+                meters_per_unit,
+                &drawn_aligns,
+                &drawn_tris,
+                &surface_pts_fallback,
+            ))
+        } else {
+            None
+        };
 
     let mut fields = Vec::new();
     collect_summary_fields(root, "", &mut fields);
@@ -582,7 +586,10 @@ fn collect_summary_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldE
         return;
     }
     let name = node.tag_name().name();
-    if matches!(name, "Pnts" | "Faces" | "Signature" | "QualifyingProperties") {
+    if matches!(
+        name,
+        "Pnts" | "Faces" | "Signature" | "QualifyingProperties"
+    ) {
         return;
     }
     let path = if prefix.is_empty() {
@@ -595,9 +602,7 @@ fn collect_summary_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldE
         has_child_elem = true;
         collect_summary_fields(child, &path, out);
     }
-    if !has_child_elem
-        && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty())
-    {
+    if !has_child_elem && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
         out.push(FieldEntry::new(path, truncate_chars(val, 160)));
     }
 }

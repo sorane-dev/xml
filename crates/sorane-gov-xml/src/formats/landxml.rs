@@ -152,6 +152,31 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
                             sample_curve_points(seg, start, end, &mut pts);
                             continue;
                         }
+                        if seg.tag_name().name() == "Spiral" {
+                            let end = child_coord_ne(seg, "End");
+                            let pi = child_coord_ne(seg, "PI");
+                            let len = seg
+                                .attribute("length")
+                                .and_then(|v| v.trim().parse::<f64>().ok())
+                                .filter(|v| v.is_finite() && *v > 0.0)
+                                .or_else(|| end.map(|e| (e.0 - start.0).hypot(e.1 - start.1)))
+                                .unwrap_or(0.0);
+                            let rs = seg.attribute("radiusStart").and_then(parse_radius);
+                            let re = seg.attribute("radiusEnd").and_then(parse_radius);
+                            let ds = seg
+                                .attribute("dirStart")
+                                .and_then(|v| v.trim().parse::<f64>().ok());
+                            let rot = seg.attribute("rot").unwrap_or("cw");
+                            for sp in
+                                sample_spiral_points(Some(start), end, pi, len, rs, re, ds, rot)
+                            {
+                                if pts.len() >= MAX_ALIGN_POINTS {
+                                    break;
+                                }
+                                push_distinct(&mut pts, sp);
+                            }
+                            continue;
+                        }
                     }
                     if let Some(end) = child_coord_ne(seg, "End")
                         && pts.len() < MAX_ALIGN_POINTS
@@ -776,4 +801,677 @@ fn render_landxml_svg(
     );
     svg.push_str("</svg>\n");
     svg
+}
+
+// ---------------------------------------------------------------------------
+// J-LandXML Geometric IR: Clothoid Spiral, StaEquation, CrossSects, TIN 3D
+// ---------------------------------------------------------------------------
+
+use serde::{Deserialize, Serialize};
+
+/// 2D surveying coordinate (`northing` = X/North, `easting` = Y/East).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LandXmlPoint2d {
+    pub northing: f64,
+    pub easting: f64,
+}
+
+/// 3D surveying vertex or projected cross-section point.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LandXmlPoint3d {
+    pub id: String,
+    pub northing: f64,
+    pub easting: f64,
+    pub elevation: f64,
+}
+
+/// Clothoid / transition spiral segment extracted from `<Spiral>`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LandXmlSpiral {
+    pub spi_type: String,
+    pub rotation: String,
+    pub length: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius_start: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius_end: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir_start: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir_end: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<LandXmlPoint2d>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<LandXmlPoint2d>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pi: Option<LandXmlPoint2d>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sampled_points: Vec<LandXmlPoint2d>,
+}
+
+/// Station equation jump extracted from `<StaEquation>`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LandXmlStaEquation {
+    pub sta_ahead: f64,
+    pub sta_back: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sta_internal: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desc: Option<String>,
+}
+
+/// Single transverse offset/elevation point on a `<CrossSect>`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LandXmlCrossSectPoint {
+    pub offset: f64,
+    pub elevation: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+}
+
+/// Cross-section profile and its 3D coordinates projected onto the parent alignment.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LandXmlCrossSect {
+    pub sta: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub design_points: Vec<LandXmlCrossSectPoint>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projected_3d: Vec<LandXmlPoint3d>,
+}
+
+/// Horizontal alignment geometry segment.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LandXmlAlignmentSegment {
+    Line {
+        start: LandXmlPoint2d,
+        end: LandXmlPoint2d,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        length: Option<f64>,
+    },
+    Curve {
+        start: LandXmlPoint2d,
+        end: LandXmlPoint2d,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        radius: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotation: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        length: Option<f64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sampled_points: Vec<LandXmlPoint2d>,
+    },
+    Spiral(LandXmlSpiral),
+}
+
+/// Complete horizontal alignment with station equations and projected cross-sections.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LandXmlAlignment {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<f64>,
+    pub sta_start: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sta_equations: Vec<LandXmlStaEquation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub segments: Vec<LandXmlAlignmentSegment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub centerline: Vec<LandXmlPoint2d>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cross_sects: Vec<LandXmlCrossSect>,
+}
+
+impl LandXmlAlignment {
+    /// Convert an internal chainage station to display station by applying `<StaEquation>` jumps.
+    pub fn resolve_station(&self, internal_sta: f64) -> f64 {
+        let mut adjusted = internal_sta;
+        let mut eqs: Vec<&LandXmlStaEquation> = self.sta_equations.iter().collect();
+        eqs.sort_by(|a, b| {
+            a.sta_internal
+                .unwrap_or(a.sta_back)
+                .partial_cmp(&b.sta_internal.unwrap_or(b.sta_back))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        for eq in eqs {
+            let trigger = eq.sta_internal.unwrap_or(eq.sta_back);
+            if internal_sta >= trigger {
+                adjusted += eq.sta_ahead - eq.sta_back;
+            }
+        }
+        adjusted
+    }
+}
+
+/// 0-based vertex index triple defining a visible TIN mesh triangle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LandXmlTinTriangle {
+    pub v1: usize,
+    pub v2: usize,
+    pub v3: usize,
+}
+
+/// Structured 3D TIN surface mesh extracted from `<Surface>/<Definition type="TIN">`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LandXmlTinSurface {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vertices: Vec<LandXmlPoint3d>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triangles: Vec<LandXmlTinTriangle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_elevation: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_elevation: Option<f64>,
+}
+
+/// Structured J-LandXML / LandXML 1.2 geometric model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LandXmlModel {
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub units: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coord_system: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alignments: Vec<LandXmlAlignment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surfaces: Vec<LandXmlTinSurface>,
+}
+
+/// Parse a LandXML 1.2 / J-LandXML file into a structured [`LandXmlModel`].
+pub fn parse_landxml(data: &[u8]) -> Result<LandXmlModel, GovXmlError> {
+    let prepared = PreparedXml::from_bytes(data)?;
+    let parsed = prepared.parse(data)?;
+    let root = parsed.root();
+
+    let version = root.attribute("version").unwrap_or("1.2").trim().to_owned();
+    let project_name = root
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "Project")
+        .and_then(|p| p.attribute("name"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let units = extract_units(root);
+    let coord_system = extract_coord_system(root);
+
+    let mut alignments = Vec::new();
+    for align in root
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "Alignment")
+    {
+        let name = align.attribute("name").unwrap_or("-").trim().to_owned();
+        let length = align
+            .attribute("length")
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite());
+        let sta_start = align
+            .attribute("staStart")
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .unwrap_or(0.0);
+
+        let mut sta_equations = Vec::new();
+        for eq in align
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "StaEquation")
+        {
+            let Some(sta_ahead) = eq.attribute("staAhead").and_then(|s| s.parse::<f64>().ok())
+            else {
+                continue;
+            };
+            let Some(sta_back) = eq.attribute("staBack").and_then(|s| s.parse::<f64>().ok()) else {
+                continue;
+            };
+            let sta_internal = eq
+                .attribute("staInternal")
+                .and_then(|s| s.parse::<f64>().ok());
+            let desc = eq
+                .attribute("desc")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            sta_equations.push(LandXmlStaEquation {
+                sta_ahead,
+                sta_back,
+                sta_internal,
+                desc,
+            });
+        }
+
+        let mut segments = Vec::new();
+        let mut centerline_ne: Vec<(f64, f64)> = Vec::new();
+
+        if let Some(cg) = align
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "CoordGeom")
+        {
+            for seg in cg.children().filter(Node::is_element) {
+                match seg.tag_name().name() {
+                    "Line" => {
+                        if let (Some(s), Some(e)) =
+                            (child_coord_ne(seg, "Start"), child_coord_ne(seg, "End"))
+                        {
+                            let len = seg
+                                .attribute("length")
+                                .and_then(|v| v.parse::<f64>().ok())
+                                .filter(|v| v.is_finite());
+                            push_distinct(&mut centerline_ne, s);
+                            push_distinct(&mut centerline_ne, e);
+                            segments.push(LandXmlAlignmentSegment::Line {
+                                start: LandXmlPoint2d {
+                                    northing: s.0,
+                                    easting: s.1,
+                                },
+                                end: LandXmlPoint2d {
+                                    northing: e.0,
+                                    easting: e.1,
+                                },
+                                length: len,
+                            });
+                        }
+                    }
+                    "Curve" => {
+                        if let (Some(s), Some(e)) =
+                            (child_coord_ne(seg, "Start"), child_coord_ne(seg, "End"))
+                        {
+                            let mut sampled = vec![s];
+                            sample_curve_points(seg, s, e, &mut sampled);
+                            for &p in &sampled {
+                                push_distinct(&mut centerline_ne, p);
+                            }
+                            let radius = seg
+                                .attribute("radius")
+                                .and_then(parse_radius)
+                                .filter(|v| v.is_finite());
+                            let rotation = seg
+                                .attribute("rot")
+                                .map(|r| r.trim().to_ascii_lowercase())
+                                .filter(|r| !r.is_empty());
+                            let len = seg
+                                .attribute("length")
+                                .and_then(|v| v.parse::<f64>().ok())
+                                .filter(|v| v.is_finite());
+                            segments.push(LandXmlAlignmentSegment::Curve {
+                                start: LandXmlPoint2d {
+                                    northing: s.0,
+                                    easting: s.1,
+                                },
+                                end: LandXmlPoint2d {
+                                    northing: e.0,
+                                    easting: e.1,
+                                },
+                                radius,
+                                rotation,
+                                length: len,
+                                sampled_points: sampled
+                                    .into_iter()
+                                    .map(|(northing, easting)| LandXmlPoint2d { northing, easting })
+                                    .collect(),
+                            });
+                        }
+                    }
+                    "Spiral" => {
+                        let spi_type = seg
+                            .attribute("spiType")
+                            .unwrap_or("clothoid")
+                            .trim()
+                            .to_owned();
+                        let rotation = seg
+                            .attribute("rot")
+                            .unwrap_or("cw")
+                            .trim()
+                            .to_ascii_lowercase();
+                        let start = child_coord_ne(seg, "Start");
+                        let end = child_coord_ne(seg, "End");
+                        let pi = child_coord_ne(seg, "PI");
+                        let radius_start = seg.attribute("radiusStart").and_then(parse_radius);
+                        let radius_end = seg.attribute("radiusEnd").and_then(parse_radius);
+                        let dir_start = seg
+                            .attribute("dirStart")
+                            .and_then(|v| v.trim().parse::<f64>().ok());
+                        let dir_end = seg
+                            .attribute("dirEnd")
+                            .and_then(|v| v.trim().parse::<f64>().ok());
+                        let len = seg
+                            .attribute("length")
+                            .and_then(|v| v.trim().parse::<f64>().ok())
+                            .filter(|v| v.is_finite() && *v > 0.0)
+                            .or_else(|| match (start, end) {
+                                (Some(s), Some(e)) => Some((e.0 - s.0).hypot(e.1 - s.1)),
+                                _ => None,
+                            })
+                            .unwrap_or(0.0);
+                        let sampled = sample_spiral_points(
+                            start,
+                            end,
+                            pi,
+                            len,
+                            radius_start,
+                            radius_end,
+                            dir_start,
+                            &rotation,
+                        );
+                        for &p in &sampled {
+                            push_distinct(&mut centerline_ne, p);
+                        }
+                        segments.push(LandXmlAlignmentSegment::Spiral(LandXmlSpiral {
+                            spi_type,
+                            rotation,
+                            length: len,
+                            radius_start,
+                            radius_end,
+                            dir_start,
+                            dir_end,
+                            start: start
+                                .map(|(northing, easting)| LandXmlPoint2d { northing, easting }),
+                            end: end
+                                .map(|(northing, easting)| LandXmlPoint2d { northing, easting }),
+                            pi: pi.map(|(northing, easting)| LandXmlPoint2d { northing, easting }),
+                            sampled_points: sampled
+                                .into_iter()
+                                .map(|(northing, easting)| LandXmlPoint2d { northing, easting })
+                                .collect(),
+                        }));
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut cross_sects = Vec::new();
+        if let Some(xs_container) = align
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "CrossSects")
+        {
+            for xs in xs_container
+                .children()
+                .filter(|n| n.is_element() && n.tag_name().name() == "CrossSect")
+            {
+                let sta = xs
+                    .attribute("sta")
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .unwrap_or(0.0);
+                let xs_name = xs
+                    .attribute("name")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let mut design_points = Vec::new();
+                for pnt in xs
+                    .descendants()
+                    .filter(|n| n.is_element() && n.tag_name().name() == "CrossSectPnt")
+                {
+                    let Some(text) = pnt.text() else {
+                        continue;
+                    };
+                    let mut nums = text
+                        .split_whitespace()
+                        .filter_map(|t| t.parse::<f64>().ok())
+                        .filter(|v| v.is_finite());
+                    if let (Some(offset), Some(elevation)) = (nums.next(), nums.next()) {
+                        design_points.push(LandXmlCrossSectPoint {
+                            offset,
+                            elevation,
+                            code: pnt
+                                .attribute("code")
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned),
+                        });
+                    }
+                }
+                let projected_3d =
+                    project_cross_sect(&centerline_ne, sta - sta_start, &design_points);
+                cross_sects.push(LandXmlCrossSect {
+                    sta,
+                    name: xs_name,
+                    design_points,
+                    projected_3d,
+                });
+            }
+        }
+
+        alignments.push(LandXmlAlignment {
+            name,
+            length,
+            sta_start,
+            sta_equations,
+            segments,
+            centerline: centerline_ne
+                .into_iter()
+                .map(|(northing, easting)| LandXmlPoint2d { northing, easting })
+                .collect(),
+            cross_sects,
+        });
+    }
+
+    // Parse TIN 3D surfaces
+    let mut surfaces = Vec::new();
+    for surf in root
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "Surface")
+    {
+        let name = surf.attribute("name").unwrap_or("-").trim().to_owned();
+        let Some(def) = surf
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "Definition")
+        else {
+            continue;
+        };
+        let mut vertices = Vec::new();
+        let mut id_to_idx: HashMap<String, usize> = HashMap::new();
+        let mut min_z = f64::INFINITY;
+        let mut max_z = f64::NEG_INFINITY;
+
+        if let Some(pnts) = def
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "Pnts")
+        {
+            for p in pnts
+                .children()
+                .filter(|n| n.is_element() && n.tag_name().name() == "P")
+            {
+                let Some(id) = p.attribute("id").map(str::trim).filter(|s| !s.is_empty()) else {
+                    continue;
+                };
+                let Some(text) = p.text() else {
+                    continue;
+                };
+                let mut nums = text
+                    .split_whitespace()
+                    .filter_map(|t| t.parse::<f64>().ok())
+                    .filter(|v| v.is_finite());
+                if let (Some(n), Some(e), Some(z)) = (nums.next(), nums.next(), nums.next()) {
+                    let idx = vertices.len();
+                    id_to_idx.insert(id.to_owned(), idx);
+                    vertices.push(LandXmlPoint3d {
+                        id: id.to_owned(),
+                        northing: n,
+                        easting: e,
+                        elevation: z,
+                    });
+                    min_z = min_z.min(z);
+                    max_z = max_z.max(z);
+                }
+            }
+        }
+
+        let mut triangles = Vec::new();
+        if let Some(faces) = def
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "Faces")
+        {
+            for f in faces
+                .children()
+                .filter(|n| n.is_element() && n.tag_name().name() == "F")
+            {
+                if f.attribute("i").is_some_and(|v| v.trim() == "1") {
+                    continue;
+                }
+                let Some(text) = f.text() else {
+                    continue;
+                };
+                let ids: Vec<&str> = text.split_whitespace().collect();
+                if ids.len() >= 3
+                    && let (Some(&v1), Some(&v2), Some(&v3)) = (
+                        id_to_idx.get(ids[0]),
+                        id_to_idx.get(ids[1]),
+                        id_to_idx.get(ids[2]),
+                    )
+                {
+                    triangles.push(LandXmlTinTriangle { v1, v2, v3 });
+                }
+            }
+        }
+
+        surfaces.push(LandXmlTinSurface {
+            name,
+            vertices,
+            triangles,
+            min_elevation: min_z.is_finite().then_some(min_z),
+            max_elevation: max_z.is_finite().then_some(max_z),
+        });
+    }
+
+    Ok(LandXmlModel {
+        version,
+        project_name,
+        units,
+        coord_system,
+        alignments,
+        surfaces,
+    })
+}
+
+fn parse_radius(raw: &str) -> Option<f64> {
+    let t = raw.trim();
+    if t.eq_ignore_ascii_case("INF") || t.eq_ignore_ascii_case("infinite") {
+        None
+    } else {
+        t.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0)
+    }
+}
+
+/// Sample points along a clothoid (Euler spiral) using midpoint quadrature.
+#[allow(clippy::too_many_arguments)]
+fn sample_spiral_points(
+    start: Option<(f64, f64)>,
+    end: Option<(f64, f64)>,
+    pi: Option<(f64, f64)>,
+    length: f64,
+    radius_start: Option<f64>,
+    radius_end: Option<f64>,
+    dir_start_deg: Option<f64>,
+    rotation: &str,
+) -> Vec<(f64, f64)> {
+    const STEPS: usize = 16;
+    let Some(s) = start else {
+        return end.into_iter().collect();
+    };
+    if length <= 1e-6 {
+        return match end {
+            Some(e) => vec![s, e],
+            None => vec![s],
+        };
+    }
+
+    let k0 = radius_start.map_or(0.0, |r| 1.0 / r);
+    let k1 = radius_end.map_or(0.0, |r| 1.0 / r);
+    let sign = if rotation.eq_ignore_ascii_case("ccw") {
+        -1.0
+    } else {
+        1.0
+    };
+    // Surveying azimuth: 0 deg = North (+N), clockwise toward East (+E).
+    let theta0 = if let Some(deg) = dir_start_deg {
+        deg.to_radians()
+    } else if let Some(p) = pi {
+        (p.1 - s.1).atan2(p.0 - s.0)
+    } else if let Some(e) = end {
+        (e.1 - s.1).atan2(e.0 - s.0)
+    } else {
+        0.0
+    };
+
+    let ds = length / STEPS as f64;
+    let mut n = s.0;
+    let mut e = s.1;
+    let mut pts = Vec::with_capacity(STEPS + 1);
+    pts.push((n, e));
+    for step in 0..STEPS {
+        let s_mid = (step as f64 + 0.5) * ds;
+        let theta = theta0 + sign * (k0 * s_mid + 0.5 * (k1 - k0) * s_mid * s_mid / length);
+        n += theta.cos() * ds;
+        e += theta.sin() * ds;
+        pts.push((n, e));
+    }
+
+    // If an explicit <End> is supplied, smoothly distribute residual drift so endpoints match exactly.
+    if let Some(target_end) = end {
+        let last = pts[STEPS];
+        let dn = target_end.0 - last.0;
+        let de = target_end.1 - last.1;
+        for (i, p) in pts.iter_mut().enumerate() {
+            let t = i as f64 / STEPS as f64;
+            p.0 += dn * t;
+            p.1 += de * t;
+        }
+    }
+    pts
+}
+
+fn project_cross_sect(
+    centerline: &[(f64, f64)],
+    target_dist: f64,
+    points: &[LandXmlCrossSectPoint],
+) -> Vec<LandXmlPoint3d> {
+    if centerline.len() < 2 || points.is_empty() {
+        return Vec::new();
+    }
+    // Walk polyline segments to locate (N, E) and local unit tangent (tn, te) at target_dist.
+    let mut acc = 0.0_f64;
+    let mut chosen = (centerline[0], centerline[1], 0.0_f64);
+    let mut found = false;
+    for w in centerline.windows(2) {
+        let seg_len = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+        if seg_len < 1e-9 {
+            continue;
+        }
+        if target_dist <= acc + seg_len {
+            let t = ((target_dist - acc) / seg_len).clamp(0.0, 1.0);
+            chosen = (w[0], w[1], t);
+            found = true;
+            break;
+        }
+        acc += seg_len;
+        chosen = (w[0], w[1], 1.0);
+    }
+    let _ = found;
+    let (a, b, t) = chosen;
+    let dn = b.0 - a.0;
+    let de = b.1 - a.1;
+    let seg_len = dn.hypot(de).max(1e-9);
+    let tn = dn / seg_len;
+    let te = de / seg_len;
+    // Right-hand surveying normal: heading North (1, 0) -> East (0, 1) => (-te, tn).
+    // Wait: (1, 0) -> (0, 1); check heading East (0, 1) -> South (-1, 0). Exact!
+    let rn = -te;
+    let re = tn;
+    let base_n = a.0 + dn * t;
+    let base_e = a.1 + de * t;
+
+    points
+        .iter()
+        .enumerate()
+        .map(|(i, p)| LandXmlPoint3d {
+            id: p.code.clone().unwrap_or_else(|| format!("xs_{i}")),
+            northing: base_n + rn * p.offset,
+            easting: base_e + re * p.offset,
+            elevation: p.elevation,
+        })
+        .collect()
 }

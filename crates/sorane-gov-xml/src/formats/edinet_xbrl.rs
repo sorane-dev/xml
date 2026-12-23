@@ -853,3 +853,575 @@ fn concept_label(local: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+// ---------------------------------------------------------------------------
+// EDINET manifest_PublicDoc.xml Inline Merge + Presentation Linkbase IR
+// ---------------------------------------------------------------------------
+
+use serde::{Deserialize, Serialize};
+
+/// Single normalized XBRL / iXBRL fact preserving original QName and numeric attributes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EdinetFact {
+    pub qname: String,
+    pub label: String,
+    pub value: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numeric_value: Option<f64>,
+    pub context_ref: String,
+    pub period: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decimals: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_file: Option<String>,
+}
+
+/// Ordered row inside a presentation-linkbase financial statement table.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EdinetStatementRow {
+    pub qname: String,
+    pub label: String,
+    pub depth: usize,
+    pub order: f64,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values_by_period: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub numeric_by_period: BTreeMap<String, f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+}
+
+/// Presentation-linkbase ordered financial statement (suitable for workbook generation).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EdinetStatement {
+    pub role_uri: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub periods: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<EdinetStatementRow>,
+}
+
+/// Merged EDINET disclosure package including manifest order, statements, and all facts.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EdinetFinancialPackage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filer_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edinet_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manifest_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub statements: Vec<EdinetStatement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facts: Vec<EdinetFact>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<String>,
+}
+
+/// Merge an EDINET PublicDoc file set following `manifest_PublicDoc.xml` order and
+/// ordering financial statement rows from presentation (`*_pre*.xml`) & label (`*_lab*.xml`) linkbases.
+pub fn parse_edinet_package_files(
+    files: &[(&str, &[u8])],
+) -> Result<EdinetFinancialPackage, GovXmlError> {
+    if files.is_empty() {
+        return Err(GovXmlError::XmlParse("no EDINET files provided".into()));
+    }
+
+    let mut manifest_files: Vec<String> = Vec::new();
+    let mut diagnostics: Vec<String> = Vec::new();
+
+    // 1. Parse manifest_PublicDoc.xml if present
+    for &(name, bytes) in files {
+        let base = name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
+        if base.contains("manifest")
+            && base.ends_with(".xml")
+            && let Ok(prepared) = PreparedXml::from_bytes(bytes)
+            && let Ok(parsed) = prepared.parse(bytes)
+        {
+            for node in parsed.root().descendants().filter(Node::is_element) {
+                if matches!(node.tag_name().name(), "ixbrl" | "instance")
+                    && let Some(t) = node.text().map(str::trim).filter(|s| !s.is_empty())
+                {
+                    manifest_files.push(t.to_owned());
+                }
+            }
+        }
+    }
+
+    // 2. Parse label linkbases (*_lab*.xml), preferring Japanese (xml:lang="ja")
+    let mut labels: BTreeMap<String, String> = BTreeMap::new();
+    let mut labels_is_ja: BTreeMap<String, bool> = BTreeMap::new();
+    for &(name, bytes) in files {
+        let lower = name.to_ascii_lowercase();
+        if lower.contains("_lab") && lower.ends_with(".xml") {
+            parse_label_linkbase(bytes, &mut labels, &mut labels_is_ja);
+        }
+    }
+
+    // 3. Determine ordered inline/instance files
+    let mut ordered_indices: Vec<usize> = Vec::new();
+    if !manifest_files.is_empty() {
+        for mf in &manifest_files {
+            let mf_base = mf.rsplit('/').next().unwrap_or(mf);
+            if let Some((idx, _)) = files.iter().enumerate().find(|(_, (n, _))| {
+                let nb = n.rsplit('/').next().unwrap_or(n);
+                nb.eq_ignore_ascii_case(mf_base) || n.ends_with(mf)
+            }) {
+                if !ordered_indices.contains(&idx) {
+                    ordered_indices.push(idx);
+                }
+            } else {
+                diagnostics.push(format!("manifest file not found in package: {mf}"));
+            }
+        }
+    }
+    if ordered_indices.is_empty() {
+        for (idx, (name, _)) in files.iter().enumerate() {
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".htm")
+                || lower.ends_with(".html")
+                || lower.ends_with(".xhtml")
+                || lower.ends_with(".xbrl")
+            {
+                ordered_indices.push(idx);
+            }
+        }
+    }
+
+    // 4. Parse facts in manifest order
+    let mut all_facts: Vec<EdinetFact> = Vec::new();
+    let mut filer_name: Option<String> = None;
+    let mut edinet_code: Option<String> = None;
+    let mut doc_type: Option<String> = None;
+
+    for idx in ordered_indices {
+        let (fname, bytes) = files[idx];
+        let Ok(prepared) = PreparedXml::from_bytes(bytes) else {
+            diagnostics.push(format!("failed to decode EDINET file: {fname}"));
+            continue;
+        };
+        let Ok(parsed) = prepared.parse(bytes) else {
+            diagnostics.push(format!("failed to parse EDINET file: {fname}"));
+            continue;
+        };
+        let root = parsed.root();
+
+        let mut ctx_periods: BTreeMap<String, String> = BTreeMap::new();
+        for c in root
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == "context")
+        {
+            if let Some(id) = c.attribute("id") {
+                ctx_periods.insert(id.to_owned(), extract_period(c));
+            }
+        }
+
+        let mut unit_labels: BTreeMap<String, String> = BTreeMap::new();
+        for u in root
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == "unit")
+        {
+            if let Some(id) = u.attribute("id") {
+                unit_labels.insert(id.to_owned(), extract_unit_label(u));
+            }
+        }
+
+        for node in root.descendants().filter(Node::is_element) {
+            let local = node.tag_name().name();
+            let is_ix = is_ixbrl_ns(node.tag_name().namespace())
+                || (matches!(local, "nonFraction" | "nonNumeric")
+                    && node.attribute("name").is_some()
+                    && node.attribute("contextRef").is_some());
+            if is_ix && matches!(local, "nonFraction" | "nonNumeric") {
+                let Some(qname) = node.attribute("name").map(str::trim) else {
+                    continue;
+                };
+                let ctx_ref = node.attribute("contextRef").unwrap_or("").trim();
+                let period = ctx_periods
+                    .get(ctx_ref)
+                    .cloned()
+                    .unwrap_or_else(|| ctx_ref.to_owned());
+                let unit_ref = node.attribute("unitRef").map(str::to_owned);
+                let decimals = node.attribute("decimals").map(str::to_owned);
+                let scale = node
+                    .attribute("scale")
+                    .and_then(|s| s.trim().parse::<i32>().ok());
+                let sign = node.attribute("sign").map(str::to_owned);
+                let raw_val = node
+                    .descendants()
+                    .filter(|n| n.is_text())
+                    .filter_map(|n| n.text())
+                    .collect::<Vec<_>>()
+                    .join("")
+                    .trim()
+                    .to_owned();
+                let numeric_value = if local == "nonFraction" {
+                    parse_scaled_number(&raw_val, scale, sign.as_deref())
+                } else {
+                    None
+                };
+                let short = short_qname_local(qname);
+                if filer_name.is_none()
+                    && matches!(short, "FilerNameInJapaneseDEI" | "CompanyName")
+                    && !raw_val.is_empty()
+                {
+                    filer_name = Some(raw_val.clone());
+                }
+                if edinet_code.is_none() && short == "EDINETCodeDEI" && !raw_val.is_empty() {
+                    edinet_code = Some(raw_val.clone());
+                }
+                if doc_type.is_none()
+                    && matches!(short, "DocumentTypeDEI" | "DocumentName")
+                    && !raw_val.is_empty()
+                {
+                    doc_type = Some(raw_val.clone());
+                }
+                let label = resolve_fact_label(qname, &labels);
+                all_facts.push(EdinetFact {
+                    qname: qname.to_owned(),
+                    label,
+                    value: raw_val,
+                    numeric_value,
+                    context_ref: ctx_ref.to_owned(),
+                    period,
+                    unit_ref: unit_ref.and_then(|u| unit_labels.get(&u).cloned().or(Some(u))),
+                    decimals,
+                    scale,
+                    sign,
+                    source_file: Some(fname.to_owned()),
+                });
+            }
+        }
+    }
+
+    // 5. Build ordered statements from presentation linkbases (*_pre*.xml)
+    let mut statements = Vec::new();
+    for &(name, bytes) in files {
+        let lower = name.to_ascii_lowercase();
+        if lower.contains("_pre") && lower.ends_with(".xml") {
+            statements.extend(parse_presentation_linkbase(bytes, &all_facts, &labels));
+        }
+    }
+
+    Ok(EdinetFinancialPackage {
+        filer_name,
+        edinet_code,
+        doc_type,
+        manifest_files,
+        statements,
+        facts: all_facts,
+        diagnostics,
+    })
+}
+
+/// Extract and merge an EDINET disclosure package from a ZIP archive.
+#[cfg(feature = "zip")]
+pub fn parse_edinet_zip(zip_bytes: &[u8]) -> Result<EdinetFinancialPackage, GovXmlError> {
+    let archive = crate::zip::ZipArchive::open(zip_bytes)?;
+    let mut owned: Vec<(String, Vec<u8>)> = Vec::new();
+    for entry in archive.entries() {
+        if entry.name.ends_with('/') {
+            continue;
+        }
+        let lower = entry.name.to_ascii_lowercase();
+        if (lower.ends_with(".xml")
+            || lower.ends_with(".htm")
+            || lower.ends_with(".html")
+            || lower.ends_with(".xhtml")
+            || lower.ends_with(".xbrl"))
+            && let Ok(Some(bytes)) = archive.read_entry(&entry.name)
+        {
+            owned.push((entry.name.clone(), bytes));
+        }
+    }
+    let refs: Vec<(&str, &[u8])> = owned
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    parse_edinet_package_files(&refs)
+}
+
+fn parse_scaled_number(raw: &str, scale: Option<i32>, sign: Option<&str>) -> Option<f64> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
+        .collect();
+    let mut v = cleaned.parse::<f64>().ok()?;
+    if let Some(sc) = scale {
+        v *= 10.0_f64.powi(sc);
+    }
+    if sign == Some("-") && v > 0.0 {
+        v = -v;
+    }
+    v.is_finite().then_some(v)
+}
+
+fn resolve_fact_label(qname: &str, labels: &BTreeMap<String, String>) -> String {
+    let normalized = qname.replace(':', "_");
+    let local = short_qname_local(qname);
+    labels
+        .get(&normalized)
+        .or_else(|| labels.get(qname))
+        .or_else(|| labels.get(local))
+        .cloned()
+        .or_else(|| {
+            dei_label(local)
+                .or_else(|| concept_label(local))
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| local.to_owned())
+}
+
+fn parse_label_linkbase(
+    bytes: &[u8],
+    labels: &mut BTreeMap<String, String>,
+    is_ja: &mut BTreeMap<String, bool>,
+) {
+    let Ok(prepared) = PreparedXml::from_bytes(bytes) else {
+        return;
+    };
+    let Ok(parsed) = prepared.parse(bytes) else {
+        return;
+    };
+    let root = parsed.root();
+
+    for link in root
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "labelLink")
+    {
+        let mut loc_to_concept: BTreeMap<String, String> = BTreeMap::new();
+        let mut label_text: BTreeMap<String, (String, bool)> = BTreeMap::new();
+        let mut arcs: Vec<(String, String)> = Vec::new();
+
+        for child in link.children().filter(Node::is_element) {
+            match child.tag_name().name() {
+                "loc" => {
+                    if let (Some(lbl), Some(href)) =
+                        (attr_local(child, "label"), attr_local(child, "href"))
+                    {
+                        let concept = href.rsplit('#').next().unwrap_or(href).to_owned();
+                        loc_to_concept.insert(lbl.to_owned(), concept);
+                    }
+                }
+                "label" => {
+                    if let Some(lbl) = attr_local(child, "label")
+                        && let Some(text) = child.text().map(str::trim).filter(|s| !s.is_empty())
+                    {
+                        let ja = child
+                            .attributes()
+                            .find(|a| a.name() == "lang")
+                            .is_some_and(|a| a.value().to_ascii_lowercase().starts_with("ja"));
+                        label_text.insert(lbl.to_owned(), (text.to_owned(), ja));
+                    }
+                }
+                "labelArc" => {
+                    if let (Some(from), Some(to)) =
+                        (attr_local(child, "from"), attr_local(child, "to"))
+                    {
+                        arcs.push((from.to_owned(), to.to_owned()));
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        for (from, to) in arcs {
+            if let (Some(concept), Some((text, ja))) =
+                (loc_to_concept.get(&from), label_text.get(&to))
+            {
+                let already_ja = is_ja.get(concept).copied().unwrap_or(false);
+                if !labels.contains_key(concept) || (*ja && !already_ja) {
+                    labels.insert(concept.clone(), text.clone());
+                    is_ja.insert(concept.clone(), *ja);
+                }
+            }
+        }
+    }
+}
+
+fn parse_presentation_linkbase(
+    bytes: &[u8],
+    facts: &[EdinetFact],
+    labels: &BTreeMap<String, String>,
+) -> Vec<EdinetStatement> {
+    let Ok(prepared) = PreparedXml::from_bytes(bytes) else {
+        return Vec::new();
+    };
+    let Ok(parsed) = prepared.parse(bytes) else {
+        return Vec::new();
+    };
+    let root = parsed.root();
+
+    let mut out = Vec::new();
+    for link in root
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "presentationLink")
+    {
+        let role_uri = attr_local(link, "role").unwrap_or("").to_owned();
+        let mut loc_to_concept: BTreeMap<String, String> = BTreeMap::new();
+        let mut children_map: BTreeMap<String, Vec<(f64, String)>> = BTreeMap::new();
+        let mut targets: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+
+        for child in link.children().filter(Node::is_element) {
+            match child.tag_name().name() {
+                "loc" => {
+                    if let (Some(lbl), Some(href)) =
+                        (attr_local(child, "label"), attr_local(child, "href"))
+                    {
+                        let concept = href.rsplit('#').next().unwrap_or(href).to_owned();
+                        loc_to_concept.insert(lbl.to_owned(), concept);
+                    }
+                }
+                "presentationArc" => {
+                    if let (Some(from), Some(to)) =
+                        (attr_local(child, "from"), attr_local(child, "to"))
+                    {
+                        let order = child
+                            .attribute("order")
+                            .and_then(|s| s.parse::<f64>().ok())
+                            .unwrap_or(0.0);
+                        children_map
+                            .entry(from.to_owned())
+                            .or_default()
+                            .push((order, to.to_owned()));
+                        targets.insert(to.to_owned());
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let mut roots: Vec<String> = loc_to_concept
+            .keys()
+            .filter(|k| !targets.contains(*k))
+            .cloned()
+            .collect();
+        roots.sort();
+
+        for list in children_map.values_mut() {
+            list.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        }
+
+        let mut rows: Vec<EdinetStatementRow> = Vec::new();
+        let mut period_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+
+        #[allow(clippy::too_many_arguments)]
+        fn walk(
+            node_lbl: &str,
+            depth: usize,
+            order: f64,
+            loc_to_concept: &BTreeMap<String, String>,
+            children_map: &BTreeMap<String, Vec<(f64, String)>>,
+            facts: &[EdinetFact],
+            labels: &BTreeMap<String, String>,
+            rows: &mut Vec<EdinetStatementRow>,
+            period_set: &mut std::collections::BTreeSet<String>,
+        ) {
+            if depth > 16 {
+                return;
+            }
+            if let Some(concept) = loc_to_concept.get(node_lbl) {
+                let mut values_by_period = BTreeMap::new();
+                let mut numeric_by_period = BTreeMap::new();
+                let mut unit = None;
+                for f in facts {
+                    let f_norm = f.qname.replace(':', "_");
+                    if f_norm == *concept || f.qname == *concept {
+                        period_set.insert(f.period.clone());
+                        values_by_period
+                            .entry(f.period.clone())
+                            .or_insert_with(|| f.value.clone());
+                        if let Some(nv) = f.numeric_value {
+                            numeric_by_period.entry(f.period.clone()).or_insert(nv);
+                        }
+                        if unit.is_none() {
+                            unit = f.unit_ref.clone();
+                        }
+                    }
+                }
+                let matched_qname = facts
+                    .iter()
+                    .find(|f| f.qname.replace(':', "_") == *concept || f.qname == *concept)
+                    .map(|f| f.qname.clone());
+                let qname_display = matched_qname.unwrap_or_else(|| {
+                    if let Some((pfx, rest)) = concept.rsplit_once('_') {
+                        format!("{pfx}:{rest}")
+                    } else {
+                        concept.clone()
+                    }
+                });
+                let label = resolve_fact_label(concept, labels);
+                rows.push(EdinetStatementRow {
+                    qname: qname_display,
+                    label,
+                    depth,
+                    order,
+                    values_by_period,
+                    numeric_by_period,
+                    unit,
+                });
+            }
+            if let Some(children) = children_map.get(node_lbl) {
+                for (ord, child_lbl) in children {
+                    walk(
+                        child_lbl,
+                        depth + 1,
+                        *ord,
+                        loc_to_concept,
+                        children_map,
+                        facts,
+                        labels,
+                        rows,
+                        period_set,
+                    );
+                }
+            }
+        }
+
+        for r in roots {
+            walk(
+                &r,
+                0,
+                0.0,
+                &loc_to_concept,
+                &children_map,
+                facts,
+                labels,
+                &mut rows,
+                &mut period_set,
+            );
+        }
+
+        let title = role_uri
+            .rsplit('/')
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Statement")
+            .to_owned();
+        if !rows.is_empty() {
+            out.push(EdinetStatement {
+                role_uri,
+                title,
+                periods: period_set.into_iter().collect(),
+                rows,
+            });
+        }
+    }
+    out
+}
+
+fn attr_local<'a>(node: Node<'a, '_>, local: &str) -> Option<&'a str> {
+    node.attributes()
+        .find(|a| a.name() == local)
+        .map(|a| a.value().trim())
+        .filter(|s| !s.is_empty())
+}

@@ -751,3 +751,464 @@ fn format_svg_points(coords: &[(f64, f64)], to_svg: impl Fn(f64, f64) -> (f64, f
     }
     out
 }
+
+// ---------------------------------------------------------------------------
+// Typed PLATEAU / CityGML Building IR + Isometric Pseudo-3D SVG
+// ---------------------------------------------------------------------------
+
+use serde::{Deserialize, Serialize};
+
+/// Structured flood/disaster risk record extracted from PLATEAU `uro:` attributes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlateauFloodRisk {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rank: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth_m: Option<f64>,
+}
+
+/// Typed representation of a CityGML / PLATEAU `bldg:Building` feature.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlateauBuilding {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storeys_above_ground: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storeys_below_ground: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_height_m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub year_of_construction: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lods: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub flood_risks: Vec<PlateauFloodRisk>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub footprint: Vec<(f64, f64)>,
+}
+
+/// Structured city model summary produced by [`parse_plateau_citygml`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlateauCityModel {
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub srs_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub iur_modules: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope: Option<((f64, f64), (f64, f64))>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lod_counts: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub object_counts: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buildings: Vec<PlateauBuilding>,
+}
+
+/// Parse a PLATEAU / CityGML 2.0 or 3.0 XML document into a typed [`PlateauCityModel`].
+pub fn parse_plateau_citygml(data: &[u8]) -> Result<PlateauCityModel, GovXmlError> {
+    let prepared = PreparedXml::from_bytes(data)?;
+    let parsed = prepared.parse(data)?;
+    let root = parsed.root();
+
+    let version = detect_citygml_version(root).to_owned();
+    let iur_modules = detect_iur_modules(root);
+    let model_name = direct_child_text(root, "name")
+        .or_else(|| direct_child_text(root, "description"))
+        .map(|s| truncate_chars(&s, 120));
+    let (srs_name, envelope, env_dim) = extract_envelope_info(root);
+
+    let mut object_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut lod_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut buildings = Vec::new();
+
+    for member in root
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name() == "cityObjectMember")
+    {
+        for obj in member.children().filter(Node::is_element) {
+            let local = obj.tag_name().name();
+            *object_counts.entry(local.to_owned()).or_insert(0) += 1;
+            if local != "Building" {
+                continue;
+            }
+            let id = gml_id(obj).unwrap_or("-").to_owned();
+            let name = direct_child_text(obj, "name");
+            let usage_code = direct_child_text(obj, "usage");
+            let usage_label = usage_code.as_deref().map(decode_usage_code);
+            let storeys_above_ground =
+                direct_child_text(obj, "storeysAboveGround").and_then(|s| s.parse::<u32>().ok());
+            let storeys_below_ground =
+                direct_child_text(obj, "storeysBelowGround").and_then(|s| s.parse::<u32>().ok());
+            let measured_height_m = direct_child_text(obj, "measuredHeight")
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|v| v.is_finite() && *v >= 0.0);
+            let year_of_construction =
+                direct_child_text(obj, "yearOfConstruction").and_then(|s| s.parse::<u32>().ok());
+            let address = extract_building_address(obj);
+            let lods = detect_building_lods(obj);
+            for lod in &lods {
+                *lod_counts.entry(lod.clone()).or_insert(0) += 1;
+            }
+            let flood_risks = extract_structured_flood_risks(obj);
+            let footprint = extract_building_footprint(obj, env_dim).unwrap_or_default();
+
+            buildings.push(PlateauBuilding {
+                id,
+                name,
+                usage_code,
+                usage_label,
+                storeys_above_ground,
+                storeys_below_ground,
+                measured_height_m,
+                year_of_construction,
+                address,
+                lods,
+                flood_risks,
+                footprint,
+            });
+        }
+    }
+
+    let envelope = envelope.and_then(|(lc, uc)| {
+        let mut l = lc
+            .split_whitespace()
+            .filter_map(|t| t.parse::<f64>().ok())
+            .filter(|v| v.is_finite());
+        let mut u = uc
+            .split_whitespace()
+            .filter_map(|t| t.parse::<f64>().ok())
+            .filter(|v| v.is_finite());
+        Some(((l.next()?, l.next()?), (u.next()?, u.next()?)))
+    });
+
+    Ok(PlateauCityModel {
+        version,
+        model_name,
+        srs_name,
+        iur_modules,
+        envelope,
+        lod_counts,
+        object_counts,
+        buildings,
+    })
+}
+
+fn extract_building_address(building: Node<'_, '_>) -> Option<String> {
+    let mut parts = Vec::new();
+    for key in [
+        "prefecture",
+        "city",
+        "AdministrativeAreaName",
+        "LocalityName",
+        "ThoroughfareName",
+        "AddressLine",
+    ] {
+        if let Some(val) = first_descendant_text(building, key)
+            && !parts.contains(&val)
+        {
+            parts.push(val);
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
+}
+
+fn detect_building_lods(building: Node<'_, '_>) -> Vec<String> {
+    let mut has = [false; 4];
+    for desc in building.descendants().filter(Node::is_element) {
+        let n = desc.tag_name().name();
+        if n.starts_with("lod0") {
+            has[0] = true;
+        } else if n.starts_with("lod1") {
+            has[1] = true;
+        } else if n.starts_with("lod2") {
+            has[2] = true;
+        } else if n.starts_with("lod3") {
+            has[3] = true;
+        }
+    }
+    let mut out = Vec::new();
+    for (idx, present) in has.into_iter().enumerate() {
+        if present {
+            out.push(format!("LOD{idx}"));
+        }
+    }
+    out
+}
+
+fn extract_structured_flood_risks(building: Node<'_, '_>) -> Vec<PlateauFloodRisk> {
+    let mut out = Vec::new();
+    for desc in building.descendants().filter(Node::is_element) {
+        let name = desc.tag_name().name();
+        let kind = match name {
+            "BuildingRiverFloodingRiskAttribute" => "river_flood",
+            "BuildingTsunamiRiskAttribute" => "tsunami",
+            "BuildingHighTideRiskAttribute" => "high_tide",
+            "BuildingInlandFloodingRiskAttribute" => "inland_flood",
+            "buildingDisasterRiskAttribute"
+                if !desc.children().any(|c| {
+                    c.is_element()
+                        && matches!(
+                            c.tag_name().name(),
+                            "BuildingRiverFloodingRiskAttribute"
+                                | "BuildingTsunamiRiskAttribute"
+                                | "BuildingHighTideRiskAttribute"
+                                | "BuildingInlandFloodingRiskAttribute"
+                        )
+                }) =>
+            {
+                "disaster_risk"
+            }
+            _ => continue,
+        };
+        let description = first_descendant_text(desc, "description");
+        let rank = first_descendant_text(desc, "rank");
+        let depth_m = first_descendant_text(desc, "depth")
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v >= 0.0);
+        if description.is_some() || rank.is_some() || depth_m.is_some() {
+            out.push(PlateauFloodRisk {
+                kind: kind.to_owned(),
+                description,
+                rank,
+                depth_m,
+            });
+        }
+    }
+    out
+}
+
+/// Render an isometric pseudo-3D SVG view of extruded buildings in a [`PlateauCityModel`].
+pub fn render_isometric_svg(model: &PlateauCityModel) -> Option<String> {
+    let drawable: Vec<&PlateauBuilding> = model
+        .buildings
+        .iter()
+        .filter(|b| b.footprint.len() >= 3)
+        .take(MAX_SVG_POLYGONS)
+        .collect();
+    if drawable.is_empty() {
+        return None;
+    }
+
+    let mut min_lat = f64::INFINITY;
+    let mut max_lat = f64::NEG_INFINITY;
+    let mut min_lon = f64::INFINITY;
+    let mut max_lon = f64::NEG_INFINITY;
+    for b in &drawable {
+        for &(lat, lon) in &b.footprint {
+            min_lat = min_lat.min(lat);
+            max_lat = max_lat.max(lat);
+            min_lon = min_lon.min(lon);
+            max_lon = max_lon.max(lon);
+        }
+    }
+    let srs = model.srs_name.as_deref().unwrap_or("");
+    let projected = super::geo_svg::is_projected_crs(srs, min_lat, max_lat, min_lon, max_lon);
+    let ref_lat = (min_lat + max_lat) * 0.5;
+    let ref_lon = (min_lon + max_lon) * 0.5;
+    let (m_per_lat, m_per_lon) = if projected {
+        (1.0, 1.0)
+    } else {
+        (111_320.0, 111_320.0 * ref_lat.to_radians().cos().max(0.1))
+    };
+
+    // Convert footprint (lat, lon) -> local meters (x=East, y=North) and isometric coords.
+    const ISO_X: f64 = 0.866_025_4; // cos(30 deg)
+    const ISO_Y: f64 = 0.5; // sin(30 deg)
+    let iso_pt = |x: f64, y: f64, z: f64| -> (f64, f64) { ((x - y) * ISO_X, -(x + y) * ISO_Y - z) };
+
+    struct LocalBldg<'a> {
+        b: &'a PlateauBuilding,
+        pts: Vec<(f64, f64)>,
+        height_m: f64,
+        depth_key: f64,
+        has_flood: bool,
+    }
+
+    let mut locals: Vec<LocalBldg<'_>> = Vec::with_capacity(drawable.len());
+    let mut min_ix = f64::INFINITY;
+    let mut max_ix = f64::NEG_INFINITY;
+    let mut min_iy = f64::INFINITY;
+    let mut max_iy = f64::NEG_INFINITY;
+
+    for b in drawable {
+        let pts: Vec<(f64, f64)> = b
+            .footprint
+            .iter()
+            .map(|&(lat, lon)| ((lon - ref_lon) * m_per_lon, (lat - ref_lat) * m_per_lat))
+            .collect();
+        let height_m = b
+            .measured_height_m
+            .or_else(|| b.storeys_above_ground.map(|s| s as f64 * 3.5))
+            .unwrap_or(6.0)
+            .clamp(0.0, 300.0);
+        let cx = pts.iter().map(|p| p.0).sum::<f64>() / pts.len() as f64;
+        let cy = pts.iter().map(|p| p.1).sum::<f64>() / pts.len() as f64;
+        for &(x, y) in &pts {
+            let (bx, by) = iso_pt(x, y, 0.0);
+            let (tx, ty) = iso_pt(x, y, height_m);
+            min_ix = min_ix.min(bx).min(tx);
+            max_ix = max_ix.max(bx).max(tx);
+            min_iy = min_iy.min(by).min(ty);
+            max_iy = max_iy.max(by).max(ty);
+        }
+        locals.push(LocalBldg {
+            b,
+            pts,
+            height_m,
+            depth_key: cx + cy,
+            has_flood: b
+                .flood_risks
+                .iter()
+                .any(|r| r.depth_m.is_some_and(|d| d > 0.0)),
+        });
+    }
+
+    // Painter's order: far (high x+y) to near (low x+y).
+    locals.sort_by(|a, b| {
+        b.depth_key
+            .partial_cmp(&a.depth_key)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    let width = 800.0_f64;
+    let height = 520.0_f64;
+    let map_left = 24.0_f64;
+    let map_top = 58.0_f64;
+    let map_w = 752.0_f64;
+    let map_h = 426.0_f64;
+    let span_x = (max_ix - min_ix).max(1.0);
+    let span_y = (max_iy - min_iy).max(1.0);
+    let pad = 28.0_f64;
+    let scale = ((map_w - 2.0 * pad) / span_x).min((map_h - 2.0 * pad) / span_y);
+    let off_x = map_left + (map_w - span_x * scale) * 0.5;
+    let off_y = map_top + (map_h - span_y * scale) * 0.5;
+
+    let to_svg = |x: f64, y: f64, z: f64| -> (f64, f64) {
+        let (ix, iy) = iso_pt(x, y, z);
+        (off_x + (ix - min_ix) * scale, off_y + (iy - min_iy) * scale)
+    };
+
+    let title = model
+        .model_name
+        .as_deref()
+        .unwrap_or("PLATEAU 3D アイソメトリック都市モデル");
+    let mut svg = String::new();
+    let _ = writeln!(
+        svg,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img" font-family="{}" text-rendering="geometricPrecision" shape-rendering="geometricPrecision">"#,
+        super::geo_svg::SVG_FONT_SANS
+    );
+    let _ = writeln!(svg, "<title>{}</title>", escape_xml(title));
+    let _ = writeln!(
+        svg,
+        r##"<rect width="{width:.0}" height="{height:.0}" fill="#f8fafc"/>"##
+    );
+    let _ = writeln!(
+        svg,
+        r##"<rect width="{width:.0}" height="44" fill="#0f172a"/>"##
+    );
+    let _ = writeln!(
+        svg,
+        r##"<text x="20" y="27" fill="#f8fafc" font-size="14" font-weight="bold">{}</text>"##,
+        escape_xml(&truncate_chars(title, 40))
+    );
+    let badge = format!("Isometric 3D / {}棟", locals.len());
+    let _ = writeln!(
+        svg,
+        r##"<rect x="576" y="10" width="204" height="24" rx="12" fill="#0f766e"/>"##
+    );
+    let _ = writeln!(
+        svg,
+        r##"<text x="678" y="26" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="bold">{}</text>"##,
+        escape_xml(&badge)
+    );
+    let _ = writeln!(
+        svg,
+        r##"<rect x="{map_left:.0}" y="{map_top:.0}" width="{map_w:.0}" height="{map_h:.0}" rx="4" fill="#eef2f6" stroke="#cbd5e1" stroke-width="1"/>"##
+    );
+
+    for lb in &locals {
+        let roof_fill = if lb.has_flood {
+            "#f59e0b"
+        } else {
+            height_fill_color(lb.b.measured_height_m.or(Some(lb.height_m)))
+        };
+        let wall_fill_a = if lb.has_flood { "#b45309" } else { "#475569" };
+        let wall_fill_b = if lb.has_flood { "#92400e" } else { "#64748b" };
+
+        // Base footprint
+        let base_pts: String = lb
+            .pts
+            .iter()
+            .map(|&(x, y)| {
+                let (sx, sy) = to_svg(x, y, 0.0);
+                format!("{sx:.1},{sy:.1}")
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let _ = writeln!(
+            svg,
+            r##"<polygon points="{base_pts}" fill="#cbd5e1" fill-opacity="0.45" stroke="#94a3b8" stroke-width="0.6"/>"##
+        );
+
+        // Extruded vertical walls
+        for i in 0..lb.pts.len() {
+            let (x1, y1) = lb.pts[i];
+            let (x2, y2) = lb.pts[(i + 1) % lb.pts.len()];
+            let (bx1, by1) = to_svg(x1, y1, 0.0);
+            let (bx2, by2) = to_svg(x2, y2, 0.0);
+            let (tx2, ty2) = to_svg(x2, y2, lb.height_m);
+            let (tx1, ty1) = to_svg(x1, y1, lb.height_m);
+            let shade = if (x2 - x1) >= (y2 - y1) {
+                wall_fill_a
+            } else {
+                wall_fill_b
+            };
+            let _ = writeln!(
+                svg,
+                r##"<polygon points="{bx1:.1},{by1:.1} {bx2:.1},{by2:.1} {tx2:.1},{ty2:.1} {tx1:.1},{ty1:.1}" fill="{shade}" fill-opacity="0.88" stroke="#1e293b" stroke-width="0.5"/>"##
+            );
+        }
+
+        // Roof polygon
+        let roof_pts: String = lb
+            .pts
+            .iter()
+            .map(|&(x, y)| {
+                let (sx, sy) = to_svg(x, y, lb.height_m);
+                format!("{sx:.1},{sy:.1}")
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let _ = writeln!(
+            svg,
+            r##"<polygon points="{roof_pts}" fill="{roof_fill}" stroke="#0f172a" stroke-width="0.8"/>"##
+        );
+    }
+
+    super::geo_svg::draw_north_arrow(&mut svg, map_left + map_w - 30.0, map_top + 46.0);
+    let _ = writeln!(
+        svg,
+        r##"<text x="{map_left:.0}" y="504" fill="#334155" font-size="10">黄/橙=浸水想定あり · 青濃淡=建物高さ</text>"##
+    );
+    let _ = writeln!(
+        svg,
+        r##"<text x="776" y="504" text-anchor="end" fill="#64748b" font-size="10">PLATEAU / CityGML 擬似3Dビュー</text>"##
+    );
+    svg.push_str("</svg>\n");
+    Some(svg)
+}

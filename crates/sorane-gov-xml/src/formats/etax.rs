@@ -178,3 +178,275 @@ fn etax_form_label(code: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+// ---------------------------------------------------------------------------
+// Typed e-Tax / Deduction Certificate IR
+// ---------------------------------------------------------------------------
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// Form reference inside an e-Tax / eLTAX filing package.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EtaxFormRef {
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+/// Typed structured summary for e-Tax/eLTAX filings and NTA electronic deduction certificates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EtaxTypedDocument {
+    pub is_eltax: bool,
+    pub root_element: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deduction_category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tax_year: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount_yen: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taxpayer_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate_number: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forms: Vec<EtaxFormRef>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fields: BTreeMap<String, String>,
+}
+
+/// Parse an e-Tax, eLTAX, or NTA electronic tax deduction certificate XML into [`EtaxTypedDocument`].
+pub fn parse_etax_typed(data: &[u8]) -> Result<EtaxTypedDocument, GovXmlError> {
+    let prepared = PreparedXml::from_bytes(data)?;
+    let parsed = prepared.parse(data)?;
+    let root = parsed.root();
+    let root_name = root.tag_name().name().to_owned();
+    let ns = root
+        .tag_name()
+        .namespace()
+        .or_else(|| root.default_namespace())
+        .map(str::to_owned);
+    let is_eltax = ns.as_deref().is_some_and(|u| u.contains("eltax.jp"));
+
+    let mut form_code = root
+        .attribute("id")
+        .or_else(|| root.attribute("formCode"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            let upper = root_name.to_ascii_uppercase();
+            (upper.starts_with("TEG") || upper.starts_with("HSZ")).then_some(upper)
+        });
+    let form_version = root
+        .attribute("VR")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    let mut forms = Vec::new();
+    for child in root.children().filter(Node::is_element) {
+        let tag = child.tag_name().name();
+        if tag == "Signature" {
+            continue;
+        }
+        let vr = child
+            .attribute("VR")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if vr.is_some() || tag == "IT" {
+            if form_code.is_none() && tag != "IT" {
+                form_code = Some(tag.to_owned());
+            }
+            forms.push(EtaxFormRef {
+                code: tag.to_owned(),
+                name: etax_form_label(tag)
+                    .or_else(|| deduction_form_label(tag))
+                    .map(str::to_owned),
+                version: vr,
+            });
+        }
+    }
+
+    let mut raw_entries = Vec::new();
+    collect_fields(root, "", &mut raw_entries);
+    let mut fields = BTreeMap::new();
+    for e in raw_entries {
+        fields.entry(e.path).or_insert(e.value);
+    }
+
+    let find_first = |keys: &[&str]| -> Option<String> {
+        for key in keys {
+            for node in root.descendants().filter(Node::is_element) {
+                if node.tag_name().name() == *key {
+                    if let Some(d) = format_jp_date_node(node) {
+                        return Some(d);
+                    }
+                    if let Some(v) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
+                        return Some(v.to_owned());
+                    }
+                }
+            }
+        }
+        None
+    };
+
+    let form_label = form_code
+        .as_deref()
+        .and_then(|c| etax_form_label(c).or_else(|| deduction_form_label(c)))
+        .map(str::to_owned);
+
+    let deduction_category =
+        find_first(&["koujoKbn", "控除区分", "shurui", "保険種類"]).or_else(|| {
+            form_code
+                .as_deref()
+                .and_then(deduction_category_from_code)
+                .map(str::to_owned)
+        });
+
+    let tax_year = find_first(&["nensho", "nenbun", "taishoNen", "対象年分", "証明年分"]);
+    let issuer = find_first(&[
+        "kikanNM",
+        "hakkoNM",
+        "issuerNM",
+        "保険会社名",
+        "寄附先名称",
+        "自治体名",
+        "発行機関",
+        "金融機関名称",
+        "支払者名称",
+        "ZEIMUSHO",
+    ]);
+    let taxpayer_name = find_first(&[
+        "shimei",
+        "name",
+        "NOZEISYA_NM",
+        "契約者氏名",
+        "寄附者氏名",
+        "支払者氏名",
+        "受取人氏名",
+        "受給者氏名",
+        "氏名",
+        "納税者氏名",
+    ]);
+    let certificate_number = find_first(&[
+        "syomeisyoNo",
+        "shoumeisyoNo",
+        "shomeishoNo",
+        "証明番号",
+        "証明書番号",
+        "受領番号",
+    ]);
+    let issue_date = find_first(&[
+        "koufuDate",
+        "issueDate",
+        "hakkoDate",
+        "交付年月日",
+        "発行年月日",
+        "作成日",
+    ])
+    .or_else(|| {
+        root.attribute("sakuseiDay")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    });
+
+    let amount_yen = find_first(&[
+        "koujoGaku",
+        "totalGaku",
+        "shiharaiGaku",
+        "shinkokuGaku",
+        "支払金額",
+        "証明額",
+        "控除対象額",
+        "寄附金額",
+        "年末残高",
+        "納付金額",
+        "合計金額",
+        "NOZEI_GAKU",
+    ])
+    .and_then(|s| parse_yen_i64(&s));
+
+    Ok(EtaxTypedDocument {
+        is_eltax,
+        root_element: root_name,
+        namespace: ns,
+        form_code,
+        form_label,
+        form_version,
+        deduction_category,
+        tax_year,
+        amount_yen,
+        issuer,
+        taxpayer_name,
+        certificate_number,
+        issue_date,
+        forms,
+        fields,
+    })
+}
+
+fn parse_yen_i64(raw: &str) -> Option<i64> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '-')
+        .collect();
+    if cleaned.is_empty() || cleaned == "-" {
+        None
+    } else {
+        cleaned.parse::<i64>().ok()
+    }
+}
+
+fn deduction_form_label(code: &str) -> Option<&'static str> {
+    Some(match code.to_ascii_uppercase().as_str() {
+        "TEG104" | "TEG105" | "TEG106" | "TEG107" | "TEG108" | "TEG109" => "給与所得の源泉徴収票",
+        "TEG200" | "TEG204" => "特定口座年間取引報告書",
+        "TEG300" => "退職所得の源泉徴収票・特別徴収票",
+        "TEG407" | "TEG408" => "公的年金等の源泉徴収票",
+        "TEG700" => "医療費通知",
+        "TEG800" => "生命保険料控除証明書",
+        "TEG810" => "地震保険料控除証明書",
+        "TEG820" | "TEG821" | "TEG822" => "寄附金受領証明書",
+        "TEG830" => "寄附金控除に関する証明書",
+        "TEG840" => "社会保険料控除証明書",
+        "TEG850" => "小規模企業共済等掛金控除証明書",
+        "TEG860" => "国民年金保険料控除証明書",
+        "TEG900" => "住宅取得資金に係る借入金の年末残高等証明書",
+        "TEG910" | "TEG911" | "TEG912" | "TEG913" => "年末調整のための住宅借入金等特別控除証明書",
+        "HSZ941" => "住宅取得資金に係る借入金等の年末残高等調書",
+        _ => return None,
+    })
+}
+
+fn deduction_category_from_code(code: &str) -> Option<&'static str> {
+    Some(match code.to_ascii_uppercase().as_str() {
+        "TEG800" => "生命保険料控除",
+        "TEG810" => "地震保険料控除",
+        "TEG820" | "TEG821" | "TEG822" | "TEG830" => "寄附金控除",
+        "TEG840" | "TEG860" => "社会保険料控除",
+        "TEG850" => "小規模企業共済等掛金控除",
+        "TEG900" | "TEG910" | "TEG911" | "TEG912" | "TEG913" | "HSZ941" => "住宅借入金等特別控除",
+        "TEG700" => "医療費控除",
+        "TEG104" | "TEG105" | "TEG106" | "TEG107" | "TEG108" | "TEG109" => "給与所得",
+        "TEG407" | "TEG408" => "公的年金等",
+        _ => return None,
+    })
+}

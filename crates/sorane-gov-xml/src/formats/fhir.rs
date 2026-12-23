@@ -320,3 +320,511 @@ fn collect_composition_sections(comp: Node<'_, '_>) -> Vec<Vec<String>> {
     }
     rows
 }
+
+// ---------------------------------------------------------------------------
+// Multilingual FHIR (Ja/En), FHIR JSON, HL7 v2.x & Authenticity/Signature API
+// ---------------------------------------------------------------------------
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::ir::SignatureSummary;
+
+/// Output display locale for clinical document summaries (`FHIR` / `HL7 v2.x`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Locale {
+    #[default]
+    Ja,
+    En,
+}
+
+/// Return true if raw bytes appear to be a FHIR JSON resource object.
+pub fn is_fhir_json(data: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(data) else {
+        return false;
+    };
+    let trimmed = text.trim_start();
+    if !trimmed.starts_with('{') {
+        return false;
+    }
+    let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+        return false;
+    };
+    val.get("resourceType")
+        .and_then(Value::as_str)
+        .is_some_and(|rt| {
+            matches!(
+                rt,
+                "Bundle"
+                    | "Composition"
+                    | "MedicationRequest"
+                    | "DiagnosticReport"
+                    | "Observation"
+                    | "Patient"
+                    | "DocumentReference"
+                    | "Provenance"
+            )
+        })
+}
+
+/// Return true if raw bytes appear to be an HL7 v2.x pipe-delimited message starting with `MSH`.
+pub fn is_hl7_v2(data: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(data) else {
+        return false;
+    };
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    let bytes = trimmed.as_bytes();
+    bytes.len() >= 8 && &bytes[..3] == b"MSH" && (bytes[3] == b'|' || bytes[4..8].contains(&b'~'))
+}
+
+/// Inspect a FHIR XML, FHIR JSON, or HL7 v2.x clinical document using the specified [`Locale`].
+pub fn inspect_with_locale(data: &[u8], locale: Locale) -> Result<GovDocument, GovXmlError> {
+    if is_fhir_json(data) {
+        return inspect_fhir_json(data, locale);
+    }
+    if is_hl7_v2(data) {
+        return inspect_hl7_v2(data, locale);
+    }
+    let mut doc = inspect(data)?;
+    if locale == Locale::En {
+        localize_fhir_document_en(&mut doc);
+    }
+    // Check FHIR XML <signature> metadata inside Bundle/Provenance
+    if let Ok(prepared) = PreparedXml::from_bytes(data)
+        && let Ok(parsed) = prepared.parse(data)
+    {
+        for sig in parsed
+            .root()
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == "signature")
+        {
+            let when = fhir_val(sig, "when").map(str::to_owned);
+            let who = child_by_local(sig, "who")
+                .and_then(|w| fhir_val(w, "display").or_else(|| fhir_val(w, "reference")))
+                .map(str::to_owned);
+            let sig_fmt = fhir_val(sig, "sigFormat").map(str::to_owned);
+            doc.signatures.push(SignatureSummary {
+                id: None,
+                c14n_method: None,
+                signature_method: sig_fmt,
+                references: Vec::new(),
+                x509_subject_name: who,
+                has_x509_certificate: false,
+                x509_cert: None,
+                has_xades: false,
+                xades_signing_time: when,
+                xades_has_signing_certificate: false,
+                xades_has_timestamp: false,
+                verified: false,
+                verification: None,
+            });
+        }
+    }
+    Ok(doc)
+}
+
+/// Inspect a FHIR XML/JSON or HL7 v2.x document with locale and optional cryptographic verification.
+pub fn inspect_fhir_with_options(
+    data: &[u8],
+    locale: Locale,
+    options: &crate::formats::InspectOptions,
+) -> Result<GovDocument, GovXmlError> {
+    #[cfg_attr(not(feature = "signature-verification"), allow(unused_mut))]
+    let mut doc = inspect_with_locale(data, locale)?;
+    #[cfg(feature = "signature-verification")]
+    if let Some(ref verify) = options.verify
+        && !is_fhir_json(data)
+        && !is_hl7_v2(data)
+    {
+        crate::signature::apply_xml_verifications(&mut doc, data, verify)?;
+    }
+    let _ = options;
+    Ok(doc)
+}
+
+fn localize_fhir_document_en(doc: &mut GovDocument) {
+    let label_map = |s: &str| -> &'static str {
+        match s {
+            "バンドル種別" => "Bundle Type",
+            "作成日時" => "Timestamp",
+            "文書種別" => "Document Type",
+            "患者氏名" => "Patient Name",
+            "生年月日" => "Birth Date",
+            "性別" => "Gender",
+            "医療機関" => "Organization",
+            "医師・作成者" => "Practitioner",
+            "処方内容 (MedicationRequest)" => "Medications (MedicationRequest)",
+            "検査・観察結果 (Observation)" => "Observations (Observation)",
+            "文書セクション (Composition)" => "Sections (Composition)",
+            "薬品・コード" => "Medication / Code",
+            "用法・用量" => "Dosage",
+            "ステータス" => "Status",
+            "検査項目" => "Observation",
+            "値" => "Value",
+            "タイトル" => "Title",
+            "コード" => "Code",
+            "要約" => "Summary",
+            _ => "",
+        }
+    };
+    if doc.title.starts_with("HL7 FHIR ") {
+        doc.title = format!("HL7 FHIR {}", doc.root_element);
+    }
+    for kv in &mut doc.metadata {
+        let m = label_map(&kv.label);
+        if !m.is_empty() {
+            kv.label = m.to_owned();
+        }
+    }
+    for sec in &mut doc.sections {
+        let m = label_map(&sec.title);
+        if !m.is_empty() {
+            sec.title = m.to_owned();
+        }
+        for h in &mut sec.headers {
+            let hm = label_map(h);
+            if !hm.is_empty() {
+                *h = hm.to_owned();
+            }
+        }
+    }
+}
+
+fn inspect_fhir_json(data: &[u8], locale: Locale) -> Result<GovDocument, GovXmlError> {
+    let root: Value = serde_json::from_slice(data)
+        .map_err(|e| GovXmlError::XmlParse(format!("invalid FHIR JSON: {e}")))?;
+    let rt = root["resourceType"].as_str().unwrap_or("Bundle");
+    let tr = |ja: &str, en: &str| match locale {
+        Locale::Ja => ja.to_owned(),
+        Locale::En => en.to_owned(),
+    };
+
+    // Collect resources (top-level + Bundle.entry[].resource)
+    let mut resources: Vec<&Value> = vec![&root];
+    if let Some(entries) = root["entry"].as_array() {
+        for e in entries {
+            if let Some(r) = e.get("resource") {
+                resources.push(r);
+            }
+        }
+    }
+
+    let mut metadata = Vec::new();
+    let mut signatures = Vec::new();
+    let mut med_rows = Vec::new();
+    let mut obs_rows = Vec::new();
+
+    if let Some(bt) = root["type"].as_str() {
+        metadata.push(KeyValue {
+            label: tr("バンドル種別", "Bundle Type"),
+            value: bt.to_owned(),
+        });
+    }
+    if let Some(ts) = root["timestamp"].as_str() {
+        metadata.push(KeyValue {
+            label: tr("作成日時", "Timestamp"),
+            value: ts.to_owned(),
+        });
+    }
+
+    let mut title = tr(
+        &format!("HL7 FHIR JSON ({rt})"),
+        &format!("HL7 FHIR JSON ({rt})"),
+    );
+
+    for res in &resources {
+        let kind = res["resourceType"].as_str().unwrap_or("");
+        match kind {
+            "Composition" => {
+                if let Some(t) = res["title"].as_str() {
+                    title = t.to_owned();
+                }
+            }
+            "Patient" => {
+                if let Some(name) = res["name"].as_array().and_then(|arr| arr.first()) {
+                    let text = name["text"].as_str().map(str::to_owned).unwrap_or_else(|| {
+                        let fam = name["family"].as_str().unwrap_or("");
+                        let giv = name["given"]
+                            .as_array()
+                            .and_then(|a| a.first())
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        format!("{fam} {giv}").trim().to_owned()
+                    });
+                    if !text.is_empty() {
+                        metadata.push(KeyValue {
+                            label: tr("患者氏名", "Patient Name"),
+                            value: text,
+                        });
+                    }
+                }
+                if let Some(bd) = res["birthDate"].as_str() {
+                    metadata.push(KeyValue {
+                        label: tr("生年月日", "Birth Date"),
+                        value: bd.to_owned(),
+                    });
+                }
+                if let Some(g) = res["gender"].as_str() {
+                    metadata.push(KeyValue {
+                        label: tr("性別", "Gender"),
+                        value: g.to_owned(),
+                    });
+                }
+            }
+            "MedicationRequest" => {
+                let med = json_cc_label(&res["medicationCodeableConcept"]);
+                let dosage = res["dosageInstruction"]
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .and_then(|d| d["text"].as_str())
+                    .unwrap_or("-");
+                let status = res["status"].as_str().unwrap_or("-");
+                med_rows.push(vec![med, dosage.to_owned(), status.to_owned()]);
+            }
+            "Observation" => {
+                let code = json_cc_label(&res["code"]);
+                let value = if let Some(q) = res.get("valueQuantity") {
+                    let v = q["value"].to_string();
+                    match q["unit"].as_str() {
+                        Some(u) => format!("{v} {u}"),
+                        None => v,
+                    }
+                } else if let Some(s) = res["valueString"].as_str() {
+                    s.to_owned()
+                } else {
+                    "-".into()
+                };
+                let status = res["status"].as_str().unwrap_or("-");
+                obs_rows.push(vec![code, value, status.to_owned()]);
+            }
+            _ => {}
+        }
+
+        // Extract Bundle.signature or Provenance.signature
+        if let Some(sig) = res.get("signature") {
+            let list: Vec<&Value> = if let Some(arr) = sig.as_array() {
+                arr.iter().collect()
+            } else if sig.is_object() {
+                vec![sig]
+            } else {
+                Vec::new()
+            };
+            for s in list {
+                let when = s["when"].as_str().map(str::to_owned);
+                let who = s["who"]["display"]
+                    .as_str()
+                    .or_else(|| s["who"]["reference"].as_str())
+                    .map(str::to_owned);
+                let sig_fmt = s["sigFormat"].as_str().map(str::to_owned);
+                let has_data = s["data"].as_str().is_some_and(|d| !d.is_empty());
+                if has_data || when.is_some() || who.is_some() {
+                    signatures.push(SignatureSummary {
+                        id: None,
+                        c14n_method: None,
+                        signature_method: sig_fmt,
+                        references: Vec::new(),
+                        x509_subject_name: who,
+                        has_x509_certificate: false,
+                        x509_cert: None,
+                        has_xades: false,
+                        xades_signing_time: when,
+                        xades_has_signing_certificate: false,
+                        xades_has_timestamp: false,
+                        verified: false,
+                        verification: None,
+                    });
+                }
+            }
+        }
+    }
+
+    let mut sections = Vec::new();
+    if !med_rows.is_empty() {
+        sections.push(TableSection {
+            title: tr(
+                "処方内容 (MedicationRequest)",
+                "Medications (MedicationRequest)",
+            ),
+            headers: vec![
+                tr("薬品・コード", "Medication / Code"),
+                tr("用法・用量", "Dosage"),
+                tr("ステータス", "Status"),
+            ],
+            rows: med_rows,
+        });
+    }
+    if !obs_rows.is_empty() {
+        sections.push(TableSection {
+            title: tr("検査・観察結果 (Observation)", "Observations (Observation)"),
+            headers: vec![
+                tr("検査項目", "Observation"),
+                tr("値", "Value"),
+                tr("ステータス", "Status"),
+            ],
+            rows: obs_rows,
+        });
+    }
+
+    Ok(GovDocument {
+        kind: DocKind::FhirDocument,
+        format_id: Some("fhir-json".into()),
+        title,
+        root_element: rt.to_owned(),
+        namespace: Some(FHIR_NS.to_owned()),
+        stylesheet_href: None,
+        metadata,
+        sections,
+        fields: Vec::new(),
+        signatures,
+        package_entries: Vec::new(),
+        preview_svg: None,
+        diagnostics: Vec::new(),
+    })
+}
+
+fn json_cc_label(cc: &Value) -> String {
+    if let Some(t) = cc["text"].as_str() {
+        return t.to_owned();
+    }
+    if let Some(coding) = cc["coding"].as_array().and_then(|a| a.first()) {
+        if let Some(d) = coding["display"].as_str() {
+            return d.to_owned();
+        }
+        if let Some(c) = coding["code"].as_str() {
+            return c.to_owned();
+        }
+    }
+    "-".into()
+}
+
+fn inspect_hl7_v2(data: &[u8], locale: Locale) -> Result<GovDocument, GovXmlError> {
+    let text = std::str::from_utf8(data)
+        .map_err(|e| GovXmlError::XmlParse(format!("invalid UTF-8 HL7 v2 message: {e}")))?;
+    let tr = |ja: &str, en: &str| match locale {
+        Locale::Ja => ja.to_owned(),
+        Locale::En => en.to_owned(),
+    };
+
+    let mut metadata = Vec::new();
+    let mut obs_rows = Vec::new();
+    let mut rx_rows = Vec::new();
+    let mut msg_type = String::new();
+
+    for raw_line in text.trim_start_matches('\u{feff}').split(['\r', '\n']) {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let seg: Vec<&str> = line.split('|').collect();
+        match seg.first().copied().unwrap_or("") {
+            "MSH" => {
+                if let Some(mt) = seg.get(8).filter(|s| !s.is_empty()) {
+                    msg_type = (*mt).to_owned();
+                    metadata.push(KeyValue {
+                        label: tr("メッセージ種別", "Message Type"),
+                        value: msg_type.clone(),
+                    });
+                }
+                if let Some(dt) = seg.get(6).filter(|s| !s.is_empty()) {
+                    metadata.push(KeyValue {
+                        label: tr("送信日時", "Timestamp"),
+                        value: (*dt).to_owned(),
+                    });
+                }
+                if let Some(ver) = seg.get(11).filter(|s| !s.is_empty()) {
+                    metadata.push(KeyValue {
+                        label: tr("HL7 バージョン", "HL7 Version"),
+                        value: (*ver).to_owned(),
+                    });
+                }
+            }
+            "PID" => {
+                if let Some(name) = seg.get(5).filter(|s| !s.is_empty()) {
+                    metadata.push(KeyValue {
+                        label: tr("患者氏名", "Patient Name"),
+                        value: name.replace('^', " ").trim().to_owned(),
+                    });
+                }
+                if let Some(dob) = seg.get(7).filter(|s| !s.is_empty()) {
+                    metadata.push(KeyValue {
+                        label: tr("生年月日", "Birth Date"),
+                        value: (*dob).to_owned(),
+                    });
+                }
+                if let Some(sex) = seg.get(8).filter(|s| !s.is_empty()) {
+                    metadata.push(KeyValue {
+                        label: tr("性別", "Gender"),
+                        value: (*sex).to_owned(),
+                    });
+                }
+            }
+            "OBX" => {
+                let code = seg.get(3).copied().unwrap_or("-").replace('^', " ");
+                let val = seg.get(5).copied().unwrap_or("-");
+                let unit = seg.get(6).copied().unwrap_or("");
+                let value = if unit.is_empty() {
+                    val.to_owned()
+                } else {
+                    format!("{val} {unit}")
+                };
+                let status = seg.get(11).copied().unwrap_or("-");
+                obs_rows.push(vec![code.trim().to_owned(), value, status.to_owned()]);
+            }
+            "RXE" | "RXO" => {
+                let med = seg.get(2).copied().unwrap_or("-").replace('^', " ");
+                let dose = seg.get(3).copied().unwrap_or("-");
+                let unit = seg.get(5).copied().unwrap_or("");
+                rx_rows.push(vec![
+                    med.trim().to_owned(),
+                    format!("{dose} {unit}").trim().to_owned(),
+                ]);
+            }
+            _ => {}
+        }
+    }
+
+    let mut sections = Vec::new();
+    if !obs_rows.is_empty() {
+        sections.push(TableSection {
+            title: tr("検査結果 (OBX)", "Observations (OBX)"),
+            headers: vec![
+                tr("検査項目", "Observation"),
+                tr("値", "Value"),
+                tr("ステータス", "Status"),
+            ],
+            rows: obs_rows,
+        });
+    }
+    if !rx_rows.is_empty() {
+        sections.push(TableSection {
+            title: tr("処方情報 (RXE/RXO)", "Medications (RXE/RXO)"),
+            headers: vec![tr("薬剤", "Medication"), tr("用量", "Dose")],
+            rows: rx_rows,
+        });
+    }
+
+    let title = if msg_type.is_empty() {
+        tr("HL7 v2.x 医療電文", "HL7 v2.x Message")
+    } else {
+        tr(
+            &format!("HL7 v2.x 医療電文 ({msg_type})"),
+            &format!("HL7 v2.x Message ({msg_type})"),
+        )
+    };
+    Ok(GovDocument {
+        kind: DocKind::FhirDocument,
+        format_id: Some("hl7-v2".into()),
+        title,
+        root_element: "MSH".into(),
+        namespace: None,
+        stylesheet_href: None,
+        metadata,
+        sections,
+        fields: Vec::new(),
+        signatures: Vec::new(),
+        package_entries: Vec::new(),
+        preview_svg: None,
+        diagnostics: Vec::new(),
+    })
+}

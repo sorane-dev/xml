@@ -885,3 +885,612 @@ fn format_svg_points(coords: &[(f64, f64)], to_svg: impl Fn(f64, f64) -> (f64, f
     }
     out
 }
+
+// ---------------------------------------------------------------------------
+// Structured GeoDataset IR + multi-file / cross-file OrientableCurve merge
+// ---------------------------------------------------------------------------
+
+use crate::geo_ir::{GeoBounds, GeoCoord, GeoDataset, GeoFeature, GeoGeometry};
+
+/// Raw indexed curve/point/surface primitive shared across all files in a merge.
+enum CrossGeom {
+    Point(GeoCoord),
+    Curve(Vec<GeoCoord>),
+    OrientableCurve {
+        href: String,
+        reversed: bool,
+    },
+    Surface {
+        exterior: Vec<String>,
+        interiors: Vec<Vec<String>>,
+    },
+}
+
+/// Parse a standalone GSI FGD/DKGD/DKGNI or MLIT KSJ GML document into a structured [`GeoDataset`].
+///
+/// Note: GML `posList` values are encoded as `(lat, lon)` (or `(northing, easting)`); they are
+/// normalized into [`GeoCoord`] as `{ x: lon, y: lat, z }`.
+pub fn parse_fgd_gml(data: &[u8]) -> Result<GeoDataset, GovXmlError> {
+    merge_fgd_gml_files(&[("input.gml", data)])
+}
+
+/// Merge multiple FGD / KSJ GML files into a single [`GeoDataset`] with two-pass cross-file
+/// `gml:id` / `xlink:href` resolution (including `<OrientableCurve orientation="-">` reversal
+/// and `<Ring>` -> `<curveMember>` stitching for `<Surface>` / `<Polygon>`).
+pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXmlError> {
+    use std::collections::BTreeSet;
+
+    if files.is_empty() {
+        return Err(GovXmlError::XmlParse("no GML files provided".into()));
+    }
+
+    let mut geom_index: HashMap<String, CrossGeom> = HashMap::new();
+    let mut name: Option<String> = None;
+    let mut srs_name: Option<String> = None;
+    let mut source_files: Vec<String> = Vec::with_capacity(files.len());
+    let mut diagnostics: Vec<String> = Vec::new();
+
+    // Pass 1: index all geometry primitives across all files under both `#id` and `file#id`.
+    for &(filename, bytes) in files {
+        source_files.push(filename.to_owned());
+        let prepared = PreparedXml::from_bytes(bytes)?;
+        let parsed = prepared.parse(bytes)?;
+        let root = parsed.root();
+        if name.is_none() {
+            name =
+                direct_child_text(root, "name").or_else(|| direct_child_text(root, "description"));
+        }
+        if srs_name.is_none() {
+            srs_name = find_srs_name(root);
+        }
+        let base = filename.rsplit('/').next().unwrap_or(filename);
+        for node in root.descendants().filter(Node::is_element) {
+            let local = node.tag_name().name();
+            let Some(id) = gml_id(node) else {
+                continue;
+            };
+            let entry = match local {
+                "Point" => parse_node_coords(node, 4)
+                    .into_iter()
+                    .next()
+                    .map(CrossGeom::Point),
+                "Curve" | "LineString" => {
+                    let cs = parse_node_coords(node, MAX_VERTICES_PER_GEOM * 4);
+                    (!cs.is_empty()).then_some(CrossGeom::Curve(cs))
+                }
+                "OrientableCurve" => {
+                    let reversed = node
+                        .attribute("orientation")
+                        .is_some_and(|o| o.trim() == "-");
+                    if let Some(bc) = node
+                        .children()
+                        .find(|n| n.is_element() && n.tag_name().name() == "baseCurve")
+                    {
+                        if let Some(href) = xlink_href(bc) {
+                            Some(CrossGeom::OrientableCurve {
+                                href: href.to_owned(),
+                                reversed,
+                            })
+                        } else {
+                            let mut cs = parse_node_coords(bc, MAX_VERTICES_PER_GEOM * 4);
+                            if reversed {
+                                cs.reverse();
+                            }
+                            (!cs.is_empty()).then_some(CrossGeom::Curve(cs))
+                        }
+                    } else {
+                        None
+                    }
+                }
+                "Surface" | "Polygon" => {
+                    let mut ext_refs = Vec::new();
+                    let mut int_refs = Vec::new();
+                    for desc in node.descendants().filter(Node::is_element) {
+                        if desc.tag_name().name() == "exterior" {
+                            ext_refs = collect_ring_curve_refs(desc);
+                        } else if desc.tag_name().name() == "interior" {
+                            let refs = collect_ring_curve_refs(desc);
+                            if !refs.is_empty() {
+                                int_refs.push(refs);
+                            }
+                        }
+                    }
+                    if !ext_refs.is_empty() {
+                        Some(CrossGeom::Surface {
+                            exterior: ext_refs,
+                            interiors: int_refs,
+                        })
+                    } else {
+                        let cs = parse_node_coords(node, MAX_VERTICES_PER_GEOM * 4);
+                        (!cs.is_empty()).then_some(CrossGeom::Curve(cs))
+                    }
+                }
+                _ => None,
+            };
+            if let Some(prim) = entry {
+                geom_index
+                    .entry(id.to_owned())
+                    .or_insert_with(|| clone_cross(&prim));
+                geom_index
+                    .entry(format!("{base}#{id}"))
+                    .or_insert_with(|| clone_cross(&prim));
+                geom_index.entry(format!("{filename}#{id}")).or_insert(prim);
+            }
+        }
+    }
+
+    // Pass 2: extract features across all files using the shared cross-file index.
+    let mut features = Vec::new();
+    let mut layers_set: BTreeSet<String> = BTreeSet::new();
+    let mut bounds: Option<GeoBounds> = None;
+
+    for &(filename, bytes) in files {
+        let prepared = PreparedXml::from_bytes(bytes)?;
+        let parsed = prepared.parse(bytes)?;
+        let root = parsed.root();
+        let base = filename.rsplit('/').next().unwrap_or(filename);
+
+        let mut feature_nodes = Vec::new();
+        for child in root.children().filter(Node::is_element) {
+            let local = child.tag_name().name();
+            if matches!(local, "featureMember" | "featureMembers") {
+                feature_nodes.extend(child.children().filter(Node::is_element));
+            } else {
+                feature_nodes.push(child);
+            }
+        }
+
+        for node in feature_nodes {
+            let layer = node.tag_name().name();
+            if matches!(
+                layer,
+                "description"
+                    | "name"
+                    | "boundedBy"
+                    | "Curve"
+                    | "LineString"
+                    | "OrientableCurve"
+                    | "Surface"
+                    | "Polygon"
+                    | "Point"
+                    | "Grid"
+                    | "RectifiedGrid"
+                    | "DEM"
+                    | "Signature"
+                    | "QualifyingProperties"
+            ) {
+                continue;
+            }
+            let Some(geometry) =
+                extract_geo_feature_geometry(node, layer, base, &geom_index, &mut diagnostics)
+            else {
+                continue;
+            };
+            geometry.for_each_coord(|c| GeoBounds::extend_opt(&mut bounds, c));
+            layers_set.insert(layer.to_owned());
+
+            let mut properties = BTreeMap::new();
+            for child in node.children().filter(Node::is_element) {
+                if child.children().all(|c| !c.is_element())
+                    && let Some(val) = child.text().map(str::trim).filter(|s| !s.is_empty())
+                {
+                    properties.insert(child.tag_name().name().to_owned(), val.to_owned());
+                }
+            }
+            let label = properties
+                .get("name")
+                .or_else(|| properties.get("stationName"))
+                .cloned();
+            features.push(GeoFeature {
+                id: gml_id(node).map(str::to_owned),
+                layer: layer.to_owned(),
+                label,
+                geometry,
+                properties,
+            });
+        }
+    }
+
+    Ok(GeoDataset {
+        name,
+        srs_name,
+        bounds,
+        layers: layers_set.into_iter().collect(),
+        features,
+        source_files,
+        diagnostics,
+    })
+}
+
+/// Extract and merge FGD / KSJ GML vector files from a ZIP archive (including 1-level nested ZIPs).
+#[cfg(feature = "zip")]
+pub fn parse_fgd_zip(zip_bytes: &[u8]) -> Result<GeoDataset, GovXmlError> {
+    let archive = crate::zip::ZipArchive::open(zip_bytes)?;
+    let mut owned: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut dem_fallback: Vec<(String, Vec<u8>)> = Vec::new();
+
+    let mut push_entry = |name: String, bytes: Vec<u8>| {
+        if !is_gsi_gml_xml(&bytes) {
+            return;
+        }
+        let head = sniff_head(&bytes, 2048);
+        if (head.contains("<DEM") || head.contains(":DEM"))
+            && !head.contains("BldA")
+            && !head.contains("RdEdg")
+        {
+            dem_fallback.push((name, bytes));
+        } else {
+            owned.push((name, bytes));
+        }
+    };
+
+    for entry in archive.entries() {
+        if entry.name.ends_with('/') {
+            continue;
+        }
+        let lower = entry.name.to_ascii_lowercase();
+        if lower.ends_with(".xml") || lower.ends_with(".gml") {
+            if let Ok(Some(bytes)) = archive.read_entry(&entry.name) {
+                push_entry(entry.name.clone(), bytes);
+            }
+        } else if lower.ends_with(".zip")
+            && let Ok(Some(nested_bytes)) = archive.read_entry(&entry.name)
+            && let Ok(nested) = crate::zip::ZipArchive::open(&nested_bytes)
+        {
+            for inner in nested.entries() {
+                if !inner.name.ends_with('/') {
+                    let il = inner.name.to_ascii_lowercase();
+                    if (il.ends_with(".xml") || il.ends_with(".gml"))
+                        && let Ok(Some(bytes)) = nested.read_entry(&inner.name)
+                    {
+                        push_entry(format!("{}!{}", entry.name, inner.name), bytes);
+                    }
+                }
+            }
+        }
+    }
+
+    if owned.is_empty() {
+        owned = dem_fallback;
+    }
+    if owned.is_empty() {
+        return Err(GovXmlError::XmlParse(
+            "no FGD/KSJ GML entries found in ZIP".into(),
+        ));
+    }
+    let refs: Vec<(&str, &[u8])> = owned
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    merge_fgd_gml_files(&refs)
+}
+
+fn clone_cross(g: &CrossGeom) -> CrossGeom {
+    match g {
+        CrossGeom::Point(c) => CrossGeom::Point(*c),
+        CrossGeom::Curve(cs) => CrossGeom::Curve(cs.clone()),
+        CrossGeom::OrientableCurve { href, reversed } => CrossGeom::OrientableCurve {
+            href: href.clone(),
+            reversed: *reversed,
+        },
+        CrossGeom::Surface {
+            exterior,
+            interiors,
+        } => CrossGeom::Surface {
+            exterior: exterior.clone(),
+            interiors: interiors.clone(),
+        },
+    }
+}
+
+fn xlink_href<'a>(node: Node<'a, '_>) -> Option<&'a str> {
+    node.attributes()
+        .find(|a| a.name() == "href")
+        .map(|a| a.value().trim())
+        .filter(|s| !s.is_empty())
+}
+
+fn resolve_curve_ref(
+    href: &str,
+    current_base: &str,
+    index: &HashMap<String, CrossGeom>,
+    depth: usize,
+) -> Option<Vec<GeoCoord>> {
+    if depth > 8 {
+        return None;
+    }
+    let key = if let Some(id) = href.strip_prefix('#') {
+        if index.contains_key(&format!("{current_base}#{id}")) {
+            format!("{current_base}#{id}")
+        } else {
+            id.to_owned()
+        }
+    } else if let Some((file, id)) = href.split_once('#') {
+        let base = file.rsplit('/').next().unwrap_or(file);
+        if index.contains_key(&format!("{file}#{id}")) {
+            format!("{file}#{id}")
+        } else if index.contains_key(&format!("{base}#{id}")) {
+            format!("{base}#{id}")
+        } else {
+            id.to_owned()
+        }
+    } else {
+        href.to_owned()
+    };
+
+    match index.get(&key)? {
+        CrossGeom::Curve(cs) => Some(cs.clone()),
+        CrossGeom::Point(c) => Some(vec![*c]),
+        CrossGeom::OrientableCurve {
+            href: inner_href,
+            reversed,
+        } => {
+            let mut cs = resolve_curve_ref(inner_href, current_base, index, depth + 1)?;
+            if *reversed {
+                cs.reverse();
+            }
+            Some(cs)
+        }
+        CrossGeom::Surface { .. } => None,
+    }
+}
+
+fn collect_ring_curve_refs(container: Node<'_, '_>) -> Vec<String> {
+    let mut out = Vec::new();
+    for node in container.descendants().filter(Node::is_element) {
+        if matches!(node.tag_name().name(), "curveMember" | "baseCurve")
+            && let Some(href) = xlink_href(node)
+        {
+            out.push(href.to_owned());
+        }
+    }
+    out
+}
+
+fn stitch_ring_segments(segments: Vec<Vec<GeoCoord>>) -> Vec<GeoCoord> {
+    let mut ring: Vec<GeoCoord> = Vec::new();
+    for seg in segments {
+        for c in seg {
+            let duplicate = ring
+                .last()
+                .is_some_and(|p| (p.x - c.x).abs() < 1e-12 && (p.y - c.y).abs() < 1e-12);
+            if !duplicate {
+                ring.push(c);
+            }
+        }
+    }
+    ring
+}
+
+fn extract_geo_feature_geometry(
+    node: Node<'_, '_>,
+    layer: &str,
+    current_base: &str,
+    index: &HashMap<String, CrossGeom>,
+    diagnostics: &mut Vec<String>,
+) -> Option<GeoGeometry> {
+    // 1. Check Surface / Polygon with exterior/interior Ring -> curveMember (including OrientableCurve)
+    let mut ext_node = None;
+    let mut int_nodes = Vec::new();
+    for desc in node.descendants().filter(Node::is_element) {
+        if desc.tag_name().name() == "exterior" && ext_node.is_none() {
+            ext_node = Some(desc);
+        } else if desc.tag_name().name() == "interior" {
+            int_nodes.push(desc);
+        }
+    }
+    if let Some(ext) = ext_node {
+        let exterior = resolve_ring_node(ext, current_base, index, diagnostics);
+        if exterior.len() >= 3 {
+            let interiors = int_nodes
+                .into_iter()
+                .map(|n| resolve_ring_node(n, current_base, index, diagnostics))
+                .filter(|r| r.len() >= 3)
+                .collect();
+            return Some(GeoGeometry::Polygon {
+                exterior,
+                interiors,
+            });
+        }
+    }
+
+    // 2. Direct OrientableCurve child
+    if let Some(oc) = node
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "OrientableCurve")
+    {
+        let reversed = oc.attribute("orientation").is_some_and(|o| o.trim() == "-");
+        if let Some(bc) = oc
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "baseCurve")
+        {
+            if let Some(href) = xlink_href(bc) {
+                if let Some(mut cs) = resolve_curve_ref(href, current_base, index, 0) {
+                    if reversed {
+                        cs.reverse();
+                    }
+                    return Some(GeoGeometry::LineString(cs));
+                }
+                diagnostics.push(format!("unresolved OrientableCurve xlink:href: {href}"));
+            } else {
+                let mut cs = parse_node_coords(bc, MAX_VERTICES_PER_GEOM * 4);
+                if reversed {
+                    cs.reverse();
+                }
+                if !cs.is_empty() {
+                    return Some(GeoGeometry::LineString(cs));
+                }
+            }
+        }
+    }
+
+    // 3. Direct xlink:href references on geometry properties (KSJ / FGD)
+    for desc in node.descendants().filter(Node::is_element) {
+        if let Some(href) = xlink_href(desc) {
+            if let Some(cs) = resolve_curve_ref(href, current_base, index, 0) {
+                return Some(match default_geom_kind(layer) {
+                    GeomKind::Polygon if cs.len() >= 3 => GeoGeometry::Polygon {
+                        exterior: cs,
+                        interiors: Vec::new(),
+                    },
+                    GeomKind::Point => GeoGeometry::Point(cs[0]),
+                    _ => GeoGeometry::LineString(cs),
+                });
+            }
+            let key = href.strip_prefix('#').unwrap_or(href);
+            if let Some(CrossGeom::Surface {
+                exterior,
+                interiors,
+            }) = index.get(key)
+            {
+                let ext_segs: Vec<Vec<GeoCoord>> = exterior
+                    .iter()
+                    .filter_map(|r| resolve_curve_ref(r, current_base, index, 0))
+                    .collect();
+                let ext_ring = stitch_ring_segments(ext_segs);
+                if ext_ring.len() >= 3 {
+                    let int_rings = interiors
+                        .iter()
+                        .map(|refs| {
+                            stitch_ring_segments(
+                                refs.iter()
+                                    .filter_map(|r| resolve_curve_ref(r, current_base, index, 0))
+                                    .collect(),
+                            )
+                        })
+                        .filter(|r| r.len() >= 3)
+                        .collect();
+                    return Some(GeoGeometry::Polygon {
+                        exterior: ext_ring,
+                        interiors: int_rings,
+                    });
+                }
+            }
+            diagnostics.push(format!("unresolved xlink:href: {href}"));
+        }
+    }
+
+    // 4. Inline posList / pos fallback
+    let coords = parse_node_coords(node, MAX_VERTICES_PER_GEOM * 4);
+    if coords.is_empty() {
+        return None;
+    }
+    Some(match default_geom_kind(layer) {
+        GeomKind::Polygon if coords.len() >= 3 => GeoGeometry::Polygon {
+            exterior: coords,
+            interiors: Vec::new(),
+        },
+        GeomKind::Point => GeoGeometry::Point(coords[0]),
+        _ if coords.len() == 1 => GeoGeometry::Point(coords[0]),
+        _ => GeoGeometry::LineString(coords),
+    })
+}
+
+fn resolve_ring_node(
+    ring_container: Node<'_, '_>,
+    current_base: &str,
+    index: &HashMap<String, CrossGeom>,
+    diagnostics: &mut Vec<String>,
+) -> Vec<GeoCoord> {
+    let mut segs: Vec<Vec<GeoCoord>> = Vec::new();
+    let mut found_member = false;
+    for desc in ring_container.descendants().filter(Node::is_element) {
+        let local = desc.tag_name().name();
+        if local == "OrientableCurve" {
+            found_member = true;
+            let reversed = desc
+                .attribute("orientation")
+                .is_some_and(|o| o.trim() == "-");
+            if let Some(bc) = desc
+                .children()
+                .find(|n| n.is_element() && n.tag_name().name() == "baseCurve")
+            {
+                if let Some(href) = xlink_href(bc) {
+                    if let Some(mut cs) = resolve_curve_ref(href, current_base, index, 0) {
+                        if reversed {
+                            cs.reverse();
+                        }
+                        segs.push(cs);
+                    } else {
+                        diagnostics.push(format!("unresolved ring OrientableCurve href: {href}"));
+                    }
+                } else {
+                    let mut cs = parse_node_coords(bc, MAX_VERTICES_PER_GEOM * 4);
+                    if reversed {
+                        cs.reverse();
+                    }
+                    if !cs.is_empty() {
+                        segs.push(cs);
+                    }
+                }
+            }
+        } else if local == "curveMember" {
+            found_member = true;
+            if let Some(href) = xlink_href(desc) {
+                if let Some(cs) = resolve_curve_ref(href, current_base, index, 0) {
+                    segs.push(cs);
+                } else {
+                    diagnostics.push(format!("unresolved ring curveMember href: {href}"));
+                }
+            }
+        }
+    }
+    if !found_member || segs.is_empty() {
+        let inline = parse_node_coords(ring_container, MAX_VERTICES_PER_GEOM * 4);
+        if !inline.is_empty() {
+            return inline;
+        }
+    }
+    stitch_ring_segments(segs)
+}
+
+fn parse_node_coords(node: Node<'_, '_>, max_pts: usize) -> Vec<GeoCoord> {
+    if let Some(pl) = node
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "posList")
+        && let Some(text) = pl.text()
+    {
+        let dim = parse_srs_dim(pl).unwrap_or(2);
+        return parse_geo_coords_lat_lon(text, dim, max_pts);
+    }
+    if let Some(pos) = node.descendants().find(|n| {
+        n.is_element()
+            && n.tag_name().name() == "pos"
+            && n.children().all(|c| !c.is_element())
+            && n.text().is_some_and(|t| !t.trim().is_empty())
+    }) && let Some(text) = pos.text()
+    {
+        let dim = parse_srs_dim(pos).unwrap_or(2);
+        return parse_geo_coords_lat_lon(text, dim, 4);
+    }
+    Vec::new()
+}
+
+fn parse_geo_coords_lat_lon(raw: &str, dim: usize, max_pts: usize) -> Vec<GeoCoord> {
+    let stride = if dim == 3 { 3 } else { 2 };
+    let mut nums = Vec::new();
+    for tok in raw.split_whitespace() {
+        if let Ok(v) = tok.parse::<f64>()
+            && v.is_finite()
+        {
+            nums.push(v);
+            if nums.len() >= max_pts * stride {
+                break;
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(nums.len() / stride);
+    let mut i = 0;
+    while i + 1 < nums.len() {
+        let lat = nums[i];
+        let lon = nums[i + 1];
+        let z = if stride == 3 && i + 2 < nums.len() {
+            Some(nums[i + 2])
+        } else {
+            None
+        };
+        out.push(GeoCoord { x: lon, y: lat, z });
+        i += stride;
+    }
+    out
+}

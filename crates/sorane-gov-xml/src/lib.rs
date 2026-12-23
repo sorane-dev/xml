@@ -63,6 +63,7 @@
 
 pub mod error;
 pub mod formats;
+pub mod geo_ir;
 pub mod ir;
 #[cfg(feature = "sorane-mark")]
 pub mod mark_adapter;
@@ -86,9 +87,40 @@ pub mod zip;
 
 pub use error::GovXmlError;
 #[cfg(feature = "zip")]
+pub use formats::edinet_xbrl::parse_edinet_zip;
+pub use formats::edinet_xbrl::{
+    EdinetFact, EdinetFinancialPackage, EdinetStatement, EdinetStatementRow,
+    parse_edinet_package_files,
+};
+#[cfg(feature = "zip")]
 pub use formats::egov::{
     inspect_zip, inspect_zip_with_inspect_options, inspect_zip_with_registry,
     inspect_zip_with_registry_and_options,
+};
+pub use formats::etax::{EtaxFormRef, EtaxTypedDocument, parse_etax_typed};
+pub use formats::fhir::{
+    Locale, inspect_fhir_with_options, inspect_with_locale, is_fhir_json, is_hl7_v2,
+};
+#[cfg(feature = "zip")]
+pub use formats::gsi_dem::merge_dem_zip;
+pub use formats::gsi_dem::{
+    DEFAULT_MAX_OUTPUT_DIM, DemGrid, DemMergeOptions, DemTileMeta, MAX_DEM_TILES, merge_dem_tiles,
+    parse_dem_tile,
+};
+#[cfg(feature = "zip")]
+pub use formats::gsi_gml::parse_fgd_zip;
+pub use formats::gsi_gml::{merge_fgd_gml_files, parse_fgd_gml};
+pub use formats::jp_pint::{
+    JpPintInvoice, JpPintLine, JpPintParty, build_jp_pint_invoice_xml, parse_jp_pint_invoice,
+};
+pub use formats::landxml::{
+    LandXmlAlignment, LandXmlAlignmentSegment, LandXmlCrossSect, LandXmlCrossSectPoint,
+    LandXmlModel, LandXmlPoint2d, LandXmlPoint3d, LandXmlSpiral, LandXmlStaEquation,
+    LandXmlTinSurface, LandXmlTinTriangle, parse_landxml,
+};
+pub use formats::plateau_citygml::{
+    PlateauBuilding, PlateauCityModel, PlateauFloodRisk, parse_plateau_citygml,
+    render_isometric_svg,
 };
 pub use formats::{
     InspectOptions, detect_kind, inspect, inspect_with_inspect_options, inspect_with_options,
@@ -97,6 +129,7 @@ pub use formats::{
         match_xml_views_parsed, match_xml_views_with_options,
     },
 };
+pub use geo_ir::{GeoBounds, GeoCoord, GeoDataset, GeoFeature, GeoGeometry};
 pub use ir::{
     DocKind, FieldEntry, GovDocument, KeyValue, PackageEntry, SignatureReference, SignatureSummary,
     SignatureVerificationSummary, TableSection, X509CertSummary,

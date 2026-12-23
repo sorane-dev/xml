@@ -630,3 +630,511 @@ fn collect_tax_subtotals(root: Node<'_, '_>, currency: &str) -> Option<TableSect
         })
     }
 }
+
+// ---------------------------------------------------------------------------
+// Typed JP PINT / UBL 2.1 IR + XML Writer Builder
+// ---------------------------------------------------------------------------
+
+use std::{collections::BTreeMap, fmt::Write as _};
+
+use serde::{Deserialize, Serialize};
+
+use crate::xml_util::escape_xml;
+
+const CAC_NS: &str = "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2";
+const CBC_NS: &str = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2";
+
+/// Supplier or customer party metadata inside a [`JpPintInvoice`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JpPintParty {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub registration_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint_scheme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country_code: Option<String>,
+}
+
+/// Typed invoice / credit-note line item.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JpPintLine {
+    pub id: String,
+    pub item_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    pub quantity: f64,
+    pub unit_code: String,
+    pub unit_price: f64,
+    pub line_extension_amount: f64,
+    pub tax_category_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tax_percent: Option<f64>,
+}
+
+/// Typed JP PINT / UBL 2.1 `Invoice` or `CreditNote` document supporting round-trip serialization.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct JpPintInvoice {
+    pub document_type: String,
+    pub id: String,
+    pub issue_date: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invoice_type_code: Option<String>,
+    pub currency_code: String,
+    pub customization_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buyer_reference: Option<String>,
+    pub supplier: JpPintParty,
+    pub customer: JpPintParty,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tax_exclusive_amount: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tax_amount: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payable_amount: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<JpPintLine>,
+}
+
+/// Parse a UBL 2.1 / JP PINT `Invoice` or `CreditNote` XML document into [`JpPintInvoice`].
+pub fn parse_jp_pint_invoice(data: &[u8]) -> Result<JpPintInvoice, GovXmlError> {
+    let prepared = PreparedXml::from_bytes(data)?;
+    let parsed = prepared.parse(data)?;
+    let root = parsed.root();
+    let doc_type = root.tag_name().name().to_owned();
+    if !matches!(doc_type.as_str(), "Invoice" | "CreditNote") {
+        return Err(GovXmlError::XmlParse(format!(
+            "expected UBL Invoice or CreditNote, found <{doc_type}>"
+        )));
+    }
+
+    let parse_party = |tag: &str| -> JpPintParty {
+        let Some(wrapper) = child_by_local(root, tag) else {
+            return JpPintParty::default();
+        };
+        let party = child_by_local(wrapper, "Party").unwrap_or(wrapper);
+        let name = first_descendant_text(party, &["Name", "RegistrationName"]).unwrap_or_default();
+        let registration_id = find_jp_invoice_reg_no(party);
+        let ep_node = child_by_local(party, "EndpointID");
+        let endpoint_id = ep_node
+            .and_then(|n| n.text())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let endpoint_scheme = ep_node
+            .and_then(|n| n.attribute("schemeID"))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let addr_node = child_by_local(party, "PostalAddress");
+        let address = addr_node.and_then(|a| {
+            let mut parts = Vec::new();
+            for k in ["PostalZone", "CityName", "StreetName"] {
+                if let Some(v) = child_text(a, k) {
+                    parts.push(v.to_owned());
+                }
+            }
+            (!parts.is_empty()).then(|| parts.join(" "))
+        });
+        let country_code = addr_node
+            .and_then(|a| child_by_local(a, "Country"))
+            .and_then(|c| child_text(c, "IdentificationCode"))
+            .map(str::to_owned);
+        JpPintParty {
+            name,
+            registration_id,
+            endpoint_id,
+            endpoint_scheme,
+            address,
+            country_code,
+        }
+    };
+
+    let parse_num = |s: Option<&str>| -> Option<f64> {
+        s.and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+    };
+
+    let mut lines = Vec::new();
+    for line in root.children().filter(|n| {
+        n.is_element() && matches!(n.tag_name().name(), "InvoiceLine" | "CreditNoteLine")
+    }) {
+        let id = child_text(line, "ID").unwrap_or("").to_owned();
+        let qty_node = child_by_local(line, "InvoicedQuantity")
+            .or_else(|| child_by_local(line, "CreditedQuantity"));
+        let quantity = parse_num(qty_node.and_then(|n| n.text())).unwrap_or(0.0);
+        let unit_code = qty_node
+            .and_then(|n| n.attribute("unitCode"))
+            .unwrap_or("EA")
+            .to_owned();
+        let line_extension_amount =
+            parse_num(child_text(line, "LineExtensionAmount")).unwrap_or(0.0);
+        let item = child_by_local(line, "Item");
+        let item_name = item
+            .and_then(|it| child_text(it, "Name"))
+            .unwrap_or("")
+            .to_owned();
+        let description = item
+            .and_then(|it| child_text(it, "Description"))
+            .map(str::to_owned);
+        let tax_cat = item.and_then(|it| child_by_local(it, "ClassifiedTaxCategory"));
+        let tax_category_id = tax_cat
+            .and_then(|c| child_text(c, "ID"))
+            .unwrap_or("S")
+            .to_owned();
+        let tax_percent = tax_cat.and_then(|c| parse_num(child_text(c, "Percent")));
+        let unit_price = child_by_local(line, "Price")
+            .and_then(|p| parse_num(child_text(p, "PriceAmount")))
+            .unwrap_or_else(|| {
+                if quantity.abs() > 1e-9 {
+                    line_extension_amount / quantity
+                } else {
+                    line_extension_amount
+                }
+            });
+
+        lines.push(JpPintLine {
+            id,
+            item_name,
+            description,
+            quantity,
+            unit_code,
+            unit_price,
+            line_extension_amount,
+            tax_category_id,
+            tax_percent,
+        });
+    }
+
+    let monetary = child_by_local(root, "LegalMonetaryTotal");
+    Ok(JpPintInvoice {
+        document_type: doc_type,
+        id: child_text(root, "ID").unwrap_or("").to_owned(),
+        issue_date: child_text(root, "IssueDate").unwrap_or("").to_owned(),
+        due_date: child_text(root, "DueDate").map(str::to_owned),
+        invoice_type_code: child_text(root, "InvoiceTypeCode")
+            .or_else(|| child_text(root, "CreditNoteTypeCode"))
+            .map(str::to_owned),
+        currency_code: child_text(root, "DocumentCurrencyCode")
+            .unwrap_or("JPY")
+            .to_owned(),
+        customization_id: child_text(root, "CustomizationID").unwrap_or("").to_owned(),
+        profile_id: child_text(root, "ProfileID").map(str::to_owned),
+        buyer_reference: child_text(root, "BuyerReference").map(str::to_owned),
+        supplier: parse_party("AccountingSupplierParty"),
+        customer: parse_party("AccountingCustomerParty"),
+        tax_exclusive_amount: monetary.and_then(|m| parse_num(child_text(m, "TaxExclusiveAmount"))),
+        tax_amount: child_by_local(root, "TaxTotal")
+            .and_then(|t| parse_num(child_text(t, "TaxAmount"))),
+        payable_amount: monetary.and_then(|m| parse_num(child_text(m, "PayableAmount"))),
+        lines,
+    })
+}
+
+/// Serialize a [`JpPintInvoice`] into well-formed UBL 2.1 / JP PINT XML (`Invoice` or `CreditNote`).
+pub fn build_jp_pint_invoice_xml(invoice: &JpPintInvoice) -> Result<String, GovXmlError> {
+    if invoice.id.trim().is_empty() {
+        return Err(GovXmlError::XmlParse(
+            "JP PINT invoice id must not be empty".into(),
+        ));
+    }
+    if invoice.issue_date.trim().is_empty() {
+        return Err(GovXmlError::XmlParse(
+            "JP PINT issue_date must not be empty".into(),
+        ));
+    }
+    if invoice.supplier.name.trim().is_empty() || invoice.customer.name.trim().is_empty() {
+        return Err(GovXmlError::XmlParse(
+            "JP PINT supplier and customer names must not be empty".into(),
+        ));
+    }
+    if invoice.lines.is_empty() {
+        return Err(GovXmlError::XmlParse(
+            "JP PINT invoice must contain at least one line".into(),
+        ));
+    }
+
+    let is_credit = invoice.document_type.eq_ignore_ascii_case("CreditNote");
+    let (root_tag, root_ns, line_tag, qty_tag, type_tag) = if is_credit {
+        (
+            "CreditNote",
+            UBL_CREDIT_NOTE_NS,
+            "CreditNoteLine",
+            "CreditedQuantity",
+            "CreditNoteTypeCode",
+        )
+    } else {
+        (
+            "Invoice",
+            UBL_INVOICE_NS,
+            "InvoiceLine",
+            "InvoicedQuantity",
+            "InvoiceTypeCode",
+        )
+    };
+    let currency = if invoice.currency_code.trim().is_empty() {
+        "JPY"
+    } else {
+        invoice.currency_code.trim()
+    };
+
+    // Compute totals & tax subtotals grouped by (tax_category_id, tax_percent_bp)
+    let computed_net: f64 = invoice.lines.iter().map(|l| l.line_extension_amount).sum();
+    let mut tax_groups: BTreeMap<(String, Option<i64>), (f64, Option<f64>)> = BTreeMap::new();
+    let mut computed_tax = 0.0_f64;
+    for l in &invoice.lines {
+        let pct_bp = l.tax_percent.map(|p| (p * 100.0).round() as i64);
+        let entry = tax_groups
+            .entry((l.tax_category_id.clone(), pct_bp))
+            .or_insert((0.0, l.tax_percent));
+        entry.0 += l.line_extension_amount;
+        if let Some(p) = l.tax_percent {
+            computed_tax += (l.line_extension_amount * p / 100.0).round();
+        }
+    }
+    let tax_excl = invoice.tax_exclusive_amount.unwrap_or(computed_net);
+    let tax_total = invoice.tax_amount.unwrap_or(computed_tax);
+    let payable = invoice.payable_amount.unwrap_or(tax_excl + tax_total);
+    let fmt_amt = |v: f64| -> String {
+        if currency.eq_ignore_ascii_case("JPY") {
+            format!("{:.0}", v.round())
+        } else {
+            format!("{v:.2}")
+        }
+    };
+
+    let mut xml = String::with_capacity(2048);
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    let _ = writeln!(
+        xml,
+        "<{root_tag} xmlns=\"{root_ns}\" xmlns:cac=\"{CAC_NS}\" xmlns:cbc=\"{CBC_NS}\">"
+    );
+    if !invoice.customization_id.trim().is_empty() {
+        let _ = writeln!(
+            xml,
+            "  <cbc:CustomizationID>{}</cbc:CustomizationID>",
+            escape_xml(invoice.customization_id.trim())
+        );
+    }
+    if let Some(profile) = &invoice.profile_id {
+        let _ = writeln!(
+            xml,
+            "  <cbc:ProfileID>{}</cbc:ProfileID>",
+            escape_xml(profile.trim())
+        );
+    }
+    let _ = writeln!(xml, "  <cbc:ID>{}</cbc:ID>", escape_xml(invoice.id.trim()));
+    let _ = writeln!(
+        xml,
+        "  <cbc:IssueDate>{}</cbc:IssueDate>",
+        escape_xml(invoice.issue_date.trim())
+    );
+    if let Some(due) = &invoice.due_date {
+        let _ = writeln!(
+            xml,
+            "  <cbc:DueDate>{}</cbc:DueDate>",
+            escape_xml(due.trim())
+        );
+    }
+    if let Some(code) = &invoice.invoice_type_code {
+        let _ = writeln!(
+            xml,
+            "  <cbc:{type_tag}>{}</cbc:{type_tag}>",
+            escape_xml(code.trim())
+        );
+    }
+    let _ = writeln!(
+        xml,
+        "  <cbc:DocumentCurrencyCode>{}</cbc:DocumentCurrencyCode>",
+        escape_xml(currency)
+    );
+    if let Some(br) = &invoice.buyer_reference {
+        let _ = writeln!(
+            xml,
+            "  <cbc:BuyerReference>{}</cbc:BuyerReference>",
+            escape_xml(br.trim())
+        );
+    }
+
+    write_ubl_party(&mut xml, "AccountingSupplierParty", &invoice.supplier);
+    write_ubl_party(&mut xml, "AccountingCustomerParty", &invoice.customer);
+
+    let _ = writeln!(xml, "  <cac:TaxTotal>");
+    let _ = writeln!(
+        xml,
+        "    <cbc:TaxAmount currencyID=\"{}\">{}</cbc:TaxAmount>",
+        escape_xml(currency),
+        fmt_amt(tax_total)
+    );
+    for ((cat_id, _), (taxable, pct)) in &tax_groups {
+        let sub_tax = pct.map_or(0.0, |p| (taxable * p / 100.0).round());
+        let _ = writeln!(xml, "    <cac:TaxSubtotal>");
+        let _ = writeln!(
+            xml,
+            "      <cbc:TaxableAmount currencyID=\"{}\">{}</cbc:TaxableAmount>",
+            escape_xml(currency),
+            fmt_amt(*taxable)
+        );
+        let _ = writeln!(
+            xml,
+            "      <cbc:TaxAmount currencyID=\"{}\">{}</cbc:TaxAmount>",
+            escape_xml(currency),
+            fmt_amt(sub_tax)
+        );
+        let _ = writeln!(xml, "      <cac:TaxCategory>");
+        let _ = writeln!(xml, "        <cbc:ID>{}</cbc:ID>", escape_xml(cat_id));
+        if let Some(p) = pct {
+            let _ = writeln!(xml, "        <cbc:Percent>{p:.0}</cbc:Percent>");
+        }
+        let _ = writeln!(
+            xml,
+            "        <cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme>"
+        );
+        let _ = writeln!(xml, "      </cac:TaxCategory>");
+        let _ = writeln!(xml, "    </cac:TaxSubtotal>");
+    }
+    let _ = writeln!(xml, "  </cac:TaxTotal>");
+
+    let _ = writeln!(xml, "  <cac:LegalMonetaryTotal>");
+    let _ = writeln!(
+        xml,
+        "    <cbc:LineExtensionAmount currencyID=\"{}\">{}</cbc:LineExtensionAmount>",
+        escape_xml(currency),
+        fmt_amt(computed_net)
+    );
+    let _ = writeln!(
+        xml,
+        "    <cbc:TaxExclusiveAmount currencyID=\"{}\">{}</cbc:TaxExclusiveAmount>",
+        escape_xml(currency),
+        fmt_amt(tax_excl)
+    );
+    let _ = writeln!(
+        xml,
+        "    <cbc:TaxInclusiveAmount currencyID=\"{}\">{}</cbc:TaxInclusiveAmount>",
+        escape_xml(currency),
+        fmt_amt(tax_excl + tax_total)
+    );
+    let _ = writeln!(
+        xml,
+        "    <cbc:PayableAmount currencyID=\"{}\">{}</cbc:PayableAmount>",
+        escape_xml(currency),
+        fmt_amt(payable)
+    );
+    let _ = writeln!(xml, "  </cac:LegalMonetaryTotal>");
+
+    for line in &invoice.lines {
+        let _ = writeln!(xml, "  <cac:{line_tag}>");
+        let _ = writeln!(xml, "    <cbc:ID>{}</cbc:ID>", escape_xml(line.id.trim()));
+        let _ = writeln!(
+            xml,
+            "    <cbc:{qty_tag} unitCode=\"{}\">{}</cbc:{qty_tag}>",
+            escape_xml(line.unit_code.trim()),
+            line.quantity
+        );
+        let _ = writeln!(
+            xml,
+            "    <cbc:LineExtensionAmount currencyID=\"{}\">{}</cbc:LineExtensionAmount>",
+            escape_xml(currency),
+            fmt_amt(line.line_extension_amount)
+        );
+        let _ = writeln!(xml, "    <cac:Item>");
+        if let Some(desc) = &line.description {
+            let _ = writeln!(
+                xml,
+                "      <cbc:Description>{}</cbc:Description>",
+                escape_xml(desc.trim())
+            );
+        }
+        let _ = writeln!(
+            xml,
+            "      <cbc:Name>{}</cbc:Name>",
+            escape_xml(line.item_name.trim())
+        );
+        let _ = writeln!(xml, "      <cac:ClassifiedTaxCategory>");
+        let _ = writeln!(
+            xml,
+            "        <cbc:ID>{}</cbc:ID>",
+            escape_xml(line.tax_category_id.trim())
+        );
+        if let Some(p) = line.tax_percent {
+            let _ = writeln!(xml, "        <cbc:Percent>{p:.0}</cbc:Percent>");
+        }
+        let _ = writeln!(
+            xml,
+            "        <cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme>"
+        );
+        let _ = writeln!(xml, "      </cac:ClassifiedTaxCategory>");
+        let _ = writeln!(xml, "    </cac:Item>");
+        let _ = writeln!(xml, "    <cac:Price>");
+        let _ = writeln!(
+            xml,
+            "      <cbc:PriceAmount currencyID=\"{}\">{}</cbc:PriceAmount>",
+            escape_xml(currency),
+            fmt_amt(line.unit_price)
+        );
+        let _ = writeln!(xml, "    </cac:Price>");
+        let _ = writeln!(xml, "  </cac:{line_tag}>");
+    }
+
+    let _ = writeln!(xml, "</{root_tag}>");
+    Ok(xml)
+}
+
+fn write_ubl_party(xml: &mut String, wrapper: &str, party: &JpPintParty) {
+    let _ = writeln!(xml, "  <cac:{wrapper}>");
+    let _ = writeln!(xml, "    <cac:Party>");
+    if let Some(ep) = &party.endpoint_id {
+        let scheme = party.endpoint_scheme.as_deref().unwrap_or("0188");
+        let _ = writeln!(
+            xml,
+            "      <cbc:EndpointID schemeID=\"{}\">{}</cbc:EndpointID>",
+            escape_xml(scheme),
+            escape_xml(ep.trim())
+        );
+    }
+    let _ = writeln!(
+        xml,
+        "      <cac:PartyName><cbc:Name>{}</cbc:Name></cac:PartyName>",
+        escape_xml(party.name.trim())
+    );
+    if party.address.is_some() || party.country_code.is_some() {
+        let _ = writeln!(xml, "      <cac:PostalAddress>");
+        if let Some(addr) = &party.address {
+            let _ = writeln!(
+                xml,
+                "        <cbc:StreetName>{}</cbc:StreetName>",
+                escape_xml(addr.trim())
+            );
+        }
+        if let Some(cc) = &party.country_code {
+            let _ = writeln!(
+                xml,
+                "        <cac:Country><cbc:IdentificationCode>{}</cbc:IdentificationCode></cac:Country>",
+                escape_xml(cc.trim())
+            );
+        }
+        let _ = writeln!(xml, "      </cac:PostalAddress>");
+    }
+    if let Some(reg) = &party.registration_id {
+        let _ = writeln!(
+            xml,
+            "      <cac:PartyTaxScheme><cbc:CompanyID>{}</cbc:CompanyID><cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:PartyTaxScheme>",
+            escape_xml(reg.trim())
+        );
+    }
+    let _ = writeln!(
+        xml,
+        "      <cac:PartyLegalEntity><cbc:RegistrationName>{}</cbc:RegistrationName></cac:PartyLegalEntity>",
+        escape_xml(party.name.trim())
+    );
+    let _ = writeln!(xml, "    </cac:Party>");
+    let _ = writeln!(xml, "  </cac:{wrapper}>");
+}

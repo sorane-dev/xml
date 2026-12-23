@@ -12,6 +12,7 @@ pub mod etax;
 pub mod fhir;
 pub mod generic;
 pub(crate) mod geo_svg;
+pub mod gsi_dem;
 pub mod gsi_gml;
 pub mod iso20022;
 pub mod jma;

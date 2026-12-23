@@ -15,19 +15,27 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`), `#![forbid(unsafe_code)]`
 | e-Gov / Japan Pension Service XML & ZIP (incl. nested ZIP, CP932) | `EgovOfficial` / `EgovPackage` | `egov-xml`, `egov-notice` |
 | e-Gov standard Japanese law XML (`<Law>` / `<LawFullText>`) | `EgovLaw` | `egov-law-xml`, `law-xml` |
 | NTA e-Tax (`.xtx` / XML) & eLTAX | `Etax` / `Eltax` | `etax`, `eltax` |
-| NTA electronic tax deduction certificates & payment reports (`TEG800`–`TEG913`, `HSZ361`, `HSZ401`, `HSZ831`, `HSZ841`, `HSZ941`) | `TaxDeductionCert` | `tax-deduction`, `kojo-xml` |
+| NTA electronic tax deduction certificates, withholding slips & payment reports (`TEG104`–`TEG109`, `TEG200`/`TEG204`, `TEG300`, `TEG407`–`TEG408`, `TEG700`, `TEG800`–`TEG913`, `HSZ361`, `HSZ401`, `HSZ831`, `HSZ841`, `HSZ941`) | `TaxDeductionCert` | `tax-deduction`, `kojo-xml` |
 | MOJ Online Registration & Deposit XML (登記完了証・登記識別情報通知・不動産/商業/法人/動産/債権譲渡登記・供託・電子公証) | `MojTouki` | `moj-touki`, `touki-xml` |
 | MOJ Cadastral Map XML (登記所備付地図 XML; parcel table, shoelace area, North-up SVG boundary map) | `MojCadastralMap` | `moj-map`, `chizu-xml` |
 | MynaPortal HL7 CDA 特定健診・電子処方箋 & 医療費通知 | `MynaHealthCheck` / `MynaMedicalExpense` | `myna-xml` |
 | HL7 FHIR R4 / JP Core clinical XML (`Bundle`, `Composition`, `MedicationRequest`, etc.) | `FhirDocument` | `fhir-xml`, `jp-fhir` |
-| JP PINT / UBL 2.1 Invoice & CreditNote | `JpPintInvoice` | `jp-pint` |
+| PMDA electronic package insert XML (医療用医薬品・医療機器 電子添文) | `PmdaPackageInsert` | `pmda-xml`, `packins-xml` |
+| JP PINT / Peppol BIS / UBL 2.1 trade documents (`Invoice`, `CreditNote`, `Order`, `OrderResponse`, `OrderResponseSimple`, `DespatchAdvice`, `ReceiptAdvice`, `ApplicationResponse` / MLR) | `JpPintInvoice` | `jp-pint`, `peppol-ubl`, `ubl-xml` |
 | ISO 20022 / Zengin EDI (ZEDI) financial XML (`pain.001`/`002`, `camt.052`–`054`) | `Iso20022` | `iso20022`, `zengin-xml` |
-| FSA EDINET / XBRL financial disclosure XML (DEI metadata, units, contexts, facts) | `EdinetXbrl` | `edinet-xbrl`, `xbrl-xml` |
-| JMA disaster XML & L-Alert / EDXL | `JmaDisaster` / `LAlertCommons` | `jma-xml`, `l-alert` |
+| FSA EDINET / TDnet XBRL & Inline XBRL (iXBRL XHTML) financial disclosure XML (DEI metadata, units, contexts, `scale`/`sign`/`ix:exclude`/`ix:continuation`, facts) | `EdinetXbrl` | `edinet-xbrl`, `xbrl-xml`, `ixbrl` |
+| JMA disaster XML & Atom feeds, L-Alert / EDXL & OASIS CAP 1.2/1.1 | `JmaDisaster` / `LAlertCommons` | `jma-xml`, `l-alert`, `cap-xml` |
 | JPO / WIPO ST.96 & ST.36 patent XML | `JpoPatent` | `jpo-xml` |
+| MLIT borehole columnar log XML (ボーリング柱状図 XML / KuniJiban; strata, SPT N-values, SVG columnar diagram) | `BoringLog` | `boring-xml`, `kunijiban` |
 | MLIT/MAFF/municipal CALS/EC XML | `CalsEc` | `cals-xml` |
+| MLIT i-Construction J-LandXML / LandXML 1.2 (alignments with arc interpolation, TIN surfaces, North-up SVG plan view) | `LandXml` | `landxml`, `j-landxml` |
+| GSI FGD/DKGD/DKGNI GML (incl. DEM & projected CRS) & MLIT KSJ GML with North-up SVG map | `GsiGml` | `gsi-gml`, `fgd-gml`, `ksj-gml` |
+| MLIT PLATEAU / CityGML 2.0 & 3.0 (i-UR `uro:`/`urf:`, `BuildingDetailAttribute`, height-shaded North-up SVG footprint map) | `PlateauCityGml` | `citygml`, `plateau-gml` |
+| KML 2.2 / GPX 1.1 geospatial XML with North-up SVG map (does not shadow `sorane-mark`'s `gpx` fence) | `GeoXml` | `kml`, `kml-xml`, `gpx-xml` |
 | Declarative JSON XML view definitions | `CustomXmlView` | — (`formats::xml_view::apply_xml_view`) |
 | Arbitrary well-formed XML | `GenericXml` | `gov-xml` |
+
+Bundled official Japanese CA DER certificates (GPKI JGCA/OSCA, LGPKI R2, MOJ CRCA 2022–2026, JPKI 2019/2023) are available via `sorane_gov_xml::trust_anchors` (`all_trust_presets`, `jp_public_document_anchor_ders`, etc.) and shared with the standalone `viewer.html`.
 
 Inspection surfaces the subject, issuer, Japanese CA hint (JPKI / MOJ Legal Affairs Bureau / LGPKI / GPKI / NTA / JPS), serial number, validity period, and signature algorithm of embedded certificates. Use signature verification for cryptographic checks against the original input.
 

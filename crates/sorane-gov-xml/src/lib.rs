@@ -6,13 +6,14 @@
 //! Supported formats:
 //! - e-Gov / Japan Pension Service official notices and ZIP packages (including nested ZIPs & CP932 filenames)
 //! - e-Gov standard Japanese law XML (`<Law>` / `<LawFullText>`)
-//! - NTA e-Tax (`.xtx` / XML), electronic tax deduction certificates & payment reports (`TEG800`–`TEG913`, `HSZ361`, `HSZ401`, `HSZ831`, `HSZ841`, `HSZ941`), and local tax eLTAX
-//! - MOJ Online Registration & Deposit XML (登記完了証・登記識別情報通知・不動産/商業/法人/動産/債権譲渡登記・供託・電子公証)
-//! - MynaPortal HL7 CDA 特定健診・電子処方箋, 医療費通知, and HL7 FHIR R4 / JP Core clinical XML
-//! - JP PINT / UBL 2.1 Invoice & CreditNote, and ISO 20022 / Zengin EDI (ZEDI) financial XML (`pain.001`/`002`, `camt.052`–`054`)
-//! - JMA disaster prevention XML and L-Alert / Public Information Commons EDXL
+//! - NTA e-Tax (`.xtx` / XML), electronic tax deduction certificates & payment reports (`TEG104`–`TEG913`, `HSZ361`–`HSZ941`), and local tax eLTAX
+//! - MOJ Online Registration & Deposit XML and Cadastral Map XML (登記所備付地図 XML with North-up SVG)
+//! - MynaPortal HL7 CDA 特定健診・電子処方箋, 医療費通知, HL7 FHIR R4 / JP Core clinical XML, and PMDA electronic package insert XML (医療用医薬品・医療機器 電子添文)
+//! - JP PINT / Peppol BIS / UBL 2.1 trade documents, ISO 20022 / Zengin EDI (ZEDI) financial XML (`pain.001`/`002`, `pacs.008`, `camt.052`–`054`), and FSA EDINET / TDnet XBRL & iXBRL
+//! - JMA disaster prevention XML & Atom feeds, L-Alert / Public Information Commons EDXL, and OASIS CAP 1.2/1.1 alerts
 //! - JPO / WIPO ST.96 & ST.36 patent XML
-//! - MLIT/MAFF/municipal CALS/EC electronic delivery XML
+//! - MLIT/MAFF/municipal CALS/EC XML, J-LandXML (LandXML 1.2), MLIT borehole logs (ボーリング柱状図 XML), GSI FGD/DKGD/DKGNI & MLIT KSJ GML, PLATEAU / CityGML 2.0 & 3.0 (i-UR), and KML/GPX
+//! - Bundled Japanese public-document CA trust anchors (`trust_anchors`)
 //! - Declarative JSON XML view definitions (`xml_view`)
 //!
 //! # Examples
@@ -73,6 +74,7 @@ pub mod render;
 pub mod sandbox;
 #[cfg(feature = "signature-verification")]
 pub mod signature;
+pub mod trust_anchors;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub mod wasm;
 pub mod x509;
@@ -83,8 +85,12 @@ pub mod xslt;
 pub mod zip;
 
 pub use error::GovXmlError;
+#[cfg(feature = "zip")]
+pub use formats::egov::{
+    inspect_zip, inspect_zip_with_registry, inspect_zip_with_registry_and_options,
+};
 pub use formats::{
-    detect_kind, inspect,
+    detect_kind, inspect, inspect_with_options,
     xml_view::{
         TableColumn, ValueFormat, ViewEntry, XmlViewDefinition, XmlViewMatch, match_xml_views,
         match_xml_views_parsed, match_xml_views_with_options,
@@ -108,6 +114,11 @@ pub use render::DEFAULT_PRINT_CSS;
 pub use sandbox::{SandboxOptions, SanitizedHtml, build_sandboxed_iframe_tag, sanitize_form_html};
 #[cfg(feature = "signature-verification")]
 pub use signature::xml::{verify_xml_signatures, verify_xml_signatures_with_trust};
+pub use trust_anchors::{
+    PublicTrustAnchor, PublicTrustPreset, all_trust_presets, jp_public_document_anchor_ders,
+    jp_public_document_anchors, jp_public_document_intermediate_ders,
+    jp_public_document_intermediates, jpki_signing_anchors, moj_commercial_registration_anchors,
+};
 pub use xml_util::{
     DoctypePolicy, ParsedXml, PreparedXml, XmlParseOptions, canonical_element_path, looks_like_xml,
     parse_xml_with_options, sniff_head,

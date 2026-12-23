@@ -3,7 +3,8 @@
 //! Reader for NTA electronic tax deduction certificates (電子的控除証明書等).
 //!
 //! Covers standard e-Tax deduction certificate and MynaPortal-linked payment report XML forms
-//! (`TEG800`–`TEG860`, `TEG900`, `TEG910`–`TEG913`, `HSZ361`, `HSZ401`, `HSZ831`, `HSZ841`,
+//! (`TEG104`–`TEG109`, `TEG200`, `TEG204`, `TEG300`, `TEG407`–`TEG408`, `TEG700`,
+//! `TEG800`–`TEG860`, `TEG900`, `TEG910`–`TEG913`, `HSZ361`, `HSZ401`, `HSZ831`, `HSZ841`,
 //! and `HSZ941`) using the `http://xml.e-tax.nta.go.jp/XSD/kyotsu` namespace or matching form root tags.
 
 use std::collections::BTreeMap;
@@ -21,9 +22,23 @@ use crate::{
 
 /// Known NTA electronic deduction certificate form codes and human-readable titles.
 const FORM_LABELS: &[(&str, &str)] = &[
+    ("TEG104", "給与所得の源泉徴収票"),
+    ("TEG105", "給与所得の源泉徴収票"),
+    ("TEG106", "給与所得の源泉徴収票"),
+    ("TEG107", "給与所得の源泉徴収票"),
+    ("TEG108", "給与所得の源泉徴収票"),
+    ("TEG109", "給与所得の源泉徴収票"),
+    ("TEG200", "特定口座年間取引報告書"),
+    ("TEG204", "特定口座年間取引報告書"),
+    ("TEG300", "退職所得の源泉徴収票・特別徴収票"),
+    ("TEG407", "公的年金等の源泉徴収票"),
+    ("TEG408", "公的年金等の源泉徴収票"),
+    ("TEG700", "医療費通知"),
     ("TEG800", "生命保険料控除証明書"),
     ("TEG810", "地震保険料控除証明書"),
     ("TEG820", "寄附金受領証明書"),
+    ("TEG821", "寄附金受領証明書（複数寄附対応用）"),
+    ("TEG822", "寄附金受領証明書（複数寄附対応用）"),
     ("TEG830", "寄附金控除に関する証明書"),
     ("TEG840", "社会保険料控除証明書"),
     ("TEG850", "小規模企業共済等掛金控除証明書"),
@@ -76,6 +91,9 @@ const METADATA_KEYS: &[(&[&str], &str)] = &[
             "寄附者氏名",
             "支払者氏名",
             "受取人氏名",
+            "受給者氏名",
+            "退職者氏名",
+            "口座開設者氏名",
             "氏名",
             "納税者氏名",
         ],
@@ -110,6 +128,11 @@ const METADATA_KEYS: &[(&[&str], &str)] = &[
         ],
         "証明金額・控除額",
     ),
+    (&["給与所得控除後の金額"], "給与所得控除後の金額"),
+    (&["所得控除の額の合計額"], "所得控除の額の合計額"),
+    (&["社会保険料等の金額"], "社会保険料等の金額"),
+    (&["譲渡損益の額"], "譲渡損益の額"),
+    (&["配当等の額"], "配当等の額"),
     (&["源泉徴収税額", "gensenZeigaku"], "源泉徴収税額"),
 ];
 
@@ -125,6 +148,10 @@ const AMOUNT_HINT_KEYS: &[&str] = &[
     "保険料",
     "掛金",
     "寄附金",
+    "所得",
+    "譲渡",
+    "配当",
+    "税額",
 ];
 
 const MAX_DETAIL_ROWS: usize = 128;

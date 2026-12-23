@@ -176,6 +176,21 @@ pub fn inspect_zip_with_registry(
     data: &[u8],
     registry: &crate::registry::FormatRegistry,
 ) -> Result<GovDocument, GovXmlError> {
+    inspect_zip_with_registry_and_options(
+        data,
+        registry,
+        crate::xml_util::XmlParseOptions::default(),
+    )
+}
+
+/// Inspect an official document ZIP package (including 1 level of nested ZIPs),
+/// dispatching each XML entry through `registry` with explicit [`crate::xml_util::XmlParseOptions`].
+#[cfg(feature = "zip")]
+pub fn inspect_zip_with_registry_and_options(
+    data: &[u8],
+    registry: &crate::registry::FormatRegistry,
+    options: crate::xml_util::XmlParseOptions,
+) -> Result<GovDocument, GovXmlError> {
     let archive = ZipArchive::open(data)?;
     let expanded = archive.expand_nested_zips(1)?;
 
@@ -187,12 +202,18 @@ pub fn inspect_zip_with_registry(
     let mut combined_meta = Vec::new();
     let mut first_title = None;
     let mut first_stylesheet = None;
+    let mut first_preview_svg = None;
     let mut xml_count = 0usize;
     let mut diagnostics = Vec::new();
 
     for (path, bytes) in &expanded {
         let lower = path.to_ascii_lowercase();
-        let kind_hint = classify_entry_kind(&lower);
+        let is_xml = is_inspectable_xml_entry(&lower, bytes);
+        let kind_hint = if is_xml {
+            "xml"
+        } else {
+            classify_entry_kind(&lower)
+        };
         package_entries.push(PackageEntry {
             path: path.clone(),
             size_bytes: bytes.len(),
@@ -208,13 +229,16 @@ pub fn inspect_zip_with_registry(
             ]);
         } else if kind_hint == "xml" {
             xml_count += 1;
-            match registry.inspect(bytes) {
+            match registry.inspect_with_options(bytes, options) {
                 Ok(doc) => {
                     if first_title.is_none() {
                         first_title = Some(doc.title.clone());
                     }
                     if first_stylesheet.is_none() {
                         first_stylesheet = doc.stylesheet_href.clone();
+                    }
+                    if first_preview_svg.is_none() && doc.preview_svg.is_some() {
+                        first_preview_svg = doc.preview_svg;
                     }
                     doc_rows.push(vec![
                         path.clone(),
@@ -286,14 +310,20 @@ pub fn inspect_zip_with_registry(
         fields: combined_fields,
         signatures: combined_signatures,
         package_entries,
-        preview_svg: None,
+        preview_svg: first_preview_svg,
         diagnostics,
     })
 }
 
 #[cfg(feature = "zip")]
 pub(crate) fn classify_entry_kind(lower_path: &str) -> &'static str {
-    if lower_path.ends_with(".xml") {
+    if lower_path.ends_with(".xml")
+        || lower_path.ends_with(".xtx")
+        || lower_path.ends_with(".xbrl")
+        || lower_path.ends_with(".gml")
+        || lower_path.ends_with(".landxml")
+        || lower_path.ends_with(".kml")
+    {
         "xml"
     } else if lower_path.ends_with(".xsl") || lower_path.ends_with(".xslt") {
         "xsl"
@@ -304,6 +334,17 @@ pub(crate) fn classify_entry_kind(lower_path: &str) -> &'static str {
     } else {
         "other"
     }
+}
+
+#[cfg(feature = "zip")]
+pub(crate) fn is_inspectable_xml_entry(lower_path: &str, bytes: &[u8]) -> bool {
+    if classify_entry_kind(lower_path) == "xml" {
+        return true;
+    }
+    (lower_path.ends_with(".xhtml")
+        || lower_path.ends_with(".htm")
+        || lower_path.ends_with(".html"))
+        && crate::formats::edinet_xbrl::is_edinet_xbrl_xml(bytes)
 }
 
 #[cfg(feature = "zip")]

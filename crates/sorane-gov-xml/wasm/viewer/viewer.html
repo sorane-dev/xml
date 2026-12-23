@@ -14,7 +14,7 @@
     <span class="brand">公文書ビューア</span>
     <label class="button file-button">
       開く
-      <input id="document-file" type="file" aria-label="文書を開く" accept=".xml,.xtx,.zip,.pdf,application/xml,text/xml,application/zip,application/pdf">
+      <input id="document-file" type="file" aria-label="文書を開く" accept=".xml,.gml,.landxml,.kml,.xtx,.xbrl,.xhtml,.htm,.zip,.pdf,application/xml,text/xml,application/xhtml+xml,application/zip,application/pdf">
     </label>
     <div class="toolbar-document">
       <strong id="file-name" hidden></strong>
@@ -30,7 +30,7 @@
     <section id="drop-zone" class="stage" aria-label="文書">
       <div id="empty-state" class="empty-state">
         <strong>ここに文書をドロップ</strong>
-        <span>XML / XTX / ZIP / PDF</span>
+        <span>XML / GML / XTX / XBRL / ZIP / PDF</span>
       </div>
       <iframe id="preview-frame" title="文書の内容" sandbox referrerpolicy="no-referrer" hidden></iframe>
       <iframe id="pdf-frame" title="PDFの内容" referrerpolicy="no-referrer" hidden></iframe>
@@ -59,6 +59,7 @@
             <fieldset id="signer-inputs">
               <legend>文書署名者</legend>
               <label class="preset-toggle"><input id="use-public-trust" type="checkbox" checked>公文書向けのプリセットを使用</label>
+              <div id="optional-preset-toggles"></div>
               <details class="preset-details">
                 <summary>収録した信頼アンカーと配布元</summary>
                 <ul id="preset-anchors"></ul>

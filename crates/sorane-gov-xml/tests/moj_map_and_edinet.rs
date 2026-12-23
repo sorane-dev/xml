@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+#[cfg(feature = "zip")]
+mod common;
+
 use sorane_gov_xml::{DEFAULT_PRINT_CSS, DocKind, FormatRegistry, detect_kind, inspect};
 
 const SAMPLE_MOJ_MAP_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -229,4 +232,238 @@ fn sorane_mark_adapter_renders_moj_map_and_edinet_xbrl_fences() {
     assert!(doc.html.contains("<polygon "));
     assert!(doc.html.contains(r#"data-gov-kind="edinet-xbrl""#));
     assert!(doc.html.contains("1,250,000,000円"));
+}
+
+#[test]
+fn edinet_and_tdnet_ixbrl_extract_dei_scale_sign_exclude_continuation_and_format() {
+    let ixbrl = r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+      xmlns:ixt="http://www.xbrl.org/inlineXBRL/transformation/2020-02-12"
+      xmlns:xbrli="http://www.xbrl.org/2003/instance"
+      xmlns:iso4217="http://www.xbrl.org/2003/iso4217"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xmlns:jpdei_cor="http://disclosure.edinet-fsa.go.jp/taxonomy/jpdei/2024-02-01/jpdei_cor"
+      xmlns:jppfs_cor="http://disclosure.edinet-fsa.go.jp/taxonomy/jppfs/2024-02-01/jppfs_cor">
+  <head><title>有価証券報告書</title></head>
+  <body>
+    <ix:header>
+      <ix:hidden>
+        <ix:nonNumeric name="jpdei_cor:FilerNameInJapaneseDEI" contextRef="FilingDateInstant">株式会社そらねiXBRL</ix:nonNumeric>
+        <ix:nonNumeric name="jpdei_cor:DocumentTypeDEI" contextRef="FilingDateInstant">有価証券報告書</ix:nonNumeric>
+        <ix:nonNumeric name="jpdei_cor:EDINETCodeDEI" contextRef="FilingDateInstant">E88888</ix:nonNumeric>
+      </ix:hidden>
+      <ix:resources>
+        <xbrli:context id="CurrentYearDuration">
+          <xbrli:entity><xbrli:identifier scheme="http://disclosure.edinet-fsa.go.jp">E88888-000</xbrli:identifier></xbrli:entity>
+          <xbrli:period><xbrli:startDate>2025-04-01</xbrli:startDate><xbrli:endDate>2026-03-31</xbrli:endDate></xbrli:period>
+        </xbrli:context>
+        <xbrli:unit id="JPY"><xbrli:measure>iso4217:JPY</xbrli:measure></xbrli:unit>
+      </ix:resources>
+    </ix:header>
+    <p>売上高：<ix:nonFraction name="jppfs_cor:NetSales" contextRef="CurrentYearDuration" unitRef="JPY" scale="6">1,250</ix:nonFraction>百万円</p>
+    <p>営業利益：<ix:nonFraction name="jppfs_cor:OperatingIncome" contextRef="CurrentYearDuration" unitRef="JPY" scale="6" sign="-">45</ix:nonFraction>百万円</p>
+    <p>経常利益：<ix:nonFraction name="jppfs_cor:OrdinaryIncome" contextRef="CurrentYearDuration" unitRef="JPY" format="ixt:zerodash">―</ix:nonFraction>円</p>
+    <p>純資産：<ix:nonFraction name="jppfs_cor:NetAssets" contextRef="CurrentYearDuration" unitRef="JPY" xsi:nil="true"/></p>
+    <p>配当：<ix:nonFraction name="jppfs_cor:DividendPerShare" contextRef="CurrentYearDuration" unitRef="JPY" scale="-2">1250</ix:nonFraction>円</p>
+    <ix:nonNumeric name="jppfs_cor:AccountingPolicyTextBlock" contextRef="CurrentYearDuration" continuedAt="cont-1">会計方針<ix:exclude>注記番号</ix:exclude>の概要</ix:nonNumeric>
+    <ix:continuation id="cont-1" continuedAt="cont-2">および継続開示</ix:continuation>
+    <ix:continuation id="cont-2">事項。</ix:continuation>
+  </body>
+</html>"#;
+
+    let bytes = ixbrl.as_bytes();
+    assert_eq!(detect_kind(bytes), Some(DocKind::EdinetXbrl));
+
+    let doc = inspect(bytes).expect("inspect iXBRL");
+    assert_eq!(doc.kind, DocKind::EdinetXbrl);
+    assert_eq!(doc.title, "株式会社そらねiXBRL — 有価証券報告書");
+    assert!(
+        doc.metadata
+            .iter()
+            .any(|kv| kv.label == "形式" && kv.value == "Inline XBRL (iXBRL)")
+    );
+    assert!(
+        doc.metadata
+            .iter()
+            .any(|kv| kv.label == "EDINETコード" && kv.value == "E88888")
+    );
+
+    let facts = doc
+        .sections
+        .iter()
+        .find(|s| s.title == "財務・開示項目一覧")
+        .expect("facts table");
+    assert!(
+        facts
+            .rows
+            .iter()
+            .any(|r| r[0] == "売上高" && r[1] == "1,250,000,000円" && r[2] == "JPY"),
+        "rows: {:?}",
+        facts.rows
+    );
+    assert!(
+        facts
+            .rows
+            .iter()
+            .any(|r| r[0] == "営業利益" && r[1] == "-45,000,000円"),
+        "rows: {:?}",
+        facts.rows
+    );
+    assert!(
+        facts
+            .rows
+            .iter()
+            .any(|r| r[0] == "経常利益" && r[1] == "0円"),
+        "rows: {:?}",
+        facts.rows
+    );
+    assert!(
+        facts
+            .rows
+            .iter()
+            .any(|r| r[0] == "純資産" && r[1] == "(nil)"),
+        "rows: {:?}",
+        facts.rows
+    );
+    assert!(
+        facts
+            .rows
+            .iter()
+            .any(|r| r[0] == "1株当たり配当額" && r[1] == "12.5円"),
+        "rows: {:?}",
+        facts.rows
+    );
+    let policy_row = facts
+        .rows
+        .iter()
+        .find(|r| r[0] == "AccountingPolicyTextBlock")
+        .expect("continuation fact");
+    assert!(
+        !policy_row[1].contains("注記番号"),
+        "ix:exclude leaked: {}",
+        policy_row[1]
+    );
+    assert!(
+        policy_row[1].contains("および継続開示") && policy_row[1].contains("事項。"),
+        "continuation missing: {}",
+        policy_row[1]
+    );
+}
+
+#[test]
+fn tdnet_ixbrl_extracts_company_name_and_profit() {
+    let tdnet = r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+      xmlns:xbrli="http://www.xbrl.org/2003/instance"
+      xmlns:iso4217="http://www.xbrl.org/2003/iso4217"
+      xmlns:tse-ed-t="http://www.xbrl.tdnet.info/taxonomy/jp/tse/tdnet/ed/t/2014-01-12">
+  <body>
+    <ix:header>
+      <ix:hidden>
+        <ix:nonNumeric name="tse-ed-t:CompanyName" contextRef="FilingDateInstant">東証テスト株式会社</ix:nonNumeric>
+        <ix:nonNumeric name="tse-ed-t:DocumentName" contextRef="FilingDateInstant">決算短信〔日本基準〕</ix:nonNumeric>
+        <ix:nonNumeric name="tse-ed-t:SecuritiesCode" contextRef="FilingDateInstant">99990</ix:nonNumeric>
+      </ix:hidden>
+      <ix:resources>
+        <xbrli:context id="FY"><xbrli:entity><xbrli:identifier scheme="http://www.xbrl.tdnet.info">99990</xbrli:identifier></xbrli:entity><xbrli:period><xbrli:startDate>2025-04-01</xbrli:startDate><xbrli:endDate>2026-03-31</xbrli:endDate></xbrli:period></xbrli:context>
+        <xbrli:unit id="JPY"><xbrli:measure>iso4217:JPY</xbrli:measure></xbrli:unit>
+      </ix:resources>
+    </ix:header>
+    <ix:nonFraction name="tse-ed-t:OperatingProfit" contextRef="FY" unitRef="JPY" scale="6">320</ix:nonFraction>
+  </body>
+</html>"#;
+
+    let doc = inspect(tdnet.as_bytes()).expect("inspect TDnet iXBRL");
+    assert_eq!(doc.kind, DocKind::EdinetXbrl);
+    assert_eq!(doc.title, "東証テスト株式会社 — 決算短信〔日本基準〕");
+    assert!(
+        doc.metadata
+            .iter()
+            .any(|kv| kv.label == "証券コード" && kv.value == "99990")
+    );
+    let facts = doc
+        .sections
+        .iter()
+        .find(|s| s.title == "財務・開示項目一覧")
+        .expect("facts table");
+    assert!(
+        facts
+            .rows
+            .iter()
+            .any(|r| r[0] == "営業利益" && r[1] == "320,000,000円"),
+        "rows: {:?}",
+        facts.rows
+    );
+}
+
+#[cfg(feature = "zip")]
+#[test]
+fn edinet_zip_inspects_ixbrl_htm_and_ignores_plain_html() {
+    use sorane_gov_xml::{PureRustXslt1Engine, SandboxOptions, XsltOptions, render_official_package};
+
+    let ixbrl = r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:ix="http://www.xbrl.org/2013/inlineXBRL"
+      xmlns:jpdei_cor="http://disclosure.edinet-fsa.go.jp/taxonomy/jpdei/2024-02-01/jpdei_cor">
+  <body>
+    <ix:header><ix:hidden>
+      <ix:nonNumeric name="jpdei_cor:FilerNameInJapaneseDEI" contextRef="c1">ZIPテスト社</ix:nonNumeric>
+    </ix:hidden></ix:header>
+  </body>
+</html>"#
+        .as_bytes();
+    let plain_html = b"<!doctype html><html><body><br>not xml</body></html>";
+    let zip = common::build_zip(&[
+        (b"PublicDoc/0101010_ixbrl.htm", false, ixbrl),
+        (b"AuditDoc/readme.html", false, plain_html),
+    ]);
+
+    let doc = inspect(&zip).expect("inspect EDINET ZIP");
+    assert_eq!(doc.kind, DocKind::EgovPackage);
+    assert_eq!(doc.title, "ZIPテスト社");
+    assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+    assert!(
+        doc.package_entries
+            .iter()
+            .any(|e| e.path == "PublicDoc/0101010_ixbrl.htm" && e.kind_hint == "xml")
+    );
+    assert!(
+        doc.package_entries
+            .iter()
+            .any(|e| e.path == "AuditDoc/readme.html" && e.kind_hint == "other")
+    );
+
+    let pkg = render_official_package(
+        &zip,
+        &PureRustXslt1Engine::new(),
+        &XsltOptions::default(),
+        &SandboxOptions::default(),
+    )
+    .expect("render EDINET ZIP");
+    assert_eq!(pkg.documents.len(), 1);
+    assert_eq!(pkg.documents[0].doc_kind, DocKind::EdinetXbrl);
+    assert!(pkg.diagnostics.is_empty(), "{:?}", pkg.diagnostics);
+}
+
+#[cfg(feature = "sorane-mark")]
+#[test]
+fn sorane_mark_adapter_renders_ixbrl_fence() {
+    use sorane_gov_xml::GovXmlFenceRenderer;
+    use sorane_mark::{RenderExtensions, RenderOptions, render_with_extensions};
+
+    let md = concat!(
+        "```ixbrl\n",
+        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+        "\n",
+        r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:ix="http://www.xbrl.org/2013/inlineXBRL" xmlns:jpdei_cor="http://disclosure.edinet-fsa.go.jp/taxonomy/jpdei/2024-02-01/jpdei_cor"><body><ix:nonNumeric name="jpdei_cor:FilerNameInJapaneseDEI" contextRef="c1">フェンス社</ix:nonNumeric></body></html>"#,
+        "\n```\n",
+    );
+    let mut ext = RenderExtensions::new().before_builtin(GovXmlFenceRenderer::new());
+    let doc = render_with_extensions(md, &RenderOptions::default(), &mut ext)
+        .expect("render ixbrl fence");
+    assert!(doc.diagnostics.is_empty(), "{:?}", doc.diagnostics);
+    assert!(doc.html.contains(r#"data-gov-kind="edinet-xbrl""#));
+    assert!(doc.html.contains("フェンス社"));
 }

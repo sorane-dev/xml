@@ -36,19 +36,25 @@ Back to [README](../README.md) · [sorane-gov-xml crate README](../crates/sorane
 | Priority | Handler ID | `DocKind` | Fence languages | Format scope |
 | ---: | --- | --- | --- | --- |
 | 100 | `eltax` | `Eltax` | `eltax` | Local tax eLTAX electronic filing XML |
-| 110 | `tax-deduction-cert` | `TaxDeductionCert` | `tax-deduction`, `kojo-xml` | NTA electronic tax deduction certificates and payment reports (`TEG800`–`TEG913`, `HSZ361`, `HSZ401`, `HSZ831`, `HSZ841`, `HSZ941`) |
-| 120 | `etax` | `Etax` | `etax` | NTA e-Tax (`.xtx` / XML) national tax filing XML |
-| 200 | `jp-pint-invoice` | `JpPintInvoice` | `jp-pint` | JP PINT / UBL 2.1 Invoice and CreditNote |
+| 110 | `tax-deduction-cert` | `TaxDeductionCert` | `tax-deduction`, `kojo-xml` | NTA electronic tax deduction certificates, withholding slips, brokerage reports, and payment reports (`TEG104`–`TEG109`, `TEG200`/`TEG204`, `TEG300`, `TEG407`–`TEG408`, `TEG700`, `TEG800`–`TEG913`, `HSZ361`, `HSZ401`, `HSZ831`, `HSZ841`, `HSZ941`) |
+| 120 | `etax` | `Etax` | `etax` | NTA e-Tax (`.xtx` / XML) national tax filing XML (with Japanese form-name resolution for major e-Tax/eLTAX forms) |
+| 200 | `jp-pint-invoice` | `JpPintInvoice` | `jp-pint`, `peppol-ubl`, `ubl-xml` | JP PINT / Peppol BIS / UBL 2.1 trade documents (`Invoice`, `CreditNote`, `Order`, `OrderResponse`, `OrderResponseSimple`, `DespatchAdvice`, `ReceiptAdvice`, `ApplicationResponse` / MLR) |
 | 210 | `myna-health-check` | `MynaHealthCheck` | `myna-xml` | MynaPortal HL7 CDA health checkup and electronic prescription XML |
 | 215 | `fhir-document` | `FhirDocument` | `fhir-xml`, `jp-fhir` | HL7 FHIR R4 / JP Core clinical XML (`Bundle`, `Composition`, `MedicationRequest`, `Observation`) |
+| 218 | `pmda-packins` | `PmdaPackageInsert` | `pmda-xml`, `packins-xml` | PMDA electronic package insert XML (医療用医薬品・医療機器 電子添文; `<PackIns>`, revision history, product/approval details, clinical/safety sections) |
 | 220 | `myna-medical-expense` | `MynaMedicalExpense` | `myna-xml` | MynaPortal medical expense notice XML |
-| 230 | `jma-disaster` | `JmaDisaster` | `jma-xml` | JMA disaster prevention information XML |
-| 240 | `l-alert-commons` | `LAlertCommons` | `l-alert` | L-Alert / Public Information Commons EDXL XML |
+| 230 | `jma-disaster` | `JmaDisaster` | `jma-xml` | JMA disaster prevention information XML and JMA Atom 1.0 feeds |
+| 240 | `l-alert-commons` | `LAlertCommons` | `l-alert`, `cap-xml` | L-Alert / Public Information Commons EDXL XML and OASIS CAP 1.2/1.1 alerts (with polygon area SVG) |
 | 245 | `egov-law` | `EgovLaw` | `egov-law-xml`, `law-xml` | e-Gov standard Japanese law XML (`<Law>` / `<LawFullText>`) |
 | 250 | `jpo-patent` | `JpoPatent` | `jpo-xml` | JPO / WIPO ST.96 and ST.36 patent XML |
-| 252 | `edinet-xbrl` | `EdinetXbrl` | `edinet-xbrl`, `xbrl-xml` | FSA EDINET / XBRL financial disclosure XML (DEI metadata, unit/context resolution, concept labels) |
-| 255 | `iso20022` | `Iso20022` | `iso20022`, `zengin-xml` | ISO 20022 / Zengin EDI (ZEDI) financial XML (`pain.001`/`002`, `camt.052`–`054`) |
+| 252 | `edinet-xbrl` | `EdinetXbrl` | `edinet-xbrl`, `xbrl-xml`, `ixbrl` | FSA EDINET / TDnet XBRL & Inline XBRL (iXBRL XHTML) financial disclosure XML (DEI metadata, unit/context resolution, `scale`/`sign`/`ix:exclude`/`ix:continuation`, concept labels) |
+| 255 | `iso20022` | `Iso20022` | `iso20022`, `zengin-xml` | ISO 20022 / Zengin EDI (ZEDI) financial XML (`pain.001`/`002`, `pacs.008`, `camt.052`–`054`) |
+| 258 | `boring-log` | `BoringLog` | `boring-xml`, `kunijiban` | MLIT borehole columnar log XML (ボーリング柱状図 XML / KuniJiban; strata, SPT N-values, SVG columnar diagram) |
 | 260 | `cals-ec` | `CalsEc` | `cals-xml` | MLIT, MAFF, and municipal CALS/EC electronic delivery XML |
+| 262 | `landxml` | `LandXml` | `landxml`, `j-landxml` | MLIT i-Construction J-LandXML / LandXML 1.2 3D design data (alignments with arc interpolation, TIN surfaces, Feature properties, metric scale bar, North-up SVG plan view) |
+| 265 | `gsi-gml` | `GsiGml` | `gsi-gml`, `fgd-gml`, `ksj-gml` | GSI FGD/DKGD/DKGNI GML (incl. DEM stats & projected CRS metric scale bar) and MLIT KSJ GML with North-up SVG map preview |
+| 270 | `plateau-citygml` | `PlateauCityGml` | `citygml`, `plateau-gml` | MLIT PLATEAU / CityGML 2.0 & 3.0 3D city models (i-UR `uro:`/`urf:` & `BuildingDetailAttribute`, `lod0MultiSurface` & LOD1/LOD2 horizontal ring fallback, height-shaded North-up SVG footprint preview) |
+| 275 | `kml-gpx` | `GeoXml` | `kml`, `kml-xml`, `gpx-xml` | KML 2.2 / GPX 1.1 geospatial XML with North-up SVG map preview (omits bare `gpx` to avoid shadowing `sorane-mark`) |
 | 295 | `moj-cadastral-map` | `MojCadastralMap` | `moj-map`, `chizu-xml` | MOJ cadastral map XML (登記所備付地図 XML; parcel table, shoelace area, North-up SVG boundary preview) |
 | 300 | `moj-touki` | `MojTouki` | `moj-touki`, `touki-xml` | MOJ Online Registration & Deposit XML (completion certificates, real estate/commercial/corporate/movable/receivables registration, deposit, electronic notarization) |
 | 400 | `egov-official` | `EgovOfficial` | `egov-xml`, `egov-notice` | e-Gov and Japan Pension Service official notices and applications |
@@ -230,13 +236,13 @@ let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?
 
 ### Supported Fence Languages and Attributes
 
-`SUPPORTED_FENCE_LANGUAGES` registers 25 language tags: `gov-xml`, `egov-xml`, `egov-notice`, `etax`, `eltax`, `tax-deduction`, `kojo-xml`, `moj-touki`, `touki-xml`, `moj-map`, `chizu-xml`, `myna-xml`, `fhir-xml`, `jp-fhir`, `jp-pint`, `jma-xml`, `l-alert`, `egov-law-xml`, `law-xml`, `jpo-xml`, `edinet-xbrl`, `xbrl-xml`, `iso20022`, `zengin-xml`, and `cals-xml`.
+`SUPPORTED_FENCE_LANGUAGES` registers 43 language tags: `gov-xml`, `egov-xml`, `egov-notice`, `etax`, `eltax`, `tax-deduction`, `kojo-xml`, `moj-touki`, `touki-xml`, `moj-map`, `chizu-xml`, `myna-xml`, `fhir-xml`, `jp-fhir`, `pmda-xml`, `packins-xml`, `jp-pint`, `peppol-ubl`, `ubl-xml`, `jma-xml`, `l-alert`, `cap-xml`, `egov-law-xml`, `law-xml`, `jpo-xml`, `edinet-xbrl`, `xbrl-xml`, `ixbrl`, `iso20022`, `zengin-xml`, `boring-xml`, `kunijiban`, `cals-xml`, `landxml`, `j-landxml`, `gsi-gml`, `fgd-gml`, `ksj-gml`, `citygml`, `plateau-gml`, `kml`, `kml-xml`, and `gpx-xml`.
 
-`egov-law-xml` and `law-xml` intentionally omit bare `egov-law` so `sorane-mark`'s built-in YAML/XML legal provision renderer stays unshadowed.
+`egov-law-xml`/`law-xml` intentionally omit bare `egov-law` and `gpx-xml` intentionally omits bare `gpx` so `sorane-mark`'s built-in legal provision and GPX renderers stay unshadowed.
 
 | Attribute | Values | Behavior |
 | --- | --- | --- |
-| `layout=` | `table` (default), `svg`, `markdown`, `form`, `source` | Selects structured HTML tables, summary/domain SVG figure (including MOJ cadastral boundary maps via `preview_svg`), rendered Markdown IR, sandboxed XSLT iframe (`xslt` feature required), or escaped XML source. |
+| `layout=` | `table` (default), `svg`, `markdown`, `form`, `source` | Selects structured HTML tables, summary/domain SVG figure (including `preview_svg` maps/logs for `moj-cadastral-map`, `gsi-gml`, `plateau-citygml`, `landxml`, `boring-log`, `kml-gpx`, and CAP alerts), rendered Markdown IR, sandboxed XSLT iframe (`xslt` feature required), or escaped XML source. |
 | `xsl=` | Relative path | Stylesheet path resolved via `ResourceResolver` when `layout=form` is active (overrides `<?xml-stylesheet href="..."?>`). |
 | `source=` | `full` | Appends a collapsed `<details class="sorane-gov-source-disclosure">` block containing the raw XML input. |
 
@@ -250,7 +256,7 @@ let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?
 
 ### Deterministic XML-to-PDF Output with `sorane-typeset`
 
-`GovDocument::to_printable_html()` wraps `to_html()` (including domain `preview_svg` figures such as MOJ cadastral boundary maps) with `DEFAULT_PRINT_CSS` (`@page { size: A4; margin: 18mm; }`). Output from either `to_printable_html()` or `render_official_package()` passes directly into `sorane-typeset` (see [Pure Rust CSS Paged Media Typesetting](../crates/sorane-typeset/README.md)) to generate deterministic, browser-free PDFs.
+`GovDocument::to_printable_html()` wraps `to_html()` (including domain `preview_svg` figures such as MOJ cadastral boundary maps, GSI/KSJ maps, PLATEAU building footprint maps, J-LandXML plan views, borehole columnar logs, and KML/GPX maps) with `DEFAULT_PRINT_CSS` (`@page { size: A4; margin: 18mm; }`). Output from either `to_printable_html()` or `render_official_package()` passes directly into `sorane-typeset` (see [Pure Rust CSS Paged Media Typesetting](../crates/sorane-typeset/README.md)) to generate deterministic, browser-free PDFs.
 
 ## CLI Reference (`sorane-gov-xml`)
 
@@ -298,13 +304,10 @@ report, or change trust settings. PDFs render in place in browsers with a
 built-in PDF viewer. **PDFを別タブで開く** opens the original PDF bytes.
 
 The results distinguish digest and signature matches from signer trust,
-timestamps, and the portion of the file that was signed. The default preset
-contains the 2019 and 2024 GPKI Official Status CA certificates and both LGPKI
-Organization CA R2 certificates. The viewer bundles the official DER files and
-checks their published SHA-256 fingerprints at build time. The preset only
-configures the document signer. The output records the selected preset and
-its fingerprints. [GPKI fingerprints](https://www.gpki.go.jp/selfcert/finger_print.html) ·
-[LGPKI certificates and fingerprints](https://www.lgpki.go.jp/CAInfo/install.htm)
+timestamps, and the portion of the file that was signed. The default preset (`jp-public-documents`) contains the 2023 Japanese Government Root CA (GPKI JGCA), the 2019 and 2024 GPKI Official Status CA certificates, and both LGPKI Organization CA R2 certificates as trust anchors, plus the GPKI JGCA OfficialStatus Sub CA (2023) and Organization Sub CA (2024) as intermediate certificates. Two opt-in presets (disabled by default) provide the MOJ Commercial Registration CA registrar certificates (2022/2025/2026) and the JPKI My Number Card signing CA certificates (2019/2023). The viewer bundles the official DER files and checks their published SHA-256 fingerprints at build time. Presets only configure the document signer. The output records the selected presets and their fingerprints. [GPKI fingerprints](https://www.gpki.go.jp/selfcert/finger_print.html) ·
+[LGPKI certificates and fingerprints](https://www.lgpki.go.jp/CAInfo/install.htm) ·
+[MOJ Commercial Registration CA repository](https://crca1.moj.go.jp/toukikan.html) ·
+[JPKI signing CA rules and certificates](https://www.jpki.go.jp/ca/ca_rules3.html)
 
 Expand a certificate entry to inspect the subject, issuer, validity,
 key usage, policy OIDs, key identifiers and fingerprint. Certificates whose

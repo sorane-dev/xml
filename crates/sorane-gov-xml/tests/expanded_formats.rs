@@ -501,3 +501,267 @@ fn sorane_mark_adapter_renders_new_format_fences() {
     assert!(rendered.html.contains(r#"data-gov-kind="iso20022""#));
     assert!(rendered.html.contains("MSG-1"));
 }
+
+#[test]
+fn peppol_ubl_trade_documents_and_invoice_reg_no() {
+    let invoice_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+         xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+         xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:CustomizationID>urn:peppol:pint:billing-1@jp-1</cbc:CustomizationID>
+  <cbc:ID>INV-REG-1</cbc:ID>
+  <cbc:DocumentCurrencyCode>JPY</cbc:DocumentCurrencyCode>
+  <cac:AccountingSupplierParty>
+    <cac:Party>
+      <cac:PartyName><cbc:Name>株式会社テスト発行者</cbc:Name></cac:PartyName>
+      <cac:PartyTaxScheme><cbc:CompanyID>T1234567890123</cbc:CompanyID></cac:PartyTaxScheme>
+    </cac:Party>
+  </cac:AccountingSupplierParty>
+  <cac:TaxTotal><cbc:TaxAmount>1000</cbc:TaxAmount></cac:TaxTotal>
+  <cac:LegalMonetaryTotal><cbc:PayableAmount>11000</cbc:PayableAmount></cac:LegalMonetaryTotal>
+</Invoice>"#;
+    let inv = inspect(invoice_xml.as_bytes()).expect("inspect JP PINT invoice");
+    assert_eq!(inv.title, "JP PINT インボイス INV-REG-1");
+    assert!(
+        inv.metadata
+            .iter()
+            .any(|kv| kv.label == "適格請求書発行事業者登録番号" && kv.value == "T1234567890123")
+    );
+    assert!(
+        inv.metadata
+            .iter()
+            .any(|kv| kv.label == "消費税合計" && kv.value == "1000 JPY")
+    );
+
+    let order_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Order xmlns="urn:oasis:names:specification:ubl:schema:xsd:Order-2"
+       xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+       xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:CustomizationID>urn:fdc:peppol.eu:poacc:trns:order:3</cbc:CustomizationID>
+  <cbc:ID>PO-2026-001</cbc:ID>
+  <cbc:IssueDate>2026-12-20</cbc:IssueDate>
+  <cbc:DocumentCurrencyCode>JPY</cbc:DocumentCurrencyCode>
+  <cac:BuyerCustomerParty><cac:Party><cac:PartyName><cbc:Name>発注株式会社</cbc:Name></cac:PartyName></cac:Party></cac:BuyerCustomerParty>
+  <cac:SellerSupplierParty><cac:Party><cac:PartyName><cbc:Name>受注株式会社</cbc:Name></cac:PartyName></cac:Party></cac:SellerSupplierParty>
+  <cac:AnticipatedMonetaryTotal><cbc:PayableAmount>55000</cbc:PayableAmount></cac:AnticipatedMonetaryTotal>
+  <cac:OrderLine>
+    <cac:LineItem>
+      <cbc:ID>1</cbc:ID>
+      <cbc:Quantity unitCode="EA">5</cbc:Quantity>
+      <cbc:LineExtensionAmount>50000</cbc:LineExtensionAmount>
+      <cac:Price><cbc:PriceAmount>10000</cbc:PriceAmount></cac:Price>
+      <cac:Item><cbc:Name>センサーモジュール</cbc:Name></cac:Item>
+    </cac:LineItem>
+  </cac:OrderLine>
+</Order>"#;
+    assert_eq!(detect_kind(order_xml.as_bytes()), Some(DocKind::JpPintInvoice));
+    let order = inspect(order_xml.as_bytes()).expect("inspect Order");
+    assert_eq!(order.title, "Peppol 発注書 PO-2026-001");
+    assert_eq!(order.sections[0].title, "明細行");
+    assert_eq!(order.sections[0].rows[0][1], "センサーモジュール");
+    assert_eq!(order.sections[0].rows[0][2], "5 EA");
+
+    let order_resp_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<OrderResponse xmlns="urn:oasis:names:specification:ubl:schema:xsd:OrderResponse-2"
+               xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+               xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:CustomizationID>urn:fdc:peppol.eu:poacc:trns:order_response:3</cbc:CustomizationID>
+  <cbc:ID>OR-2026-001</cbc:ID>
+  <cbc:OrderResponseCode>AP</cbc:OrderResponseCode>
+  <cac:OrderReference><cbc:ID>PO-2026-001</cbc:ID></cac:OrderReference>
+</OrderResponse>"#;
+    let or = inspect(order_resp_xml.as_bytes()).expect("inspect OrderResponse");
+    assert_eq!(or.title, "Peppol 注文請書 OR-2026-001");
+    assert!(
+        or.metadata
+            .iter()
+            .any(|kv| kv.label == "参照注文番号" && kv.value == "PO-2026-001")
+    );
+
+    let simple_resp_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<OrderResponseSimple xmlns="urn:oasis:names:specification:ubl:schema:xsd:OrderResponseSimple-2"
+                     xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:ID>ORS-1</cbc:ID>
+  <cbc:AcceptedIndicator>true</cbc:AcceptedIndicator>
+</OrderResponseSimple>"#;
+    let ors = inspect(simple_resp_xml.as_bytes()).expect("inspect OrderResponseSimple");
+    assert_eq!(ors.title, "UBL 簡易注文請書 ORS-1");
+    assert!(
+        ors.metadata
+            .iter()
+            .any(|kv| kv.label == "受注可否" && kv.value == "承諾")
+    );
+
+    let despatch_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<DespatchAdvice xmlns="urn:oasis:names:specification:ubl:schema:xsd:DespatchAdvice-2"
+                xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+                xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:CustomizationID>urn:fdc:peppol.eu:poacc:trns:despatch_advice:3</cbc:CustomizationID>
+  <cbc:ID>DA-1</cbc:ID>
+  <cac:OrderReference><cbc:ID>PO-2026-001</cbc:ID></cac:OrderReference>
+  <cac:DespatchSupplierParty><cac:Party><cac:PartyName><cbc:Name>出荷元株式会社</cbc:Name></cac:PartyName></cac:Party></cac:DespatchSupplierParty>
+  <cac:Shipment><cac:Delivery><cac:ActualDeliveryDate>2026-12-22</cac:ActualDeliveryDate></cac:Delivery></cac:Shipment>
+  <cac:DespatchLine>
+    <cbc:ID>1</cbc:ID>
+    <cbc:DeliveredQuantity unitCode="EA">4</cbc:DeliveredQuantity>
+    <cbc:BackorderQuantity unitCode="EA">1</cbc:BackorderQuantity>
+    <cbc:Note>分納1回目</cbc:Note>
+    <cac:Item><cbc:Name>センサーモジュール</cbc:Name></cac:Item>
+  </cac:DespatchLine>
+</DespatchAdvice>"#;
+    let da = inspect(despatch_xml.as_bytes()).expect("inspect DespatchAdvice");
+    assert_eq!(da.title, "Peppol 出荷通知書 DA-1");
+    assert_eq!(da.sections[0].title, "出荷明細");
+    assert_eq!(da.sections[0].rows[0][4], "分納1回目");
+
+    let receipt_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ReceiptAdvice xmlns="urn:oasis:names:specification:ubl:schema:xsd:ReceiptAdvice-2"
+               xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+               xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:CustomizationID>urn:fdc:peppol.eu:poacc:trns:receipt_advice:3</cbc:CustomizationID>
+  <cbc:ID>RA-1</cbc:ID>
+  <cac:ReceiptLine>
+    <cbc:ID>1</cbc:ID>
+    <cbc:ReceivedQuantity unitCode="EA">4</cbc:ReceivedQuantity>
+    <cbc:ShortQuantity unitCode="EA">0</cbc:ShortQuantity>
+    <cbc:RejectedQuantity unitCode="EA">0</cbc:RejectedQuantity>
+    <cac:Item><cbc:Name>センサーモジュール</cbc:Name></cac:Item>
+  </cac:ReceiptLine>
+</ReceiptAdvice>"#;
+    let ra = inspect(receipt_xml.as_bytes()).expect("inspect ReceiptAdvice");
+    assert_eq!(ra.title, "Peppol 受領通知書 RA-1");
+    assert_eq!(ra.sections[0].title, "受領明細");
+
+    let inv_resp_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ApplicationResponse xmlns="urn:oasis:names:specification:ubl:schema:xsd:ApplicationResponse-2"
+                     xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+                     xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:CustomizationID>urn:fdc:peppol.eu:poacc:trns:invoice_response:3</cbc:CustomizationID>
+  <cbc:ID>IR-1</cbc:ID>
+  <cbc:IssueDate>2026-12-23</cbc:IssueDate>
+  <cac:SenderParty><cac:PartyName><cbc:Name>買手株式会社</cbc:Name></cac:PartyName></cac:SenderParty>
+  <cac:DocumentResponse>
+    <cac:Response><cbc:ResponseCode>AP</cbc:ResponseCode><cbc:Description>承認済み</cbc:Description></cac:Response>
+    <cac:DocumentReference><cbc:ID>INV-REG-1</cbc:ID><cbc:DocumentTypeCode>380</cbc:DocumentTypeCode></cac:DocumentReference>
+  </cac:DocumentResponse>
+</ApplicationResponse>"#;
+    let ir = inspect(inv_resp_xml.as_bytes()).expect("inspect InvoiceResponse");
+    assert_eq!(ir.title, "Peppol インボイス応答 IR-1");
+    assert_eq!(ir.sections[0].title, "応答明細");
+    assert_eq!(ir.sections[0].rows[0][2], "AP");
+    assert_eq!(ir.sections[0].rows[0][3], "承認済み");
+
+    let mlr_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ApplicationResponse xmlns="urn:oasis:names:specification:ubl:schema:xsd:ApplicationResponse-2"
+                     xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+                     xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:CustomizationID>urn:fdc:peppol.eu:poacc:trns:mlr:3</cbc:CustomizationID>
+  <cbc:ID>MLR-1</cbc:ID>
+  <cac:DocumentResponse>
+    <cac:Response><cbc:ResponseCode>RE</cbc:ResponseCode><cac:Status><cbc:StatusReason>Schema error</cbc:StatusReason></cac:Status></cac:Response>
+    <cac:DocumentReference><cbc:ID>DOC-9</cbc:ID></cac:DocumentReference>
+  </cac:DocumentResponse>
+</ApplicationResponse>"#;
+    let mlr = inspect(mlr_xml.as_bytes()).expect("inspect MLR");
+    assert_eq!(mlr.title, "Peppol メッセージ応答 (MLR) MLR-1");
+    assert_eq!(mlr.sections[0].rows[0][3], "Schema error");
+}
+
+#[test]
+fn nta_withholding_brokerage_medical_and_etax_form_names() {
+    let cases = [
+        ("TEG106", "給与所得の源泉徴収票"),
+        ("TEG108", "給与所得の源泉徴収票"),
+        ("TEG109", "給与所得の源泉徴収票"),
+        ("TEG204", "特定口座年間取引報告書"),
+        ("TEG300", "退職所得の源泉徴収票・特別徴収票"),
+        ("TEG408", "公的年金等の源泉徴収票"),
+        ("TEG700", "医療費通知"),
+        ("TEG821", "寄附金受領証明書（複数寄附対応用）"),
+        ("TEG822", "寄附金受領証明書（複数寄附対応用）"),
+    ];
+    for (code, label) in cases {
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<{code} xmlns="http://xml.e-tax.nta.go.jp/XSD/kyotsu" VR="1.0">
+  <受給者氏名>そらね 太郎</受給者氏名>
+  <給与所得控除後の金額>4500000</給与所得控除後の金額>
+</{code}>"#
+        );
+        let doc = inspect(xml.as_bytes()).expect("inspect NTA form");
+        assert_eq!(doc.kind, DocKind::TaxDeductionCert);
+        assert!(doc.title.contains(label) && doc.title.contains(code), "{}", doc.title);
+        assert!(
+            doc.metadata
+                .iter()
+                .any(|kv| kv.label == "給与所得控除後の金額" && kv.value == "4,500,000円")
+        );
+    }
+
+    let etax = br#"<?xml version="1.0" encoding="UTF-8"?>
+<DATA xmlns="http://xml.e-tax.nta.go.jp/XSD/shotoku">
+  <IT/>
+  <KOA010 VR="1.0"/>
+  <HOF010 VR="2.0"/>
+</DATA>"#;
+    let etax_doc = inspect(etax).expect("inspect e-Tax");
+    let forms = etax_doc
+        .sections
+        .iter()
+        .find(|s| s.title == "収録帳票一覧")
+        .expect("forms table");
+    assert_eq!(forms.headers, vec!["帳票コード", "帳票名", "VR"]);
+    assert!(
+        forms
+            .rows
+            .iter()
+            .any(|r| r[0] == "KOA010" && r[1].contains("確定申告書（第一表）") && r[2] == "1.0")
+    );
+    assert!(
+        forms
+            .rows
+            .iter()
+            .any(|r| r[0] == "HOF010" && r[1].contains("法人税申告書（別表一）") && r[2] == "2.0")
+    );
+
+    let eltax = br#"<?xml version="1.0" encoding="UTF-8"?>
+<DATA xmlns="http://www.eltax.jp/schema/v1">
+  <R0102AA010 VR="1.0"/>
+</DATA>"#;
+    let eltax_doc = inspect(eltax).expect("inspect eLTAX");
+    let eltax_forms = eltax_doc
+        .sections
+        .iter()
+        .find(|s| s.title == "収録帳票一覧")
+        .expect("eltax forms table");
+    assert!(
+        eltax_forms
+            .rows
+            .iter()
+            .any(|r| r[0] == "R0102AA010" && r[1] == "法人都道府県民税・事業税申告書")
+    );
+}
+
+#[cfg(feature = "sorane-mark")]
+#[test]
+fn sorane_mark_adapter_renders_peppol_ubl_fences() {
+    use sorane_gov_xml::GovXmlFenceRenderer;
+    use sorane_mark::{RenderExtensions, RenderOptions, render_with_extensions};
+
+    let md = r#"```peppol-ubl
+<?xml version="1.0" encoding="UTF-8"?>
+<Order xmlns="urn:oasis:names:specification:ubl:schema:xsd:Order-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"><cbc:ID>PO-FENCE-1</cbc:ID></Order>
+```
+
+```ubl-xml
+<?xml version="1.0" encoding="UTF-8"?>
+<ReceiptAdvice xmlns="urn:oasis:names:specification:ubl:schema:xsd:ReceiptAdvice-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"><cbc:ID>RA-FENCE-1</cbc:ID></ReceiptAdvice>
+```
+"#;
+    let mut ext = RenderExtensions::new().before_builtin(GovXmlFenceRenderer::new());
+    let rendered = render_with_extensions(md, &RenderOptions::default(), &mut ext)
+        .expect("render peppol/ubl fences");
+    assert!(rendered.diagnostics.is_empty(), "{:?}", rendered.diagnostics);
+    assert!(rendered.html.contains("PO-FENCE-1"));
+    assert!(rendered.html.contains("RA-FENCE-1"));
+}

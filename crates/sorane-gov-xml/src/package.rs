@@ -139,7 +139,12 @@ pub fn render_official_package_with_registry(
 
     for (path, bytes) in &expanded {
         let lower = path.to_ascii_lowercase();
-        let kind_hint = formats::egov::classify_entry_kind(&lower);
+        let is_xml = formats::egov::is_inspectable_xml_entry(&lower, bytes);
+        let kind_hint = if is_xml {
+            "xml"
+        } else {
+            formats::egov::classify_entry_kind(&lower)
+        };
         package_entries.push(PackageEntry {
             path: path.clone(),
             size_bytes: bytes.len(),

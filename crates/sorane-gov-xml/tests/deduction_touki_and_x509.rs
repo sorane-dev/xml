@@ -481,3 +481,107 @@ fn sorane_mark_adapter_renders_tax_deduction_and_moj_touki_fences() {
     assert!(html.contains(r#"data-gov-kind="moj-touki""#));
     assert!(html.contains("54321"));
 }
+
+#[test]
+fn bundled_viewer_trust_anchors_parse_and_identify_japanese_cas() {
+    use std::{fs, path::Path};
+
+    let anchors_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/trust_anchors");
+    let manifest_text = fs::read_to_string(anchors_dir.join("public-documents.json"))
+        .expect("read public-documents.json");
+    let manifest: serde_json::Value =
+        serde_json::from_str(&manifest_text).expect("parse public-documents.json");
+
+    let mut files = Vec::new();
+    for key in ["anchors", "intermediates"] {
+        if let Some(arr) = manifest[key].as_array() {
+            for entry in arr {
+                files.push(entry["file"].as_str().expect("file field").to_owned());
+            }
+        }
+    }
+    if let Some(presets) = manifest["optional_presets"].as_array() {
+        for preset in presets {
+            for key in ["anchors", "intermediates"] {
+                if let Some(arr) = preset[key].as_array() {
+                    for entry in arr {
+                        files.push(entry["file"].as_str().expect("file field").to_owned());
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(files.len(), 12, "unexpected anchor count: {}", files.len());
+
+    // Verify canonical Rust trust_anchors API covers every bundled certificate.
+    let presets = sorane_gov_xml::all_trust_presets();
+    assert_eq!(presets.len(), 3);
+    let api_count: usize = presets
+        .iter()
+        .map(|p| p.anchors.len() + p.intermediates.len())
+        .sum();
+    assert_eq!(api_count, files.len());
+    for preset in presets {
+        for cert in preset.anchors.iter().chain(preset.intermediates.iter()) {
+            let parsed = sorane_gov_xml::x509::parse_x509_der(cert.der)
+                .unwrap_or_else(|| panic!("failed to parse embedded cert: {}", cert.id));
+            assert!(parsed.subject.is_some(), "missing subject in {}", cert.id);
+            assert!(parsed.issuer.is_some(), "missing issuer in {}", cert.id);
+            assert_eq!(cert.sha256.len(), 64);
+        }
+    }
+    assert_eq!(sorane_gov_xml::jp_public_document_anchor_ders().len(), 5);
+    assert_eq!(
+        sorane_gov_xml::jp_public_document_intermediate_ders().len(),
+        2
+    );
+    assert_eq!(
+        sorane_gov_xml::moj_commercial_registration_anchors().len(),
+        3
+    );
+    assert_eq!(sorane_gov_xml::jpki_signing_anchors().len(), 2);
+
+    for file in &files {
+        let der = fs::read(anchors_dir.join(file)).expect("read bundled DER cert");
+        let parsed = sorane_gov_xml::x509::parse_x509_der(&der)
+            .unwrap_or_else(|| panic!("failed to parse bundled DER cert: {file}"));
+        assert!(parsed.subject.is_some(), "missing subject in {file}");
+        assert!(parsed.issuer.is_some(), "missing issuer in {file}");
+    }
+
+    for gpki_file in [
+        "gpki-jgca-root-2023.der",
+        "gpki-jgca-ossubca-2023.der",
+        "gpki-jgca-osubca-2024.der",
+    ] {
+        let der = fs::read(anchors_dir.join(gpki_file)).expect("read GPKI JGCA DER");
+        let parsed = sorane_gov_xml::x509::parse_x509_der(&der).expect("parse GPKI JGCA DER");
+        assert_eq!(
+            parsed.authority_hint.as_deref(),
+            Some("政府認証基盤 (GPKI)"),
+            "unexpected authority hint for {gpki_file}"
+        );
+        assert!(
+            parsed
+                .subject
+                .as_deref()
+                .is_some_and(|s| s.contains("organizationIdentifier=NTRJP-8000012010038")),
+            "missing organizationIdentifier in {gpki_file}: {:?}",
+            parsed.subject
+        );
+    }
+
+    let moj_der = fs::read(anchors_dir.join("moj-crca-root-2026.der")).expect("read MOJ DER");
+    let moj_cert = sorane_gov_xml::x509::parse_x509_der(&moj_der).expect("parse MOJ DER");
+    assert_eq!(
+        moj_cert.authority_hint.as_deref(),
+        Some("法務省 登記官 / 商業登記認証局")
+    );
+
+    let jpki_der = fs::read(anchors_dir.join("jpki-sign-ca-2023.der")).expect("read JPKI DER");
+    let jpki_cert = sorane_gov_xml::x509::parse_x509_der(&jpki_der).expect("parse JPKI DER");
+    assert_eq!(
+        jpki_cert.authority_hint.as_deref(),
+        Some("公的個人認証サービス (JPKI)")
+    );
+}

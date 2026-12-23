@@ -134,10 +134,10 @@ impl FormatRegistry {
         });
         reg.register(BuiltinHandler {
             id: "jp-pint-invoice",
-            label: "JP PINT / UBL インボイス",
+            label: "JP PINT / Peppol UBL 取引文書",
             kind: DocKind::JpPintInvoice,
             priority: 200,
-            fences: &["jp-pint"],
+            fences: &["jp-pint", "peppol-ubl", "ubl-xml"],
             match_fn: formats::jp_pint::is_jp_pint_xml,
             inspect_fn: formats::jp_pint::inspect_parsed,
         });
@@ -160,6 +160,15 @@ impl FormatRegistry {
             inspect_fn: formats::fhir::inspect_parsed,
         });
         reg.register(BuiltinHandler {
+            id: "pmda-packins",
+            label: "PMDA 電子添文 XML",
+            kind: DocKind::PmdaPackageInsert,
+            priority: 218,
+            fences: &["pmda-xml", "packins-xml"],
+            match_fn: formats::pmda_packins::is_pmda_packins_xml,
+            inspect_fn: formats::pmda_packins::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
             id: "myna-medical-expense",
             label: "医療費通知 XML",
             kind: DocKind::MynaMedicalExpense,
@@ -179,10 +188,10 @@ impl FormatRegistry {
         });
         reg.register(BuiltinHandler {
             id: "l-alert-commons",
-            label: "Lアラート / 公共情報コモンズ",
+            label: "Lアラート / 公共情報コモンズ / CAP",
             kind: DocKind::LAlertCommons,
             priority: 240,
-            fences: &["l-alert"],
+            fences: &["l-alert", "cap-xml"],
             match_fn: formats::jma::is_l_alert_xml,
             inspect_fn: formats::jma::inspect_parsed,
         });
@@ -207,10 +216,10 @@ impl FormatRegistry {
         });
         reg.register(BuiltinHandler {
             id: "edinet-xbrl",
-            label: "EDINET / XBRL 財務報告 XML",
+            label: "EDINET / XBRL・iXBRL 財務報告 XML",
             kind: DocKind::EdinetXbrl,
             priority: 252,
-            fences: &["edinet-xbrl", "xbrl-xml"],
+            fences: &["edinet-xbrl", "xbrl-xml", "ixbrl"],
             match_fn: formats::edinet_xbrl::is_edinet_xbrl_xml,
             inspect_fn: formats::edinet_xbrl::inspect_parsed,
         });
@@ -224,6 +233,15 @@ impl FormatRegistry {
             inspect_fn: formats::iso20022::inspect_parsed,
         });
         reg.register(BuiltinHandler {
+            id: "boring-log",
+            label: "国交省 ボーリング柱状図 XML (KuniJiban)",
+            kind: DocKind::BoringLog,
+            priority: 258,
+            fences: &["boring-xml", "kunijiban"],
+            match_fn: formats::boring_xml::is_boring_log_xml,
+            inspect_fn: formats::boring_xml::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
             id: "cals-ec",
             label: "CALS/EC 電子納品 XML",
             kind: DocKind::CalsEc,
@@ -231,6 +249,43 @@ impl FormatRegistry {
             fences: &["cals-xml"],
             match_fn: formats::cals::is_cals_xml,
             inspect_fn: formats::cals::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "landxml",
+            label: "J-LandXML / LandXML 3次元設計データ",
+            kind: DocKind::LandXml,
+            priority: 262,
+            fences: &["landxml", "j-landxml"],
+            match_fn: formats::landxml::is_landxml_xml,
+            inspect_fn: formats::landxml::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "gsi-gml",
+            label: "国土地理院 基盤地図情報 / 国土数値情報 GML",
+            kind: DocKind::GsiGml,
+            priority: 265,
+            fences: &["gsi-gml", "fgd-gml", "ksj-gml"],
+            match_fn: formats::gsi_gml::is_gsi_gml_xml,
+            inspect_fn: formats::gsi_gml::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "plateau-citygml",
+            label: "PLATEAU / CityGML 3D都市モデル",
+            kind: DocKind::PlateauCityGml,
+            priority: 270,
+            fences: &["citygml", "plateau-gml"],
+            match_fn: formats::plateau_citygml::is_plateau_citygml_xml,
+            inspect_fn: formats::plateau_citygml::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "kml-gpx",
+            label: "KML / GPX 地理空間 XML",
+            kind: DocKind::GeoXml,
+            priority: 275,
+            // Avoid claiming bare "gpx" so sorane-mark's built-in gpx fence stays unshadowed.
+            fences: &["kml", "kml-xml", "gpx-xml"],
+            match_fn: formats::kml_gpx::is_kml_gpx_xml,
+            inspect_fn: formats::kml_gpx::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "moj-cadastral-map",
@@ -446,12 +501,21 @@ impl FormatRegistry {
 
     /// Inspect raw XML or ZIP bytes using the highest-priority matching handler.
     pub fn inspect(&self, bytes: &[u8]) -> Result<GovDocument, GovXmlError> {
+        self.inspect_with_options(bytes, XmlParseOptions::default())
+    }
+
+    /// Inspect raw XML or ZIP bytes using explicit [`XmlParseOptions`] (byte/node limits and doctype policy).
+    pub fn inspect_with_options(
+        &self,
+        bytes: &[u8],
+        options: XmlParseOptions,
+    ) -> Result<GovDocument, GovXmlError> {
         if bytes.is_empty() {
             return Err(GovXmlError::XmlParse("empty input".into()));
         }
         #[cfg(feature = "zip")]
         if crate::zip::is_zip_bytes(bytes) {
-            return formats::egov::inspect_zip_with_registry(bytes, self);
+            return formats::egov::inspect_zip_with_registry_and_options(bytes, self, options);
         }
         #[cfg(not(feature = "zip"))]
         if bytes.starts_with(b"PK\x03\x04") {
@@ -460,8 +524,8 @@ impl FormatRegistry {
             ));
         }
 
-        let prepared = PreparedXml::from_bytes(bytes)?;
-        let parsed = prepared.parse(bytes)?;
+        let prepared = PreparedXml::from_bytes_with_options(bytes, options)?;
+        let parsed = prepared.parse_with_options(bytes, options)?;
         let entry = self
             .handlers
             .iter()

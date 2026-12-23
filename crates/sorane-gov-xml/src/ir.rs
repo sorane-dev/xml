@@ -45,6 +45,18 @@ pub enum DocKind {
     MojCadastralMap,
     /// FSA EDINET / XBRL financial disclosure XML.
     EdinetXbrl,
+    /// PMDA electronic package insert XML (医療用医薬品・医療機器 電子添文).
+    PmdaPackageInsert,
+    /// MLIT i-Construction J-LandXML / LandXML 1.2 3D design data.
+    LandXml,
+    /// GSI Fundamental Geospatial Data (基盤地図情報) / MLIT KSJ (国土数値情報) GML.
+    GsiGml,
+    /// MLIT PLATEAU / CityGML 2.0 or 3.0 3D city model XML.
+    PlateauCityGml,
+    /// MLIT borehole columnar log XML (国交省 ボーリング柱状図 XML / KuniJiban).
+    BoringLog,
+    /// KML 2.2 / GPX 1.1 geospatial XML document.
+    GeoXml,
     /// Arbitrary XML mapped through a declarative JSON view definition.
     CustomXmlView,
     /// Fallback summary for arbitrary well-formed XML.
@@ -73,6 +85,12 @@ impl DocKind {
             Self::Iso20022 => "ISO 20022 / 全銀 XML",
             Self::MojCadastralMap => "法務省 登記所備付地図 XML",
             Self::EdinetXbrl => "EDINET / XBRL 財務報告 XML",
+            Self::PmdaPackageInsert => "PMDA 電子添文 XML",
+            Self::LandXml => "J-LandXML / LandXML 3次元設計データ",
+            Self::GsiGml => "国土地理院 基盤地図情報 / 国土数値情報 GML",
+            Self::PlateauCityGml => "PLATEAU / CityGML 3D都市モデル",
+            Self::BoringLog => "国交省 ボーリング柱状図 XML (KuniJiban)",
+            Self::GeoXml => "KML / GPX 地理空間 XML",
             Self::CustomXmlView => "カスタム XML ビュー",
             Self::GenericXml => "XML 文書",
         }
@@ -99,6 +117,12 @@ impl DocKind {
             Self::Iso20022 => "iso20022",
             Self::MojCadastralMap => "moj-cadastral-map",
             Self::EdinetXbrl => "edinet-xbrl",
+            Self::PmdaPackageInsert => "pmda-packins",
+            Self::LandXml => "landxml",
+            Self::GsiGml => "gsi-gml",
+            Self::PlateauCityGml => "plateau-citygml",
+            Self::BoringLog => "boring-log",
+            Self::GeoXml => "kml-gpx",
             Self::CustomXmlView => "custom-xml-view",
             Self::GenericXml => "generic-xml",
         }

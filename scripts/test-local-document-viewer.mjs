@@ -100,18 +100,27 @@ try {
   await expect(document).not.toContainText("未検証");
   await expect(document).not.toContainText("XML署名なし");
 
-  await expect(report).toContainText("署名者の信頼設定　公文書（GPKI・LGPKI）");
+  await expect(report).toContainText("署名者の信頼設定　公文書（GPKI・日本政府ルートCA・LGPKI）");
   await expect(report).toContainText("判定保留");
   const presetDownload = page.waitForEvent("download");
   await page.locator("#export-report").click();
   const presetOutput = JSON.parse(await readFile(await (await presetDownload).path(), "utf8"));
   assert.equal(presetOutput.trust_anchor_preset.id, "jp-public-documents");
-  assert.equal(presetOutput.trust_anchor_preset.anchors.length, 4);
+  assert.equal(presetOutput.trust_anchor_preset.anchors.length, 5);
+  assert.equal(presetOutput.trust_anchor_preset.intermediates.length, 2);
   assert.equal(presetOutput.report[0].certificate_path.status, "indeterminate");
   assert.equal(presetOutput.report[0].certificate_path.revocation, "not_checked");
 
   const settings = page.locator("#trust-settings > summary");
   await settings.click();
+  await page.locator("#use-preset-jp-moj-crca").check();
+  await done();
+  await expect(report).toContainText("商業登記電子証明書（法務省 電子認証登記所）");
+  await page.locator("#use-preset-jp-jpki-sign").check();
+  await done();
+  await expect(report).toContainText("マイナンバーカード署名用（JPKI）");
+  await page.locator("#use-preset-jp-moj-crca").uncheck();
+  await page.locator("#use-preset-jp-jpki-sign").uncheck();
   await page.locator("#use-public-trust").uncheck();
   await done();
   await expect(report).toContainText("未評価");

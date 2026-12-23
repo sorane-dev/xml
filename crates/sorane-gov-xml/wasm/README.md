@@ -4,7 +4,7 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`) Japanese official XML read
 
 ## Standalone public document viewer
 
-Open the bundled `viewer.html` (公文書ビューア) in a browser to preview XML, XTX, e-Gov ZIP, and PDF files and inspect signatures. All document processing runs in the browser. The same file is available from [GitHub Releases](https://github.com/sorane-dev/mark/releases) and [sorane.dev](https://sorane.dev/viewer.html). Use the `@sorane/gov-xml/viewer.html` export to copy it into a static site.
+Open the bundled `viewer.html` (公文書ビューア) in a browser to preview XML, GML, LandXML, KML, XTX, XBRL/iXBRL, e-Gov ZIP, and PDF files and inspect signatures. All document processing runs in the browser (XML previews support up to 16 MiB; XML signature verification runs up to 4 MiB). The same file is available from [GitHub Releases](https://github.com/sorane-dev/mark/releases) and [sorane.dev](https://sorane.dev/viewer.html). Use the `@sorane/gov-xml/viewer.html` export to copy it into a static site.
 
 ## Variants
 
@@ -36,7 +36,8 @@ import {
   renderPackageWithViewsJson,
 } from "@sorane/gov-xml";
 
-// Inspect an e-Gov / e-Tax / MynaPortal / JP PINT / JMA / JPO / CALS / MOJ / MOJ Map / EDINET XBRL / Law / FHIR / ISO 20022 XML document
+// Inspect e-Gov, e-Tax, MynaPortal, PMDA, JP PINT/UBL, JMA/Atom/CAP, JPO, CALS, MOJ/Map,
+// EDINET XBRL/iXBRL, Law, FHIR, ISO 20022 (incl. pacs.008), J-LandXML, Borehole Log, GSI/KSJ GML, PLATEAU CityGML, or KML/GPX
 const summaryJson = await inspectXmlJson(xmlBytes);
 const markdown = await inspectXmlMarkdown(xmlBytes);
 const html = await inspectXmlHtml(xmlBytes);

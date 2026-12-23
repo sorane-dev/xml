@@ -220,8 +220,8 @@ function showReport(result) {
       element("p", result.verificationError, "message"));
     return;
   }
-  if (result.usesPublicTrust) {
-    body.append(element("p", `署名者の信頼設定　${publicTrust.label}`, "message"));
+  if (result.activePresets?.length) {
+    body.append(element("p", `署名者の信頼設定　${result.activePresets.map((p) => p.label).join("・")}`, "message"));
   }
   const report = result.report;
   if (result.kind === "zip") {
@@ -246,7 +246,16 @@ function showReport(result) {
     output.trust_anchor_preset = {
       id: publicTrust.id,
       anchors: publicTrust.anchors.map(({ label, sha256, source }) => ({ label, sha256, source })),
+      intermediates: (publicTrust.intermediates ?? []).map(({ label, sha256, source }) => ({ label, sha256, source })),
     };
+  }
+  if (result.activePresets?.length) {
+    output.trust_anchor_presets = result.activePresets.map(({ id, label, anchors, intermediates }) => ({
+      id,
+      label,
+      anchors: anchors.map(({ label, sha256, source }) => ({ label, sha256, source })),
+      intermediates: (intermediates ?? []).map(({ label, sha256, source }) => ({ label, sha256, source })),
+    }));
   }
   const download = new Blob([JSON.stringify(output, null, 2)], { type: "application/json" });
   reportUrl = URL.createObjectURL(download);
@@ -356,7 +365,7 @@ function trustFiles(id) {
 }
 
 const MiB = 1024 * 1024;
-const limits = { xml: 4 * MiB, zip: 64 * MiB, pdf: 32 * MiB };
+const limits = { xml: 16 * MiB, zip: 64 * MiB, pdf: 32 * MiB };
 const labels = ["CERTIFICATE", "CERTIFICATE", "X509 CRL", "OCSP RESPONSE"];
 const inputSizes = [64 * 1024, 64 * 1024, 16 * MiB, 16 * MiB];
 
@@ -367,12 +376,13 @@ function kindOf(bytes) {
   return "xml";
 }
 
-async function readTrust(groups, budget, anchors = []) {
-  if (anchors.length === 0 && groups.every((files) => files.length === 0)) return undefined;
+async function readTrust(groups, budget, anchors = [], intermediates = []) {
+  if (anchors.length === 0 && intermediates.length === 0 && groups.every((files) => files.length === 0)) return undefined;
   if (anchors.length + groups[0].length === 0) throw new Error("信頼設定には信頼アンカーが必要です。");
   const result = [];
   for (const [index, files] of groups.entries()) {
-    const group = index === 0 ? anchors.map((anchor) => fromBase64(anchor.der)) : [];
+    const presetItems = index === 0 ? anchors : index === 1 ? intermediates : [];
+    const group = presetItems.map((entry) => fromBase64(entry.der));
     if (files.length + group.length > 32) throw new Error("信頼設定のファイルは各項目32件までです。");
     for (const der of group) budget.remaining -= der.length;
     for (const file of files) {
@@ -417,20 +427,48 @@ function stopWorker() {
   $("verify").disabled = !currentFile;
 }
 
+function activeTrustPresets() {
+  const active = [];
+  if ($("use-public-trust").checked) {
+    active.push(publicTrust);
+  }
+  for (const preset of publicTrust.optional_presets ?? []) {
+    if ($(`use-preset-${preset.id}`)?.checked) {
+      active.push(preset);
+    }
+  }
+  return active;
+}
+
 async function verificationInput(file, time) {
   const signerFiles = trustFiles("signer-inputs");
   const tsaFiles = trustFiles("tsa-inputs");
   const requireRevocation = $("require-revocation").checked;
   const usesPublicTrust = $("use-public-trust").checked;
+  const activePresets = activeTrustPresets();
+  const presetAnchors = activePresets.flatMap((preset) => preset.anchors ?? []);
+  const presetIntermediates = activePresets.flatMap((preset) => preset.intermediates ?? []);
   const kind = kindOf(new Uint8Array(await file.slice(0, 5).arrayBuffer()));
   if (!file.size || file.size > limits[kind]) {
     throw new Error(file.size ? `ファイルの上限は ${limits[kind] / MiB} MiB です。` : "ファイルが空です。");
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const input = { bytes, kind, time, requireRevocation, usesPublicTrust };
+  const input = {
+    bytes,
+    kind,
+    time,
+    requireRevocation,
+    usesPublicTrust,
+    activePresets: activePresets.map(({ id, label, anchors, intermediates }) => ({
+      id,
+      label,
+      anchors: (anchors ?? []).map(({ label, sha256, source }) => ({ label, sha256, source })),
+      intermediates: (intermediates ?? []).map(({ label, sha256, source }) => ({ label, sha256, source })),
+    })),
+  };
   try {
     const budget = { remaining: 32 * MiB };
-    const signer = await readTrust(signerFiles, budget, usesPublicTrust ? publicTrust.anchors : []);
+    const signer = await readTrust(signerFiles, budget, presetAnchors, presetIntermediates);
     const tsa = await readTrust(tsaFiles, budget);
     if (requireRevocation && !signer) {
       throw new Error("失効確認には文書署名者の信頼アンカーが必要です。");
@@ -506,12 +544,8 @@ function openFile(file) {
   verify();
 }
 
-function updateTrustSummary() {
-  $("trust-summary").textContent = $("use-public-trust").checked ? publicTrust.label : "手動入力";
-}
-
-for (const anchor of publicTrust.anchors) {
-  const item = element("li", anchor.label);
+function appendPresetCertItem(anchor, suffix = "") {
+  const item = element("li", `${anchor.label}${suffix}`);
   for (const [label, url] of [["証明書", anchor.source], ["公表フィンガープリント", anchor.fingerprint_source]]) {
     const link = element("a", label);
     link.href = url;
@@ -521,6 +555,30 @@ for (const anchor of publicTrust.anchors) {
   }
   item.append(element("code", anchor.sha256));
   $("preset-anchors").append(item);
+}
+
+function updateTrustSummary() {
+  const active = activeTrustPresets();
+  $("trust-summary").textContent = active.length ? active.map((p) => p.label).join("・") : "手動入力";
+}
+
+for (const anchor of publicTrust.anchors) appendPresetCertItem(anchor);
+for (const intermediate of publicTrust.intermediates ?? []) appendPresetCertItem(intermediate, "（中間CA）");
+
+for (const preset of publicTrust.optional_presets ?? []) {
+  const toggle = element("label", null, "preset-toggle");
+  const checkbox = element("input");
+  checkbox.id = `use-preset-${preset.id}`;
+  checkbox.type = "checkbox";
+  checkbox.checked = false;
+  checkbox.addEventListener("change", () => {
+    updateTrustSummary();
+    if (currentFile) verify();
+  });
+  toggle.append(checkbox, `${preset.label}を使用`);
+  $("optional-preset-toggles").append(toggle);
+  for (const anchor of preset.anchors ?? []) appendPresetCertItem(anchor, `（${preset.label}）`);
+  for (const intermediate of preset.intermediates ?? []) appendPresetCertItem(intermediate, `（${preset.label}・中間CA）`);
 }
 updateTrustSummary();
 $("use-public-trust").addEventListener("change", () => {

@@ -16,15 +16,19 @@ function preview(bytes, kind) {
 }
 
 self.onmessage = async ({ data }) => {
-  const { bytes, kind, signer, tsa, time, requireRevocation, trustError, usesPublicTrust, previewNeeded } = data;
+  const { bytes, kind, signer, tsa, time, requireRevocation, trustError, usesPublicTrust, activePresets, previewNeeded } = data;
   try {
     await wasm_bindgen({ module_or_path: fromBase64(embeddedWasm) });
-    const result = { kind, usesPublicTrust };
+    const result = { kind, usesPublicTrust, activePresets };
     try {
       if (trustError) throw new Error(trustError);
-      result.report = JSON.parse(wasm_bindgen.verify_local_document_json(
-        bytes, kind, signer, tsa, BigInt(time), requireRevocation,
-      ));
+      if (kind === "xml" && bytes.length > 4 * 1024 * 1024) {
+        result.verificationError = "4 MiB を超える XML のため署名検証を省略しました（プレビューのみ表示）。";
+      } else {
+        result.report = JSON.parse(wasm_bindgen.verify_local_document_json(
+          bytes, kind, signer, tsa, BigInt(time), requireRevocation,
+        ));
+      }
     } catch (error) {
       result.verificationError = errorText(error);
     }

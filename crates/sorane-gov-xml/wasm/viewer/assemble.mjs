@@ -13,15 +13,25 @@ const [html, css, ui, worker, glue, wasm, mit, apache] = await Promise.all([
   source("../../../../LICENSE-MIT"), source("../../../../LICENSE-APACHE"),
 ]);
 
-const preset = JSON.parse(await source("anchors/public-documents.json"));
-const anchors = await Promise.all(preset.anchors.map(async (anchor) => {
-  const der = await readFile(new URL(`anchors/${anchor.file}`, import.meta.url));
-  if (createHash("sha256").update(der).digest("hex") !== anchor.sha256) {
-    throw new Error(`Trust-anchor fingerprint mismatch for ${anchor.file}`);
-  }
-  return { ...anchor, der: der.toString("base64") };
-}));
-const trust = JSON.stringify({ ...preset, anchors }).replaceAll("<", "\\u003c");
+async function loadCerts(list = []) {
+  return Promise.all(list.map(async (entry) => {
+    const der = await readFile(new URL(`../../assets/trust_anchors/${entry.file}`, import.meta.url));
+    if (createHash("sha256").update(der).digest("hex") !== entry.sha256) {
+      throw new Error(`Trust-anchor fingerprint mismatch for ${entry.file}`);
+    }
+    return { ...entry, der: der.toString("base64") };
+  }));
+}
+
+const preset = JSON.parse(await source("../../assets/trust_anchors/public-documents.json"));
+const anchors = await loadCerts(preset.anchors);
+const intermediates = await loadCerts(preset.intermediates ?? []);
+const optional_presets = await Promise.all((preset.optional_presets ?? []).map(async (opt) => ({
+  ...opt,
+  anchors: await loadCerts(opt.anchors),
+  intermediates: await loadCerts(opt.intermediates ?? []),
+})));
+const trust = JSON.stringify({ ...preset, anchors, intermediates, optional_presets }).replaceAll("<", "\\u003c");
 
 const embed = new Map([
   ["STYLE", css], ["APP", ui], ["WORKER", worker], ["BINDINGS", glue],

@@ -209,6 +209,12 @@ for (const expectedId of [
   "tax-deduction-cert",
   "moj-cadastral-map",
   "edinet-xbrl",
+  "pmda-packins",
+  "landxml",
+  "gsi-gml",
+  "plateau-citygml",
+  "boring-log",
+  "kml-gpx",
 ]) {
   assert.ok(
     builtinFormats.some((entry) => entry.id === expectedId),

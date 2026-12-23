@@ -287,3 +287,86 @@ updated: 2026-12-22
 </xbrli:xbrl>
 ```
 
+## 13. PMDA 電子添文 XML (`pmda-xml`)
+
+医療用医薬品・医療機器の電子添文 `<PackIns>` から、改訂履歴・品目承認情報・警告/禁忌/効能効果等の主要セクションを抽出します。
+
+```pmda-xml
+<?xml version="1.0" encoding="UTF-8"?>
+<PackIns xmlns="http://info.pmda.go.jp/namespace/prescription_drugs/package_insert">
+  <PackageInsertNo>1234567890_1_01</PackageInsertNo>
+  <ApprovalBrandName>ソラネ錠100mg</ApprovalBrandName>
+  <GenericName><Detail>ソラネプロフェン</Detail></GenericName>
+  <Warnings><Detail>重篤な肝障害に注意すること。</Detail></Warnings>
+  <ContraIndications><Detail>本剤の成分に対し過敏症の既往歴のある患者</Detail></ContraIndications>
+</PackIns>
+```
+
+## 14. 国土地理院 基盤地図情報 / 国土数値情報 GML (`gsi-gml layout=svg`)
+
+```gsi-gml layout=svg
+<?xml version="1.0" encoding="UTF-8"?>
+<Dataset xmlns="http://fgd.gsi.go.jp/spec/2008/FGD_GMLSchema" xmlns:gml="http://www.opengis.net/gml/3.2">
+  <BldA gml:id="B1"><area><gml:Surface srsName="fguuid:jgd2011.bl"><gml:patches><gml:PolygonPatch><gml:exterior><gml:LinearRing>
+    <gml:posList>35.6800 139.7600 35.6800 139.7610 35.6808 139.7610 35.6808 139.7600 35.6800 139.7600</gml:posList>
+  </gml:LinearRing></gml:exterior></gml:PolygonPatch></gml:patches></gml:Surface></area></BldA>
+  <ElevPt gml:id="E1"><alti>12.5</alti><pos><gml:Point><gml:pos>35.6804 139.7605</gml:pos></gml:Point></pos></ElevPt>
+</Dataset>
+```
+
+## 15. PLATEAU / CityGML 3D都市モデル (`citygml layout=svg`)
+
+```citygml layout=svg
+<?xml version="1.0" encoding="UTF-8"?>
+<core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0" xmlns:bldg="http://www.opengis.net/citygml/building/2.0" xmlns:gml="http://www.opengis.net/gml">
+  <core:cityObjectMember>
+    <bldg:Building gml:id="b1">
+      <bldg:usage>401</bldg:usage>
+      <bldg:measuredHeight>72.5</bldg:measuredHeight>
+      <bldg:lod0FootPrint><gml:posList>35.6810 139.7610 0 35.6810 139.7620 0 35.6818 139.7620 0 35.6818 139.7610 0 35.6810 139.7610 0</gml:posList></bldg:lod0FootPrint>
+    </bldg:Building>
+  </core:cityObjectMember>
+</core:CityModel>
+```
+
+## 16. 国交省 i-Construction J-LandXML (`landxml layout=svg`)
+
+```landxml layout=svg
+<?xml version="1.0" encoding="UTF-8"?>
+<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+  <Units><Metric linearUnit="meter"/></Units>
+  <Alignments>
+    <Alignment name="本線中心線" length="100.0">
+      <CoordGeom><Line><Start>1000 2000</Start><End>1100 2000</End></Line></CoordGeom>
+    </Alignment>
+  </Alignments>
+</LandXML>
+```
+
+## 17. 国交省 ボーリング柱状図 XML (`boring-xml layout=svg`)
+
+```boring-xml layout=svg
+<?xml version="1.0" encoding="UTF-8"?>
+<ボーリング情報>
+  <標題情報><調査名>サンプル地盤調査</調査名><ボーリング名>No.1</ボーリング名><総掘進長>15.0</総掘進長><孔内水位>2.0</孔内水位></標題情報>
+  <柱状図情報>
+    <工学的地質区分名><上端深度>0</上端深度><下端深度>5</下端深度><工学的地質区分名_地質名>盛土</工学的地質区分名_地質名></工学的地質区分名>
+    <工学的地質区分名><上端深度>5</上端深度><下端深度>15</下端深度><工学的地質区分名_地質名>砂質シルト</工学的地質区分名_地質名></工学的地質区分名>
+    <標準貫入試験><開始深度>3</開始深度><合計打撃回数>6</合計打撃回数></標準貫入試験>
+    <標準貫入試験><開始深度>10</開始深度><合計打撃回数>18</合計打撃回数></標準貫入試験>
+  </柱状図情報>
+</ボーリング情報>
+```
+
+## 18. KML 2.2 地理空間 XML (`kml layout=svg`)
+
+```kml layout=svg
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>避難経路サンプル</name>
+    <Placemark><name>避難所</name><Point><coordinates>139.7671,35.6812,0</coordinates></Point></Placemark>
+    <Placemark><name>経路</name><LineString><coordinates>139.7600,35.6800 139.7671,35.6812</coordinates></LineString></Placemark>
+  </Document>
+</kml>
+```

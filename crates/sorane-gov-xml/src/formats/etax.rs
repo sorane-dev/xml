@@ -73,9 +73,10 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
             continue;
         }
         if let Some(vr) = child.attribute("VR") {
-            form_rows.push(vec![tag.to_owned(), vr.to_owned()]);
+            let label = etax_form_label(tag).unwrap_or("-");
+            form_rows.push(vec![tag.to_owned(), label.to_owned(), vr.to_owned()]);
         } else if tag == "IT" {
-            form_rows.push(vec!["IT (基本情報)".into(), "-".into()]);
+            form_rows.push(vec!["IT".into(), "基本情報".into(), "-".into()]);
         }
     }
 
@@ -83,7 +84,7 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
     if !form_rows.is_empty() {
         sections.push(TableSection {
             title: "収録帳票一覧".into(),
-            headers: vec!["帳票コード".into(), "VR".into()],
+            headers: vec!["帳票コード".into(), "帳票名".into(), "VR".into()],
             rows: form_rows,
         });
     }
@@ -144,4 +145,25 @@ fn collect_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
     if !has_child && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
         out.push(FieldEntry::new(path, val));
     }
+}
+
+fn etax_form_label(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "IT" => "基本情報",
+        "KOA010" => "所得税及び復興特別所得税の確定申告書（第一表）",
+        "KOA020" => "所得税及び復興特別所得税の確定申告書（第二表）",
+        "KOB010" => "所得税の確定申告書（第三表・分離課税用）",
+        "KOC010" => "所得税青色申告決算書（一般用）",
+        "KOD010" => "収支内訳書（一般用）",
+        "HOF010" | "HOA110" => "法人税申告書（別表一）",
+        "SHB010" | "SHB020" => "消費税及び地方消費税の申告書",
+        "ZOA010" => "贈与税の申告書",
+        "SYA010" => "相続税の申告書",
+        "R0102AA010" => "法人都道府県民税・事業税申告書",
+        "R0504AA010" => "法人市町村民税申告書",
+        "R0513AA010" => "給与支払報告書（総括表）",
+        "R0514AA010" => "給与支払報告書（個人別明細書）",
+        "R0521AA010" => "償却資産申告書",
+        _ => return None,
+    })
 }

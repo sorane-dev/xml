@@ -1,0 +1,773 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Reader for LandXML 1.2 / MLIT i-Construction J-LandXML 3D design data.
+
+use std::{collections::HashMap, fmt::Write as _};
+
+use roxmltree::Node;
+
+use crate::{
+    error::GovXmlError,
+    ir::{DocKind, FieldEntry, GovDocument, KeyValue, TableSection},
+    xml_util::{
+        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, escape_xml, looks_like_xml, sniff_head,
+        truncate_chars,
+    },
+};
+
+const MAX_ALIGN_POINTS: usize = 512;
+const MAX_TIN_POINTS: usize = 5_000;
+const MAX_SVG_TIN_TRIANGLES: usize = 400;
+const MAX_FEATURE_ROWS: usize = 50;
+
+struct DrawnAlignment {
+    name: String,
+    points: Vec<(f64, f64)>, // (Northing, Easting)
+}
+
+struct DrawnTriangle {
+    p1: (f64, f64),
+    p2: (f64, f64),
+    p3: (f64, f64),
+}
+
+/// Return true if raw bytes appear to be a LandXML / J-LandXML document.
+pub fn is_landxml_xml(data: &[u8]) -> bool {
+    if !looks_like_xml(data) {
+        return false;
+    }
+    let head = sniff_head(data, 4096);
+    if head.contains("landxml.org/schema/LandXML") {
+        return true;
+    }
+    (head.contains("<LandXML") || head.contains(":LandXML"))
+        && (head.contains("<Units")
+            || head.contains("<Alignments")
+            || head.contains("<Surfaces")
+            || head.contains("<Project")
+            || head.contains("<CoordinateSystem")
+            || head.contains("version="))
+}
+
+/// Inspect a standalone LandXML / J-LandXML document.
+pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
+    let prepared = PreparedXml::from_bytes(data)?;
+    let parsed = prepared.parse(data)?;
+    inspect_parsed(&parsed)
+}
+
+/// Inspect a pre-parsed LandXML / J-LandXML document.
+pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
+    let root = parsed.root();
+    let root_ns = root.tag_name().namespace();
+    let version = root.attribute("version").unwrap_or("1.2").trim();
+
+    let project_node = root
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "Project");
+    let project_name = project_node
+        .and_then(|p| p.attribute("name"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let project_desc = project_node
+        .and_then(|p| p.attribute("desc"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+
+    let is_metric = root
+        .descendants()
+        .any(|n| n.is_element() && n.tag_name().name() == "Metric");
+    let has_jland_hint = is_metric
+        || root
+            .descendants()
+            .any(|n| n.is_element() && matches!(n.tag_name().name(), "Feature" | "CoordinateSystem"));
+    let spec_label = if has_jland_hint {
+        format!("LandXML {version} (J-LandXML)")
+    } else {
+        format!("LandXML {version}")
+    };
+
+    let created = match (root.attribute("date"), root.attribute("time")) {
+        (Some(d), Some(t)) => Some(format!("{} {}", d.trim(), t.trim())),
+        (Some(d), None) => Some(d.trim().to_owned()),
+        _ => None,
+    };
+
+    let application = root
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "Application")
+        .map(|a| {
+            let mut parts = Vec::new();
+            if let Some(m) = a.attribute("manufacturer").filter(|s| !s.trim().is_empty()) {
+                parts.push(m.trim());
+            }
+            if let Some(n) = a.attribute("name").filter(|s| !s.trim().is_empty()) {
+                parts.push(n.trim());
+            }
+            if let Some(v) = a.attribute("version").filter(|s| !s.trim().is_empty()) {
+                parts.push(v.trim());
+            }
+            parts.join(" ")
+        })
+        .filter(|s| !s.is_empty());
+
+    let units = extract_units(root);
+    let coord_sys = extract_coord_system(root);
+
+    // Alignments
+    let mut align_rows = Vec::new();
+    let mut drawn_aligns = Vec::new();
+    for align in root
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "Alignment")
+    {
+        let name = align.attribute("name").unwrap_or("-").trim().to_owned();
+        let length = align.attribute("length").unwrap_or("-").trim().to_owned();
+        let sta_start = align.attribute("staStart").unwrap_or("0").trim().to_owned();
+
+        let mut lines = 0usize;
+        let mut curves = 0usize;
+        let mut spirals = 0usize;
+        let mut pts = Vec::new();
+
+        if let Some(cg) = align
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "CoordGeom")
+        {
+            for seg in cg.children().filter(Node::is_element) {
+                match seg.tag_name().name() {
+                    "Line" => lines += 1,
+                    "Curve" => curves += 1,
+                    "Spiral" => spirals += 1,
+                    _ => continue,
+                }
+                if pts.len() < MAX_ALIGN_POINTS {
+                    if let Some(start) = child_coord_ne(seg, "Start") {
+                        push_distinct(&mut pts, start);
+                        if seg.tag_name().name() == "Curve"
+                            && let Some(end) = child_coord_ne(seg, "End")
+                        {
+                            sample_curve_points(seg, start, end, &mut pts);
+                            continue;
+                        }
+                    }
+                    if let Some(end) = child_coord_ne(seg, "End")
+                        && pts.len() < MAX_ALIGN_POINTS
+                    {
+                        push_distinct(&mut pts, end);
+                    }
+                }
+            }
+        }
+
+        let has_profile = align
+            .children()
+            .any(|n| n.is_element() && n.tag_name().name() == "Profile");
+        let has_xsect = align
+            .children()
+            .any(|n| n.is_element() && n.tag_name().name() == "CrossSects");
+        let extra = match (has_profile, has_xsect) {
+            (true, true) => "縦断・横断",
+            (true, false) => "縦断",
+            (false, true) => "横断",
+            (false, false) => "-",
+        };
+
+        align_rows.push(vec![
+            name.clone(),
+            length,
+            sta_start,
+            format!("{lines} / {curves} / {spirals}"),
+            extra.into(),
+        ]);
+
+        if pts.len() >= 2 {
+            drawn_aligns.push(DrawnAlignment { name, points: pts });
+        }
+    }
+
+    // TIN Surfaces
+    let mut surface_rows = Vec::new();
+    let mut drawn_tris = Vec::new();
+    let mut surface_pts_fallback: Vec<(f64, f64)> = Vec::new();
+
+    for surf in root
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "Surface")
+    {
+        let name = surf.attribute("name").unwrap_or("-").trim().to_owned();
+        let def = surf
+            .children()
+            .find(|n| n.is_element() && n.tag_name().name() == "Definition");
+        let surf_type = def
+            .and_then(|d| d.attribute("surfType"))
+            .unwrap_or("TIN")
+            .trim()
+            .to_owned();
+
+        let mut pnt_map: HashMap<String, (f64, f64)> = HashMap::new();
+        let mut pnt_count = 0usize;
+        let mut min_z = f64::INFINITY;
+        let mut max_z = f64::NEG_INFINITY;
+
+        if let Some(pnts_node) = def.and_then(|d| {
+            d.children()
+                .find(|n| n.is_element() && n.tag_name().name() == "Pnts")
+        }) {
+            for p in pnts_node
+                .children()
+                .filter(|n| n.is_element() && n.tag_name().name() == "P")
+            {
+                pnt_count += 1;
+                let Some(text) = p.text() else {
+                    continue;
+                };
+                let nums: Vec<f64> = text
+                    .split_whitespace()
+                    .filter_map(|s| s.parse::<f64>().ok())
+                    .filter(|v| v.is_finite())
+                    .collect();
+                if nums.len() >= 2 {
+                    let ne = (nums[0], nums[1]);
+                    if nums.len() >= 3 {
+                        min_z = min_z.min(nums[2]);
+                        max_z = max_z.max(nums[2]);
+                    }
+                    if pnt_map.len() < MAX_TIN_POINTS
+                        && let Some(id) = p.attribute("id").map(str::trim)
+                    {
+                        pnt_map.insert(id.to_owned(), ne);
+                    }
+                    if surface_pts_fallback.len() < 500 {
+                        surface_pts_fallback.push(ne);
+                    }
+                }
+            }
+        }
+
+        let mut face_count = 0usize;
+        if let Some(faces_node) = def.and_then(|d| {
+            d.children()
+                .find(|n| n.is_element() && n.tag_name().name() == "Faces")
+        }) {
+            for f in faces_node
+                .children()
+                .filter(|n| n.is_element() && n.tag_name().name() == "F")
+            {
+                face_count += 1;
+                if drawn_tris.len() < MAX_SVG_TIN_TRIANGLES
+                    && let Some(text) = f.text()
+                {
+                    let ids: Vec<&str> = text.split_whitespace().collect();
+                    if ids.len() >= 3
+                        && let (Some(&p1), Some(&p2), Some(&p3)) =
+                            (pnt_map.get(ids[0]), pnt_map.get(ids[1]), pnt_map.get(ids[2]))
+                    {
+                        drawn_tris.push(DrawnTriangle { p1, p2, p3 });
+                    }
+                }
+            }
+        }
+
+        let elev_range = if min_z.is_finite() && max_z.is_finite() {
+            format!("{min_z:.2} 〜 {max_z:.2}")
+        } else {
+            "-".into()
+        };
+
+        surface_rows.push(vec![
+            name,
+            surf_type,
+            pnt_count.to_string(),
+            face_count.to_string(),
+            elev_range,
+        ]);
+    }
+
+    // J-LandXML Feature properties
+    let mut feature_rows = Vec::new();
+    for feat in root
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "Feature")
+        .take(MAX_FEATURE_ROWS)
+    {
+        let code = feat
+            .attribute("code")
+            .or_else(|| feat.attribute("source"))
+            .unwrap_or("-")
+            .trim()
+            .to_owned();
+        let props: Vec<String> = feat
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "Property")
+            .filter_map(|p| {
+                let lbl = p.attribute("label")?.trim();
+                let val = p.attribute("value")?.trim();
+                Some(format!("{lbl}={val}"))
+            })
+            .collect();
+        if !props.is_empty() || code != "-" {
+            feature_rows.push(vec![code, truncate_chars(&props.join(", "), 140)]);
+        }
+    }
+
+    let mut metadata = vec![KeyValue {
+        label: "規格 / バージョン".into(),
+        value: spec_label,
+    }];
+    if let Some(name) = &project_name {
+        let val = match &project_desc {
+            Some(d) => format!("{name}（{d}）"),
+            None => name.clone(),
+        };
+        metadata.push(KeyValue {
+            label: "プロジェクト名".into(),
+            value: val,
+        });
+    }
+    if let Some(val) = &created {
+        metadata.push(KeyValue {
+            label: "作成日時".into(),
+            value: val.clone(),
+        });
+    }
+    if let Some(val) = &application {
+        metadata.push(KeyValue {
+            label: "作成ソフトウェア".into(),
+            value: val.clone(),
+        });
+    }
+    if let Some(val) = &units {
+        metadata.push(KeyValue {
+            label: "単位系".into(),
+            value: val.clone(),
+        });
+    }
+    if let Some(val) = &coord_sys {
+        metadata.push(KeyValue {
+            label: "座標系".into(),
+            value: val.clone(),
+        });
+    }
+    metadata.push(KeyValue {
+        label: "線形数 / サーフェス数".into(),
+        value: format!("{} / {}", align_rows.len(), surface_rows.len()),
+    });
+
+    let title = if let Some(name) = &project_name {
+        format!("{name}（J-LandXML）")
+    } else {
+        "J-LandXML / LandXML 3次元設計データ".into()
+    };
+
+    let mut sections = Vec::new();
+    if !align_rows.is_empty() {
+        sections.push(TableSection {
+            title: "線形 (Alignments) 一覧".into(),
+            headers: vec![
+                "線形名".into(),
+                "延長".into(),
+                "開始測点".into(),
+                "直線/曲線/緩和曲線".into(),
+                "縦断・横断".into(),
+            ],
+            rows: align_rows,
+        });
+    }
+    if !surface_rows.is_empty() {
+        sections.push(TableSection {
+            title: "地形・設計面 (Surfaces / TIN) 一覧".into(),
+            headers: vec![
+                "面名称".into(),
+                "種別".into(),
+                "点数".into(),
+                "三角形(Face)数".into(),
+                "標高範囲 (m)".into(),
+            ],
+            rows: surface_rows,
+        });
+    }
+    if !feature_rows.is_empty() {
+        sections.push(TableSection {
+            title: "J-LandXML 拡張属性 (Feature)".into(),
+            headers: vec!["コード / 名称".into(), "属性".into()],
+            rows: feature_rows,
+        });
+    }
+
+    let meters_per_unit = extract_meters_per_unit(root);
+    let preview_svg = if !drawn_aligns.is_empty() || !drawn_tris.is_empty() || !surface_pts_fallback.is_empty() {
+        Some(render_landxml_svg(
+            &title,
+            is_metric,
+            meters_per_unit,
+            &drawn_aligns,
+            &drawn_tris,
+            &surface_pts_fallback,
+        ))
+    } else {
+        None
+    };
+
+    let mut fields = Vec::new();
+    collect_summary_fields(root, "", &mut fields);
+
+    Ok(GovDocument {
+        kind: DocKind::LandXml,
+        format_id: Some("landxml".into()),
+        title,
+        root_element: root.tag_name().name().into(),
+        namespace: root_ns.map(str::to_owned),
+        stylesheet_href: parsed.stylesheet_href.map(str::to_owned),
+        metadata,
+        sections,
+        fields,
+        signatures: parsed.signatures(),
+        package_entries: Vec::new(),
+        preview_svg,
+        diagnostics: Vec::new(),
+    })
+}
+
+fn extract_units(root: Node<'_, '_>) -> Option<String> {
+    let units = root
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "Units")?;
+    let unit_child = units
+        .children()
+        .find(|n| n.is_element() && matches!(n.tag_name().name(), "Metric" | "Imperial"))?;
+    let mut parts = vec![unit_child.tag_name().name().to_owned()];
+    for (attr, label) in [
+        ("linearUnit", "長さ"),
+        ("areaUnit", "面積"),
+        ("volumeUnit", "体積"),
+        ("angularUnit", "角度"),
+    ] {
+        if let Some(v) = unit_child.attribute(attr).filter(|s| !s.trim().is_empty()) {
+            parts.push(format!("{label}={}", v.trim()));
+        }
+    }
+    Some(parts.join(" / "))
+}
+
+fn extract_coord_system(root: Node<'_, '_>) -> Option<String> {
+    let cs = root
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "CoordinateSystem")?;
+    let mut parts = Vec::new();
+    for attr in [
+        "horizontalCoordinateSystemName",
+        "horizontalDatum",
+        "verticalDatum",
+        "epsgCode",
+        "name",
+    ] {
+        if let Some(v) = cs.attribute(attr).filter(|s| !s.trim().is_empty()) {
+            parts.push(if attr == "epsgCode" {
+                format!("EPSG:{}", v.trim())
+            } else {
+                v.trim().to_owned()
+            });
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" / "))
+    }
+}
+
+fn child_coord_ne(parent: Node<'_, '_>, tag: &str) -> Option<(f64, f64)> {
+    let node = parent
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == tag)?;
+    let text = node.text()?;
+    let mut iter = text
+        .split_whitespace()
+        .filter_map(|s| s.parse::<f64>().ok())
+        .filter(|v| v.is_finite());
+    let n = iter.next()?;
+    let e = iter.next()?;
+    Some((n, e))
+}
+
+fn extract_meters_per_unit(root: Node<'_, '_>) -> f64 {
+    let Some(metric) = root
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "Units")
+        .and_then(|u| {
+            u.children()
+                .find(|n| n.is_element() && n.tag_name().name() == "Metric")
+        })
+    else {
+        return 1.0;
+    };
+    match metric
+        .attribute("linearUnit")
+        .unwrap_or("meter")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "millimeter" | "mm" => 0.001,
+        "centimeter" | "cm" => 0.01,
+        "kilometer" | "km" => 1000.0,
+        _ => 1.0,
+    }
+}
+
+fn sample_curve_points(
+    seg: Node<'_, '_>,
+    start: (f64, f64),
+    end: (f64, f64),
+    pts: &mut Vec<(f64, f64)>,
+) {
+    if let Some(center) = child_coord_ne(seg, "Center") {
+        let (cn, ce) = center;
+        let (dn1, de1) = (start.0 - cn, start.1 - ce);
+        let (dn2, de2) = (end.0 - cn, end.1 - ce);
+        let r1 = dn1.hypot(de1);
+        let r2 = dn2.hypot(de2);
+        if r1 > 1e-6 && r2 > 1e-6 {
+            let a1 = dn1.atan2(de1);
+            let a2 = dn2.atan2(de2);
+            let cw = seg
+                .attribute("rot")
+                .is_some_and(|r| r.eq_ignore_ascii_case("cw"));
+            let mut delta = a2 - a1;
+            if cw {
+                while delta >= 0.0 {
+                    delta -= std::f64::consts::TAU;
+                }
+            } else {
+                while delta <= 0.0 {
+                    delta += std::f64::consts::TAU;
+                }
+            }
+            let r = (r1 + r2) * 0.5;
+            let steps = 12usize;
+            for step in 1..steps {
+                if pts.len() >= MAX_ALIGN_POINTS {
+                    break;
+                }
+                let t = step as f64 / steps as f64;
+                let a = a1 + delta * t;
+                push_distinct(pts, (cn + r * a.sin(), ce + r * a.cos()));
+            }
+        }
+    } else if let Some(pi) = child_coord_ne(seg, "PI")
+        && pts.len() < MAX_ALIGN_POINTS
+    {
+        push_distinct(pts, pi);
+    }
+    if pts.len() < MAX_ALIGN_POINTS {
+        push_distinct(pts, end);
+    }
+}
+
+fn push_distinct(pts: &mut Vec<(f64, f64)>, pt: (f64, f64)) {
+    if let Some(&(ln, le)) = pts.last()
+        && (ln - pt.0).abs() < 1e-6
+        && (le - pt.1).abs() < 1e-6
+    {
+        return;
+    }
+    pts.push(pt);
+}
+
+fn collect_summary_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
+    if out.len() >= DEFAULT_MAX_FIELDS {
+        return;
+    }
+    let name = node.tag_name().name();
+    if matches!(name, "Pnts" | "Faces" | "Signature" | "QualifyingProperties") {
+        return;
+    }
+    let path = if prefix.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{prefix}/{name}")
+    };
+    let mut has_child_elem = false;
+    for child in node.children().filter(Node::is_element) {
+        has_child_elem = true;
+        collect_summary_fields(child, &path, out);
+    }
+    if !has_child_elem
+        && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty())
+    {
+        out.push(FieldEntry::new(path, truncate_chars(val, 160)));
+    }
+}
+
+fn render_landxml_svg(
+    title: &str,
+    is_metric: bool,
+    meters_per_unit: f64,
+    aligns: &[DrawnAlignment],
+    tris: &[DrawnTriangle],
+    pts_fallback: &[(f64, f64)],
+) -> String {
+    let width = 800.0_f64;
+    let height = 520.0_f64;
+    let map_left = 24.0_f64;
+    let map_top = 58.0_f64;
+    let map_w = 752.0_f64;
+    let map_h = 426.0_f64;
+
+    // LandXML coordinate order: Northing (X=North), Easting (Y=East).
+    let mut min_sx = f64::INFINITY;
+    let mut max_sx = f64::NEG_INFINITY;
+    let mut min_sy = f64::INFINITY;
+    let mut max_sy = f64::NEG_INFINITY;
+
+    let mut include = |n: f64, e: f64| {
+        let sx = e;
+        let sy = -n;
+        min_sx = min_sx.min(sx);
+        max_sx = max_sx.max(sx);
+        min_sy = min_sy.min(sy);
+        max_sy = max_sy.max(sy);
+    };
+    for tri in tris {
+        include(tri.p1.0, tri.p1.1);
+        include(tri.p2.0, tri.p2.1);
+        include(tri.p3.0, tri.p3.1);
+    }
+    for al in aligns {
+        for &(n, e) in &al.points {
+            include(n, e);
+        }
+    }
+    if tris.is_empty() && aligns.is_empty() {
+        for &(n, e) in pts_fallback {
+            include(n, e);
+        }
+    }
+
+    let span_x = (max_sx - min_sx).max(1e-6);
+    let span_y = (max_sy - min_sy).max(1e-6);
+    let pad = 26.0_f64;
+    let scale = ((map_w - 2.0 * pad) / span_x).min((map_h - 2.0 * pad) / span_y);
+    let drawn_w = span_x * scale;
+    let drawn_h = span_y * scale;
+    let off_x = map_left + (map_w - drawn_w) * 0.5;
+    let off_y = map_top + (map_h - drawn_h) * 0.5;
+
+    let to_svg = |n: f64, e: f64| -> (f64, f64) {
+        let sx = e;
+        let sy = -n;
+        (off_x + (sx - min_sx) * scale, off_y + (sy - min_sy) * scale)
+    };
+
+    let mut svg = String::new();
+    let _ = writeln!(
+        svg,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img">"#
+    );
+    let _ = writeln!(svg, "<title>{}</title>", escape_xml(title));
+    let _ = writeln!(
+        svg,
+        r##"<rect width="{width:.0}" height="{height:.0}" fill="#f8fafc"/>"##
+    );
+    let _ = writeln!(
+        svg,
+        r##"<rect width="{width:.0}" height="44" fill="#0f172a"/>"##
+    );
+    let _ = writeln!(
+        svg,
+        r##"<text x="20" y="27" fill="#f8fafc" font-family="sans-serif" font-size="14" font-weight="bold">{}</text>"##,
+        escape_xml(&truncate_chars(title, 38))
+    );
+
+    let badge = format!("線形 {} / TIN {}面", aligns.len(), tris.len());
+    let _ = writeln!(
+        svg,
+        r##"<rect x="576" y="10" width="204" height="24" rx="12" fill="#0369a1"/>"##
+    );
+    let _ = writeln!(
+        svg,
+        r##"<text x="678" y="26" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="11" font-weight="bold">{}</text>"##,
+        escape_xml(&badge)
+    );
+
+    let _ = writeln!(
+        svg,
+        r##"<rect x="{map_left:.0}" y="{map_top:.0}" width="{map_w:.0}" height="{map_h:.0}" rx="4" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>"##
+    );
+
+    // TIN surface triangles
+    for tri in tris {
+        let (x1, y1) = to_svg(tri.p1.0, tri.p1.1);
+        let (x2, y2) = to_svg(tri.p2.0, tri.p2.1);
+        let (x3, y3) = to_svg(tri.p3.0, tri.p3.1);
+        let _ = writeln!(
+            svg,
+            r##"<polygon points="{x1:.1},{y1:.1} {x2:.1},{y2:.1} {x3:.1},{y3:.1}" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.8"/>"##
+        );
+    }
+
+    if tris.is_empty() && !pts_fallback.is_empty() {
+        for &(n, e) in pts_fallback {
+            let (px, py) = to_svg(n, e);
+            let _ = writeln!(
+                svg,
+                r##"<circle cx="{px:.1}" cy="{py:.1}" r="2.0" fill="#64748b"/>"##
+            );
+        }
+    }
+
+    // Alignment centerlines
+    for al in aligns {
+        let mut pts_attr = String::new();
+        for (i, &(n, e)) in al.points.iter().enumerate() {
+            let (px, py) = to_svg(n, e);
+            if i > 0 {
+                pts_attr.push(' ');
+            }
+            let _ = write!(pts_attr, "{px:.1},{py:.1}");
+        }
+        let _ = writeln!(
+            svg,
+            r##"<polyline points="{pts_attr}" fill="none" stroke="#1d4ed8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>"##
+        );
+        if let Some(&(sn, se)) = al.points.first() {
+            let (sx, sy) = to_svg(sn, se);
+            let _ = writeln!(
+                svg,
+                r##"<circle cx="{sx:.1}" cy="{sy:.1}" r="4.0" fill="#dc2626" stroke="#ffffff" stroke-width="1"/>"##
+            );
+            let _ = writeln!(
+                svg,
+                r##"<text x="{:.1}" y="{:.1}" fill="#1e3a8a" font-family="sans-serif" font-size="10" font-weight="bold">{}</text>"##,
+                sx + 7.0,
+                sy - 6.0,
+                escape_xml(&truncate_chars(&al.name, 16))
+            );
+        }
+        if let Some(&(en, ee)) = al.points.last() {
+            let (ex, ey) = to_svg(en, ee);
+            let _ = writeln!(
+                svg,
+                r##"<circle cx="{ex:.1}" cy="{ey:.1}" r="3.5" fill="#dc2626" stroke="#ffffff" stroke-width="1"/>"##
+            );
+        }
+    }
+
+    // North arrow
+    super::geo_svg::draw_north_arrow(&mut svg, map_left + map_w - 30.0, map_top + 46.0);
+
+    // Metric scale bar
+    if is_metric {
+        super::geo_svg::draw_metric_scale_bar(&mut svg, map_left, 500.0, scale, meters_per_unit);
+    }
+
+    let _ = writeln!(
+        svg,
+        r##"<text x="776" y="504" text-anchor="end" fill="#64748b" font-family="sans-serif" font-size="10">J-LandXML / LandXML 平面線形・TIN ビュー</text>"##
+    );
+    svg.push_str("</svg>\n");
+    svg
+}

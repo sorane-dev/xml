@@ -61,6 +61,8 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
         "ISO 20022 振込・送金依頼 (pain.001)"
     } else if ns.contains("pain.002") {
         "ISO 20022 支払ステータス報告 (pain.002)"
+    } else if ns.contains("pacs.008") {
+        "ISO 20022 金融機関間顧客送金 (pacs.008)"
     } else if ns.contains("camt.052") {
         "ISO 20022 口座入出金速報 (camt.052)"
     } else if ns.contains("camt.053") {
@@ -290,6 +292,38 @@ fn collect_credit_transfers(root: Node<'_, '_>) -> Vec<Vec<String>> {
                 exec_dt.to_owned(),
                 rmt,
             ]);
+        }
+    }
+    for fi in root
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "FIToFICstmrCdtTrf")
+    {
+        for tx in fi
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "CdtTrfTxInf")
+        {
+            if rows.len() >= DEFAULT_MAX_FIELDS {
+                return rows;
+            }
+            let pmt_id = child_by_local(tx, "PmtId");
+            let id = pmt_id
+                .and_then(|p| child_text(p, "EndToEndId").or_else(|| child_text(p, "TxId")))
+                .unwrap_or("-");
+            let creditor = child_by_local(tx, "Cdtr")
+                .and_then(|c| child_text(c, "Nm"))
+                .unwrap_or("-");
+            let debtor = child_by_local(tx, "Dbtr")
+                .and_then(|d| child_text(d, "Nm"));
+            let party = match debtor {
+                Some(d) => format!("{d} → {creditor}"),
+                None => creditor.to_owned(),
+            };
+            let amount = child_by_local(tx, "IntrBkSttlmAmt")
+                .map(format_iso_amount)
+                .unwrap_or_else(|| "-".into());
+            let sttlm_dt = child_text(tx, "IntrBkSttlmDt").unwrap_or("-");
+            let rmt = extract_remittance(tx).unwrap_or_else(|| "-".into());
+            rows.push(vec![id.to_owned(), party, amount, sttlm_dt.to_owned(), rmt]);
         }
     }
     rows

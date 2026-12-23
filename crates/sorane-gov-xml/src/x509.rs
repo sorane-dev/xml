@@ -135,6 +135,10 @@ pub fn detect_japanese_authority_hint(
     }
     if lower.contains("gpki")
         || lower.contains("government public key infrastructure")
+        || lower.contains("japanese government root ca")
+        || lower.contains("officialstatus sub ca")
+        || lower.contains("organization sub ca")
+        || lower.contains("ntrjp-8000012010038")
         || lower.contains("applicationca")
         || lower.contains("bridgeca")
         || combined.contains("政府認証基盤")
@@ -193,6 +197,7 @@ fn parse_name(mut body: &[u8]) -> Option<ParsedName> {
                 "2.5.4.11" => "OU",
                 "2.5.4.5" => "serialNumber",
                 "2.5.4.9" => "street",
+                "2.5.4.97" => "organizationIdentifier",
                 "1.2.840.113549.1.9.1" => "emailAddress",
                 other => other,
             };

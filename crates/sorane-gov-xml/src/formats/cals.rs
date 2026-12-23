@@ -17,10 +17,23 @@ const CALS_MARKERS: &[&str] = &[
     "<図面情報",
     "<写真情報",
     "<報告書ファイル情報",
-    "INDEX_D",
-    "INDEX_C",
-    "DRAWING",
-    "PHOTO",
+    "<reportdata",
+    "<photodata",
+    "<drawdata",
+    "<index_d",
+    "<index_c",
+    "<drawing",
+    "<photo",
+];
+
+const CALS_DTD_MARKERS: &[&str] = &[
+    "index_d.dtd",
+    "index_c.dtd",
+    "drawing.dtd",
+    "photo.dtd",
+    "report.dtd",
+    "drawings.dtd",
+    "photos.dtd",
 ];
 
 /// Return true if bytes appear to be a CALS/EC electronic delivery XML document.
@@ -29,7 +42,16 @@ pub fn is_cals_xml(data: &[u8]) -> bool {
         return false;
     }
     let head = sniff_head(data, 2048);
-    CALS_MARKERS.iter().any(|m| head.contains(m))
+    if CALS_MARKERS.iter().any(|m| head.contains(m)) {
+        return true;
+    }
+    let lower = head.to_ascii_lowercase();
+    CALS_DTD_MARKERS.iter().any(|m| lower.contains(m))
+        || lower.contains("<reportdata")
+        || lower.contains("<photodata")
+        || lower.contains("<drawdata")
+        || lower.contains("<index_d")
+        || lower.contains("<index_c")
 }
 
 type RecordPairs = Vec<(String, String)>;

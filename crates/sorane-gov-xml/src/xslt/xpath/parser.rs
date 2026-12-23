@@ -1,0 +1,489 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+use super::lexer::{Tok, tokenize};
+use super::{Axis, BinOp, Expr, NodeTest, PatternBranch, Step};
+use crate::error::GovXmlError;
+
+struct Parser {
+    toks: Vec<Tok>,
+    pos: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<&Tok> {
+        self.toks.get(self.pos)
+    }
+
+    fn peek_at(&self, offset: usize) -> Option<&Tok> {
+        self.toks.get(self.pos + offset)
+    }
+
+    fn next(&mut self) -> Option<Tok> {
+        let tok = self.toks.get(self.pos).cloned();
+        if tok.is_some() {
+            self.pos += 1;
+        }
+        tok
+    }
+
+    fn eat(&mut self, expected: &Tok) -> bool {
+        if self.peek() == Some(expected) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect(&mut self, expected: &Tok) -> Result<(), GovXmlError> {
+        if self.eat(expected) {
+            Ok(())
+        } else {
+            Err(GovXmlError::Xslt(format!(
+                "expected {expected:?} in XPath, got {:?}",
+                self.peek()
+            )))
+        }
+    }
+
+    fn parse_or(&mut self) -> Result<Expr, GovXmlError> {
+        let mut left = self.parse_and()?;
+        while matches!(self.peek(), Some(Tok::Name(n)) if n == "or") {
+            self.pos += 1;
+            let right = self.parse_and()?;
+            left = Expr::Binary {
+                op: BinOp::Or,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_and(&mut self) -> Result<Expr, GovXmlError> {
+        let mut left = self.parse_eq()?;
+        while matches!(self.peek(), Some(Tok::Name(n)) if n == "and") {
+            self.pos += 1;
+            let right = self.parse_eq()?;
+            left = Expr::Binary {
+                op: BinOp::And,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_eq(&mut self) -> Result<Expr, GovXmlError> {
+        let mut left = self.parse_rel()?;
+        loop {
+            let op = match self.peek() {
+                Some(Tok::Eq) => BinOp::Eq,
+                Some(Tok::Neq) => BinOp::Neq,
+                _ => break,
+            };
+            self.pos += 1;
+            let right = self.parse_rel()?;
+            left = Expr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_rel(&mut self) -> Result<Expr, GovXmlError> {
+        let mut left = self.parse_add()?;
+        loop {
+            let op = match self.peek() {
+                Some(Tok::Lt) => BinOp::Lt,
+                Some(Tok::Le) => BinOp::Le,
+                Some(Tok::Gt) => BinOp::Gt,
+                Some(Tok::Ge) => BinOp::Ge,
+                _ => break,
+            };
+            self.pos += 1;
+            let right = self.parse_add()?;
+            left = Expr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_add(&mut self) -> Result<Expr, GovXmlError> {
+        let mut left = self.parse_mul()?;
+        loop {
+            let op = match self.peek() {
+                Some(Tok::Plus) => BinOp::Add,
+                Some(Tok::Minus) => BinOp::Sub,
+                _ => break,
+            };
+            self.pos += 1;
+            let right = self.parse_mul()?;
+            left = Expr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_mul(&mut self) -> Result<Expr, GovXmlError> {
+        let mut left = self.parse_unary()?;
+        loop {
+            let op = match self.peek() {
+                Some(Tok::Star) => BinOp::Mul,
+                Some(Tok::Name(n)) if n == "div" => BinOp::Div,
+                Some(Tok::Name(n)) if n == "mod" => BinOp::Mod,
+                _ => break,
+            };
+            self.pos += 1;
+            let right = self.parse_unary()?;
+            left = Expr::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_unary(&mut self) -> Result<Expr, GovXmlError> {
+        if self.eat(&Tok::Minus) {
+            return Ok(Expr::Neg(Box::new(self.parse_unary()?)));
+        }
+        self.parse_union()
+    }
+
+    fn parse_union(&mut self) -> Result<Expr, GovXmlError> {
+        let mut left = self.parse_path_expr()?;
+        while self.eat(&Tok::Pipe) {
+            let right = self.parse_path_expr()?;
+            left = Expr::Union(Box::new(left), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn parse_path_expr(&mut self) -> Result<Expr, GovXmlError> {
+        match self.peek() {
+            Some(Tok::Slash) => {
+                self.pos += 1;
+                let mut steps = Vec::new();
+                if self.starts_step() {
+                    self.parse_relative_steps(&mut steps)?;
+                }
+                return Ok(Expr::Path {
+                    absolute: true,
+                    steps,
+                });
+            }
+            Some(Tok::DoubleSlash) => {
+                self.pos += 1;
+                let mut steps = vec![Step {
+                    axis: Axis::DescendantOrSelf,
+                    test: NodeTest::Node,
+                    predicates: Vec::new(),
+                }];
+                self.parse_relative_steps(&mut steps)?;
+                return Ok(Expr::Path {
+                    absolute: true,
+                    steps,
+                });
+            }
+            _ => {}
+        }
+
+        // Check if this is a FilterExpr (literal, number, $var, parenthesized expr, or function call
+        // that is NOT a node-type test like text(), node(), comment(), processing-instruction()).
+        let is_primary = match self.peek() {
+            Some(Tok::Literal(_) | Tok::Number(_) | Tok::Dollar | Tok::LParen) => true,
+            Some(Tok::Name(n)) => self.peek_at(1) == Some(&Tok::LParen) && !is_node_type_test(n),
+            _ => false,
+        };
+
+        if is_primary {
+            let expr = self.parse_primary()?;
+            let mut predicates = Vec::new();
+            while self.eat(&Tok::LBracket) {
+                predicates.push(self.parse_or()?);
+                self.expect(&Tok::RBracket)?;
+            }
+            let mut steps = Vec::new();
+            if self.eat(&Tok::Slash) {
+                self.parse_relative_steps(&mut steps)?;
+            } else if self.eat(&Tok::DoubleSlash) {
+                steps.push(Step {
+                    axis: Axis::DescendantOrSelf,
+                    test: NodeTest::Node,
+                    predicates: Vec::new(),
+                });
+                self.parse_relative_steps(&mut steps)?;
+            }
+            if predicates.is_empty() && steps.is_empty() {
+                return Ok(expr);
+            }
+            return Ok(Expr::Filter {
+                expr: Box::new(expr),
+                predicates,
+                steps,
+            });
+        }
+
+        let mut steps = Vec::new();
+        self.parse_relative_steps(&mut steps)?;
+        Ok(Expr::Path {
+            absolute: false,
+            steps,
+        })
+    }
+
+    fn parse_primary(&mut self) -> Result<Expr, GovXmlError> {
+        match self.next() {
+            Some(Tok::Literal(s)) => Ok(Expr::Literal(s)),
+            Some(Tok::Number(n)) => Ok(Expr::Number(n)),
+            Some(Tok::Dollar) => match self.next() {
+                Some(Tok::Name(name)) => Ok(Expr::VarRef(name)),
+                other => Err(GovXmlError::Xslt(format!(
+                    "expected variable name after '$', got {other:?}"
+                ))),
+            },
+            Some(Tok::LParen) => {
+                let inner = self.parse_or()?;
+                self.expect(&Tok::RParen)?;
+                Ok(inner)
+            }
+            Some(Tok::Name(name)) => {
+                self.expect(&Tok::LParen)?;
+                let mut args = Vec::new();
+                if !self.eat(&Tok::RParen) {
+                    loop {
+                        args.push(self.parse_or()?);
+                        if !self.eat(&Tok::Comma) {
+                            break;
+                        }
+                    }
+                    self.expect(&Tok::RParen)?;
+                }
+                Ok(Expr::FuncCall { name, args })
+            }
+            other => Err(GovXmlError::Xslt(format!(
+                "unexpected token in XPath primary expression: {other:?}"
+            ))),
+        }
+    }
+
+    fn starts_step(&self) -> bool {
+        matches!(
+            self.peek(),
+            Some(Tok::Name(_) | Tok::Star | Tok::At | Tok::Dot | Tok::DoubleDot)
+        )
+    }
+
+    fn parse_relative_steps(&mut self, steps: &mut Vec<Step>) -> Result<(), GovXmlError> {
+        loop {
+            steps.push(self.parse_step()?);
+            if self.eat(&Tok::Slash) {
+                continue;
+            }
+            if self.eat(&Tok::DoubleSlash) {
+                steps.push(Step {
+                    axis: Axis::DescendantOrSelf,
+                    test: NodeTest::Node,
+                    predicates: Vec::new(),
+                });
+                continue;
+            }
+            break;
+        }
+        Ok(())
+    }
+
+    fn parse_step(&mut self) -> Result<Step, GovXmlError> {
+        match self.peek() {
+            Some(Tok::Dot) => {
+                self.pos += 1;
+                return Ok(Step {
+                    axis: Axis::SelfAxis,
+                    test: NodeTest::Node,
+                    predicates: Vec::new(),
+                });
+            }
+            Some(Tok::DoubleDot) => {
+                self.pos += 1;
+                return Ok(Step {
+                    axis: Axis::Parent,
+                    test: NodeTest::Node,
+                    predicates: Vec::new(),
+                });
+            }
+            _ => {}
+        }
+
+        let axis = if self.eat(&Tok::At) {
+            Axis::Attribute
+        } else if let Some(Tok::Name(axis_name)) = self.peek()
+            && self.peek_at(1) == Some(&Tok::ColonColon)
+        {
+            let axis = match axis_name.as_str() {
+                "child" => Axis::Child,
+                "attribute" => Axis::Attribute,
+                "self" => Axis::SelfAxis,
+                "parent" => Axis::Parent,
+                "descendant" => Axis::Descendant,
+                "descendant-or-self" => Axis::DescendantOrSelf,
+                "ancestor" => Axis::Ancestor,
+                "ancestor-or-self" => Axis::AncestorOrSelf,
+                "following-sibling" => Axis::FollowingSibling,
+                "preceding-sibling" => Axis::PrecedingSibling,
+                "following" => Axis::Following,
+                "preceding" => Axis::Preceding,
+                other => {
+                    return Err(GovXmlError::Xslt(format!(
+                        "unsupported XPath axis '{other}::'"
+                    )));
+                }
+            };
+            self.pos += 2;
+            axis
+        } else {
+            Axis::Child
+        };
+
+        let test = self.parse_node_test()?;
+        let mut predicates = Vec::new();
+        while self.eat(&Tok::LBracket) {
+            predicates.push(self.parse_or()?);
+            self.expect(&Tok::RBracket)?;
+        }
+        Ok(Step {
+            axis,
+            test,
+            predicates,
+        })
+    }
+
+    fn parse_node_test(&mut self) -> Result<NodeTest, GovXmlError> {
+        match self.next() {
+            Some(Tok::Star) => Ok(NodeTest::Any),
+            Some(Tok::Name(name)) => {
+                if self.peek() == Some(&Tok::LParen) && is_node_type_test(&name) {
+                    self.pos += 1;
+                    let arg = if name == "processing-instruction" {
+                        match self.peek() {
+                            Some(Tok::Literal(s)) => {
+                                let s = s.clone();
+                                self.pos += 1;
+                                Some(s)
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    self.expect(&Tok::RParen)?;
+                    return Ok(match name.as_str() {
+                        "text" => NodeTest::Text,
+                        "node" => NodeTest::Node,
+                        "comment" => NodeTest::Comment,
+                        _ => NodeTest::ProcessingInstruction(arg),
+                    });
+                }
+                if name.ends_with(":*") {
+                    return Ok(NodeTest::PrefixWildcard(
+                        name.trim_end_matches(":*").to_owned(),
+                    ));
+                }
+                if let Some((prefix, local)) = name.split_once(':') {
+                    Ok(NodeTest::Name {
+                        prefix: Some(prefix.to_owned()),
+                        local: local.to_owned(),
+                    })
+                } else {
+                    Ok(NodeTest::Name {
+                        prefix: None,
+                        local: name,
+                    })
+                }
+            }
+            other => Err(GovXmlError::Xslt(format!(
+                "expected XPath node test, got {other:?}"
+            ))),
+        }
+    }
+}
+
+fn is_node_type_test(name: &str) -> bool {
+    matches!(name, "text" | "node" | "comment" | "processing-instruction")
+}
+
+/// Parse an XPath 1.0 expression string.
+pub fn parse_expr(input: &str) -> Result<Expr, GovXmlError> {
+    let toks = tokenize(input)?;
+    if toks.is_empty() {
+        return Err(GovXmlError::Xslt("empty XPath expression".into()));
+    }
+    let mut parser = Parser { toks, pos: 0 };
+    let expr = parser.parse_or()?;
+    if parser.pos < parser.toks.len() {
+        return Err(GovXmlError::Xslt(format!(
+            "unexpected trailing token in XPath '{input}': {:?}",
+            parser.peek()
+        )));
+    }
+    Ok(expr)
+}
+
+/// Parse an XSLT `match` pattern into priority-annotated branches.
+pub fn parse_pattern(input: &str) -> Result<Vec<PatternBranch>, GovXmlError> {
+    let expr = parse_expr(input)?;
+    let mut branches = Vec::new();
+    flatten_pattern(expr, &mut branches)?;
+    Ok(branches)
+}
+
+fn flatten_pattern(expr: Expr, out: &mut Vec<PatternBranch>) -> Result<(), GovXmlError> {
+    match expr {
+        Expr::Union(l, r) => {
+            flatten_pattern(*l, out)?;
+            flatten_pattern(*r, out)?;
+            Ok(())
+        }
+        Expr::Path { absolute, steps } => {
+            let priority = default_pattern_priority(absolute, &steps);
+            out.push(PatternBranch {
+                absolute,
+                steps,
+                priority,
+            });
+            Ok(())
+        }
+        _ => Err(GovXmlError::Xslt("unsupported XSLT match pattern".into())),
+    }
+}
+
+fn default_pattern_priority(absolute: bool, steps: &[Step]) -> f64 {
+    if absolute && steps.is_empty() {
+        return 0.5;
+    }
+    if steps.len() == 1 && !absolute {
+        let s = &steps[0];
+        if !s.predicates.is_empty() {
+            return 0.5;
+        }
+        return match &s.test {
+            NodeTest::Name { .. } => 0.0,
+            NodeTest::PrefixWildcard(_) => -0.25,
+            NodeTest::Any
+            | NodeTest::Text
+            | NodeTest::Node
+            | NodeTest::Comment
+            | NodeTest::ProcessingInstruction(_) => -0.5,
+        };
+    }
+    0.5
+}

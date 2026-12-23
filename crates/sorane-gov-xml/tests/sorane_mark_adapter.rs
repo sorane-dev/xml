@@ -652,3 +652,22 @@ fn gov_document_to_blocks_emits_diagnostics() {
         "missing xsl diagnostic text: {flat}"
     );
 }
+
+#[test]
+fn supported_fence_languages_matches_builtin_registry() {
+    use sorane_gov_xml::{FormatRegistry, SUPPORTED_FENCE_LANGUAGES};
+    use std::collections::BTreeSet;
+
+    let mut seen = BTreeSet::new();
+    for &lang in SUPPORTED_FENCE_LANGUAGES {
+        assert!(
+            seen.insert(lang.to_owned()),
+            "duplicate entry in SUPPORTED_FENCE_LANGUAGES: {lang}"
+        );
+    }
+    let expected: BTreeSet<String> = FormatRegistry::builtin()
+        .all_fence_languages()
+        .into_iter()
+        .collect();
+    assert_eq!(seen, expected);
+}

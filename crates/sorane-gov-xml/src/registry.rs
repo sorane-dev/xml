@@ -530,6 +530,18 @@ impl FormatRegistry {
             .any(|entry| entry.handler.matches_fence_language(&lower))
     }
 
+    /// Return a sorted, deduplicated list of `"gov-xml"` and all fence languages claimed by registered handlers.
+    pub fn all_fence_languages(&self) -> Vec<String> {
+        let mut langs = std::collections::BTreeSet::new();
+        langs.insert("gov-xml".to_owned());
+        for entry in &self.handlers {
+            for &lang in entry.handler.fence_languages() {
+                langs.insert(lang.trim().to_ascii_lowercase());
+            }
+        }
+        langs.into_iter().collect()
+    }
+
     /// Detect the [`DocKind`] from raw XML or ZIP bytes using priority-ordered handlers.
     pub fn detect_kind(&self, bytes: &[u8]) -> Option<DocKind> {
         if bytes.is_empty() {

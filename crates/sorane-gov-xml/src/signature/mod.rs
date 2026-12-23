@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod certificate;
 mod cms;
 #[cfg(feature = "zip")]
 pub mod egov;

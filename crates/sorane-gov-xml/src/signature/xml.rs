@@ -8,7 +8,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use bergshamra_c14n::{C14nMode, C14nSink, canonicalize_doc_to};
 use bergshamra_xml::{
     Document, NodeId, NodeKind, NodeSet, XmlDocument,
-    document::{is_ncname, validate_document_qnames},
+    document::{IdAttrMatcher, is_ncname, validate_document_qnames},
     uppsala,
 };
 use percent_encoding::percent_decode_str;
@@ -26,6 +26,7 @@ use x509_cert::{
 
 use super::{
     SignatureCheck, SignatureValidation, SignerTrust,
+    certificate::EmbeddedCertificate,
     pki::CertificatePathReport,
     pki::CertificateValidator,
     timestamp::{TimestampEvidence, signer_paths},
@@ -96,8 +97,14 @@ pub struct XmlSignatureVerification {
     pub signature_value: SignatureCheck,
     /// SHA-256 of the embedded certificate that supplied the matching key.
     pub matching_certificate_sha256: Option<String>,
+    /// Display attributes of embedded certificates and their relationship to the signature key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embedded_certificates: Vec<EmbeddedCertificate>,
     /// Digest results for direct SignedInfo references.
     pub references: Vec<XmlReferenceCheck>,
+    /// Whether a verified reference covers the direct BODY of an issued cover XML.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub covers_issued_body: bool,
     /// Trust assessment of the certificate, independent of the integrity checks.
     pub signer_trust: SignerTrust,
     /// Digest binding of the matching signer certificate in signed XAdES properties.
@@ -170,7 +177,25 @@ pub(super) type PackageDigest<'a> =
 pub(super) fn verify_xml(
     bytes: &[u8],
     policy: SignatureValidation<'_>,
+    package_digest: Option<&mut PackageDigest<'_>>,
+) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
+    verify_xml_inner(bytes, policy, package_digest, false)
+}
+
+#[cfg(feature = "zip")]
+pub(super) fn verify_issued_xml(
+    bytes: &[u8],
+    policy: SignatureValidation<'_>,
+    package_digest: &mut PackageDigest<'_>,
+) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
+    verify_xml_inner(bytes, policy, Some(package_digest), true)
+}
+
+fn verify_xml_inner(
+    bytes: &[u8],
+    policy: SignatureValidation<'_>,
     mut package_digest: Option<&mut PackageDigest<'_>>,
+    issued_only: bool,
 ) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
     if bytes.len() > MAX_XML_SIGNATURE_INPUT_BYTES {
         return Err(GovXmlError::SizeLimit(format!(
@@ -184,6 +209,21 @@ pub(super) fn verify_xml(
             .with_max_bytes(MAX_XML_SIGNATURE_INPUT_BYTES)
             .with_doctype_policy(DoctypePolicy::RejectAll),
     )?;
+    let root = parsed.root_element();
+    let issued = root.tag_name().namespace().is_none()
+        && root.has_tag_name("DOC")
+        && root.children().any(|node| node.has_tag_name("FRONT"))
+        && root
+            .children()
+            .filter(|node| node.has_tag_name("BODY"))
+            .count()
+            == 1
+        && root
+            .children()
+            .any(|node| node.has_tag_name((XMLDSIG_NS, "Signature")));
+    if issued_only && !issued {
+        return Ok(Vec::new());
+    }
     if parsed
         .descendants()
         .any(|node| node.ancestors().nth(MAX_XML_DEPTH).is_some())
@@ -195,7 +235,13 @@ pub(super) fn verify_xml(
     drop(parsed);
 
     let doc = uppsala::parse(&xml).map_err(|error| GovXmlError::XmlParse(error.to_string()))?;
-    let signatures = XmlDocument::find_elements(&doc, XMLDSIG_NS, "Signature");
+    let signatures = if issued_only {
+        doc.document_element()
+            .map(|root| doc.child_elements_by_name_ns(root, XMLDSIG_NS, "Signature"))
+            .unwrap_or_default()
+    } else {
+        XmlDocument::find_elements(&doc, XMLDSIG_NS, "Signature")
+    };
     if signatures.is_empty() {
         return Ok(Vec::new());
     }
@@ -210,14 +256,30 @@ pub(super) fn verify_xml(
         )));
     }
     validate_document_qnames(&doc).map_err(|error| GovXmlError::XmlParse(error.to_string()))?;
-    let ids = XmlDocument::build_default_id_map(&doc)
-        .map_err(|error| GovXmlError::XmlParse(error.to_string()))?;
+    let ids = if issued {
+        IdTargets::for_issued_document(&doc)
+    } else {
+        let unique = XmlDocument::build_default_id_map(&doc)
+            .map_err(|error| GovXmlError::XmlParse(error.to_string()))?;
+        IdTargets::Unique(unique)
+    };
 
+    let body = issued
+        .then(|| {
+            doc.document_element().and_then(|root| {
+                doc.children_iter(root).find(|&node| {
+                    doc.element(node).is_some_and(|element| {
+                        element.name.local_name == "BODY" && element.name.namespace_uri.is_none()
+                    })
+                })
+            })
+        })
+        .flatten();
     let mut count = 0;
     signatures
         .into_iter()
         .map(|signature| {
-            verify_signature(
+            let mut report = verify_signature(
                 &doc,
                 &ids,
                 signature,
@@ -225,14 +287,74 @@ pub(super) fn verify_xml(
                 reference_limit,
                 policy,
                 &mut package_digest,
-            )
+            )?;
+            if let Some(body) = body
+                && report.signature_value == SignatureCheck::Match
+            {
+                report.covers_issued_body = report.references.iter().any(|reference| {
+                    reference.digest == SignatureCheck::Match
+                        && match &reference.target {
+                            Some(XmlReferenceTarget::Document) => true,
+                            Some(XmlReferenceTarget::Element { id, .. }) => {
+                                ids.resolve(id) == Ok(body)
+                            }
+                            _ => false,
+                        }
+                });
+            }
+            Ok(report)
         })
         .collect()
 }
 
+enum IdTargets {
+    Unique(HashMap<String, NodeId>),
+    Issued(HashMap<String, Option<NodeId>>),
+}
+
+impl IdTargets {
+    fn for_issued_document(doc: &Document<'_>) -> Self {
+        // Issued DOC files can repeat ordinary ID attributes (for example,
+        // organization codes). Resolve a fragment only when its own ID is unique.
+        let matcher = IdAttrMatcher::new(["Id", "ID", "id"]);
+        let mut targets = HashMap::new();
+        for node in doc
+            .descendants(doc.root())
+            .into_iter()
+            .filter(|&node| doc.has_attributes(node))
+        {
+            doc.for_each_attribute_full(node, |namespace, _, local, value| {
+                if matcher.matches(namespace, local) {
+                    targets
+                        .entry(value.to_owned())
+                        .and_modify(|existing| {
+                            if *existing != Some(node) {
+                                *existing = None;
+                            }
+                        })
+                        .or_insert(Some(node));
+                }
+            });
+        }
+        Self::Issued(targets)
+    }
+
+    fn resolve(&self, id: &str) -> Result<NodeId, SignatureCheck> {
+        let target = match self {
+            Self::Unique(targets) => targets.get(id).copied(),
+            Self::Issued(targets) => match targets.get(id) {
+                Some(Some(node)) => Some(*node),
+                Some(None) => return Err(unavailable("ambiguous reference target ID")),
+                None => None,
+            },
+        };
+        target.ok_or_else(|| unavailable("reference target is missing"))
+    }
+}
+
 fn verify_signature(
     doc: &Document<'_>,
-    ids: &HashMap<String, NodeId>,
+    ids: &IdTargets,
     signature: NodeId,
     count: &mut usize,
     reference_limit: usize,
@@ -243,7 +365,9 @@ fn verify_signature(
         id: attr(doc, signature, "Id").map(str::to_owned),
         signature_value: unavailable("expected one SignedInfo element"),
         matching_certificate_sha256: None,
+        embedded_certificates: Vec::new(),
         references: Vec::new(),
+        covers_issued_body: false,
         signer_trust: SignerTrust::NotEvaluated,
         xades_signer_certificate: None,
         certificate_path: None,
@@ -281,6 +405,8 @@ fn verify_signature(
     match verify_signature_value(doc, signature, signed_info, *canonicalization, *method) {
         Ok(mut certificates) => {
             result.signature_value = SignatureCheck::Match;
+            result.embedded_certificates =
+                EmbeddedCertificate::for_signers(&certificates.matching, &certificates.other);
             result.timestamps = xades::timestamps(doc, signature, policy.tsa);
             let key_match = match certificates.matching.as_slice() {
                 [der] => Some(hex::encode(Sha256::digest(der))),
@@ -421,7 +547,7 @@ fn verify_signature_value(
 
 fn verify_reference(
     doc: &Document<'_>,
-    ids: &HashMap<String, NodeId>,
+    ids: &IdTargets,
     signature: NodeId,
     reference: NodeId,
     package_digest: &mut Option<&mut PackageDigest<'_>>,
@@ -459,7 +585,7 @@ fn verify_reference(
 
 fn reference_digest(
     doc: &Document<'_>,
-    ids: &HashMap<String, NodeId>,
+    ids: &IdTargets,
     signature: NodeId,
     reference: NodeId,
     uri: &str,
@@ -501,10 +627,7 @@ fn reference_digest(
                 "reference fragment is outside the supported ID syntax",
             ));
         }
-        let target = ids
-            .get(id.as_ref())
-            .copied()
-            .ok_or_else(|| unavailable("reference target is missing"))?;
+        let target = ids.resolve(&id)?;
         let element = doc
             .element(target)
             .ok_or_else(|| unavailable("reference target is not an element"))?;

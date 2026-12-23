@@ -234,15 +234,23 @@ impl GovDocument {
 
     /// Render a standalone print-ready HTML document embedding [`DEFAULT_PRINT_CSS`].
     pub fn to_printable_html(&self) -> String {
+        self.printable_html(true)
+    }
+
+    pub(crate) fn printable_html(&self, show_signature_metadata: bool) -> String {
         format!(
             "<!doctype html><html lang=\"ja\"><head><meta charset=\"UTF-8\"><title>{}</title><style>{DEFAULT_PRINT_CSS}</style></head><body>{}</body></html>",
             escape_html(&self.title),
-            self.to_html()
+            self.html_fragment(show_signature_metadata)
         )
     }
 
     /// Render this document as a self-contained semantic HTML fragment (`<section class="sorane-gov-doc">`).
     pub fn to_html(&self) -> String {
+        self.html_fragment(true)
+    }
+
+    fn html_fragment(&self, show_signature_metadata: bool) -> String {
         let mut html = String::new();
         let _ = write!(
             html,
@@ -255,15 +263,17 @@ impl GovDocument {
             r#"<span class="sorane-gov-kind">{}</span>"#,
             escape_html(self.kind.label())
         );
-        let sig_badge = if self.signatures.is_empty() {
-            r#"<span class="sorane-gov-sig sorane-gov-sig-none">XML署名なし</span>"#.to_owned()
-        } else {
-            format!(
-                r#"<span class="sorane-gov-sig sorane-gov-sig-present">XML署名 {}件（未検証）</span>"#,
-                self.signatures.len()
-            )
-        };
-        html.push_str(&sig_badge);
+        if show_signature_metadata {
+            let sig_badge = if self.signatures.is_empty() {
+                r#"<span class="sorane-gov-sig sorane-gov-sig-none">XML署名なし</span>"#.to_owned()
+            } else {
+                format!(
+                    r#"<span class="sorane-gov-sig sorane-gov-sig-present">XML署名 {}件（未検証）</span>"#,
+                    self.signatures.len()
+                )
+            };
+            html.push_str(&sig_badge);
+        }
         let _ = write!(html, "<h3>{}</h3>", escape_html(&self.title));
         html.push_str("</header>");
 
@@ -337,7 +347,7 @@ impl GovDocument {
             html.push_str("</tbody></table></section>");
         }
 
-        if !self.signatures.is_empty() {
+        if show_signature_metadata && !self.signatures.is_empty() {
             html.push_str(
                 r#"<section class="sorane-gov-section sorane-gov-signatures"><h4>電子署名・証明書メタデータ</h4>"#,
             );

@@ -94,3 +94,72 @@ fn cli_verifies_zip_and_returns_failure_for_missing_attachment() {
         assert!(result["covered_entries"].is_array());
     }
 }
+
+const ISSUED: &str = include_str!("signature-fixtures/egov-issued-cover.xml");
+const ISSUED_ATTACHMENT: &[u8] = b"Example issued attachment\r\n";
+
+#[test]
+fn verifies_issued_cover_and_attachment_in_a_bulk_download() {
+    let issued = build_zip(&[
+        (b"documents/notice.xml", true, ISSUED.as_bytes()),
+        ("documents/添付.txt".as_bytes(), true, ISSUED_ATTACHMENT),
+    ]);
+    let archive = build_zip(&[(b"bulk/notice.ZiP", true, &issued)]);
+    let report = verify_egov_zip(&archive, None).unwrap();
+    assert!(report.integrity_matches(), "{report:?}");
+    let [source] = report.sources.as_slice() else {
+        panic!("expected the issued cover XML");
+    };
+    assert!(source.issued_document);
+    assert_eq!(source.name, "bulk/notice/documents/notice.xml");
+    assert!(source.signatures[0].covers_issued_body);
+    assert_eq!(report.covered_entries, ["bulk/notice/documents/添付.txt"]);
+}
+
+#[test]
+fn separates_a_matching_cover_signature_from_a_mismatched_attachment() {
+    let archive = build_zip(&[
+        (b"notice.xml", true, ISSUED.as_bytes()),
+        ("添付.txt".as_bytes(), true, b"different attachment"),
+    ]);
+    let report = verify_egov_zip(&archive, None).unwrap();
+    let signature = &report.sources[0].signatures[0];
+    assert_eq!(signature.signature_value, SignatureCheck::Match);
+    assert!(signature.covers_issued_body);
+    assert_eq!(signature.references[1].digest, SignatureCheck::Mismatch);
+    assert!(!report.integrity_matches());
+    assert!(report.covered_entries.is_empty());
+}
+
+#[test]
+fn a_repeated_id_cannot_resolve_a_reference_to_an_issued_cover_fragment() {
+    let xml = ISSUED.replacen("registry.example", "official-body", 1);
+    let archive = build_zip(&[
+        (b"notice.xml", true, xml.as_bytes()),
+        ("添付.txt".as_bytes(), true, ISSUED_ATTACHMENT),
+    ]);
+    let report = verify_egov_zip(&archive, None).unwrap();
+    let signature = &report.sources[0].signatures[0];
+    assert_eq!(signature.signature_value, SignatureCheck::Match);
+    assert!(!signature.covers_issued_body);
+    assert!(matches!(
+        signature.references[0].digest,
+        SignatureCheck::Unavailable(_)
+    ));
+    assert!(!report.integrity_matches());
+}
+
+#[test]
+fn a_nested_archive_cannot_resolve_a_reference_from_the_outer_archive() {
+    let issued = build_zip(&[(b"notice.xml", true, ISSUED.as_bytes())]);
+    let archive = build_zip(&[
+        (b"bulk.zip", true, &issued),
+        ("添付.txt".as_bytes(), true, ISSUED_ATTACHMENT),
+    ]);
+    let report = verify_egov_zip(&archive, None).unwrap();
+    assert!(matches!(
+        report.sources[0].signatures[0].references[1].digest,
+        SignatureCheck::Unavailable(_)
+    ));
+    assert!(!report.integrity_matches());
+}

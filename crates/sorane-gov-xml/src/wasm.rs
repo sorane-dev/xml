@@ -4,6 +4,9 @@
 
 use wasm_bindgen::prelude::*;
 
+#[cfg(feature = "local-viewer")]
+mod local_viewer;
+
 #[cfg(feature = "signature-verification")]
 use crate::signature::pki::{
     CertificateValidationOptions, CertificateValidator, MAX_CERTIFICATE_BYTES,

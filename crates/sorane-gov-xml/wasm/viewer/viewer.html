@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>公文書ビューア</title>
+  <style><!-- @STYLE@ --></style>
+</head>
+<body>
+  <h1 class="visually-hidden">公文書ビューア</h1>
+  <header class="toolbar">
+    <span class="brand">公文書ビューア</span>
+    <label class="button file-button">
+      開く
+      <input id="document-file" type="file" aria-label="文書を開く" accept=".xml,.xtx,.zip,.pdf,application/xml,text/xml,application/zip,application/pdf">
+    </label>
+    <div class="toolbar-document">
+      <strong id="file-name" hidden></strong>
+      <label id="preview-picker" hidden>
+        <span class="visually-hidden">ZIP内の文書</span>
+        <select id="preview-select"></select>
+      </label>
+    </div>
+    <a id="pdf-open" class="button" target="_blank" rel="noopener noreferrer" hidden>PDFを別タブで開く</a>
+    <button id="toggle-details" class="button" type="button" aria-expanded="false" aria-controls="details-panel">署名・詳細</button>
+  </header>
+  <main id="workspace" class="workspace">
+    <section id="drop-zone" class="stage" aria-label="文書">
+      <div id="empty-state" class="empty-state">
+        <strong>ここに文書をドロップ</strong>
+        <span>XML / XTX / ZIP / PDF</span>
+      </div>
+      <iframe id="preview-frame" title="文書の内容" sandbox referrerpolicy="no-referrer" hidden></iframe>
+      <iframe id="pdf-frame" title="PDFの内容" referrerpolicy="no-referrer" hidden></iframe>
+      <div id="preview-message" class="stage-message"></div>
+      <div class="activity">
+        <p id="status" class="visually-hidden" role="status" aria-live="polite"></p>
+        <button id="cancel" class="button" type="button" hidden>中止</button>
+      </div>
+    </section>
+    <aside id="details-panel" class="details-panel" aria-labelledby="report-heading" hidden>
+      <header class="panel-header">
+        <h2 id="report-heading">署名・詳細</h2>
+        <a id="export-report" class="button" download="verification.json" hidden>JSONを保存</a>
+        <button id="close-details" class="button close" type="button" aria-label="詳細を閉じる">×</button>
+      </header>
+      <div class="panel-content">
+        <div id="report" class="report-body"></div>
+        <details id="document-information" class="settings" hidden>
+          <summary>文書情報</summary>
+          <dl id="metadata" class="result-rows"></dl>
+        </details>
+        <details id="trust-settings" class="settings">
+          <summary>証明書の信頼設定 <span id="trust-summary"></span></summary>
+          <p class="setting-note">公文書向けの信頼アンカーを同梱しています。失効確認に使うCRLやOCSP応答と、タイムスタンプ局の信頼設定は手元のファイルで指定できます。</p>
+          <div class="trust-grid">
+            <fieldset id="signer-inputs">
+              <legend>文書署名者</legend>
+              <label class="preset-toggle"><input id="use-public-trust" type="checkbox" checked>公文書向けのプリセットを使用</label>
+              <details class="preset-details">
+                <summary>収録した信頼アンカーと配布元</summary>
+                <ul id="preset-anchors"></ul>
+              </details>
+              <label>追加の信頼アンカー<input type="file" multiple></label>
+              <label>中間証明書<input type="file" multiple></label>
+              <label>CRL<input type="file" multiple></label>
+              <label>OCSP応答<input type="file" multiple></label>
+            </fieldset>
+            <fieldset id="tsa-inputs">
+              <legend>タイムスタンプ局</legend>
+              <label>信頼アンカー<input type="file" multiple></label>
+              <label>中間証明書<input type="file" multiple></label>
+              <label>CRL<input type="file" multiple></label>
+              <label>OCSP応答<input type="file" multiple></label>
+            </fieldset>
+          </div>
+          <div class="setting-actions">
+            <label>検証日時（省略時は現在）<input id="verification-time" type="datetime-local" step="1"></label>
+            <label class="checkbox"><input id="require-revocation" type="checkbox">文書署名者の失効確認を必須にする</label>
+            <button id="verify" type="button" class="button primary" disabled>この設定で再検証</button>
+          </div>
+        </details>
+      </div>
+    </aside>
+  </main>
+  <script id="public-trust" type="application/json"><!-- @TRUST@ --></script>
+  <script id="engine" type="text/plain"><!-- @BINDINGS@ --></script>
+  <script id="engine-bytes" type="text/plain"><!-- @WASM@ --></script>
+  <script id="engine-worker" type="text/plain"><!-- @WORKER@ --></script>
+  <script type="module"><!-- @APP@ --></script>
+  <script type="text/plain" id="licenses"><!-- @LICENSES@ --></script>
+</body>
+</html>

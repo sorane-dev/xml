@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { crc32 } from "node:zlib";
+import { chromium, expect } from "@playwright/test";
+
+const target = process.argv[2] ?? "target/viewer.html";
+const hosted = /^https?:/.test(target);
+const viewer = hosted ? new URL(target) : pathToFileURL(resolve(target));
+const fixtures = new URL("../crates/sorane-gov-xml/tests/signature-fixtures/", import.meta.url);
+const fixture = (path) => fileURLToPath(new URL(path, fixtures));
+
+function storedZip(entries) {
+  const localRecords = [];
+  const directory = [];
+  let offset = 0;
+  for (const [path, body] of entries) {
+    const name = Buffer.from(path);
+    const checksum = crc32(body);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt32LE(checksum, 14);
+    local.writeUInt32LE(body.length, 18);
+    local.writeUInt32LE(body.length, 22);
+    local.writeUInt16LE(name.length, 26);
+
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt16LE(20, 4);
+    local.copy(entry, 6, 4, 30);
+    entry.writeUInt32LE(offset, 42);
+    offset += local.length + name.length + body.length;
+    localRecords.push(local, name, body);
+    directory.push(entry, name);
+  }
+  const directoryBytes = Buffer.concat(directory);
+  const footer = Buffer.alloc(22);
+  footer.writeUInt32LE(0x06054b50, 0);
+  footer.writeUInt16LE(entries.length, 8);
+  footer.writeUInt16LE(entries.length, 10);
+  footer.writeUInt32LE(directoryBytes.length, 12);
+  footer.writeUInt32LE(offset, 16);
+  return Buffer.concat([...localRecords, directoryBytes, footer]);
+}
+
+const browser = await chromium.launch();
+try {
+  const context = await browser.newContext({ offline: !hosted, timezoneId: "UTC" });
+  const requests = [];
+  context.on("request", (request) => requests.push(request.url()));
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  const response = await page.goto(viewer.href);
+  if (hosted) {
+    assert.ok(response?.ok(), `Viewer returned HTTP ${response?.status()}`);
+    requests.length = 0;
+    await context.setOffline(true);
+  }
+  await expect(page).toHaveTitle("公文書ビューア");
+  const input = page.locator("#document-file");
+  const report = page.locator("#report");
+  const document = page.frameLocator("#preview-frame").locator("body");
+  const done = () => expect(page.locator("#status")).toHaveText("処理が完了しました。");
+
+  await input.setInputFiles(fixture("timestamp/signed.xml"));
+  await done();
+  await expect(page.locator("#details-panel")).toBeHidden();
+  await expect(page.getByText("文書プレビュー", { exact: true })).toHaveCount(0);
+  const canvas = await page.locator("#preview-frame").boundingBox();
+  const viewport = page.viewportSize();
+  assert.equal(canvas.width, viewport.width);
+  assert.ok(canvas.height >= viewport.height - 60);
+  await page.locator("#toggle-details").click();
+  await expect(page.locator("#details-panel")).toBeVisible();
+  assert.ok((await page.locator("#preview-frame").boundingBox()).width < canvas.width);
+  const identity = report.locator(".cert-details").filter({
+    has: page.getByText("証明書の属性（署名者） · Synthetic signer", { exact: true }),
+  });
+  await expect(identity.locator("dl")).toBeHidden();
+  await identity.locator("summary").click();
+  await expect(identity).toContainText("Synthetic signature root");
+  await expect(identity).toContainText("digitalSignature");
+  await page.locator("#document-information summary").click();
+  await expect(page.locator("#metadata")).toContainText("signed.xml");
+  await page.locator("#close-details").click();
+  await expect(page.locator("#details-panel")).toBeHidden();
+  assert.equal((await page.locator("#preview-frame").boundingBox()).width, viewport.width);
+  await page.locator("#toggle-details").click();
+  await expect(report).toContainText("信頼未確定");
+  await expect(document).toContainText("Synthetic timestamped document");
+  await expect(document).not.toContainText("未検証");
+  await expect(document).not.toContainText("XML署名なし");
+
+  await expect(report).toContainText("署名者の信頼設定　公文書（GPKI・LGPKI）");
+  await expect(report).toContainText("判定保留");
+  const presetDownload = page.waitForEvent("download");
+  await page.locator("#export-report").click();
+  const presetOutput = JSON.parse(await readFile(await (await presetDownload).path(), "utf8"));
+  assert.equal(presetOutput.trust_anchor_preset.id, "jp-public-documents");
+  assert.equal(presetOutput.trust_anchor_preset.anchors.length, 4);
+  assert.equal(presetOutput.report[0].certificate_path.status, "indeterminate");
+  assert.equal(presetOutput.report[0].certificate_path.revocation, "not_checked");
+
+  const settings = page.locator("#trust-settings > summary");
+  await settings.click();
+  await page.locator("#use-public-trust").uncheck();
+  await done();
+  await expect(report).toContainText("未評価");
+  const cert = await readFile(fixture("timestamp/root.der"));
+  const root = {
+    name: "root.pem",
+    mimeType: "application/x-pem-file",
+    buffer: Buffer.from(`-----BEGIN CERTIFICATE-----\n${cert.toString("base64")}\n-----END CERTIFICATE-----\n`),
+  };
+  for (const section of ["signer-inputs", "tsa-inputs"]) {
+    const inputs = page.locator(`#${section} input[type=file]`);
+    await inputs.nth(0).setInputFiles(root);
+    await inputs.nth(2).setInputFiles(fixture("timestamp/root.crl"));
+  }
+  const time = Number((await readFile(fixture("timestamp/timestamp-time.txt"), "utf8")).trim());
+  await page.locator("#verification-time").fill(new Date(time * 1000).toISOString().slice(0, 19));
+  await page.locator("#verify").click();
+  await done();
+  await expect(report).toContainText("時刻を確認済み");
+  await expect(report).toContainText("パス検証済み");
+
+  const downloadPromise = page.waitForEvent("download");
+  await page.locator("#export-report").click();
+  const download = await downloadPromise;
+  const output = JSON.parse(await readFile(await download.path(), "utf8"));
+  assert.equal(output.report[0].historical_certificate_path.revocation, "good");
+  assert.equal(output.report[0].embedded_certificates[0].identity.issuer_cn, "Synthetic signature root");
+  assert.equal(output.trust_anchor_preset, undefined);
+
+  const pdf = await readFile(fixture("timestamp/signed.pdf"));
+  await input.setInputFiles(fixture("timestamp/signed.pdf"));
+  await done();
+  await expect(report).toContainText("現在のPDF改訂");
+  await expect(report).toContainText("パス検証済み");
+  await expect(page.locator("#pdf-open")).toHaveAttribute("href", /^blob:/);
+  await expect(page.locator("#pdf-open")).toHaveAttribute("target", "_blank");
+  await expect(page.locator("#pdf-open")).toHaveAttribute("rel", /\bnoopener\b/);
+  if (await page.evaluate(() => navigator.pdfViewerEnabled)) {
+    await expect(page.locator("#pdf-frame")).toBeVisible();
+    await expect(page.locator("#pdf-frame")).toHaveAttribute("src", /^blob:/);
+  }
+
+  await input.setInputFiles({
+    name: "updated.pdf", mimeType: "application/pdf",
+    buffer: Buffer.concat([pdf, await readFile(fixture("timestamp/signed-pdf-increment.bin"))]),
+  });
+  await done();
+  await expect(report).toContainText("過去の改訂");
+  await expect(report).toContainText("文書タイムスタンプ");
+
+  for (const input of await page.locator(".trust-grid input[type=file]").all()) {
+    await input.setInputFiles([]);
+  }
+  await settings.click();
+  await input.setInputFiles({
+    name: "application.zip", mimeType: "application/zip",
+    buffer: storedZip([
+      ["kousei.xml", await readFile(fixture("egov-configuration.xml"))],
+      ["application.xml", Buffer.from("<Application>Example</Application>\r\n")],
+      ["添付.txt", Buffer.from("Attachment\r\n")],
+      ["unsigned.txt", Buffer.from("Unsigned")],
+    ]),
+  });
+  await done();
+  await expect(report).toContainText("署名との照合が一致したファイル（2）");
+  await expect(report).toContainText("添付.txt");
+  await page.locator("#preview-select").selectOption({ label: "kousei.xml" });
+  await expect(document).toContainText("合成申請");
+  await page.locator("#preview-select").selectOption({ label: "application.xml" });
+  await expect(document).toContainText("Example");
+
+  await input.setInputFiles({
+    name: "issued.zip", mimeType: "application/zip",
+    buffer: storedZip([
+      ["delivery.zip", storedZip([
+        ["documents/cover.xml", await readFile(fixture("egov-issued-cover.xml"))],
+        ["documents/添付.txt", Buffer.from("Different attachment")],
+      ])],
+    ]),
+  });
+  await done();
+  await expect(report).toContainText("delivery/documents/cover.xml · 鑑XMLの署名");
+  await expect(report).toContainText("不一致");
+  await expect(report).toContainText("署名との照合が一致したファイル（0）");
+  await expect(document).toContainText("合成した鑑XML");
+
+  // A different document must replace both the signature result and the preview.
+  const xml = await readFile(fixture("timestamp/signed.xml"), "utf8");
+  await input.setInputFiles({
+    name: "changed.xml", mimeType: "text/xml",
+    buffer: Buffer.from(xml.replace("Synthetic timestamped document", "Changed document")),
+  });
+  await done();
+  await expect(report).toContainText("不一致");
+  await expect(document).toContainText("Changed document");
+
+  assert.deepEqual(requests.filter((url) => /^https?:/.test(url)), []);
+  assert.deepEqual(errors, []);
+  console.log("Offline file viewer: XML, ZIP, PDF, TSA trust, coverage, preview and export passed.");
+} finally {
+  await browser.close();
+}

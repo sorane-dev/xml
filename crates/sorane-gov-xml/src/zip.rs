@@ -278,13 +278,9 @@ impl<'a> ZipArchive<'a> {
             };
 
             if remaining_depth > 0
-                && virtual_path.to_ascii_lowercase().ends_with(".zip")
-                && bytes.starts_with(&LFH_SIG)
+                && is_zip_bytes(&bytes)
+                && let Some(stem) = nested_zip_stem(&virtual_path)
             {
-                let stem = virtual_path
-                    .strip_suffix(".zip")
-                    .or_else(|| virtual_path.strip_suffix(".ZIP"))
-                    .unwrap_or(&virtual_path);
                 let inner = ZipArchive::open(&bytes)?;
                 inner.expand_into(stem, remaining_depth - 1, out, total_bytes, file_count)?;
                 continue;
@@ -313,6 +309,11 @@ impl<'a> ZipArchive<'a> {
 /// Returns true if bytes start with a ZIP local file header magic.
 pub fn is_zip_bytes(data: &[u8]) -> bool {
     data.starts_with(&LFH_SIG)
+}
+
+pub(crate) fn nested_zip_stem(path: &str) -> Option<&str> {
+    let (stem, extension) = path.rsplit_once('.')?;
+    extension.eq_ignore_ascii_case("zip").then_some(stem)
 }
 
 fn find_eocd(data: &[u8]) -> Option<usize> {

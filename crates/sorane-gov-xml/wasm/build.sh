@@ -23,6 +23,7 @@ build_variant() {
 
 build_variant full --features wasm,signature-verification
 build_variant compact --no-default-features --features wasm
+"$repo/crates/sorane-gov-xml/wasm/viewer/build.sh" "$scratch/viewer.html" "$target"
 
 cp "$repo/crates/sorane-gov-xml/wasm/loader.mjs" \
   "$repo/crates/sorane-gov-xml/wasm/loader.d.mts" \
@@ -55,6 +56,7 @@ cat > "$scratch/package.json" <<EOF
   "main": "./loader.mjs",
   "types": "./loader.d.mts",
   "files": [
+    "viewer.html",
     "loader.mjs",
     "loader.d.mts",
     "README.md",
@@ -72,6 +74,7 @@ cat > "$scratch/package.json" <<EOF
       "types": "./loader.d.mts",
       "import": "./loader.mjs"
     },
+    "./viewer.html": "./viewer.html",
     "./full/*": "./full/*",
     "./compact/*": "./compact/*"
   }

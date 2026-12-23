@@ -8,7 +8,7 @@
 
 use crate::{
     error::GovXmlError,
-    ir::{DocKind, GovDocument, KeyValue},
+    ir::{DocKind, FieldEntry, GovDocument, KeyValue},
     xml_util::{
         DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, collect_leaf_fields, extract_repeating_table,
         format_compact_date,
@@ -61,7 +61,13 @@ pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
 pub fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
     let root = parsed.root();
     let signatures = parsed.signatures();
-    let fields = collect_leaf_fields(root, DEFAULT_MAX_FIELDS, true);
+    let mut fields = collect_leaf_fields(root, DEFAULT_MAX_FIELDS, true);
+    if root.tag_name().name() != "Signature"
+        && !root.children().any(|node| node.is_element())
+        && let Some(value) = root.text().map(str::trim).filter(|value| !value.is_empty())
+    {
+        fields.push(FieldEntry::new(root.tag_name().name(), value));
+    }
 
     let title = TITLE_KEYS
         .iter()

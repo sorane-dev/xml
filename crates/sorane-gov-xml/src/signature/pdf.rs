@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     SignatureCheck, SignatureValidation, SignerTrust,
+    certificate::EmbeddedCertificate,
     cms::{self, MAX_CMS_BYTES, malformed, oid, unavailable, unsupported},
     pki::CertificatePathReport,
     timestamp::{TimestampEvidence, inspect_token, signer_paths},
@@ -55,6 +56,9 @@ pub struct PdfSignatureVerification {
     pub check: SignatureCheck,
     /// SHA-256 fingerprint of the CMS signing certificate.
     pub matching_certificate_sha256: Option<String>,
+    /// Display attributes of the CMS signer and other embedded certificates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embedded_certificates: Vec<EmbeddedCertificate>,
     /// Document signing certificate trust.
     pub signer_trust: SignerTrust,
     /// Document signer path and revocation report, when requested.
@@ -228,6 +232,7 @@ fn verify_signature(
         coverage: PdfCoverage::Unverified,
         check: unavailable("invalid PDF ByteRange or Contents span"),
         matching_certificate_sha256: None,
+        embedded_certificates: Vec::new(),
         signer_trust: SignerTrust::NotEvaluated,
         certificate_path: None,
         historical_certificate_path: None,
@@ -379,6 +384,10 @@ fn check_detached(
         .filter(|_| cms.signer_infos.0.len() == 1)
         .ok_or_else(|| unavailable("expected one CMS signer in PDF signature"))?;
     let verified = cms::verify_signer(&cms, signer, signed)?;
+    report.embedded_certificates = EmbeddedCertificate::for_signers(
+        std::slice::from_ref(&verified.certificate),
+        &verified.intermediates,
+    );
     if report.sub_filter == "ETSI.CAdES.detached" && !verified.has_certificate_binding {
         return Err(unavailable(
             "PAdES signer has no signed certificate binding",

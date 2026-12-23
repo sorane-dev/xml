@@ -93,13 +93,16 @@ cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --out-
 cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --view views/custom.json --views-dir views/ --out-dir dist/
 ```
 
-For e-Gov application ZIPs, `verify` checks configuration files named `kousei.xml`
-or `kousei<17-digit timestamp>.xml`. Detached references identify sibling ZIP
-entries by exact filename. The report lists both the entries covered by matching
-signatures and the other entries. A successful exit requires matching signatures
-and at least one covered file. Check the coverage list against the files you
-expect to be signed. With `--trust-anchor`, all reported signatures must also
-pass the requested certificate checks.
+For e-Gov ZIPs, `verify` checks application configuration files named
+`kousei.xml` or `kousei<17-digit timestamp>.xml` and signed issued cover XML
+(`DOC`). It also handles bulk ZIPs with one level of nested ZIPs. Detached
+references identify sibling entries by exact filename in the same archive.
+The report lists files covered by fully matching signatures. It also shows
+each digest check, so a matching cover XML signature can be distinguished from
+an attachment mismatch. A successful exit requires matching signatures and
+coverage of a detached file or the body of an issued cover XML. With
+`--trust-anchor`, all reported signatures must additionally pass the requested
+certificate checks.
 
 XML reports include any supported XAdES `SignatureTimeStamp` checks. The
 `--tsa-trust-anchor`, `--tsa-intermediate`, `--tsa-crl`, and `--tsa-ocsp` flags
@@ -120,6 +123,19 @@ CLI success requires a document signature covering the current file. Separate
 document timestamps are reported as time evidence for their own revision.
 PDF modification permissions and validation material from DSS are outside this
 verification profile.
+
+## Standalone Local Viewer
+
+From a soraneMark source checkout, build a single HTML file for local XML,
+e-Gov application and issued-document ZIP, and PDF inspection and signature verification.
+
+```sh
+rustup run 1.96.0 bash crates/sorane-gov-xml/wasm/viewer/build.sh
+```
+
+Open `target/local-document-viewer.html` in your browser. See the
+[viewer guide](../../docs/gov-xml-guide.md#standalone-local-document-viewer) for
+trust inputs and the browser smoke test.
 
 ## WebAssembly (`@sorane/gov-xml`)
 

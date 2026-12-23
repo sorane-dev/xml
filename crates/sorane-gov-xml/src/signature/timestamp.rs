@@ -17,6 +17,7 @@ use x509_cert::{
 
 use super::{
     SignatureCheck,
+    certificate::EmbeddedCertificate,
     cms::{self, digest, null_or_absent, oid, unavailable, unsupported},
     pki::{CertificatePathReport, CertificateValidator, RevocationStatus, TimestampValidator},
 };
@@ -37,6 +38,9 @@ pub struct TimestampEvidence {
     pub latest_unix_seconds: Option<u64>,
     /// TSA certificate check, including revocation, if trust was configured.
     pub certificate_path: Option<CertificatePathReport>,
+    /// Display attributes of the timestamp signer and other embedded certificates.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embedded_certificates: Vec<EmbeddedCertificate>,
 }
 
 impl TimestampEvidence {
@@ -47,6 +51,7 @@ impl TimestampEvidence {
             earliest_unix_seconds: None,
             latest_unix_seconds: None,
             certificate_path: None,
+            embedded_certificates: Vec::new(),
         }
     }
 
@@ -198,6 +203,10 @@ fn check_token(
         earliest_unix_seconds: Some(earliest),
         latest_unix_seconds: Some(latest),
         certificate_path,
+        embedded_certificates: EmbeddedCertificate::for_signers(
+            std::slice::from_ref(&signer.certificate),
+            &signer.intermediates,
+        ),
     })
 }
 

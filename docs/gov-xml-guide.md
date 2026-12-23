@@ -26,7 +26,7 @@ Back to [README](../README.md) · [sorane-gov-xml crate README](../crates/sorane
 | `sorane-mark` | No | Exposes `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` and `SUPPORTED_FENCE_LANGUAGES`. |
 | `signature-verification` | No | Enables XMLDSig, RFC 3161 and offline certificate validation. |
 | `pdf-signature-verification` | No | Enables the PDF signature verification API. |
-| `cli` | No | Builds the `sorane-gov-xml` CLI, including `verify` for XML, e-Gov application ZIPs and PDF. |
+| `cli` | No | Builds the `sorane-gov-xml` CLI, including `verify` for XML, e-Gov ZIPs and PDF. |
 | `wasm` | No | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` (`@sorane/gov-xml`). |
 
 ## Supported Japanese Official XML Formats and Dispatch Precedence
@@ -76,14 +76,21 @@ The validator checks paths to the supplied anchors, validity windows, usage cons
 
 Pass issuer CRLs with `--crl` or OCSP responses with `--ocsp`. Supplying either requests revocation checks for every certificate below the anchor. Use `--require-revocation` to require evidence even when no files are available. The report distinguishes `good`, `revoked`, `unknown`, and `not_checked`. With trust options the CLI also requires satisfactory path and requested revocation results for a zero exit code. Trust inputs are local and neither the system root store nor certificate-provided URLs are consulted.
 
-#### e-Gov application ZIPs
+#### e-Gov application and issued-document ZIPs
 
-`verify application.zip` checks signatures in `kousei.xml` and
-`kousei<17-digit timestamp>.xml`. A detached reference is resolved by exact
-filename within the same ZIP directory and checked against the original entry
-contents. The report lists `covered_entries` and `uncovered_entries`. Review
-these lists against the files you expect to be signed. The Rust entry points are
-`signature::egov::verify_egov_zip` and `verify_egov_zip_with_policy`.
+`verify application.zip` checks application signatures in `kousei.xml` and
+`kousei<17-digit timestamp>.xml`. It also recognizes the signed `DOC` cover XML
+in issued official documents, including bulk downloads with one level of
+nested ZIPs. Each detached reference is resolved by exact filename in the
+same archive and directory as its source XML, then checked against the
+original entry bytes. For issued cover XML, an ID fragment must resolve to
+one element even when unrelated fields repeat the same attribute value.
+
+The report includes `covered_entries` and `uncovered_entries` along with
+the per-reference digest results. A cover signature value and body digest can
+match while a referenced attachment fails its digest check. The Rust entry
+points are `signature::egov::verify_egov_zip` and
+`verify_egov_zip_with_policy`.
 
 #### RFC 3161 and PDF verification
 
@@ -270,6 +277,52 @@ cargo run --locked -p sorane-gov-xml --features cli -- validate-view views/
 
 # List all registered handlers and dispatch priorities
 cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json --views-dir views/
+```
+
+## Standalone Local Document Viewer
+
+Build a single HTML file with Rust 1.96, Node.js, and `wasm-bindgen` 0.2.128.
+The build also uses `wasm-opt` when it is available.
+
+```sh
+rustup target add --toolchain 1.96.0 wasm32-unknown-unknown
+rustup run 1.96.0 bash crates/sorane-gov-xml/wasm/viewer/build.sh
+```
+
+Open `target/viewer.html` in a browser. The 公文書ビューア is also available at [sorane.dev/viewer.html](https://sorane.dev/viewer.html), as a GitHub Release download, and in the `@sorane/gov-xml` npm package. The HTML embeds its
+WebAssembly engine. You can move it to another directory and use it there
+without a server. Choose or drop an XML, XTX, e-Gov application or
+issued-document ZIP, or PDF file. The document occupies the viewer surface.
+Open **署名・詳細** to see verification results, file metadata, export the
+report, or change trust settings. PDFs render in place in browsers with a
+built-in PDF viewer. **PDFを別タブで開く** opens the original PDF bytes.
+
+The results distinguish digest and signature matches from signer trust,
+timestamps, and the portion of the file that was signed. The default preset
+contains the 2019 and 2024 GPKI Official Status CA certificates and both LGPKI
+Organization CA R2 certificates. The viewer bundles the official DER files and
+checks their published SHA-256 fingerprints at build time. The preset only
+configures the document signer. The output records the selected preset and
+its fingerprints. [GPKI fingerprints](https://www.gpki.go.jp/selfcert/finger_print.html) ·
+[LGPKI certificates and fingerprints](https://www.lgpki.go.jp/CAInfo/install.htm)
+
+Expand a certificate entry to inspect the subject, issuer, validity,
+key usage, policy OIDs, key identifiers and fingerprint. Certificates whose
+keys match the signature are marked separately from other certificates
+included in the document. These attributes are available when a signer
+certificate path could not be established.
+
+Expand the trust settings to disable the preset or add local DER or PEM
+anchors, intermediate certificates, CRLs, and OCSP responses. Configure
+timestamp authorities separately. The optional verification date uses the
+browser’s local timezone. Preset selection alone evaluates path validity
+without online revocation checks. Use **JSONを保存** to export the report.
+
+
+```sh
+npm ci --ignore-scripts
+npx playwright install chromium
+node scripts/test-local-document-viewer.mjs
 ```
 
 ## WebAssembly Reference (`@sorane/gov-xml`)

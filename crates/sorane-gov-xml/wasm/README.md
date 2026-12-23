@@ -2,6 +2,10 @@
 
 Clean-room, permissive-licensed (`MIT OR Apache-2.0`) Japanese official XML reader and pure-Rust XSLT 1.0 form renderer compiled to WebAssembly.
 
+## Standalone public document viewer
+
+Open the bundled `viewer.html` (公文書ビューア) in a browser to preview XML, XTX, e-Gov ZIP, and PDF files and inspect signatures. All document processing runs in the browser. The same file is available from [GitHub Releases](https://github.com/sorane-dev/mark/releases) and [sorane.dev](https://sorane.dev/viewer.html). Use the `@sorane/gov-xml/viewer.html` export to copy it into a static site.
+
 ## Variants
 
 | Variant | Exports | Included Features |

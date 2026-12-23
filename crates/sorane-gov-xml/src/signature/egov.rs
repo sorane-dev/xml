@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Offline XMLDSig verification of e-Gov application ZIPs.
+//! Offline XMLDSig verification of e-Gov application and issued-document ZIPs.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,12 +11,14 @@ use super::{
     SignatureCheck, SignatureValidation,
     pki::CertificateValidator,
     xml::{
-        MAX_XML_SIGNATURE_INPUT_BYTES, XmlReferenceTarget, XmlSignatureVerification, verify_xml,
+        MAX_XML_SIGNATURE_INPUT_BYTES, XmlReferenceTarget, XmlSignatureVerification,
+        verify_issued_xml, verify_xml,
     },
 };
 use crate::{
     GovXmlError,
-    zip::{MAX_TOTAL_BYTES, ZipArchive},
+    xml_util::sniff_head,
+    zip::{MAX_TOTAL_BYTES, MAX_ZIP_ENTRIES, ZipArchive, is_zip_bytes, nested_zip_stem},
 };
 
 /// Upper bound on the compressed ZIP input.
@@ -28,6 +30,9 @@ const MAX_METADATA_BYTES: usize = 16 * 1024 * 1024;
 pub struct EgovSignatureSource {
     /// ZIP entry holding the signatures.
     pub name: String,
+    /// Whether this signed XML is the cover document of an issued e-Gov record.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub issued_document: bool,
     /// Signatures found in the XML.
     pub signatures: Vec<XmlSignatureVerification>,
 }
@@ -44,10 +49,16 @@ pub struct EgovZipVerification {
 }
 
 impl EgovZipVerification {
-    /// Whether the ZIP contains at least one signature, every discovered signature
-    /// matches, and at least one detached file is covered.
+    /// Whether all discovered signatures match and at least one detached file
+    /// or an issued cover document's body is covered.
     pub fn integrity_matches(&self) -> bool {
-        !self.covered_entries.is_empty()
+        let covered = !self.covered_entries.is_empty()
+            || self
+                .sources
+                .iter()
+                .flat_map(|source| &source.signatures)
+                .any(|signature| signature.covers_issued_body);
+        covered
             && self
                 .sources
                 .iter()
@@ -56,7 +67,9 @@ impl EgovZipVerification {
     }
 }
 
-/// Verify e-Gov signatures in `kousei.xml` and timestamp-suffixed configuration XML.
+/// Verify e-Gov application configuration XML or issued cover XML in a ZIP.
+///
+/// Bulk downloads may contain one additional level of ZIP archives.
 ///
 /// Detached references resolve only to a sibling filename inside the opened ZIP.
 /// Files are hashed as original entry bytes, before text decoding or parsing.
@@ -83,76 +96,136 @@ pub fn verify_egov_zip_with_policy(
             "compressed e-Gov ZIP limit exceeded".into(),
         ));
     }
-    let archive = ZipArchive::open(bytes)?;
-    let mut entries = BTreeMap::new();
-    for entry in archive.entries() {
-        if entries.insert(entry.name.as_str(), entry).is_some() {
-            return Err(GovXmlError::Zip(format!(
-                "duplicate ZIP entry '{}'",
-                entry.name
-            )));
-        }
-    }
+    let mut verification = ZipVerification::default();
+    verification.inspect_archive(bytes, "", true, policy)?;
+    Ok(EgovZipVerification {
+        sources: verification.sources,
+        uncovered_entries: verification
+            .entries
+            .difference(&verification.covered)
+            .cloned()
+            .collect(),
+        covered_entries: verification.covered.into_iter().collect(),
+    })
+}
 
-    let mut sources = Vec::new();
-    let mut covered = BTreeSet::new();
-    let mut digests = BTreeMap::new();
-    let mut metadata_bytes = 0;
-    for (&name, entry) in &entries {
-        let (dir, file) = name
-            .rsplit_once('/')
-            .map_or(("", name), |(dir, file)| (&name[..dir.len() + 1], file));
-        if !is_configuration_xml(file) {
-            continue;
+#[derive(Default)]
+struct ZipVerification {
+    sources: Vec<EgovSignatureSource>,
+    entries: BTreeSet<String>,
+    covered: BTreeSet<String>,
+    metadata_bytes: usize,
+    expanded_bytes: usize,
+}
+
+impl ZipVerification {
+    fn inspect_archive(
+        &mut self,
+        bytes: &[u8],
+        prefix: &str,
+        allow_nested: bool,
+        policy: SignatureValidation<'_>,
+    ) -> Result<(), GovXmlError> {
+        let archive = ZipArchive::open(bytes)?;
+        let mut entries = BTreeMap::new();
+        for entry in archive.entries() {
+            let path = format!("{prefix}{}", entry.name);
+            if !self.entries.insert(path) || entries.insert(entry.name.as_str(), entry).is_some() {
+                return Err(GovXmlError::Zip(format!(
+                    "duplicate ZIP entry '{prefix}{}'",
+                    entry.name
+                )));
+            }
+            self.expanded_bytes += entry.uncompressed_size;
+            if self.entries.len() > MAX_ZIP_ENTRIES || self.expanded_bytes > MAX_TOTAL_BYTES {
+                return Err(GovXmlError::SizeLimit(
+                    "expanded e-Gov ZIP limit exceeded".into(),
+                ));
+            }
         }
-        metadata_bytes += entry.uncompressed_size;
-        if entry.uncompressed_size > MAX_XML_SIGNATURE_INPUT_BYTES
-            || metadata_bytes > MAX_METADATA_BYTES
-        {
-            return Err(GovXmlError::SizeLimit(
-                "e-Gov signature XML limit exceeded".into(),
-            ));
-        }
-        let xml = archive.read_signed_entry(entry)?;
-        let mut resolve = |file: &str| {
-            let path = format!("{dir}{file}");
-            let Some(entry) = entries.get(path.as_str()) else {
-                return Ok(None);
+
+        let mut digests = BTreeMap::new();
+        for (&name, entry) in &entries {
+            if allow_nested && let Some(stem) = nested_zip_stem(name) {
+                let nested = archive.read_signed_entry(entry)?;
+                if is_zip_bytes(&nested) {
+                    self.inspect_archive(&nested, &format!("{prefix}{stem}/"), false, policy)?;
+                }
+                continue;
+            }
+
+            let (dir, file) = name
+                .rsplit_once('/')
+                .map_or(("", name), |(dir, file)| (&name[..dir.len() + 1], file));
+            let configuration = is_configuration_xml(file);
+            if !configuration
+                && !file
+                    .rsplit_once('.')
+                    .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("xml"))
+            {
+                continue;
+            }
+            let xml = archive.read_signed_entry(entry)?;
+            if !configuration && !may_be_issued_xml(&xml) {
+                continue;
+            }
+            self.metadata_bytes += xml.len();
+            if xml.len() > MAX_XML_SIGNATURE_INPUT_BYTES || self.metadata_bytes > MAX_METADATA_BYTES
+            {
+                return Err(GovXmlError::SizeLimit(
+                    "e-Gov signature XML limit exceeded".into(),
+                ));
+            }
+            let mut resolve = |file: &str| {
+                let path = format!("{dir}{file}");
+                let Some(entry) = entries.get(path.as_str()) else {
+                    return Ok(None);
+                };
+                let digest = digests.entry(entry.name.as_str()).or_insert_with(|| {
+                    archive
+                        .read_signed_entry(entry)
+                        .map(|bytes| Sha256::digest(bytes).into())
+                        .map_err(|err| SignatureCheck::Unavailable(err.to_string()))
+                });
+                digest.clone().map(Some)
             };
-            let digest = digests.entry(entry.name.as_str()).or_insert_with(|| {
-                archive
-                    .read_signed_entry(entry)
-                    .map(|bytes| Sha256::digest(bytes).into())
-                    .map_err(|err| SignatureCheck::Unavailable(err.to_string()))
-            });
-            digest.clone().map(Some)
-        };
-        let mut signatures = verify_xml(&xml, policy, Some(&mut resolve))?;
-        for signature in &mut signatures {
-            let matches = signature.integrity_matches();
-            for reference in &mut signature.references {
-                if let Some(XmlReferenceTarget::PackageEntry { name }) = &mut reference.target {
-                    name.insert_str(0, dir);
-                    if matches {
-                        covered.insert(name.clone());
+            let mut signatures = if configuration {
+                verify_xml(&xml, policy, Some(&mut resolve))?
+            } else {
+                verify_issued_xml(&xml, policy, &mut resolve)?
+            };
+            if signatures.is_empty() && !configuration {
+                continue;
+            }
+            for signature in &mut signatures {
+                let matches = signature.integrity_matches();
+                for reference in &mut signature.references {
+                    if let Some(XmlReferenceTarget::PackageEntry { name }) = &mut reference.target {
+                        name.insert_str(0, dir);
+                        name.insert_str(0, prefix);
+                        if matches {
+                            self.covered.insert(name.clone());
+                        }
                     }
                 }
             }
+            self.sources.push(EgovSignatureSource {
+                name: format!("{prefix}{name}"),
+                issued_document: !configuration,
+                signatures,
+            });
         }
-        sources.push(EgovSignatureSource {
-            name: name.to_owned(),
-            signatures,
-        });
+        Ok(())
     }
+}
 
-    Ok(EgovZipVerification {
-        sources,
-        uncovered_entries: entries
-            .keys()
-            .filter(|&&name| !covered.contains(name))
-            .map(|&name| name.to_owned())
-            .collect(),
-        covered_entries: covered.into_iter().collect(),
+/// Sniff the unqualified DOC tag before applying the strict signature XML parser.
+fn may_be_issued_xml(xml: &[u8]) -> bool {
+    let head = sniff_head(xml, xml.len());
+    head.match_indices("<DOC").any(|(i, _)| {
+        head.as_bytes()
+            .get(i + 4)
+            .is_some_and(|byte| byte.is_ascii_whitespace() || matches!(byte, b'>' | b'/'))
     })
 }
 

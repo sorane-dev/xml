@@ -12,7 +12,7 @@ use crate::{
 /// Default CSS Paged Media stylesheet used by [`GovDocument::to_printable_html`] and compatible
 /// with deterministic PDF engines such as `sorane-typeset`.
 pub const DEFAULT_PRINT_CSS: &str = r#"@page { size: A4; margin: 18mm; }
-body { font-family: sans-serif; font-size: 9.5pt; line-height: 1.45; color: #0f172a; margin: 0; }
+body { font-family: "BIZ UDPGothic", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Meiryo", "Noto Sans CJK JP", "IPAexGothic", system-ui, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 9.5pt; line-height: 1.5; color: #0f172a; margin: 0; text-rendering: optimizeLegibility; font-kerning: normal; font-optical-sizing: auto; font-variant-numeric: tabular-nums; }
 .sorane-gov-doc { max-width: 100%; }
 .sorane-gov-header { border-bottom: 1.5pt solid #0f172a; padding-bottom: 6pt; margin-bottom: 10pt; }
 .sorane-gov-header h3 { font-size: 14pt; margin: 4pt 0 0 0; }
@@ -24,7 +24,8 @@ body { font-family: sans-serif; font-size: 9.5pt; line-height: 1.45; color: #0f1
 .sorane-gov-meta dt { font-weight: bold; font-size: 8.5pt; color: #334155; margin-top: 3pt; }
 .sorane-gov-meta dd { margin: 0 0 2pt 8pt; color: #0f172a; }
 .sorane-gov-preview-svg { margin: 10pt 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
-.sorane-gov-preview-svg svg { max-width: 100%; height: auto; border: 0.5pt solid #cbd5e1; }
+.sorane-gov-preview-svg svg { max-width: 100%; height: auto; border: 0.5pt solid #cbd5e1; text-rendering: geometricPrecision; shape-rendering: geometricPrecision; }
+.sorane-gov-preview-svg svg text { font-family: inherit; text-rendering: geometricPrecision; }
 .sorane-gov-section { margin-top: 12pt; }
 .sorane-gov-section h4 { font-size: 11pt; margin: 0 0 4pt 0; border-left: 3pt solid #1d4ed8; padding-left: 6pt; }
 .sorane-gov-section h5 { font-size: 9.5pt; margin: 6pt 0 3pt 0; }
@@ -33,7 +34,7 @@ thead { display: table-header-group; }
 tr { page-break-inside: avoid; break-inside: avoid; }
 th, td { border: 0.5pt solid #94a3b8; padding: 3pt 5pt; text-align: left; vertical-align: top; }
 th { background: #e2e8f0; color: #0f172a; font-weight: bold; }
-code { font-family: monospace; font-size: 8pt; }
+code { font-family: "BIZ UDGothic", "Cascadia Mono", "SFMono-Regular", Consolas, "Menlo", "Noto Sans Mono CJK JP", ui-monospace, monospace; font-size: 8.5pt; }
 .sorane-gov-diagnostics { margin-top: 8pt; padding-left: 16pt; color: #475569; font-size: 8.5pt; }
 "#;
 

@@ -7,7 +7,11 @@
   --accent: #146577;
   --paper: #fff;
   --canvas: #e7ebef;
-  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+  font: 14px/1.55 "BIZ UDPGothic", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Meiryo", "Noto Sans CJK JP", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  text-rendering: optimizeLegibility;
+  font-kerning: normal;
+  font-optical-sizing: auto;
+  font-variant-numeric: tabular-nums;
   color: var(--ink);
   background: var(--canvas);
 }
@@ -101,6 +105,7 @@ input[type="datetime-local"], select { padding: 2px 5px; min-height: 30px; min-w
 .preset-details code { display: block; overflow-wrap: anywhere; }
 
 .alert { color: #86202a; }
+.info-note { color: var(--accent); font-weight: 600; }
 .result-card { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
 .result-card h3 { margin: 0 0 6px; font-size: .97rem; }
 .result-rows { display: grid; gap: 4px; margin: 0; }

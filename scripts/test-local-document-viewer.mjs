@@ -242,7 +242,8 @@ try {
     mimeType: "application/xml",
     buffer: Buffer.from(largeFgd),
   });
-  await expect(page.locator("#status")).toHaveText("署名検証を実行できませんでした。");
+  await expect(page.locator("#status")).toHaveText("署名検証を省略し、プレビューを表示しました。");
+  await expect(report).toContainText("署名検証を省略しました。");
   await expect(report).toContainText("4 MiB を超える XML のため署名検証を省略しました");
   await expect(document.locator("svg").first()).toBeVisible();
 

@@ -215,6 +215,11 @@ function pdfSignature(report) {
 
 function showReport(result) {
   const body = $("report");
+  if (result.verificationSkipped) {
+    body.append(element("p", "署名検証を省略しました。", "info-note"),
+      element("p", result.verificationSkipped, "message"));
+    return;
+  }
   if (result.verificationError) {
     body.append(element("p", "署名検証を実行できませんでした。", "alert"),
       element("p", result.verificationError, "message"));
@@ -271,12 +276,18 @@ function showSelectedPreview() {
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
   const layout = selected.structured
     ? `<style>@media screen {
-        body { padding: clamp(8px, 2vw, 24px); background: #e7ebef; }
+        body { padding: clamp(8px, 2vw, 24px); background: #e7ebef; font-size: 14px; line-height: 1.62; }
         .sorane-gov-doc { box-sizing: border-box; max-width: 1240px; margin: auto; min-height: calc(100vh - clamp(16px, 4vw, 48px)); padding: clamp(13px, 4vw, 45px); background: white; box-shadow: 0 1px 3px #26364435; }
         .sorane-gov-kind { display: none !important; }
+        .sorane-gov-header h3 { font-size: 1.35rem; }
+        .sorane-gov-section h4 { font-size: 1.08rem; }
+        table { font-size: 13px; }
+        code { font-size: 12.5px; }
+        .sorane-gov-preview-svg { overflow: auto; }
+        .sorane-gov-preview-svg svg { display: block; margin: auto; }
         td, dd { overflow-wrap: anywhere; }
       }</style>`
-    : "";
+    : `<style>html,body{text-rendering:optimizeLegibility;font-optical-sizing:auto;}</style>`;
   $("preview-frame").srcdoc = doctype + policy + layout + html.slice(doctype.length);
   $("preview-frame").hidden = false;
 }
@@ -517,7 +528,13 @@ async function verify() {
         showMetadata(result);
         hasPreview = true;
       }
-      setStatus(result.verificationError ? "署名検証を実行できませんでした。" : "処理が完了しました。", Boolean(result.verificationError));
+      if (result.verificationError) {
+        setStatus("署名検証を実行できませんでした。", true);
+      } else if (result.verificationSkipped) {
+        setStatus("署名検証を省略し、プレビューを表示しました。", true);
+      } else {
+        setStatus("処理が完了しました。", false);
+      }
     };
     worker.onerror = (error) => {
       if (generation !== revision) return;

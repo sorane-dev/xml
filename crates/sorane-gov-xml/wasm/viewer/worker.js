@@ -23,7 +23,7 @@ self.onmessage = async ({ data }) => {
     try {
       if (trustError) throw new Error(trustError);
       if (kind === "xml" && bytes.length > 4 * 1024 * 1024) {
-        result.verificationError = "4 MiB を超える XML のため署名検証を省略しました（プレビューのみ表示）。";
+        result.verificationSkipped = "4 MiB を超える XML のため署名検証を省略しました（プレビューのみ表示）。";
       } else {
         result.report = JSON.parse(wasm_bindgen.verify_local_document_json(
           bytes, kind, signer, tsa, BigInt(time), requireRevocation,

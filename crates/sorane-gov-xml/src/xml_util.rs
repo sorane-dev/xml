@@ -211,6 +211,137 @@ pub fn sniff_head(data: &[u8], max_bytes: usize) -> String {
     SHIFT_JIS.decode(slice).0.into_owned()
 }
 
+/// Extract `(local_name, root_namespace_uri)` from the opening tag of the XML root element
+/// in a decoded prefix string, ignoring PIs, comments, and `<!DOCTYPE ...>` declarations.
+///
+/// Unused `xmlns:foo="..."` declarations on the root element are NOT returned as the root
+/// element's namespace.
+pub(crate) fn sniff_root_tag_and_ns(head: &str) -> Option<(String, Option<String>)> {
+    let bytes = head.as_bytes();
+    let mut i = 0usize;
+    if bytes.starts_with(b"\xEF\xBB\xBF") {
+        i = 3;
+    }
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'<' {
+            return None;
+        }
+        if bytes[i..].starts_with(b"<?") {
+            let rel = bytes[i + 2..].windows(2).position(|w| w == b"?>")?;
+            i += 2 + rel + 2;
+            continue;
+        }
+        if bytes[i..].starts_with(b"<!--") {
+            let rel = bytes[i + 4..].windows(3).position(|w| w == b"-->")?;
+            i += 4 + rel + 3;
+            continue;
+        }
+        if bytes[i..].starts_with(b"<!") {
+            let mut in_subset = false;
+            let mut quote: Option<u8> = None;
+            let mut j = i + 2;
+            while j < bytes.len() {
+                let b = bytes[j];
+                if let Some(q) = quote {
+                    if b == q {
+                        quote = None;
+                    }
+                } else {
+                    match b {
+                        b'"' | b'\'' => quote = Some(b),
+                        b'[' => in_subset = true,
+                        b']' => in_subset = false,
+                        b'>' if !in_subset => {
+                            j += 1;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                j += 1;
+            }
+            if j <= i + 2 {
+                return None;
+            }
+            i = j;
+            continue;
+        }
+        // Root opening tag
+        let start = i + 1;
+        if start >= bytes.len() || bytes[start] == b'/' {
+            return None;
+        }
+        let mut end = start;
+        let mut quote: Option<u8> = None;
+        while end < bytes.len() {
+            let b = bytes[end];
+            if let Some(q) = quote {
+                if b == q {
+                    quote = None;
+                }
+            } else {
+                match b {
+                    b'"' | b'\'' => quote = Some(b),
+                    b'>' => break,
+                    _ => {}
+                }
+            }
+            end += 1;
+        }
+        if end >= bytes.len() {
+            return None;
+        }
+        let tag_body = head[start..end].trim_end_matches('/').trim();
+        let name_end = tag_body
+            .find(|c: char| c.is_ascii_whitespace())
+            .unwrap_or(tag_body.len());
+        let qname = &tag_body[..name_end];
+        let (prefix, local) = match qname.split_once(':') {
+            Some((p, l)) if !p.is_empty() && !l.is_empty() => (Some(p), l),
+            _ => (None, qname),
+        };
+        if local.is_empty() {
+            return None;
+        }
+        let target_attr = match prefix {
+            Some(p) => format!("xmlns:{p}"),
+            None => "xmlns".to_owned(),
+        };
+        let mut rest = &tag_body[name_end..];
+        let mut root_ns = None;
+        while !rest.is_empty() {
+            rest = rest.trim_start();
+            if rest.is_empty() {
+                break;
+            }
+            let Some(eq) = rest.find('=') else {
+                break;
+            };
+            let attr_name = rest[..eq].trim();
+            rest = rest[eq + 1..].trim_start();
+            let mut chars = rest.chars();
+            let Some(q) = chars.next().filter(|&c| c == '"' || c == '\'') else {
+                break;
+            };
+            let after_q = &rest[q.len_utf8()..];
+            let Some(close) = after_q.find(q) else {
+                break;
+            };
+            let attr_val = &after_q[..close];
+            if attr_name == target_attr {
+                root_ns = Some(attr_val.trim().to_owned());
+                break;
+            }
+            rest = &after_q[close + q.len_utf8()..];
+        }
+        return Some((local.to_owned(), root_ns));
+    }
+    None
+}
+
 /// Return true if raw bytes begin with an optional UTF-8/UTF-16 BOM and ASCII whitespace
 /// followed by `<` (including BOM-less UTF-16LE/BE `<?` declarations).
 pub fn looks_like_xml(data: &[u8]) -> bool {
@@ -670,6 +801,7 @@ pub fn inspect_signature_summaries(doc: &Document<'_>) -> Vec<SignatureSummary> 
             xades_has_signing_certificate,
             xades_has_timestamp,
             verified: false,
+            verification: None,
         });
     }
     out

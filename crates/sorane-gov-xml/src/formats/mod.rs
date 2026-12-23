@@ -41,10 +41,46 @@ pub fn inspect(bytes: &[u8]) -> Result<GovDocument, GovXmlError> {
     crate::registry::FormatRegistry::default_builtin().inspect(bytes)
 }
 
+/// Combined XML parse limits and optional cryptographic signature verification settings.
+#[derive(Debug, Clone, Default)]
+pub struct InspectOptions {
+    /// Bounded XML parsing limits and DOCTYPE policy.
+    pub parse: crate::xml_util::XmlParseOptions,
+    /// Optional cryptographic signature and certificate-path verification settings.
+    #[cfg(feature = "signature-verification")]
+    pub verify: Option<crate::signature::VerifyOptions>,
+}
+
+impl InspectOptions {
+    /// Create [`InspectOptions`] from explicit [`crate::xml_util::XmlParseOptions`].
+    pub fn with_parse(parse: crate::xml_util::XmlParseOptions) -> Self {
+        Self {
+            parse,
+            #[cfg(feature = "signature-verification")]
+            verify: None,
+        }
+    }
+
+    /// Enable cryptographic signature verification during inspection.
+    #[cfg(feature = "signature-verification")]
+    pub fn with_verify(mut self, verify: crate::signature::VerifyOptions) -> Self {
+        self.verify = Some(verify);
+        self
+    }
+}
+
 /// Inspect raw XML or ZIP bytes using explicit [`crate::xml_util::XmlParseOptions`].
 pub fn inspect_with_options(
     bytes: &[u8],
     options: crate::xml_util::XmlParseOptions,
 ) -> Result<GovDocument, GovXmlError> {
     crate::registry::FormatRegistry::default_builtin().inspect_with_options(bytes, options)
+}
+
+/// Inspect raw XML or ZIP bytes with explicit parse limits and optional signature verification.
+pub fn inspect_with_inspect_options(
+    bytes: &[u8],
+    options: &InspectOptions,
+) -> Result<GovDocument, GovXmlError> {
+    crate::registry::FormatRegistry::default_builtin().inspect_with_inspect_options(bytes, options)
 }

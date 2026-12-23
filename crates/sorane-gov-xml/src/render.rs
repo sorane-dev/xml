@@ -52,11 +52,26 @@ impl GovDocument {
             let _ = writeln!(md, "- 参照スタイルシート (XSL): `{href}`");
         }
         if !self.signatures.is_empty() {
-            let _ = writeln!(
-                md,
-                "- 電子署名 (XMLDSig): {} 件（メタデータのみ・暗号検証は未実施）",
-                self.signatures.len()
-            );
+            let has_verification = self.signatures.iter().any(|s| s.verification.is_some());
+            if has_verification {
+                let all_ok = self.signatures.iter().all(|s| s.verified);
+                let status = if all_ok {
+                    "暗号検証一致"
+                } else {
+                    "検証不一致または一部未検証"
+                };
+                let _ = writeln!(
+                    md,
+                    "- 電子署名 (XMLDSig): {} 件（{status}）",
+                    self.signatures.len()
+                );
+            } else {
+                let _ = writeln!(
+                    md,
+                    "- 電子署名 (XMLDSig): {} 件（メタデータのみ・暗号検証は未実施）",
+                    self.signatures.len()
+                );
+            }
         }
 
         if !self.metadata.is_empty() {
@@ -124,11 +139,48 @@ impl GovDocument {
         }
 
         if !self.signatures.is_empty() {
-            md.push_str("\n## 電子署名メタデータ (XMLDSig / XAdES)\n\n");
-            md.push_str("> この表示は署名メタデータです。元のXMLファイルは `sorane-gov-xml verify` で照合できます。\n\n");
+            let has_verification = self.signatures.iter().any(|s| s.verification.is_some());
+            if has_verification {
+                md.push_str("\n## 電子署名・検証結果 (XMLDSig / XAdES)\n\n");
+            } else {
+                md.push_str("\n## 電子署名メタデータ (XMLDSig / XAdES)\n\n");
+                md.push_str("> この表示は署名メタデータです。元のXMLファイルは `sorane-gov-xml verify` で照合できます。\n\n");
+            }
             for (idx, sig) in self.signatures.iter().enumerate() {
                 let _ = writeln!(md, "### 署名 {}\n", idx + 1);
                 md.push_str("| 項目 | 値 |\n| --- | --- |\n");
+                if let Some(v) = sig.verification.as_ref() {
+                    let _ = writeln!(
+                        md,
+                        "| 暗号検証 | {} |",
+                        if v.integrity_matches {
+                            "検証一致"
+                        } else {
+                            "不一致"
+                        }
+                    );
+                    let _ = writeln!(
+                        md,
+                        "| 署名値ステータス | `{}` |",
+                        escape_md_cell(&v.signature_value_status)
+                    );
+                    let _ = writeln!(
+                        md,
+                        "| 署名者の信頼 | `{}` |",
+                        escape_md_cell(&v.signer_trust)
+                    );
+                    if let Some(preset) = v.matched_preset_label.as_deref() {
+                        let _ =
+                            writeln!(md, "| 一致したCAプリセット | {} |", escape_md_cell(preset));
+                    }
+                    if let Some(rev) = v.revocation_status.as_deref() {
+                        let _ = writeln!(md, "| 失効状態 | `{}` |", escape_md_cell(rev));
+                    }
+                    if !v.certificate_chain.is_empty() {
+                        let _ =
+                            writeln!(md, "| 証明書チェーン | {} 段 |", v.certificate_chain.len());
+                    }
+                }
                 if let Some(id) = sig.id.as_deref() {
                     let _ = writeln!(md, "| ID | `{}` |", escape_md_cell(id));
                 }
@@ -267,6 +319,13 @@ impl GovDocument {
         if show_signature_metadata {
             let sig_badge = if self.signatures.is_empty() {
                 r#"<span class="sorane-gov-sig sorane-gov-sig-none">XML署名なし</span>"#.to_owned()
+            } else if self.signatures.iter().any(|s| s.verification.is_some()) {
+                let all_ok = self.signatures.iter().all(|s| s.verified);
+                let label = if all_ok { "検証一致" } else { "不一致" };
+                format!(
+                    r#"<span class="sorane-gov-sig sorane-gov-sig-present">XML署名 {}件（{label}）</span>"#,
+                    self.signatures.len()
+                )
             } else {
                 format!(
                     r#"<span class="sorane-gov-sig sorane-gov-sig-present">XML署名 {}件（未検証）</span>"#,
@@ -353,8 +412,34 @@ impl GovDocument {
                 r#"<section class="sorane-gov-section sorane-gov-signatures"><h4>電子署名・証明書メタデータ</h4>"#,
             );
             for (idx, sig) in self.signatures.iter().enumerate() {
-                let _ = write!(html, "<h5>署名 {}（未検証）</h5>", idx + 1);
+                let heading_status = match sig.verification.as_ref() {
+                    Some(v) if v.integrity_matches => "検証一致",
+                    Some(_) => "不一致",
+                    None => "未検証",
+                };
+                let _ = write!(html, "<h5>署名 {}（{heading_status}）</h5>", idx + 1);
                 html.push_str(r#"<dl class="sorane-gov-sig-meta">"#);
+                if let Some(v) = sig.verification.as_ref() {
+                    let _ = write!(
+                        html,
+                        "<dt>署名者の信頼</dt><dd><code>{}</code></dd>",
+                        escape_html(&v.signer_trust)
+                    );
+                    if let Some(preset) = v.matched_preset_label.as_deref() {
+                        let _ = write!(
+                            html,
+                            "<dt>一致したCAプリセット</dt><dd>{}</dd>",
+                            escape_html(preset)
+                        );
+                    }
+                    if let Some(rev) = v.revocation_status.as_deref() {
+                        let _ = write!(
+                            html,
+                            "<dt>失効状態</dt><dd><code>{}</code></dd>",
+                            escape_html(rev)
+                        );
+                    }
+                }
                 if let Some(m) = sig.signature_method.as_deref() {
                     let _ = write!(
                         html,
@@ -454,6 +539,19 @@ impl GovDocument {
 
         let (badge_bg, badge_label) = if self.signatures.is_empty() {
             ("#475569", "XML署名なし".to_owned())
+        } else if self.signatures.iter().any(|s| s.verification.is_some()) {
+            let all_ok = self.signatures.iter().all(|s| s.verified);
+            if all_ok {
+                (
+                    "#15803d",
+                    format!("XML署名 {}件 (検証一致)", self.signatures.len()),
+                )
+            } else {
+                (
+                    "#b91c1c",
+                    format!("XML署名 {}件 (不一致)", self.signatures.len()),
+                )
+            }
         } else {
             (
                 "#b45309",

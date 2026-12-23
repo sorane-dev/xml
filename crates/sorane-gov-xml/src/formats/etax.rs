@@ -8,26 +8,33 @@ use crate::{
     error::GovXmlError,
     ir::{DocKind, FieldEntry, GovDocument, KeyValue, TableSection},
     xml_util::{
-        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, format_jp_date_node, looks_like_xml, sniff_head,
+        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, format_jp_date_node, looks_like_xml,
+        sniff_head, sniff_root_tag_and_ns,
     },
 };
 
-/// Return true if bytes represent an NTA e-Tax XML document.
+/// Return true if bytes represent an NTA e-Tax XML document (strict root-namespace check).
 pub fn is_etax_xml(data: &[u8]) -> bool {
     if !looks_like_xml(data) {
         return false;
     }
-    let head = sniff_head(data, 4096);
-    head.contains("xml.e-tax.nta.go.jp/")
+    let head = sniff_head(data, 8192);
+    matches!(
+        sniff_root_tag_and_ns(&head),
+        Some((_, Some(ref ns))) if ns.contains("xml.e-tax.nta.go.jp/")
+    )
 }
 
-/// Return true if bytes represent a local tax eLTAX XML document.
+/// Return true if bytes represent a local tax eLTAX XML document (strict root-namespace check).
 pub fn is_eltax_xml(data: &[u8]) -> bool {
     if !looks_like_xml(data) {
         return false;
     }
-    let head = sniff_head(data, 4096);
-    head.contains("www.eltax.jp/") || head.contains("://eltax.jp/")
+    let head = sniff_head(data, 8192);
+    matches!(
+        sniff_root_tag_and_ns(&head),
+        Some((_, Some(ref ns))) if ns.contains("www.eltax.jp/") || ns.contains("://eltax.jp/")
+    )
 }
 
 /// Inspect an e-Tax or eLTAX XML document into a [`GovDocument`].
@@ -40,7 +47,11 @@ pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
 /// Inspect a pre-parsed e-Tax or eLTAX XML document without re-decoding or re-parsing.
 pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
     let root = parsed.root();
-    let ns = root.default_namespace().unwrap_or("");
+    let ns = root
+        .tag_name()
+        .namespace()
+        .or_else(|| root.default_namespace())
+        .unwrap_or("");
     let kind = if ns.contains("eltax.jp") {
         DocKind::Eltax
     } else {

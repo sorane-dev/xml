@@ -224,7 +224,37 @@ pub struct X509CertSummary {
     pub signature_algorithm: Option<String>,
 }
 
-/// Metadata summary of an XMLDSig / XAdES signature (no cryptographic verification).
+/// Cryptographic integrity and trust-path summary attached to [`SignatureSummary`]
+/// when inspected with [`crate::InspectOptions`] carrying verification options.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignatureVerificationSummary {
+    /// Whether the signature value and all references matched cryptographically.
+    pub integrity_matches: bool,
+    /// Signature value check status (`"match"`, `"mismatch"`, `"unsupported"`, `"unavailable"`).
+    pub signature_value_status: String,
+    /// Signer trust assessment (`"not_evaluated"`, `"path_validated"`, `"rejected"`, `"indeterminate"`).
+    pub signer_trust: String,
+    /// Matched bundled Japanese CA preset ID (`"jp-public-documents"`, `"jp-moj-crca"`, `"jp-jpki-sign"`), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_preset_id: Option<String>,
+    /// Matched bundled Japanese CA preset label, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_preset_label: Option<String>,
+    /// Certificate path validation status (`"validated"`, `"rejected"`, `"indeterminate"`), if evaluated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_status: Option<String>,
+    /// Revocation status (`"good"`, `"revoked"`, `"unknown"`, `"not_checked"`), if evaluated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocation_status: Option<String>,
+    /// Resolved certificate chain subjects (leaf -> intermediate(s) -> anchor).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub certificate_chain: Vec<String>,
+    /// Diagnostic reason from signature or certificate-path evaluation, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Metadata summary of an XMLDSig / XAdES signature (optionally enriched with verification results).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignatureSummary {
     /// Optional `Id` attribute on `<Signature>`.
@@ -250,8 +280,11 @@ pub struct SignatureSummary {
     pub xades_has_signing_certificate: bool,
     /// Whether an XAdES timestamp element is present.
     pub xades_has_timestamp: bool,
-    /// Always `false` in inspection output. Use the separate XMLDSig verification API for integrity checks.
+    /// `false` unless inspected with `VerifyOptions` and cryptographic integrity matched.
     pub verified: bool,
+    /// Cryptographic verification and trust-path summary, populated when inspected with `VerifyOptions`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification: Option<SignatureVerificationSummary>,
 }
 
 /// Inventory entry for a file inside an official document ZIP package.

@@ -266,11 +266,35 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
 
             let ctx_display = format_context_display(contexts.get(ctx_ref), ctx_ref);
             let concept = concept_label(local).unwrap_or(local);
+            let mut attrs = vec![format!("contextRef={ctx_ref}")];
+            for attr_name in [
+                "unitRef",
+                "decimals",
+                "scale",
+                "sign",
+                "format",
+                "continuedAt",
+            ] {
+                if let Some(val) = node
+                    .attribute(attr_name)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    attrs.push(format!("{attr_name}={val}"));
+                }
+            }
+            let attrs_display = if attrs.is_empty() {
+                "-".to_owned()
+            } else {
+                attrs.join("; ")
+            };
             fact_rows.push(vec![
                 concept.to_owned(),
                 value_display,
                 unit_label.to_owned(),
                 ctx_display,
+                qname.to_owned(),
+                attrs_display,
             ]);
         }
     } else {
@@ -346,11 +370,36 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
 
             let ctx_display = format_context_display(contexts.get(ctx_ref), ctx_ref);
             let concept = concept_label(local).unwrap_or(local);
+            let qname = if !ns.is_empty()
+                && let Some(prefix) = child.lookup_prefix(ns)
+                && !prefix.is_empty()
+            {
+                format!("{prefix}:{local}")
+            } else {
+                local.to_owned()
+            };
+            let mut attrs = vec![format!("contextRef={ctx_ref}")];
+            for attr_name in ["unitRef", "decimals", "precision", "sign"] {
+                if let Some(val) = child
+                    .attribute(attr_name)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    attrs.push(format!("{attr_name}={val}"));
+                }
+            }
+            let attrs_display = if attrs.is_empty() {
+                "-".to_owned()
+            } else {
+                attrs.join("; ")
+            };
             fact_rows.push(vec![
                 concept.to_owned(),
                 value_display,
                 unit_label.to_owned(),
                 ctx_display,
+                qname,
+                attrs_display,
             ]);
         }
     }
@@ -364,6 +413,8 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
                 "値".to_owned(),
                 "単位".to_owned(),
                 "期間・コンテキスト".to_owned(),
+                "要素名 (QName)".to_owned(),
+                "XBRL属性".to_owned(),
             ],
             rows: fact_rows,
         });

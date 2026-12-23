@@ -30,7 +30,8 @@ pub fn is_medical_expense_xml(data: &[u8]) -> bool {
     let head = sniff_head(data, 4096);
     head.contains("<医療費通知")
         || head.contains("<iryouhi")
-        || (head.contains("医療費") && head.contains("支払金額"))
+        || (head.contains("医療費")
+            && (head.contains("支払金額") || head.contains("支払った医療費の額")))
 }
 
 /// Inspect a MynaPortal health check CDA or medical expense notice XML.
@@ -240,36 +241,68 @@ fn inspect_medical(
     let title = first_descendant_text(root, &["タイトル", "title", "通知書名称"])
         .unwrap_or_else(|| "医療費通知".into());
     let mut rows = Vec::new();
+    let mut total_amount: i64 = 0;
+    let mut parsed_amount_count: usize = 0;
     for item in root.descendants().filter(|n| {
         n.is_element()
             && matches!(
                 n.tag_name().name(),
-                "医療費明細" | "明細" | "iryouhiMeisai" | "record"
+                "医療費明細" | "医療費通知明細" | "明細" | "iryouhiMeisai" | "record"
             )
     }) {
         if rows.len() >= DEFAULT_MAX_FIELDS {
             break;
         }
         let ym = child_text(item, "診療年月")
+            .or_else(|| child_text(item, "受診年月"))
             .or_else(|| child_text(item, "ym"))
             .unwrap_or("-");
         let name = child_text(item, "受診者氏名")
+            .or_else(|| child_text(item, "被保険者氏名"))
             .or_else(|| child_text(item, "patient"))
             .unwrap_or("-");
         let hospital = child_text(item, "医療機関名称")
             .or_else(|| child_text(item, "医療機関名"))
+            .or_else(|| child_text(item, "医療機関等名称"))
             .or_else(|| child_text(item, "institution"))
             .unwrap_or("-");
         let amount = child_text(item, "支払金額")
+            .or_else(|| child_text(item, "支払った医療費の額"))
             .or_else(|| child_text(item, "自己負担額"))
             .or_else(|| child_text(item, "amount"))
             .unwrap_or("-");
+        if let Some(yen) = parse_yen_amount(amount) {
+            total_amount = total_amount.saturating_add(yen);
+            parsed_amount_count += 1;
+        }
         rows.push(vec![
             ym.to_owned(),
             name.to_owned(),
             hospital.to_owned(),
             amount.to_owned(),
         ]);
+    }
+
+    let mut metadata = Vec::new();
+    if !rows.is_empty() {
+        metadata.push(KeyValue {
+            label: "明細件数".into(),
+            value: format!("{} 件", rows.len()),
+        });
+    }
+    if parsed_amount_count > 0 {
+        metadata.push(KeyValue {
+            label: "合計支払医療費".into(),
+            value: format!("{total_amount} 円"),
+        });
+    } else if let Some(explicit_total) =
+        first_descendant_text(root, &["合計支払医療費", "支払医療費合計", "支払金額合計"])
+        && let Some(yen) = parse_yen_amount(&explicit_total)
+    {
+        metadata.push(KeyValue {
+            label: "合計支払医療費".into(),
+            value: format!("{yen} 円"),
+        });
     }
 
     let mut fields = Vec::new();
@@ -300,7 +333,7 @@ fn inspect_medical(
         root_element: root.tag_name().name().to_owned(),
         namespace: root.default_namespace().map(str::to_owned),
         stylesheet_href: None,
-        metadata: Vec::new(),
+        metadata,
         sections,
         fields,
         signatures,
@@ -308,6 +341,27 @@ fn inspect_medical(
         preview_svg: None,
         diagnostics: Vec::new(),
     }
+}
+
+fn parse_yen_amount(raw: &str) -> Option<i64> {
+    let mut digits = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '0'..='9' | '-' => digits.push(ch),
+            '０'..='９' => {
+                if let Some(d) = char::from_u32(ch as u32 - '０' as u32 + '0' as u32) {
+                    digits.push(d);
+                }
+            }
+            'ー' | '－' => digits.push('-'),
+            ',' | '，' | '円' | '¥' | '￥' | ' ' | '\t' | '\u{3000}' | '\r' | '\n' => {}
+            _ => return None,
+        }
+    }
+    if digits.is_empty() || digits == "-" {
+        return None;
+    }
+    digits.parse::<i64>().ok()
 }
 
 fn collect_leaves(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {

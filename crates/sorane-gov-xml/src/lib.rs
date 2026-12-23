@@ -87,10 +87,11 @@ pub mod zip;
 pub use error::GovXmlError;
 #[cfg(feature = "zip")]
 pub use formats::egov::{
-    inspect_zip, inspect_zip_with_registry, inspect_zip_with_registry_and_options,
+    inspect_zip, inspect_zip_with_inspect_options, inspect_zip_with_registry,
+    inspect_zip_with_registry_and_options,
 };
 pub use formats::{
-    detect_kind, inspect, inspect_with_options,
+    InspectOptions, detect_kind, inspect, inspect_with_inspect_options, inspect_with_options,
     xml_view::{
         TableColumn, ValueFormat, ViewEntry, XmlViewDefinition, XmlViewMatch, match_xml_views,
         match_xml_views_parsed, match_xml_views_with_options,
@@ -98,7 +99,7 @@ pub use formats::{
 };
 pub use ir::{
     DocKind, FieldEntry, GovDocument, KeyValue, PackageEntry, SignatureReference, SignatureSummary,
-    TableSection, X509CertSummary,
+    SignatureVerificationSummary, TableSection, X509CertSummary,
 };
 #[cfg(feature = "sorane-mark")]
 pub use mark_adapter::{GovXmlFenceRenderer, SUPPORTED_FENCE_LANGUAGES};
@@ -112,6 +113,8 @@ pub use registry::{FormatRegistry, XmlFormatHandler};
 pub use render::DEFAULT_PRINT_CSS;
 #[cfg(feature = "xslt")]
 pub use sandbox::{SandboxOptions, SanitizedHtml, build_sandboxed_iframe_tag, sanitize_form_html};
+#[cfg(feature = "signature-verification")]
+pub use signature::VerifyOptions;
 #[cfg(feature = "signature-verification")]
 pub use signature::xml::{verify_xml_signatures, verify_xml_signatures_with_trust};
 pub use trust_anchors::{

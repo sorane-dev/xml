@@ -504,6 +504,27 @@ impl FormatRegistry {
         self.inspect_with_options(bytes, XmlParseOptions::default())
     }
 
+    /// Inspect raw XML or ZIP bytes using explicit [`formats::InspectOptions`]
+    /// (parse limits plus optional cryptographic signature verification).
+    pub fn inspect_with_inspect_options(
+        &self,
+        bytes: &[u8],
+        options: &formats::InspectOptions,
+    ) -> Result<GovDocument, GovXmlError> {
+        #[cfg_attr(not(feature = "signature-verification"), allow(unused_mut))]
+        let mut doc = self.inspect_with_options(bytes, options.parse)?;
+        #[cfg(feature = "signature-verification")]
+        if let Some(ref verify) = options.verify {
+            #[cfg(feature = "zip")]
+            if crate::zip::is_zip_bytes(bytes) {
+                crate::signature::apply_zip_verifications(&mut doc, bytes, verify)?;
+                return Ok(doc);
+            }
+            crate::signature::apply_xml_verifications(&mut doc, bytes, verify)?;
+        }
+        Ok(doc)
+    }
+
     /// Inspect raw XML or ZIP bytes using explicit [`XmlParseOptions`] (byte/node limits and doctype policy).
     pub fn inspect_with_options(
         &self,

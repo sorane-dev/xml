@@ -183,6 +183,23 @@ pub fn inspect_zip_with_registry(
     )
 }
 
+/// Inspect an official document ZIP package with explicit parse options and optional
+/// cryptographic signature verification embedded into [`GovDocument::signatures`].
+#[cfg(feature = "zip")]
+pub fn inspect_zip_with_inspect_options(
+    data: &[u8],
+    registry: &crate::registry::FormatRegistry,
+    options: &crate::formats::InspectOptions,
+) -> Result<GovDocument, GovXmlError> {
+    #[cfg_attr(not(feature = "signature-verification"), allow(unused_mut))]
+    let mut doc = inspect_zip_with_registry_and_options(data, registry, options.parse)?;
+    #[cfg(feature = "signature-verification")]
+    if let Some(ref verify) = options.verify {
+        crate::signature::apply_zip_verifications(&mut doc, data, verify)?;
+    }
+    Ok(doc)
+}
+
 /// Inspect an official document ZIP package (including 1 level of nested ZIPs),
 /// dispatching each XML entry through `registry` with explicit [`crate::xml_util::XmlParseOptions`].
 #[cfg(feature = "zip")]

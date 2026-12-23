@@ -327,7 +327,7 @@ fn extract_curve_points(
     let mut pts = Vec::new();
     for n in curve_node.descendants().filter(Node::is_element) {
         match n.tag_name().name() {
-            "GM_PointRef" => {
+            "GM_PointRef" | "GM_PointRef.point" => {
                 if let Some(idref) = n.attribute("idref")
                     && let Some(&pt) = points.get(idref)
                 {

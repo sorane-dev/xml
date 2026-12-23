@@ -464,7 +464,8 @@ impl GovDocument {
         let mut svg = String::new();
         let _ = writeln!(
             svg,
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img">"#
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img" font-family="{}" text-rendering="geometricPrecision" shape-rendering="geometricPrecision">"#,
+            crate::formats::geo_svg::SVG_FONT_SANS
         );
         let _ = writeln!(svg, "<title>{}</title>", escape_xml(&self.title));
         let _ = writeln!(
@@ -477,7 +478,7 @@ impl GovDocument {
         );
         let _ = writeln!(
             svg,
-            r##"<text x="20" y="27" fill="#f8fafc" font-family="sans-serif" font-size="14" font-weight="bold">{}</text>"##,
+            r##"<text x="20" y="27" fill="#f8fafc" font-size="14" font-weight="bold">{}</text>"##,
             escape_xml(&truncate_chars(self.kind.label(), 36))
         );
         let _ = writeln!(
@@ -486,7 +487,7 @@ impl GovDocument {
         );
         let _ = writeln!(
             svg,
-            r##"<text x="693" y="26" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="11" font-weight="bold">{}</text>"##,
+            r##"<text x="693" y="26" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="bold">{}</text>"##,
             escape_xml(&badge_label)
         );
 
@@ -496,7 +497,7 @@ impl GovDocument {
         );
         let _ = writeln!(
             svg,
-            r##"<text x="36" y="{:.0}" fill="#0f172a" font-family="sans-serif" font-size="16" font-weight="bold">{}</text>"##,
+            r##"<text x="36" y="{:.0}" fill="#0f172a" font-size="16" font-weight="bold">{}</text>"##,
             card_top + 28.0,
             escape_xml(&truncate_chars(&self.title, 44))
         );
@@ -507,7 +508,7 @@ impl GovDocument {
             let line = format!("{}: {}", kv.label, kv.value);
             let _ = writeln!(
                 svg,
-                r##"<text x="{x:.0}" y="{y:.0}" fill="#334155" font-family="sans-serif" font-size="12">{}</text>"##,
+                r##"<text x="{x:.0}" y="{y:.0}" fill="#334155" font-size="12">{}</text>"##,
                 escape_xml(&truncate_chars(&line, 32))
             );
         }
@@ -526,7 +527,7 @@ impl GovDocument {
         };
         let _ = writeln!(
             svg,
-            r##"<text x="36" y="{:.0}" fill="#64748b" font-family="sans-serif" font-size="11">{}</text>"##,
+            r##"<text x="36" y="{:.0}" fill="#64748b" font-size="11">{}</text>"##,
             card_top + 96.0,
             escape_xml(&truncate_chars(&sub, 72))
         );
@@ -537,12 +538,12 @@ impl GovDocument {
         );
         let _ = writeln!(
             svg,
-            r##"<text x="32" y="{:.0}" fill="#1e293b" font-family="sans-serif" font-size="11" font-weight="bold">項目パス</text>"##,
+            r##"<text x="32" y="{:.0}" fill="#1e293b" font-size="11" font-weight="bold">項目パス</text>"##,
             table_top + 17.0
         );
         let _ = writeln!(
             svg,
-            r##"<text x="320" y="{:.0}" fill="#1e293b" font-family="sans-serif" font-size="11" font-weight="bold">記載値</text>"##,
+            r##"<text x="320" y="{:.0}" fill="#1e293b" font-size="11" font-weight="bold">記載値</text>"##,
             table_top + 17.0
         );
 
@@ -554,7 +555,7 @@ impl GovDocument {
             );
             let _ = writeln!(
                 svg,
-                r##"<text x="32" y="{:.0}" fill="#64748b" font-family="sans-serif" font-size="11">(表示可能な記載項目がありません)</text>"##,
+                r##"<text x="32" y="{:.0}" fill="#64748b" font-size="11">(表示可能な記載項目がありません)</text>"##,
                 y + 18.0
             );
         } else {
@@ -567,13 +568,14 @@ impl GovDocument {
                 );
                 let _ = writeln!(
                     svg,
-                    r##"<text x="32" y="{:.0}" fill="#475569" font-family="monospace" font-size="11">{}</text>"##,
+                    r##"<text x="32" y="{:.0}" fill="#475569" font-family="{}" font-size="11">{}</text>"##,
                     y + 18.0,
+                    crate::formats::geo_svg::SVG_FONT_MONO,
                     escape_xml(&truncate_chars(&field.path, 36))
                 );
                 let _ = writeln!(
                     svg,
-                    r##"<text x="320" y="{:.0}" fill="#0f172a" font-family="sans-serif" font-size="11">{}</text>"##,
+                    r##"<text x="320" y="{:.0}" fill="#0f172a" font-size="11">{}</text>"##,
                     y + 18.0,
                     escape_xml(&truncate_chars(&field.value, 44))
                 );

@@ -247,6 +247,36 @@ try {
   await expect(report).toContainText("4 MiB を超える XML のため署名検証を省略しました");
   await expect(document.locator("svg").first()).toBeVisible();
 
+  await input.setInputFiles({
+    name: "xslt-font-check.zip",
+    mimeType: "application/zip",
+    buffer: storedZip([
+      [
+        "form.xml",
+        Buffer.from('<?xml version="1.0" encoding="UTF-8"?><?xml-stylesheet type="text/xsl" href="form.xsl"?><Doc><Title>様式フォント検証</Title></Doc>'),
+      ],
+      [
+        "form.xsl",
+        Buffer.from('<?xml version="1.0" encoding="UTF-8"?><xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:output method="html"/><xsl:template match="/"><html><head><style>body{font-family:"MS PGothic",sans-serif;}</style></head><body><h1><xsl:value-of select="/Doc/Title"/></h1></body></html></xsl:template></xsl:stylesheet>'),
+      ],
+    ]),
+  });
+  await done();
+  await expect(document).toContainText("様式フォント検証");
+  let srcdoc = await page.locator("#preview-frame").getAttribute("srcdoc");
+  assert.ok(srcdoc?.includes("BIZ UDPGothic"), "expected XSLT outline font override by default");
+
+  await page.locator("#display-settings > summary").click();
+  await page.locator("#override-xslt-fonts").uncheck();
+  srcdoc = await page.locator("#preview-frame").getAttribute("srcdoc");
+  assert.ok(!srcdoc?.includes("BIZ UDPGothic"), "expected original XSLT font when override is unchecked");
+  await expect(document).toContainText("様式フォント検証");
+
+  await page.locator("#override-xslt-fonts").check();
+  await page.locator("#preview-zoom").selectOption("130");
+  srcdoc = await page.locator("#preview-frame").getAttribute("srcdoc");
+  assert.ok(srcdoc?.includes("zoom: 1.3"), "expected zoom: 1.3 in preview srcdoc");
+
   assert.deepEqual(requests.filter((url) => /^https?:/.test(url)), []);
   assert.deepEqual(errors, []);
   console.log("Offline file viewer: XML, ZIP, PDF, GML/LandXML/KML, >4 MiB preview, TSA trust, coverage, and export passed.");

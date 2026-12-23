@@ -48,6 +48,21 @@
       </header>
       <div class="panel-content">
         <div id="report" class="report-body"></div>
+        <details id="display-settings" class="settings">
+          <summary>表示設定</summary>
+          <div class="display-controls">
+            <label class="checkbox"><input id="override-xslt-fonts" type="checkbox" checked>XSLT帳票を読みやすいアウトラインフォントで表示</label>
+            <label>表示倍率
+              <select id="preview-zoom">
+                <option value="85">85%</option>
+                <option value="100" selected>100%</option>
+                <option value="115">115%</option>
+                <option value="130">130%</option>
+                <option value="150">150%</option>
+              </select>
+            </label>
+          </div>
+        </details>
         <details id="document-information" class="settings" hidden>
           <summary>文書情報</summary>
           <dl id="metadata" class="result-rows"></dl>

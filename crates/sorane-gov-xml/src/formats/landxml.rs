@@ -670,7 +670,8 @@ fn render_landxml_svg(
     let mut svg = String::new();
     let _ = writeln!(
         svg,
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img">"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img" font-family="{}" text-rendering="geometricPrecision" shape-rendering="geometricPrecision">"#,
+        super::geo_svg::SVG_FONT_SANS
     );
     let _ = writeln!(svg, "<title>{}</title>", escape_xml(title));
     let _ = writeln!(
@@ -683,7 +684,7 @@ fn render_landxml_svg(
     );
     let _ = writeln!(
         svg,
-        r##"<text x="20" y="27" fill="#f8fafc" font-family="sans-serif" font-size="14" font-weight="bold">{}</text>"##,
+        r##"<text x="20" y="27" fill="#f8fafc" font-size="14" font-weight="bold">{}</text>"##,
         escape_xml(&truncate_chars(title, 38))
     );
 
@@ -694,7 +695,7 @@ fn render_landxml_svg(
     );
     let _ = writeln!(
         svg,
-        r##"<text x="678" y="26" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="11" font-weight="bold">{}</text>"##,
+        r##"<text x="678" y="26" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="bold">{}</text>"##,
         escape_xml(&badge)
     );
 
@@ -746,7 +747,7 @@ fn render_landxml_svg(
             );
             let _ = writeln!(
                 svg,
-                r##"<text x="{:.1}" y="{:.1}" fill="#1e3a8a" font-family="sans-serif" font-size="10" font-weight="bold">{}</text>"##,
+                r##"<text x="{:.1}" y="{:.1}" fill="#1e3a8a" font-size="10" font-weight="bold">{}</text>"##,
                 sx + 7.0,
                 sy - 6.0,
                 escape_xml(&truncate_chars(&al.name, 16))
@@ -771,7 +772,7 @@ fn render_landxml_svg(
 
     let _ = writeln!(
         svg,
-        r##"<text x="776" y="504" text-anchor="end" fill="#64748b" font-family="sans-serif" font-size="10">J-LandXML / LandXML 平面線形・TIN ビュー</text>"##
+        r##"<text x="776" y="504" text-anchor="end" fill="#64748b" font-size="10">J-LandXML / LandXML 平面線形・TIN ビュー</text>"##
     );
     svg.push_str("</svg>\n");
     svg

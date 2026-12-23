@@ -415,7 +415,8 @@ fn render_cap_svg(title: &str, polygons: &[(String, Vec<(f64, f64)>)]) -> String
     let mut svg = String::new();
     let _ = writeln!(
         svg,
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img">"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img" font-family="{}" text-rendering="geometricPrecision" shape-rendering="geometricPrecision">"#,
+        super::geo_svg::SVG_FONT_SANS
     );
     let _ = writeln!(svg, "<title>{}</title>", escape_xml(title));
     let _ = writeln!(
@@ -428,7 +429,7 @@ fn render_cap_svg(title: &str, polygons: &[(String, Vec<(f64, f64)>)]) -> String
     );
     let _ = writeln!(
         svg,
-        r##"<text x="20" y="27" fill="#fef2f2" font-family="sans-serif" font-size="14" font-weight="bold">{}</text>"##,
+        r##"<text x="20" y="27" fill="#fef2f2" font-size="14" font-weight="bold">{}</text>"##,
         escape_xml(&truncate_chars(title, 40))
     );
     let _ = writeln!(
@@ -452,11 +453,11 @@ fn render_cap_svg(title: &str, polygons: &[(String, Vec<(f64, f64)>)]) -> String
     super::geo_svg::draw_north_arrow(&mut svg, map_left + map_w - 30.0, map_top + 46.0);
     let _ = writeln!(
         svg,
-        r##"<text x="{map_left:.0}" y="504" fill="#475569" font-family="sans-serif" font-size="10">({min_lat:.4}, {min_lon:.4}) 〜 ({max_lat:.4}, {max_lon:.4})</text>"##
+        r##"<text x="{map_left:.0}" y="504" fill="#475569" font-size="10">({min_lat:.4}, {min_lon:.4}) 〜 ({max_lat:.4}, {max_lon:.4})</text>"##
     );
     let _ = writeln!(
         svg,
-        r##"<text x="776" y="504" text-anchor="end" fill="#64748b" font-family="sans-serif" font-size="10">OASIS CAP 警報対象区域ビュー</text>"##
+        r##"<text x="776" y="504" text-anchor="end" fill="#64748b" font-size="10">OASIS CAP 警報対象区域ビュー</text>"##
     );
     svg.push_str("</svg>\n");
     svg

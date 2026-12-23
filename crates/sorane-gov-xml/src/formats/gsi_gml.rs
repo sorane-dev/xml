@@ -738,7 +738,8 @@ fn render_gsi_svg(
     let mut svg = String::new();
     let _ = writeln!(
         svg,
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img">"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img" font-family="{}" text-rendering="geometricPrecision" shape-rendering="geometricPrecision">"#,
+        super::geo_svg::SVG_FONT_SANS
     );
     let _ = writeln!(svg, "<title>{}</title>", escape_xml(title));
     let _ = writeln!(
@@ -751,7 +752,7 @@ fn render_gsi_svg(
     );
     let _ = writeln!(
         svg,
-        r##"<text x="20" y="27" fill="#f8fafc" font-family="sans-serif" font-size="14" font-weight="bold">{}</text>"##,
+        r##"<text x="20" y="27" fill="#f8fafc" font-size="14" font-weight="bold">{}</text>"##,
         escape_xml(&truncate_chars(title, 38))
     );
 
@@ -769,7 +770,7 @@ fn render_gsi_svg(
     );
     let _ = writeln!(
         svg,
-        r##"<text x="678" y="26" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="11" font-weight="bold">{}</text>"##,
+        r##"<text x="678" y="26" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="bold">{}</text>"##,
         escape_xml(&badge)
     );
 
@@ -796,7 +797,7 @@ fn render_gsi_svg(
             .unwrap_or_else(|| "DEM グリッド範囲".into());
         let _ = writeln!(
             svg,
-            r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" dominant-baseline="central" fill="#0e7490" font-family="sans-serif" font-size="13" font-weight="bold">{}</text>"##,
+            r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" dominant-baseline="central" fill="#0e7490" font-size="13" font-weight="bold">{}</text>"##,
             x1 + rw * 0.5,
             y1 + rh * 0.5,
             escape_xml(&label)
@@ -862,12 +863,12 @@ fn render_gsi_svg(
     } else {
         let _ = writeln!(
             svg,
-            r##"<text x="{map_left:.0}" y="504" fill="#475569" font-family="sans-serif" font-size="10">({min_lat:.4}, {min_lon:.4}) 〜 ({max_lat:.4}, {max_lon:.4})</text>"##
+            r##"<text x="{map_left:.0}" y="504" fill="#475569" font-size="10">({min_lat:.4}, {min_lon:.4}) 〜 ({max_lat:.4}, {max_lon:.4})</text>"##
         );
     }
     let _ = writeln!(
         svg,
-        r##"<text x="776" y="504" text-anchor="end" fill="#64748b" font-family="sans-serif" font-size="10">国土地理院 基盤地図情報 / 国土数値情報 GML ビュー</text>"##
+        r##"<text x="776" y="504" text-anchor="end" fill="#64748b" font-size="10">国土地理院 基盤地図情報 / 国土数値情報 GML ビュー</text>"##
     );
     svg.push_str("</svg>\n");
     svg

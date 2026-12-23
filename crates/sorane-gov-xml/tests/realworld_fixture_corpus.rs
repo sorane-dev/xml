@@ -155,6 +155,13 @@ fn all_realworld_fixtures_inspect_and_render_cleanly() {
             "summary SVG invalid for {}",
             case.file
         );
+        assert!(
+            summary_svg.contains(r#"text-rendering="geometricPrecision""#)
+                && summary_svg.contains("BIZ UDPGothic")
+                && !summary_svg.contains(r#"font-family="sans-serif""#),
+            "summary SVG missing crisp CJK font stack for {}",
+            case.file
+        );
 
         if case.expect_svg {
             let svg = doc
@@ -164,6 +171,13 @@ fn all_realworld_fixtures_inspect_and_render_cleanly() {
             assert!(
                 svg.contains("<svg") && svg.contains("</svg>"),
                 "invalid preview_svg for {}",
+                case.file
+            );
+            assert!(
+                svg.contains(r#"text-rendering="geometricPrecision""#)
+                    && svg.contains("BIZ UDPGothic")
+                    && !svg.contains(r#"font-family="sans-serif""#),
+                "preview SVG missing crisp CJK font stack for {}",
                 case.file
             );
             assert!(!svg.contains("NaN"), "NaN in SVG for {}", case.file);

@@ -87,6 +87,9 @@ summary { cursor: pointer; font-weight: 650; }
 .setting-note, .message { color: var(--muted); }
 .setting-note { margin: 5px 0 11px; }
 #metadata { padding-top: 8px; }
+.display-controls { display: grid; gap: 7px; padding-top: 8px; }
+.display-controls > label:not(.checkbox) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.display-controls select { width: auto; }
 .trust-grid { display: grid; gap: 8px; }
 fieldset { display: grid; min-width: 0; margin: 0; padding: 8px; gap: 7px; border: 1px solid var(--line); border-radius: 5px; }
 legend { padding: 0 5px; font-weight: 650; }

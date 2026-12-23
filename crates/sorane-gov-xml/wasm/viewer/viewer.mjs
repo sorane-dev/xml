@@ -274,8 +274,15 @@ function showSelectedPreview() {
   const html = selected.html;
   const doctype = /^\s*<!doctype [^>]*>/i.exec(html)?.[0] ?? "";
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
+  const zoom = Number($("preview-zoom")?.value || "100") / 100;
+  const zoomRule = zoom !== 1 ? `html { zoom: ${zoom}; }` : "";
+  const overrideXsltFonts = $("override-xslt-fonts")?.checked ?? true;
+  const xsltFontOverride = overrideXsltFonts
+    ? `body,table,th,td,div,p,span,li,dt,dd,a,caption{font-family:"BIZ UDPGothic","Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Yu Gothic","Meiryo","Noto Sans CJK JP","IPAexGothic",sans-serif!important;}pre,code,tt{font-family:"BIZ UDGothic","Cascadia Mono","SFMono-Regular",Consolas,"Menlo","Noto Sans Mono CJK JP",monospace!important;}`
+    : "";
   const layout = selected.structured
     ? `<style>@media screen {
+        ${zoomRule}
         body { padding: clamp(8px, 2vw, 24px); background: #e7ebef; font-size: 14px; line-height: 1.62; }
         .sorane-gov-doc { box-sizing: border-box; max-width: 1240px; margin: auto; min-height: calc(100vh - clamp(16px, 4vw, 48px)); padding: clamp(13px, 4vw, 45px); background: white; box-shadow: 0 1px 3px #26364435; }
         .sorane-gov-kind { display: none !important; }
@@ -287,7 +294,7 @@ function showSelectedPreview() {
         .sorane-gov-preview-svg svg { display: block; margin: auto; }
         td, dd { overflow-wrap: anywhere; }
       }</style>`
-    : `<style>html,body{text-rendering:optimizeLegibility;font-optical-sizing:auto;}</style>`;
+    : `<style>html,body{text-rendering:optimizeLegibility;font-optical-sizing:auto;}${xsltFontOverride}@media screen{${zoomRule}}</style>`;
   $("preview-frame").srcdoc = doctype + policy + layout + html.slice(doctype.length);
   $("preview-frame").hidden = false;
 }
@@ -625,6 +632,8 @@ $("cancel").addEventListener("click", () => {
   setStatus("処理を中止しました。");
 });
 $("preview-select").addEventListener("change", showSelectedPreview);
+$("override-xslt-fonts").addEventListener("change", () => { if (documents.length) showSelectedPreview(); });
+$("preview-zoom").addEventListener("change", () => { if (documents.length) showSelectedPreview(); });
 
 const drop = $("drop-zone");
 drop.addEventListener("dragenter", (event) => {

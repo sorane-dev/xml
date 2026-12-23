@@ -535,7 +535,8 @@ fn render_cadastral_svg(
     let mut svg = String::new();
     let _ = writeln!(
         svg,
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img">"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img" font-family="{}" text-rendering="geometricPrecision" shape-rendering="geometricPrecision">"#,
+        super::geo_svg::SVG_FONT_SANS
     );
     let _ = writeln!(svg, "<title>{}</title>", escape_xml(title));
     let _ = writeln!(
@@ -548,7 +549,7 @@ fn render_cadastral_svg(
     );
     let _ = writeln!(
         svg,
-        r##"<text x="20" y="27" fill="#f8fafc" font-family="sans-serif" font-size="14" font-weight="bold">{}</text>"##,
+        r##"<text x="20" y="27" fill="#f8fafc" font-size="14" font-weight="bold">{}</text>"##,
         escape_xml(&truncate_chars(title, 38))
     );
 
@@ -563,7 +564,7 @@ fn render_cadastral_svg(
     );
     let _ = writeln!(
         svg,
-        r##"<text x="678" y="26" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="11" font-weight="bold">{}</text>"##,
+        r##"<text x="678" y="26" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="bold">{}</text>"##,
         escape_xml(&badge)
     );
 
@@ -598,7 +599,7 @@ fn render_cadastral_svg(
         let (lx, ly) = to_svg(cx_n, cy_e);
         let _ = writeln!(
             svg,
-            r##"<text x="{lx:.1}" y="{ly:.1}" text-anchor="middle" dominant-baseline="central" fill="#1e3a8a" font-family="sans-serif" font-size="10">{}</text>"##,
+            r##"<text x="{lx:.1}" y="{ly:.1}" text-anchor="middle" dominant-baseline="central" fill="#1e3a8a" font-size="10">{}</text>"##,
             escape_xml(&truncate_chars(label, 12))
         );
     }
@@ -623,7 +624,7 @@ fn render_cadastral_svg(
     );
     let _ = writeln!(
         svg,
-        r##"<text x="{na_x:.1}" y="{:.1}" text-anchor="middle" fill="#0f172a" font-family="sans-serif" font-size="11" font-weight="bold">N</text>"##,
+        r##"<text x="{na_x:.1}" y="{:.1}" text-anchor="middle" fill="#0f172a" font-size="11" font-weight="bold">N</text>"##,
         na_y - 26.0
     );
 
@@ -662,20 +663,20 @@ fn render_cadastral_svg(
         };
         let _ = writeln!(
             svg,
-            r##"<text x="{:.1}" y="{:.1}" fill="#334155" font-family="sans-serif" font-size="11">{scale_label}</text>"##,
+            r##"<text x="{:.1}" y="{:.1}" fill="#334155" font-size="11">{scale_label}</text>"##,
             bx + bar_px + 8.0,
             by + 4.0
         );
     } else {
         let _ = writeln!(
             svg,
-            r##"<text x="{map_left:.0}" y="504" fill="#64748b" font-family="sans-serif" font-size="11">任意座標系（縮尺バー非表示）</text>"##
+            r##"<text x="{map_left:.0}" y="504" fill="#64748b" font-size="11">任意座標系（縮尺バー非表示）</text>"##
         );
     }
 
     let _ = writeln!(
         svg,
-        r##"<text x="776" y="504" text-anchor="end" fill="#64748b" font-family="sans-serif" font-size="10">法務省 登記所備付地図 XML ビュー</text>"##
+        r##"<text x="776" y="504" text-anchor="end" fill="#64748b" font-size="10">法務省 登記所備付地図 XML ビュー</text>"##
     );
     svg.push_str("</svg>\n");
     svg

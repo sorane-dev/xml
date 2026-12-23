@@ -313,7 +313,8 @@ fn render_borehole_svg(
     let mut svg = String::new();
     let _ = writeln!(
         svg,
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img">"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img" font-family="{}" text-rendering="geometricPrecision" shape-rendering="geometricPrecision">"#,
+        super::geo_svg::SVG_FONT_SANS
     );
     let _ = writeln!(svg, "<title>{}</title>", escape_xml(title));
     let _ = writeln!(
@@ -326,7 +327,7 @@ fn render_borehole_svg(
     );
     let _ = writeln!(
         svg,
-        r##"<text x="20" y="27" fill="#f8fafc" font-family="sans-serif" font-size="14" font-weight="bold">{}</text>"##,
+        r##"<text x="20" y="27" fill="#f8fafc" font-size="14" font-weight="bold">{}</text>"##,
         escape_xml(&truncate_chars(title, 38))
     );
     let _ = writeln!(
@@ -335,22 +336,22 @@ fn render_borehole_svg(
     );
     let _ = writeln!(
         svg,
-        r##"<text x="685" y="26" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="11" font-weight="bold">最大深度 {max_depth:.1} m</text>"##
+        r##"<text x="685" y="26" text-anchor="middle" fill="#ffffff" font-size="11" font-weight="bold">最大深度 {max_depth:.1} m</text>"##
     );
 
     // Column headings
     let _ = writeln!(
         svg,
-        r##"<text x="58" y="64" text-anchor="end" fill="#334155" font-family="sans-serif" font-size="11" font-weight="bold">深度(m)</text>"##
+        r##"<text x="58" y="64" text-anchor="end" fill="#334155" font-size="11" font-weight="bold">深度(m)</text>"##
     );
     let _ = writeln!(
         svg,
-        r##"<text x="{:.1}" y="64" text-anchor="middle" fill="#334155" font-family="sans-serif" font-size="11" font-weight="bold">土質・地層区分</text>"##,
+        r##"<text x="{:.1}" y="64" text-anchor="middle" fill="#334155" font-size="11" font-weight="bold">土質・地層区分</text>"##,
         col_x + col_w * 0.5
     );
     let _ = writeln!(
         svg,
-        r##"<text x="{:.1}" y="64" text-anchor="middle" fill="#334155" font-family="sans-serif" font-size="11" font-weight="bold">標準貫入試験 N値 (0〜{max_n:.0})</text>"##,
+        r##"<text x="{:.1}" y="64" text-anchor="middle" fill="#334155" font-size="11" font-weight="bold">標準貫入試験 N値 (0〜{max_n:.0})</text>"##,
         spt_x + spt_w * 0.5
     );
 
@@ -375,7 +376,7 @@ fn render_borehole_svg(
         );
         let _ = writeln!(
             svg,
-            r##"<text x="{:.1}" y="{:.1}" text-anchor="end" fill="#475569" font-family="sans-serif" font-size="10">{d:.1}</text>"##,
+            r##"<text x="{:.1}" y="{:.1}" text-anchor="end" fill="#475569" font-size="10">{d:.1}</text>"##,
             col_x - 8.0,
             y + 3.5
         );
@@ -391,7 +392,7 @@ fn render_borehole_svg(
         );
         let _ = writeln!(
             svg,
-            r##"<text x="{x:.1}" y="{:.1}" text-anchor="middle" fill="#64748b" font-family="sans-serif" font-size="9">{n_tick}</text>"##,
+            r##"<text x="{x:.1}" y="{:.1}" text-anchor="middle" fill="#64748b" font-size="9">{n_tick}</text>"##,
             top_y + plot_h + 14.0
         );
     }
@@ -409,7 +410,7 @@ fn render_borehole_svg(
         if h >= 14.0 {
             let _ = writeln!(
                 svg,
-                r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" dominant-baseline="central" fill="#0f172a" font-family="sans-serif" font-size="10">{}</text>"##,
+                r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" dominant-baseline="central" fill="#0f172a" font-size="10">{}</text>"##,
                 col_x + col_w * 0.5,
                 y1 + h * 0.5,
                 escape_xml(&truncate_chars(&s.soil_name, 14))
@@ -463,7 +464,7 @@ fn render_borehole_svg(
 
     let _ = writeln!(
         svg,
-        r##"<text x="776" y="508" text-anchor="end" fill="#64748b" font-family="sans-serif" font-size="10">国交省 ボーリング柱状図 XML (KuniJiban) ビュー</text>"##
+        r##"<text x="776" y="508" text-anchor="end" fill="#64748b" font-size="10">国交省 ボーリング柱状図 XML (KuniJiban) ビュー</text>"##
     );
     svg.push_str("</svg>\n");
     svg

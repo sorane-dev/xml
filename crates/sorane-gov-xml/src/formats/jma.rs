@@ -179,30 +179,52 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
             }
         }
 
-        let mut area_rows = Vec::new();
-        for item in root
-            .descendants()
-            .filter(|n| n.is_element() && n.tag_name().name() == "Item")
-        {
-            if area_rows.len() >= DEFAULT_MAX_FIELDS {
-                break;
+        let mut sections = Vec::new();
+        let mut specialized_items = false;
+
+        if let Some(body) = child_by_local(root, "Body") {
+            extract_jma_earthquake(body, &mut metadata);
+            if let Some(sec) = extract_jma_intensity(body, &mut metadata) {
+                sections.push(sec);
             }
-            let kind_name = child_by_local(item, "Kind")
-                .and_then(|k| child_text(k, "Name"))
-                .unwrap_or("-");
-            let area_name = first_descendant_text(item, &["Name"]).unwrap_or_else(|| "-".into());
-            if kind_name != "-" || area_name != "-" {
-                area_rows.push(vec![area_name, kind_name.to_owned()]);
+            if let Some(sec) = extract_jma_tsunami(body) {
+                specialized_items = true;
+                sections.push(sec);
+            }
+            if let Some(sec) = extract_jma_volcano(body) {
+                specialized_items = true;
+                sections.push(sec);
+            }
+            if let Some(sec) = extract_jma_typhoon(body, &mut metadata) {
+                sections.push(sec);
             }
         }
 
-        let mut sections = Vec::new();
-        if !area_rows.is_empty() {
-            sections.push(TableSection {
-                title: "対象区域・警報等".into(),
-                headers: vec!["名称".into(), "種別".into()],
-                rows: area_rows,
-            });
+        if !specialized_items {
+            let mut area_rows = Vec::new();
+            for item in root
+                .descendants()
+                .filter(|n| n.is_element() && n.tag_name().name() == "Item")
+            {
+                if area_rows.len() >= DEFAULT_MAX_FIELDS {
+                    break;
+                }
+                let kind_name = child_by_local(item, "Kind")
+                    .and_then(|k| child_text(k, "Name"))
+                    .unwrap_or("-");
+                let area_name =
+                    first_descendant_text(item, &["Name"]).unwrap_or_else(|| "-".into());
+                if kind_name != "-" || area_name != "-" {
+                    area_rows.push(vec![area_name, kind_name.to_owned()]);
+                }
+            }
+            if !area_rows.is_empty() {
+                sections.push(TableSection {
+                    title: "対象区域・警報等".into(),
+                    headers: vec!["名称".into(), "種別".into()],
+                    rows: area_rows,
+                });
+            }
         }
 
         return Ok(GovDocument {
@@ -473,4 +495,314 @@ fn render_cap_svg(title: &str, polygons: &[(String, Vec<(f64, f64)>)]) -> String
     );
     svg.push_str("</svg>\n");
     svg
+}
+
+fn push_meta_if_nonempty(metadata: &mut Vec<KeyValue>, label: &str, value: Option<String>) {
+    if let Some(v) = value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+        metadata.push(KeyValue {
+            label: label.into(),
+            value: v,
+        });
+    }
+}
+
+fn extract_jma_earthquake(body: Node<'_, '_>, metadata: &mut Vec<KeyValue>) {
+    let Some(eq) = body
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "Earthquake")
+    else {
+        return;
+    };
+    push_meta_if_nonempty(
+        metadata,
+        "発生時刻",
+        child_text(eq, "OriginTime").map(str::to_owned),
+    );
+    push_meta_if_nonempty(
+        metadata,
+        "検知時刻",
+        child_text(eq, "ArrivalTime").map(str::to_owned),
+    );
+    if let Some(hypo) = child_by_local(eq, "Hypocenter") {
+        let area = child_by_local(hypo, "Area");
+        if let Some(a) = area {
+            push_meta_if_nonempty(metadata, "震源地", child_text(a, "Name").map(str::to_owned));
+            let coord = a
+                .children()
+                .find(|n| n.is_element() && n.tag_name().name() == "Coordinate")
+                .and_then(|c| {
+                    c.attribute("description")
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| c.text().filter(|s| !s.trim().is_empty()))
+                        .map(str::to_owned)
+                });
+            push_meta_if_nonempty(metadata, "震源座標", coord);
+        }
+    }
+    if let Some(mag_node) = eq
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "Magnitude")
+    {
+        let mag = mag_node
+            .attribute("description")
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                mag_node
+                    .text()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(|t| {
+                        if t.starts_with('M') || t.starts_with('Ｍ') {
+                            t.to_owned()
+                        } else {
+                            format!("M{t}")
+                        }
+                    })
+            });
+        push_meta_if_nonempty(metadata, "マグニチュード", mag);
+    }
+}
+
+fn extract_jma_intensity(body: Node<'_, '_>, metadata: &mut Vec<KeyValue>) -> Option<TableSection> {
+    let obs = body
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "Intensity")
+        .and_then(|i| child_by_local(i, "Observation"))?;
+    push_meta_if_nonempty(
+        metadata,
+        "最大震度",
+        child_text(obs, "MaxInt").map(str::to_owned),
+    );
+    let mut rows = Vec::new();
+    for pref in obs
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name() == "Pref")
+    {
+        let pref_name = child_text(pref, "Name").unwrap_or("-");
+        let pref_max = child_text(pref, "MaxInt").unwrap_or("-");
+        let areas: Vec<Node<'_, '_>> = pref
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "Area")
+            .collect();
+        if areas.is_empty() {
+            if rows.len() < DEFAULT_MAX_FIELDS {
+                rows.push(vec![pref_name.to_owned(), "-".into(), pref_max.to_owned()]);
+            }
+            continue;
+        }
+        for area in areas {
+            let area_name = child_text(area, "Name").unwrap_or("-");
+            let area_max = child_text(area, "MaxInt").unwrap_or(pref_max);
+            let cities: Vec<Node<'_, '_>> = area
+                .children()
+                .filter(|n| n.is_element() && n.tag_name().name() == "City")
+                .collect();
+            if cities.is_empty() {
+                if rows.len() >= DEFAULT_MAX_FIELDS {
+                    break;
+                }
+                rows.push(vec![
+                    pref_name.to_owned(),
+                    area_name.to_owned(),
+                    area_max.to_owned(),
+                ]);
+            } else {
+                for city in cities {
+                    if rows.len() >= DEFAULT_MAX_FIELDS {
+                        break;
+                    }
+                    let city_name = child_text(city, "Name").unwrap_or(area_name);
+                    let city_max = child_text(city, "MaxInt").unwrap_or(area_max);
+                    rows.push(vec![
+                        pref_name.to_owned(),
+                        city_name.to_owned(),
+                        city_max.to_owned(),
+                    ]);
+                }
+            }
+        }
+        if rows.len() >= DEFAULT_MAX_FIELDS {
+            break;
+        }
+    }
+    (!rows.is_empty()).then(|| TableSection {
+        title: "各地の震度".into(),
+        headers: vec!["都道府県".into(), "地域・市区町村".into(), "震度".into()],
+        rows,
+    })
+}
+
+fn extract_jma_tsunami(body: Node<'_, '_>) -> Option<TableSection> {
+    let tsunami = body
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "Tsunami")?;
+    let mut rows = Vec::new();
+    for container_name in ["Forecast", "Observation"] {
+        let Some(container) = child_by_local(tsunami, container_name) else {
+            continue;
+        };
+        for item in container
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "Item")
+        {
+            if rows.len() >= DEFAULT_MAX_FIELDS {
+                break;
+            }
+            let area = child_by_local(item, "Area")
+                .and_then(|a| child_text(a, "Name"))
+                .unwrap_or("-");
+            let kind = child_by_local(item, "Category")
+                .and_then(|c| child_by_local(c, "Kind"))
+                .and_then(|k| child_text(k, "Name"))
+                .unwrap_or("-");
+            let height = child_by_local(item, "MaxHeight")
+                .and_then(|m| {
+                    m.children()
+                        .find(|n| n.is_element() && n.tag_name().name() == "TsunamiHeight")
+                })
+                .and_then(|h| {
+                    h.attribute("description")
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_owned)
+                        .or_else(|| {
+                            h.text().map(str::trim).filter(|s| !s.is_empty()).map(|t| {
+                                let unit = h.attribute("unit").unwrap_or("");
+                                format!("{t}{unit}")
+                            })
+                        })
+                })
+                .unwrap_or_else(|| "-".into());
+            let timing = child_by_local(item, "FirstHeight")
+                .and_then(|f| child_text(f, "ArrivalTime").or_else(|| child_text(f, "Condition")))
+                .or_else(|| {
+                    child_by_local(item, "MaxHeight").and_then(|m| child_text(m, "DateTime"))
+                })
+                .unwrap_or("-");
+            if area != "-" || kind != "-" {
+                rows.push(vec![
+                    area.to_owned(),
+                    kind.to_owned(),
+                    height,
+                    timing.to_owned(),
+                ]);
+            }
+        }
+    }
+    (!rows.is_empty()).then(|| TableSection {
+        title: "津波情報".into(),
+        headers: vec![
+            "津波予報区".into(),
+            "警報・注意報種別".into(),
+            "予想高さ / 観測値".into(),
+            "到達時刻・状況".into(),
+        ],
+        rows,
+    })
+}
+
+fn extract_jma_volcano(body: Node<'_, '_>) -> Option<TableSection> {
+    let mut rows = Vec::new();
+    for vi in body
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "VolcanoInfo")
+    {
+        for item in vi
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "Item")
+        {
+            if rows.len() >= DEFAULT_MAX_FIELDS {
+                break;
+            }
+            let area = child_by_local(item, "Areas")
+                .and_then(|a| child_by_local(a, "Area"))
+                .and_then(|a| child_text(a, "Name"))
+                .unwrap_or("-");
+            let kind_node = child_by_local(item, "Kind");
+            let kind_name = kind_node.and_then(|k| child_text(k, "Name")).unwrap_or("-");
+            let cond = kind_node
+                .and_then(|k| child_text(k, "Condition"))
+                .unwrap_or("-");
+            if area != "-" || kind_name != "-" {
+                rows.push(vec![area.to_owned(), kind_name.to_owned(), cond.to_owned()]);
+            }
+        }
+    }
+    (!rows.is_empty()).then(|| TableSection {
+        title: "火山情報".into(),
+        headers: vec!["火山名".into(), "噴火警報・レベル".into(), "状況".into()],
+        rows,
+    })
+}
+
+fn extract_jma_typhoon(body: Node<'_, '_>, metadata: &mut Vec<KeyValue>) -> Option<TableSection> {
+    let has_typhoon = body
+        .descendants()
+        .any(|n| n.is_element() && matches!(n.tag_name().name(), "TyphoonNamePart" | "CenterPart"));
+    if !has_typhoon {
+        return None;
+    }
+    let mut rows = Vec::new();
+    let typhoon_name = body
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "TyphoonNamePart");
+    if let Some(tn) = typhoon_name {
+        if let Some(name) = child_text(tn, "Name") {
+            push_meta_if_nonempty(metadata, "台風名", Some(name.to_owned()));
+            rows.push(vec!["台風名".into(), name.to_owned()]);
+        }
+        if let Some(num) = child_text(tn, "Number") {
+            push_meta_if_nonempty(metadata, "台風番号", Some(num.to_owned()));
+            rows.push(vec!["台風番号".into(), num.to_owned()]);
+        }
+    }
+    if let Some(cp) = body
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "CenterPart")
+        && let Some(p) = cp
+            .descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == "Pressure")
+    {
+        let val = p
+            .attribute("description")
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                p.text().map(str::trim).filter(|s| !s.is_empty()).map(|t| {
+                    let unit = p.attribute("unit").unwrap_or("hPa");
+                    format!("{t} {unit}")
+                })
+            });
+        if let Some(v) = val {
+            push_meta_if_nonempty(metadata, "中心気圧", Some(v.clone()));
+            rows.push(vec!["中心気圧".into(), v]);
+        }
+    }
+    if let Some(wp) = body
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "WindPart")
+        && let Some(ws) = wp
+            .descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == "WindSpeed")
+    {
+        let val = ws
+            .attribute("description")
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                ws.text().map(str::trim).filter(|s| !s.is_empty()).map(|t| {
+                    let unit = ws.attribute("unit").unwrap_or("m/s");
+                    format!("{t} {unit}")
+                })
+            });
+        if let Some(v) = val {
+            push_meta_if_nonempty(metadata, "最大風速", Some(v.clone()));
+            rows.push(vec!["最大風速".into(), v]);
+        }
+    }
+    (!rows.is_empty()).then(|| TableSection {
+        title: "台風・気象詳細".into(),
+        headers: vec!["項目".into(), "値".into()],
+        rows,
+    })
 }

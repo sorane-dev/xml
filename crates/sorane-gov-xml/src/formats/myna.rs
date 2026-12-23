@@ -116,6 +116,47 @@ fn inspect_cda(
             value: org,
         });
     }
+    if let Some(recipient) = first_nested_text(
+        root,
+        "informationRecipient",
+        &["receivedOrganization", "name"],
+    )
+    .or_else(|| {
+        first_nested_text(
+            root,
+            "informationRecipient",
+            &["informationRecipient", "name"],
+        )
+    }) {
+        metadata.push(KeyValue {
+            label: "紹介先機関・宛先".into(),
+            value: recipient,
+        });
+    }
+    if let Some(enc_time) = root
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "encompassingEncounter")
+        .and_then(|e| child_by_local(e, "effectiveTime"))
+    {
+        let low = enc_time
+            .attribute("low")
+            .or_else(|| child_by_local(enc_time, "low").and_then(|n| n.attribute("value")));
+        let high = enc_time
+            .attribute("high")
+            .or_else(|| child_by_local(enc_time, "high").and_then(|n| n.attribute("value")));
+        let period = match (low, high) {
+            (Some(l), Some(h)) => Some(format!("{l} 〜 {h}")),
+            (Some(l), None) => Some(l.to_owned()),
+            (None, Some(h)) => Some(h.to_owned()),
+            (None, None) => enc_time.attribute("value").map(str::to_owned),
+        };
+        if let Some(p) = period.filter(|s| !s.trim().is_empty()) {
+            metadata.push(KeyValue {
+                label: "入院・受診期間".into(),
+                value: p,
+            });
+        }
+    }
 
     let mut obs_rows = Vec::new();
     for obs in root
@@ -201,6 +242,49 @@ fn inspect_cda(
         med_rows.push(vec![code.to_owned(), drug_name.trim().to_owned(), dosage]);
     }
 
+    let mut narrative_rows = Vec::new();
+    if let Some(sb) = root
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "structuredBody")
+    {
+        for sec in sb
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == "section")
+        {
+            if narrative_rows.len() >= DEFAULT_MAX_FIELDS {
+                break;
+            }
+            let sec_title = child_by_local(sec, "title")
+                .map(collect_text)
+                .map(|s| collapse_ws(&s))
+                .unwrap_or_default();
+            let sec_code = child_by_local(sec, "code")
+                .and_then(|c| c.attribute("code").or_else(|| c.attribute("displayName")))
+                .unwrap_or("-")
+                .to_owned();
+            let sec_text = child_by_local(sec, "text")
+                .map(collect_text)
+                .map(|s| collapse_ws(&s))
+                .unwrap_or_default();
+            if sec_title.is_empty() && sec_text.is_empty() {
+                continue;
+            }
+            narrative_rows.push(vec![
+                if sec_title.is_empty() {
+                    "-".into()
+                } else {
+                    sec_title
+                },
+                sec_code,
+                if sec_text.is_empty() {
+                    "-".into()
+                } else {
+                    crate::xml_util::truncate_chars(&sec_text, 240)
+                },
+            ]);
+        }
+    }
+
     let mut sections = Vec::new();
     if !obs_rows.is_empty() {
         sections.push(TableSection {
@@ -214,6 +298,13 @@ fn inspect_cda(
             title: "処方・投薬 (substanceAdministration)".into(),
             headers: vec!["コード".into(), "薬品名".into(), "用量・用法".into()],
             rows: med_rows,
+        });
+    }
+    if !narrative_rows.is_empty() {
+        sections.push(TableSection {
+            title: "診療記載セクション (CDA Section)".into(),
+            headers: vec!["セクション".into(), "コード".into(), "記載内容".into()],
+            rows: narrative_rows,
         });
     }
 
@@ -385,4 +476,8 @@ fn collect_leaves(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
     if !has_child && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
         out.push(FieldEntry::new(path, val));
     }
+}
+
+fn collapse_ws(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }

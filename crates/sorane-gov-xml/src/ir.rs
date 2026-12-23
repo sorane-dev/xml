@@ -57,6 +57,20 @@ pub enum DocKind {
     BoringLog,
     /// KML 2.2 / GPX 1.1 geospatial XML document.
     GeoXml,
+    /// Security SBOM, vulnerability advisory, or compliance XML (CycloneDX, SPDX, JVN iPedia, OVAL, XCCDF, SCAP).
+    SecurityAdvisoryXml,
+    /// Academic publication, e-book, or TEI XML (JATS/BITS, EPUB OPF/NCX, TEI P5).
+    AcademicPublicationXml,
+    /// Generic web syndication feed XML (RSS 2.0, Atom 1.0, RSS 1.0 RDF).
+    WebFeedXml,
+    /// BIM/CIM buildingSMART IFCXML model.
+    BimIfcXml,
+    /// DCAT / open data catalog RDF/XML.
+    DataCatalogXml,
+    /// SAML 2.0 metadata or XACML access-control policy XML.
+    AuthPolicyXml,
+    /// OOXML (WordprocessingML / SpreadsheetML / PresentationML / coreProperties) or ODF XML.
+    OfficeXml,
     /// Arbitrary XML mapped through a declarative JSON view definition.
     CustomXmlView,
     /// Fallback summary for arbitrary well-formed XML.
@@ -91,6 +105,13 @@ impl DocKind {
             Self::PlateauCityGml => "PLATEAU / CityGML 3D都市モデル",
             Self::BoringLog => "国交省 ボーリング柱状図 XML (KuniJiban)",
             Self::GeoXml => "KML / GPX 地理空間 XML",
+            Self::SecurityAdvisoryXml => "セキュリティ・SBOM・脆弱性情報 XML",
+            Self::AcademicPublicationXml => "学術論文・出版・書籍 XML (JATS / EPUB / TEI)",
+            Self::WebFeedXml => "RSS / Atom 配信フィード XML",
+            Self::BimIfcXml => "BIM/CIM IFCXML 建築・土木モデル",
+            Self::DataCatalogXml => "DCAT / オープンデータカタログ RDF/XML",
+            Self::AuthPolicyXml => "SAML / XACML 認証・認可ポリシー XML",
+            Self::OfficeXml => "OOXML / ODF オフィス文書 XML",
             Self::CustomXmlView => "カスタム XML ビュー",
             Self::GenericXml => "XML 文書",
         }
@@ -123,6 +144,13 @@ impl DocKind {
             Self::PlateauCityGml => "plateau-citygml",
             Self::BoringLog => "boring-log",
             Self::GeoXml => "kml-gpx",
+            Self::SecurityAdvisoryXml => "security-advisory-xml",
+            Self::AcademicPublicationXml => "academic-publication-xml",
+            Self::WebFeedXml => "web-feed-xml",
+            Self::BimIfcXml => "bim-ifc-xml",
+            Self::DataCatalogXml => "data-catalog-xml",
+            Self::AuthPolicyXml => "auth-policy-xml",
+            Self::OfficeXml => "office-xml",
             Self::CustomXmlView => "custom-xml-view",
             Self::GenericXml => "generic-xml",
         }

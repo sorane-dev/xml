@@ -62,6 +62,24 @@ pub const SUPPORTED_FENCE_LANGUAGES: &[&str] = &[
     "kml",
     "kml-xml",
     "gpx-xml",
+    "cyclonedx-xml",
+    "spdx-xml",
+    "jvn-xml",
+    "scap-xml",
+    "oval-xml",
+    "xccdf-xml",
+    "jats-xml",
+    "epub-opf",
+    "tei-xml",
+    "ifc-xml",
+    "ifcxml",
+    "dcat-xml",
+    "saml-xml",
+    "xacml-xml",
+    "ooxml-xml",
+    "odf-xml",
+    "rss-xml",
+    "atom-xml",
 ];
 
 /// Custom [`sorane_mark::FenceRenderer`] that renders Japanese official XML fences as
@@ -428,6 +446,28 @@ fn gov_document_to_blocks(doc: &GovDocument, include_preview_svg: bool) -> Vec<F
                     vec![
                         FenceTableCell::plain(&kv.label, false),
                         FenceTableCell::plain(&kv.value, false),
+                    ]
+                })
+                .collect(),
+        });
+    }
+
+    if !doc.package_entries.is_empty() {
+        blocks.push(FenceBlock::Table {
+            caption: Some("同梱ファイル一覧".to_owned()),
+            headers: vec![
+                FenceTableCell::plain("パス", true),
+                FenceTableCell::plain("種別", true),
+                FenceTableCell::plain("サイズ (bytes)", true),
+            ],
+            rows: doc
+                .package_entries
+                .iter()
+                .map(|entry| {
+                    vec![
+                        FenceTableCell::plain(&entry.path, false),
+                        FenceTableCell::plain(&entry.kind_hint, false),
+                        FenceTableCell::plain(entry.size_bytes.to_string(), false),
                     ]
                 })
                 .collect(),

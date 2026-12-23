@@ -8,6 +8,7 @@ pub mod deduction_cert;
 pub mod edinet_xbrl;
 pub mod egov;
 pub mod egov_law;
+pub mod enterprise_xml;
 pub mod etax;
 pub mod fhir;
 pub mod generic;
@@ -25,6 +26,8 @@ pub mod moj_touki;
 pub mod myna;
 pub mod plateau_citygml;
 pub mod pmda_packins;
+pub mod publishing_xml;
+pub mod security_xml;
 pub mod xml_view;
 
 use crate::{

@@ -755,3 +755,390 @@ fn leaf_text(node: Node<'_, '_>) -> Option<String> {
     }
     Some(node.text().unwrap_or("").trim().to_owned())
 }
+
+// ---------------------------------------------------------------------------
+// Starter view inference (`infer_xml_view`)
+// ---------------------------------------------------------------------------
+
+const MAX_INFER_DEPTH: usize = 6;
+const MAX_INFER_ENTRIES: usize = 32;
+const MAX_INFER_TABLE_COLS: usize = 8;
+
+/// Analyze a sample XML document and infer a ready-to-edit v2 [`XmlViewDefinition`].
+///
+/// Automatically derives root/namespace matchers, formatted scalar fields (`jp-era-date`,
+/// `compact-date`, `jpy`, `comma-int`), and repeating sibling groups as `table` entries.
+pub fn infer_xml_view(
+    xml_bytes: &[u8],
+    id: &str,
+    title: Option<&str>,
+) -> Result<XmlViewDefinition, GovXmlError> {
+    infer_xml_view_with_options(xml_bytes, id, title, XmlParseOptions::default())
+}
+
+/// Variant of [`infer_xml_view`] accepting explicit [`XmlParseOptions`].
+pub fn infer_xml_view_with_options(
+    xml_bytes: &[u8],
+    id: &str,
+    title: Option<&str>,
+    options: XmlParseOptions,
+) -> Result<XmlViewDefinition, GovXmlError> {
+    let prepared = PreparedXml::from_bytes_with_options(xml_bytes, options)?;
+    let parsed = prepared.parse_with_options(xml_bytes, options)?;
+    let root = parsed.root();
+    let root_local = root.tag_name().name().to_owned();
+    let root_ns = root.tag_name().namespace().filter(|u| !u.is_empty());
+
+    let resolved_id = {
+        let trimmed = id.trim();
+        if trimmed.is_empty() {
+            "inferred-xml-view".to_owned()
+        } else {
+            trimmed.to_owned()
+        }
+    };
+    let resolved_title = title
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| root_local.clone());
+
+    let has_unnamespaced_descendant = root_ns.is_some()
+        && root
+            .descendants()
+            .skip(1)
+            .any(|n| n.is_element() && n.tag_name().namespace().is_none());
+
+    let mut namespaces: BTreeMap<String, String> = BTreeMap::new();
+    let mut uri_to_prefix: BTreeMap<String, String> = BTreeMap::new();
+
+    let (matcher_ns, matcher_ns_prefix, default_ns) = match root_ns {
+        Some(uri) if !has_unnamespaced_descendant => (uri.to_owned(), None, Some(uri)),
+        Some(uri) => (String::new(), Some(uri.to_owned()), None),
+        None => (String::new(), None, None),
+    };
+
+    let mut entries = Vec::new();
+    let mut seen_paths = Vec::new();
+    infer_children(
+        root,
+        &[],
+        0,
+        default_ns,
+        &mut uri_to_prefix,
+        &mut namespaces,
+        &mut seen_paths,
+        &mut entries,
+    );
+
+    let def = XmlViewDefinition {
+        version: 2,
+        title: resolved_title,
+        id: Some(resolved_id),
+        label: None,
+        priority: Some(DEFAULT_VIEW_PRIORITY),
+        fence_languages: Vec::new(),
+        title_path: None,
+        include_unmapped_fields: true,
+        root: RootMatcher {
+            namespace: matcher_ns,
+            namespace_prefix: matcher_ns_prefix,
+            name: root_local,
+            ..Default::default()
+        },
+        namespaces,
+        entries,
+    };
+    def.validate()?;
+    Ok(def)
+}
+
+type ChildGroup<'a, 'i> = ((Option<String>, String), Vec<Node<'a, 'i>>);
+
+#[allow(clippy::too_many_arguments)]
+fn infer_children(
+    parent: Node<'_, '_>,
+    path_prefix: &[String],
+    depth: usize,
+    default_ns: Option<&str>,
+    uri_to_prefix: &mut BTreeMap<String, String>,
+    namespaces: &mut BTreeMap<String, String>,
+    seen_paths: &mut Vec<String>,
+    entries: &mut Vec<ViewEntry>,
+) {
+    if depth >= MAX_INFER_DEPTH || entries.len() >= MAX_INFER_ENTRIES {
+        return;
+    }
+
+    let mut groups: Vec<ChildGroup<'_, '_>> = Vec::new();
+    for child in parent.children().filter(Node::is_element) {
+        let local = child.tag_name().name();
+        if local == "Signature" {
+            continue;
+        }
+        let ns = child
+            .tag_name()
+            .namespace()
+            .filter(|u| !u.is_empty())
+            .map(str::to_owned);
+        let key = (ns, local.to_owned());
+        if let Some((_, nodes)) = groups.iter_mut().find(|(k, _)| k == &key) {
+            nodes.push(child);
+        } else {
+            groups.push((key, vec![child]));
+        }
+    }
+
+    for ((ns, local), nodes) in groups {
+        if entries.len() >= MAX_INFER_ENTRIES {
+            break;
+        }
+        let seg = qualify_segment(ns.as_deref(), &local, default_ns, uri_to_prefix, namespaces);
+        let mut full_path = path_prefix.to_vec();
+        full_path.push(seg);
+        let path_key = full_path.join("/");
+        if seen_paths.contains(&path_key) {
+            continue;
+        }
+
+        let first = nodes[0];
+        let is_structured_repeating = nodes.len() >= 2
+            && nodes
+                .iter()
+                .any(|n| n.children().any(|c| c.is_element()) && format_jp_date_node(*n).is_none());
+
+        if is_structured_repeating {
+            let columns = infer_table_columns(&nodes, default_ns, uri_to_prefix, namespaces);
+            if !columns.is_empty() {
+                seen_paths.push(path_key);
+                entries.push(ViewEntry::Table {
+                    path: full_path,
+                    title: local,
+                    columns,
+                });
+                continue;
+            }
+        }
+
+        if format_jp_date_node(first).is_some() {
+            seen_paths.push(path_key);
+            entries.push(ViewEntry::Field {
+                path: full_path,
+                label: local,
+                unit: String::new(),
+                group_digits: false,
+                format: Some(ValueFormat::JpEraDate),
+                code_map: BTreeMap::new(),
+                metadata: Some(depth == 0),
+            });
+            continue;
+        }
+
+        if first.children().any(|c| c.is_element()) {
+            infer_children(
+                first,
+                &full_path,
+                depth + 1,
+                default_ns,
+                uri_to_prefix,
+                namespaces,
+                seen_paths,
+                entries,
+            );
+            continue;
+        }
+
+        if let Some(val) = leaf_text(first).filter(|s| !s.is_empty()) {
+            let fmt = infer_value_format(&local, &val);
+            seen_paths.push(path_key);
+            entries.push(ViewEntry::Field {
+                path: full_path,
+                label: local,
+                unit: String::new(),
+                group_digits: false,
+                format: fmt,
+                code_map: BTreeMap::new(),
+                metadata: Some(depth == 0),
+            });
+        }
+    }
+}
+
+fn infer_table_columns(
+    rows: &[Node<'_, '_>],
+    default_ns: Option<&str>,
+    uri_to_prefix: &mut BTreeMap<String, String>,
+    namespaces: &mut BTreeMap<String, String>,
+) -> Vec<TableColumn> {
+    let mut columns: Vec<TableColumn> = Vec::new();
+    let mut seen_col_keys: Vec<String> = Vec::new();
+    for row in rows {
+        collect_inferred_columns(
+            *row,
+            &[],
+            0,
+            default_ns,
+            uri_to_prefix,
+            namespaces,
+            &mut seen_col_keys,
+            &mut columns,
+        );
+        if columns.len() >= MAX_INFER_TABLE_COLS {
+            break;
+        }
+    }
+    columns
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_inferred_columns(
+    node: Node<'_, '_>,
+    prefix: &[String],
+    depth: usize,
+    default_ns: Option<&str>,
+    uri_to_prefix: &mut BTreeMap<String, String>,
+    namespaces: &mut BTreeMap<String, String>,
+    seen_keys: &mut Vec<String>,
+    columns: &mut Vec<TableColumn>,
+) {
+    if depth >= 3 || columns.len() >= MAX_INFER_TABLE_COLS {
+        return;
+    }
+    for child in node.children().filter(Node::is_element) {
+        if columns.len() >= MAX_INFER_TABLE_COLS {
+            break;
+        }
+        let local = child.tag_name().name();
+        if local == "Signature" {
+            continue;
+        }
+        let ns = child.tag_name().namespace().filter(|u| !u.is_empty());
+        let seg = qualify_segment(ns, local, default_ns, uri_to_prefix, namespaces);
+        let mut path = prefix.to_vec();
+        path.push(seg);
+        let key = path.join("/");
+        if seen_keys.contains(&key) {
+            continue;
+        }
+        if format_jp_date_node(child).is_some() {
+            seen_keys.push(key);
+            columns.push(TableColumn {
+                path,
+                label: local.to_owned(),
+                unit: String::new(),
+                group_digits: false,
+                format: Some(ValueFormat::JpEraDate),
+                code_map: BTreeMap::new(),
+            });
+            continue;
+        }
+        if child.children().any(|c| c.is_element()) {
+            collect_inferred_columns(
+                child,
+                &path,
+                depth + 1,
+                default_ns,
+                uri_to_prefix,
+                namespaces,
+                seen_keys,
+                columns,
+            );
+            continue;
+        }
+        if let Some(val) = leaf_text(child).filter(|s| !s.is_empty()) {
+            seen_keys.push(key);
+            columns.push(TableColumn {
+                path,
+                label: local.to_owned(),
+                unit: String::new(),
+                group_digits: false,
+                format: infer_value_format(local, &val),
+                code_map: BTreeMap::new(),
+            });
+        }
+    }
+}
+
+fn qualify_segment(
+    ns: Option<&str>,
+    local: &str,
+    default_ns: Option<&str>,
+    uri_to_prefix: &mut BTreeMap<String, String>,
+    namespaces: &mut BTreeMap<String, String>,
+) -> String {
+    match ns {
+        None => local.to_owned(),
+        Some(uri) if Some(uri) == default_ns => local.to_owned(),
+        Some(uri) => {
+            let prefix = if let Some(existing) = uri_to_prefix.get(uri) {
+                existing.clone()
+            } else {
+                let p = format!("ns{}", uri_to_prefix.len() + 1);
+                uri_to_prefix.insert(uri.to_owned(), p.clone());
+                namespaces.insert(p.clone(), uri.to_owned());
+                p
+            };
+            format!("{prefix}:{local}")
+        }
+    }
+}
+
+fn infer_value_format(local: &str, value: &str) -> Option<ValueFormat> {
+    let trimmed = value.trim();
+    if is_compact_date_value(trimmed) {
+        return Some(ValueFormat::CompactDate);
+    }
+    let digits = trimmed.strip_prefix('-').unwrap_or(trimmed);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let lower = local.to_ascii_lowercase();
+    let looks_identifier = [
+        "id",
+        "code",
+        "no",
+        "num",
+        "zip",
+        "tel",
+        "phone",
+        "year",
+        "date",
+        "番号",
+        "コード",
+        "郵便",
+        "電話",
+    ]
+    .iter()
+    .any(|h| lower.contains(h));
+    if looks_identifier {
+        return None;
+    }
+    let looks_amount = [
+        "amount", "price", "total", "gaku", "kin", "yen", "金額", "額", "費", "料", "税", "残高",
+    ]
+    .iter()
+    .any(|h| lower.contains(h));
+    if looks_amount && digits.len() >= 2 {
+        return Some(ValueFormat::Jpy);
+    }
+    if digits.len() >= 4 {
+        return Some(ValueFormat::CommaInt);
+    }
+    None
+}
+
+fn is_compact_date_value(s: &str) -> bool {
+    if s.len() != 8 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let Ok(y) = s[0..4].parse::<u32>() else {
+        return false;
+    };
+    let Ok(m) = s[4..6].parse::<u32>() else {
+        return false;
+    };
+    let Ok(d) = s[6..8].parse::<u32>() else {
+        return false;
+    };
+    (1900..=2100).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d)
+}

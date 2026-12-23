@@ -13,8 +13,10 @@
 //! - JMA disaster prevention XML & Atom feeds, L-Alert / Public Information Commons EDXL, and OASIS CAP 1.2/1.1 alerts
 //! - JPO / WIPO ST.96 & ST.36 patent XML
 //! - MLIT/MAFF/municipal CALS/EC XML, J-LandXML (LandXML 1.2), MLIT borehole logs (ボーリング柱状図 XML), GSI FGD/DKGD/DKGNI & MLIT KSJ GML, PLATEAU / CityGML 2.0 & 3.0 (i-UR), and KML/GPX
+//! - Security SBOM & advisory XML (CycloneDX, SPDX RDF/XML, JVN iPedia RDF/XML, OVAL / XCCDF / SCAP)
+//! - Academic/publishing XML (JATS/BITS, EPUB OPF/NCX, TEI P5), unified RSS/Atom feeds, IFCXML, DCAT RDF/XML, SAML 2.0 / XACML, and OOXML / ODF XML
 //! - Bundled Japanese public-document CA trust anchors (`trust_anchors`)
-//! - Declarative JSON XML view definitions (`xml_view`)
+//! - Declarative JSON XML view definitions (`xml_view`) and starter inference (`infer_xml_view`)
 //!
 //! # Examples
 //!
@@ -125,8 +127,9 @@ pub use formats::plateau_citygml::{
 pub use formats::{
     InspectOptions, detect_kind, inspect, inspect_with_inspect_options, inspect_with_options,
     xml_view::{
-        TableColumn, ValueFormat, ViewEntry, XmlViewDefinition, XmlViewMatch, match_xml_views,
-        match_xml_views_parsed, match_xml_views_with_options,
+        TableColumn, ValueFormat, ViewEntry, XmlViewDefinition, XmlViewMatch, infer_xml_view,
+        infer_xml_view_with_options, match_xml_views, match_xml_views_parsed,
+        match_xml_views_with_options,
     },
 };
 pub use geo_ir::{GeoBounds, GeoCoord, GeoDataset, GeoFeature, GeoGeometry};

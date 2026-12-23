@@ -504,3 +504,151 @@ fn gov_document_to_blocks_emits_fields_table_for_etax() {
         block_doc.blocks
     );
 }
+
+fn collect_block_text(blocks: &[sorane_mark::FenceBlock], out: &mut String) {
+    use sorane_mark::FenceBlock;
+    for block in blocks {
+        match block {
+            FenceBlock::Heading { text, .. } | FenceBlock::Paragraph { text, .. } => {
+                out.push_str(text);
+                out.push('\n');
+            }
+            FenceBlock::Table {
+                caption,
+                headers,
+                rows,
+            } => {
+                if let Some(c) = caption {
+                    out.push_str(c);
+                    out.push('\n');
+                }
+                for h in headers {
+                    out.push_str(&h.text);
+                    out.push('\n');
+                }
+                for r in rows {
+                    for cell in r {
+                        out.push_str(&cell.text);
+                        out.push('\n');
+                    }
+                }
+            }
+            FenceBlock::List { items, .. } => {
+                for item in items {
+                    for inline in item {
+                        if let sorane_mark::FenceInline::Text { text } = inline {
+                            out.push_str(text);
+                            out.push('\n');
+                        }
+                    }
+                }
+            }
+            FenceBlock::Callout { title, blocks, .. } => {
+                if let Some(t) = title {
+                    out.push_str(t);
+                    out.push('\n');
+                }
+                collect_block_text(blocks, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn gov_document_to_blocks_matches_markdown_content_across_formats() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "etax",
+            r#"<?xml version="1.0" encoding="UTF-8"?><DATA xmlns="http://xml.e-tax.nta.go.jp/XSD/kyotsu" VR="1.0"><IT><ZEIMUSHO>品川税務署</ZEIMUSHO></IT></DATA>"#,
+        ),
+        (
+            "jma-xml",
+            r#"<?xml version="1.0" encoding="UTF-8"?><Report xmlns="http://xml.kishou.go.jp/jmaxml1/"><Control><Title>震源情報</Title></Control><Head xmlns="http://xml.kishou.go.jp/jmaxml1/informationBasis1/"><InfoKind>震源・震度に関する情報</InfoKind></Head><Body xmlns="http://xml.kishou.go.jp/jmaxml1/body/seismology1/"><Earthquake><Hypocenter><Area><Name>相模湾</Name></Area></Hypocenter><Magnitude>5.1</Magnitude></Earthquake></Body></Report>"#,
+        ),
+        (
+            "myna-xml",
+            r#"<?xml version="1.0" encoding="UTF-8"?><ClinicalDocument xmlns="urn:hl7-org:v3"><title>退院時サマリー</title><component><structuredBody><component><section><title>経過</title><text>術後経過良好。</text></section></component></structuredBody></component></ClinicalDocument>"#,
+        ),
+        (
+            "cyclonedx-xml",
+            r#"<?xml version="1.0" encoding="UTF-8"?><bom xmlns="http://cyclonedx.org/schema/bom/1.5"><components><component type="library"><name>serde</name><version>1.0.0</version></component></components></bom>"#,
+        ),
+        (
+            "jats-xml",
+            r#"<?xml version="1.0" encoding="UTF-8"?><article><front><article-meta><title-group><article-title>論文タイトル</article-title></title-group></article-meta></front><body><sec id="s1"><title>序論</title></sec></body></article>"#,
+        ),
+        (
+            "saml-xml",
+            r#"<?xml version="1.0" encoding="UTF-8"?><EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://sp.example.jp"><SPSSODescriptor><AssertionConsumerService Binding="HTTP-POST" Location="https://sp.example.jp/acs"/></SPSSODescriptor></EntityDescriptor>"#,
+        ),
+    ];
+
+    let mut ext = RenderExtensions::new().before_builtin(GovXmlFenceRenderer::new());
+    for &(lang, xml) in cases {
+        let doc = sorane_gov_xml::inspect(xml.as_bytes()).expect("inspect fixture");
+        let md = doc.to_markdown();
+        let block_doc = ext
+            .render_fence_blocks(xml, lang, None)
+            .expect("language handled")
+            .expect("blocks returned");
+        let mut flat = String::new();
+        collect_block_text(&block_doc.blocks, &mut flat);
+
+        assert!(flat.contains(&doc.title), "{lang}: missing title in blocks");
+        for kv in &doc.metadata {
+            assert!(
+                md.contains(&kv.value),
+                "{lang}: md missing metadata {}",
+                kv.value
+            );
+            assert!(
+                flat.contains(&kv.value),
+                "{lang}: blocks missing metadata {}",
+                kv.value
+            );
+        }
+        for sec in &doc.sections {
+            for row in &sec.rows {
+                for cell in row {
+                    if !cell.is_empty() && cell != "-" {
+                        assert!(
+                            flat.contains(cell),
+                            "{lang}: blocks missing section cell {cell:?}"
+                        );
+                    }
+                }
+            }
+        }
+        for f in doc.fields.iter().take(200) {
+            assert!(
+                flat.contains(&f.value),
+                "{lang}: blocks missing field value {:?}",
+                f.value
+            );
+        }
+    }
+}
+
+#[test]
+fn gov_document_to_blocks_emits_diagnostics() {
+    let renderer = GovXmlFenceRenderer::new();
+    let mut ext = RenderExtensions::new().before_builtin(renderer);
+    let xml_with_xsl = r#"<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet type="text/xsl" href="form.xsl"?>
+<DataRoot><Notice>申請受理通知</Notice></DataRoot>"#;
+    let block_doc = ext
+        .render_fence_blocks(xml_with_xsl, "egov-xml", None)
+        .expect("egov-xml handled")
+        .expect("blocks returned");
+    let mut flat = String::new();
+    collect_block_text(&block_doc.blocks, &mut flat);
+    assert!(
+        flat.contains("診断メッセージ"),
+        "missing diagnostics callout: {flat}"
+    );
+    assert!(
+        flat.contains("form.xsl"),
+        "missing xsl diagnostic text: {flat}"
+    );
+}

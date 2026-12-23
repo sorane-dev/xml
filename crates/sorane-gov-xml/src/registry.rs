@@ -306,6 +306,76 @@ impl FormatRegistry {
             inspect_fn: formats::moj_touki::inspect_parsed,
         });
         reg.register(BuiltinHandler {
+            id: "security-advisory-xml",
+            label: "セキュリティ・SBOM・脆弱性情報 XML",
+            kind: DocKind::SecurityAdvisoryXml,
+            priority: 310,
+            fences: &[
+                "cyclonedx-xml",
+                "spdx-xml",
+                "jvn-xml",
+                "scap-xml",
+                "oval-xml",
+                "xccdf-xml",
+            ],
+            match_fn: formats::security_xml::is_security_xml,
+            inspect_fn: formats::security_xml::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "academic-publication-xml",
+            label: "学術論文・出版・書籍 XML (JATS / EPUB / TEI)",
+            kind: DocKind::AcademicPublicationXml,
+            priority: 320,
+            fences: &["jats-xml", "epub-opf", "tei-xml"],
+            match_fn: formats::publishing_xml::is_academic_publication_xml,
+            inspect_fn: formats::publishing_xml::inspect_academic_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "bim-ifc-xml",
+            label: "BIM/CIM IFCXML 建築・土木モデル",
+            kind: DocKind::BimIfcXml,
+            priority: 330,
+            fences: &["ifc-xml", "ifcxml"],
+            match_fn: formats::enterprise_xml::is_bim_ifc_xml,
+            inspect_fn: formats::enterprise_xml::inspect_bim_ifc_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "data-catalog-xml",
+            label: "DCAT / オープンデータカタログ RDF/XML",
+            kind: DocKind::DataCatalogXml,
+            priority: 340,
+            fences: &["dcat-xml"],
+            match_fn: formats::enterprise_xml::is_data_catalog_xml,
+            inspect_fn: formats::enterprise_xml::inspect_data_catalog_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "auth-policy-xml",
+            label: "SAML / XACML 認証・認可ポリシー XML",
+            kind: DocKind::AuthPolicyXml,
+            priority: 350,
+            fences: &["saml-xml", "xacml-xml"],
+            match_fn: formats::enterprise_xml::is_auth_policy_xml,
+            inspect_fn: formats::enterprise_xml::inspect_auth_policy_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "office-xml",
+            label: "OOXML / ODF オフィス文書 XML",
+            kind: DocKind::OfficeXml,
+            priority: 360,
+            fences: &["ooxml-xml", "odf-xml"],
+            match_fn: formats::enterprise_xml::is_office_xml,
+            inspect_fn: formats::enterprise_xml::inspect_office_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "web-feed-xml",
+            label: "RSS / Atom 配信フィード XML",
+            kind: DocKind::WebFeedXml,
+            priority: 370,
+            fences: &["rss-xml", "atom-xml"],
+            match_fn: formats::publishing_xml::is_web_feed_xml,
+            inspect_fn: formats::publishing_xml::inspect_feed_parsed,
+        });
+        reg.register(BuiltinHandler {
             id: "egov-official",
             label: "e-Gov 電子公文書 / 申請書",
             kind: DocKind::EgovOfficial,

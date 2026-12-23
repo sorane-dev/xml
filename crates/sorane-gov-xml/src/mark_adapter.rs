@@ -2,7 +2,11 @@
 
 //! Adapter implementing `sorane_mark::FenceRenderer` for Japanese official XML code fences.
 
-use sorane_mark::{FenceContext, FenceError, FenceRenderer};
+use sorane_mark::{
+    FenceBlock, FenceBlockDocument, FenceCapabilities, FenceCellTone, FenceContext,
+    FenceDocumentMode, FenceError, FenceInline, FenceOutputKind, FenceRenderer, FenceTableCell,
+    parse_svg_dimensions,
+};
 
 use crate::{error::GovXmlError, ir::GovDocument, registry::FormatRegistry, xml_util::escape_html};
 
@@ -61,10 +65,11 @@ pub const SUPPORTED_FENCE_LANGUAGES: &[&str] = &[
 ];
 
 /// Custom [`sorane_mark::FenceRenderer`] that renders Japanese official XML fences as
-/// structured HTML tables, summary SVGs, rendered Markdown, escaped source, or (with the
-/// `xslt` feature) sandboxed XSLT-transformed HTML forms.
+/// structured HTML tables, native [`FenceBlockDocument`]s, summary SVGs, rendered Markdown,
+/// escaped source, or (with the `xslt` feature) sandboxed XSLT-transformed HTML forms.
 pub struct GovXmlFenceRenderer<'a> {
     registry: Option<&'a FormatRegistry>,
+    require_preview: bool,
     #[cfg(feature = "xslt")]
     resolver: Option<&'a dyn ResourceResolver>,
     #[cfg(feature = "xslt")]
@@ -84,6 +89,7 @@ impl<'a> GovXmlFenceRenderer<'a> {
     pub const fn new() -> Self {
         Self {
             registry: None,
+            require_preview: false,
             #[cfg(feature = "xslt")]
             resolver: None,
             #[cfg(feature = "xslt")]
@@ -96,6 +102,13 @@ impl<'a> GovXmlFenceRenderer<'a> {
                 allow_document_fn: false,
             },
         }
+    }
+
+    /// Require an explicit `preview` flag in the fence info string (matching built-in
+    /// preview-only fences such as `gpx preview` or `csv preview`).
+    pub fn with_require_preview(mut self, require: bool) -> Self {
+        self.require_preview = require;
+        self
     }
 
     /// Override the [`FormatRegistry`] used to recognize fence languages and inspect XML payloads.
@@ -129,19 +142,26 @@ impl<'a> GovXmlFenceRenderer<'a> {
         self.registry
             .unwrap_or_else(|| FormatRegistry::default_builtin())
     }
+
+    fn matches_info(&self, info: &str) -> Option<String> {
+        let mut tokens = info.split_whitespace();
+        let lang = tokens.next()?.trim().to_ascii_lowercase();
+        if !self.active_registry().supports_fence_language(&lang) {
+            return None;
+        }
+        if self.require_preview && !tokens.any(|t| t == "preview") {
+            return None;
+        }
+        Some(lang)
+    }
 }
 
 impl FenceRenderer for GovXmlFenceRenderer<'_> {
     fn cache_key(&self, ctx: &FenceContext<'_>) -> Option<String> {
-        let lang = ctx.language.trim().to_ascii_lowercase();
-        if !self.active_registry().supports_fence_language(&lang) {
-            return None;
-        }
+        self.matches_info(ctx.info)?;
         #[cfg(feature = "xslt")]
         {
-            let layout = parse_attr(ctx.info, "layout")
-                .unwrap_or("table")
-                .to_ascii_lowercase();
+            let layout = parse_layout(ctx.info);
             if layout == "form" && (self.resolver.is_some() || self.engine.is_some()) {
                 return None;
             }
@@ -151,11 +171,52 @@ impl FenceRenderer for GovXmlFenceRenderer<'_> {
             .map(|fp| format!("sorane-gov-xml-v1:{fp}"))
     }
 
+    fn capabilities(&self, info: &str) -> Option<FenceCapabilities> {
+        let lang = self.matches_info(info)?;
+        let layout = parse_layout(info);
+        let (output_kind, preferred_document_mode, is_visual, produces_svg) = match layout.as_str()
+        {
+            "source" => (
+                FenceOutputKind::StructuredBlocks,
+                FenceDocumentMode::SourceCode,
+                false,
+                false,
+            ),
+            "svg" | "diagram" => (FenceOutputKind::Svg, FenceDocumentMode::Visual, true, true),
+            "form" => (
+                FenceOutputKind::RasterImage,
+                FenceDocumentMode::Visual,
+                true,
+                false,
+            ),
+            _ => (
+                FenceOutputKind::StructuredBlocks,
+                FenceDocumentMode::StructuredBlocks,
+                false,
+                false,
+            ),
+        };
+        let mut caps = FenceCapabilities::extension(lang, output_kind);
+        caps.preferred_document_mode = preferred_document_mode;
+        caps.is_visual = is_visual;
+        caps.produces_svg = produces_svg;
+        caps.requires_preview = self.require_preview;
+        caps.supports_diagram = true;
+        caps.supports_layout_attr = true;
+        caps.supports_table_attr = true;
+        Some(caps)
+    }
+
+    fn render_blocks(
+        &mut self,
+        ctx: &FenceContext<'_>,
+    ) -> Option<Result<FenceBlockDocument, FenceError>> {
+        let lang = self.matches_info(ctx.info)?;
+        Some(self.render_blocks_inner(&lang, ctx.info, ctx.source))
+    }
+
     fn render_fence(&mut self, ctx: &FenceContext<'_>) -> Option<Result<String, FenceError>> {
-        let lang = ctx.language.trim().to_ascii_lowercase();
-        if !self.active_registry().supports_fence_language(&lang) {
-            return None;
-        }
+        let lang = self.matches_info(ctx.info)?;
         Some(self.render_inner(&lang, ctx.info, ctx.source))
     }
 }
@@ -167,10 +228,9 @@ impl GovXmlFenceRenderer<'_> {
             message: e.to_string(),
         };
 
-        let layout = parse_attr(info, "layout")
-            .unwrap_or("table")
-            .to_ascii_lowercase();
+        let layout = parse_layout(info);
         let include_source = matches!(parse_attr(info, "source"), Some("full"));
+        let include_table = is_truthy_attr(info, "table");
 
         let mut html = match layout.as_str() {
             "source" => format!(
@@ -181,12 +241,18 @@ impl GovXmlFenceRenderer<'_> {
                 let doc = self.inspect_for_lang(lang, source).map_err(err_map)?;
                 doc.to_html()
             }
-            "svg" => {
+            "svg" | "diagram" => {
                 let doc = self.inspect_for_lang(lang, source).map_err(err_map)?;
-                format!(
+                let mut out = format!(
                     r#"<figure class="sorane-gov-svg">{}</figure>"#,
-                    doc.to_summary_svg()
-                )
+                    doc.preview_svg
+                        .as_deref()
+                        .map_or_else(|| doc.to_summary_svg(), str::to_owned)
+                );
+                if include_table {
+                    out.push_str(&doc.to_html());
+                }
+                out
             }
             "markdown" => {
                 let doc = self.inspect_for_lang(lang, source).map_err(err_map)?;
@@ -203,7 +269,7 @@ impl GovXmlFenceRenderer<'_> {
                 return Err(FenceError {
                     language: lang.to_owned(),
                     message: format!(
-                        "unsupported layout '{other}' (expected table, svg, markdown, form, or source)"
+                        "unsupported layout '{other}' (expected table, svg, diagram, markdown, form, or source)"
                     ),
                 });
             }
@@ -217,6 +283,80 @@ impl GovXmlFenceRenderer<'_> {
         }
 
         Ok(html)
+    }
+
+    fn render_blocks_inner(
+        &self,
+        lang: &str,
+        info: &str,
+        source: &str,
+    ) -> Result<FenceBlockDocument, FenceError> {
+        let err_map = |e: GovXmlError| FenceError {
+            language: lang.to_owned(),
+            message: e.to_string(),
+        };
+        let layout = parse_layout(info);
+        let include_table = is_truthy_attr(info, "table");
+
+        match layout.as_str() {
+            "source" => Ok(FenceBlockDocument {
+                canonical: lang.to_owned(),
+                output_kind: FenceOutputKind::StructuredBlocks,
+                blocks: vec![FenceBlock::Code {
+                    language: Some("xml".to_owned()),
+                    text: source.to_owned(),
+                }],
+            }),
+            "svg" | "diagram" => {
+                let doc = self.inspect_for_lang(lang, source).map_err(err_map)?;
+                let svg = doc
+                    .preview_svg
+                    .clone()
+                    .unwrap_or_else(|| doc.to_summary_svg());
+                let (width, height) = parse_svg_dimensions(&svg);
+                let mut blocks = vec![FenceBlock::Svg {
+                    svg,
+                    width,
+                    height,
+                    alt: Some(doc.title.clone()),
+                    caption: Some(doc.kind.label().to_owned()),
+                }];
+                if include_table {
+                    blocks.extend(gov_document_to_blocks(&doc, false));
+                }
+                Ok(FenceBlockDocument {
+                    canonical: lang.to_owned(),
+                    output_kind: FenceOutputKind::Svg,
+                    blocks,
+                })
+            }
+            "table" | "markdown" => {
+                let doc = self.inspect_for_lang(lang, source).map_err(err_map)?;
+                Ok(FenceBlockDocument {
+                    canonical: lang.to_owned(),
+                    output_kind: FenceOutputKind::StructuredBlocks,
+                    blocks: gov_document_to_blocks(&doc, true),
+                })
+            }
+            "form" => {
+                // Fall back to HTML scraping or report unsupported form cleanly.
+                let html = self.render_form(lang, info, source).map_err(err_map)?;
+                Ok(FenceBlockDocument {
+                    canonical: lang.to_owned(),
+                    output_kind: FenceOutputKind::RasterImage,
+                    blocks: vec![FenceBlock::Code {
+                        language: Some("html".to_owned()),
+                        text: html,
+                    }],
+                })
+            }
+            other => Err(FenceError {
+                language: lang.to_owned(),
+                message: format!(
+                    "unsupported layout '{other}' (expected table, svg, diagram, markdown, form, or source)"
+                ),
+            }),
+        }
     }
 
     fn inspect_for_lang(&self, lang: &str, source: &str) -> Result<GovDocument, GovXmlError> {
@@ -258,6 +398,158 @@ impl GovXmlFenceRenderer<'_> {
             "layout=form requires enabling the 'xslt' feature on sorane-gov-xml".into(),
         ))
     }
+}
+
+fn gov_document_to_blocks(doc: &GovDocument, include_preview_svg: bool) -> Vec<FenceBlock> {
+    let mut blocks = Vec::new();
+    blocks.push(FenceBlock::Heading {
+        level: 3,
+        text: doc.title.clone(),
+    });
+    let subtitle = doc.kind.label().to_owned();
+    blocks.push(FenceBlock::Paragraph {
+        inlines: vec![FenceInline::Text {
+            text: subtitle.clone(),
+        }],
+        text: subtitle,
+    });
+
+    if !doc.metadata.is_empty() {
+        blocks.push(FenceBlock::Table {
+            caption: Some("メタデータ".to_owned()),
+            headers: vec![
+                FenceTableCell::plain("項目", true),
+                FenceTableCell::plain("値", true),
+            ],
+            rows: doc
+                .metadata
+                .iter()
+                .map(|kv| {
+                    vec![
+                        FenceTableCell::plain(&kv.label, false),
+                        FenceTableCell::plain(&kv.value, false),
+                    ]
+                })
+                .collect(),
+        });
+    }
+
+    if include_preview_svg && let Some(ref svg) = doc.preview_svg {
+        let (width, height) = parse_svg_dimensions(svg);
+        blocks.push(FenceBlock::Svg {
+            svg: svg.clone(),
+            width,
+            height,
+            alt: Some(doc.title.clone()),
+            caption: None,
+        });
+    }
+
+    for section in &doc.sections {
+        if section.headers.is_empty() && section.rows.is_empty() {
+            continue;
+        }
+        blocks.push(FenceBlock::Table {
+            caption: (!section.title.trim().is_empty()).then(|| section.title.clone()),
+            headers: section
+                .headers
+                .iter()
+                .map(|h| FenceTableCell::plain(h, true))
+                .collect(),
+            rows: section
+                .rows
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|c| FenceTableCell::plain(c, false))
+                        .collect()
+                })
+                .collect(),
+        });
+    }
+
+    if !doc.signatures.is_empty() {
+        let rows = doc
+            .signatures
+            .iter()
+            .map(|sig| {
+                let id = sig.id.as_deref().unwrap_or("-");
+                let subject = sig
+                    .x509_cert
+                    .as_ref()
+                    .and_then(|c| c.subject_cn.as_deref().or(c.subject.as_deref()))
+                    .or(sig.x509_subject_name.as_deref())
+                    .unwrap_or("-");
+                let (status_label, tone) = match &sig.verification {
+                    Some(v) if v.integrity_matches => ("検証一致", FenceCellTone::Success),
+                    Some(_) => ("不一致", FenceCellTone::Danger),
+                    None if sig.verified => ("検証一致", FenceCellTone::Success),
+                    None => ("未検証", FenceCellTone::Warning),
+                };
+                let mut status_cell = FenceTableCell::plain(status_label, false);
+                status_cell.role = Some("status".to_owned());
+                status_cell.tone = tone;
+                let preset = sig
+                    .verification
+                    .as_ref()
+                    .and_then(|v| {
+                        v.matched_preset_label
+                            .as_deref()
+                            .or(v.matched_preset_id.as_deref())
+                    })
+                    .unwrap_or("-");
+                vec![
+                    FenceTableCell::plain(id, false),
+                    FenceTableCell::plain(subject, false),
+                    status_cell,
+                    FenceTableCell::plain(preset, false),
+                ]
+            })
+            .collect();
+        blocks.push(FenceBlock::Table {
+            caption: Some("電子署名".to_owned()),
+            headers: vec![
+                FenceTableCell::plain("ID", true),
+                FenceTableCell::plain("署名者", true),
+                FenceTableCell::plain("状態", true),
+                FenceTableCell::plain("認証局プリセット", true),
+            ],
+            rows,
+        });
+    }
+
+    if !doc.diagnostics.is_empty() {
+        let items = doc
+            .diagnostics
+            .iter()
+            .map(|msg| vec![FenceInline::Text { text: msg.clone() }])
+            .collect();
+        blocks.push(FenceBlock::Callout {
+            kind: "warning".to_owned(),
+            title: Some("診断メッセージ".to_owned()),
+            blocks: vec![FenceBlock::List {
+                ordered: false,
+                items,
+            }],
+        });
+    }
+
+    blocks
+}
+
+fn parse_layout(info: &str) -> String {
+    parse_attr(info, "layout")
+        .unwrap_or("table")
+        .to_ascii_lowercase()
+}
+
+fn is_truthy_attr(info: &str, key: &str) -> bool {
+    matches!(
+        parse_attr(info, key)
+            .map(|v| v.to_ascii_lowercase())
+            .as_deref(),
+        Some("true" | "1" | "yes")
+    )
 }
 
 fn parse_attr<'a>(info: &'a str, key: &str) -> Option<&'a str> {

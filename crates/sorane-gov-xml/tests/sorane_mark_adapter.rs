@@ -361,3 +361,112 @@ fn renders_examples_gov_xml_showcase_with_zero_diagnostics() {
         );
     }
 }
+
+#[test]
+fn gov_xml_fence_renderer_declares_capabilities_and_renders_native_blocks() {
+    use sorane_mark::{
+        DocumentBlock, FenceBlock, FenceCellTone, FenceDocumentMode, FenceOutputKind,
+        parse_document_with_extensions,
+    };
+
+    let mut ext = RenderExtensions::new().before_builtin(GovXmlFenceRenderer::new());
+
+    let tbl_caps = ext.fence_capabilities("etax").expect("etax caps");
+    assert!(tbl_caps.is_extension);
+    assert!(!tbl_caps.requires_preview);
+    assert!(tbl_caps.supports_layout_attr);
+    assert!(tbl_caps.supports_table_attr);
+    assert_eq!(tbl_caps.output_kind, FenceOutputKind::StructuredBlocks);
+    assert_eq!(
+        tbl_caps.preferred_document_mode,
+        FenceDocumentMode::StructuredBlocks
+    );
+
+    let svg_caps = ext
+        .fence_capabilities("jp-pint layout=svg")
+        .expect("svg caps");
+    assert_eq!(svg_caps.output_kind, FenceOutputKind::Svg);
+    assert_eq!(svg_caps.preferred_document_mode, FenceDocumentMode::Visual);
+    assert!(svg_caps.produces_svg);
+
+    let diag_caps = ext
+        .fence_capabilities("kml layout=diagram table=true")
+        .expect("diagram caps");
+    assert_eq!(diag_caps.output_kind, FenceOutputKind::Svg);
+    assert!(diag_caps.produces_svg);
+
+    let src_caps = ext
+        .fence_capabilities("etax layout=source")
+        .expect("source caps");
+    assert_eq!(
+        src_caps.preferred_document_mode,
+        FenceDocumentMode::SourceCode
+    );
+
+    let form_caps = ext
+        .fence_capabilities("egov-xml layout=form")
+        .expect("form caps");
+    assert_eq!(form_caps.output_kind, FenceOutputKind::RasterImage);
+    assert_eq!(form_caps.preferred_document_mode, FenceDocumentMode::Visual);
+
+    // Optional require_preview aligns extension behavior with preview-only built-in fences.
+    let preview_ext = RenderExtensions::new()
+        .before_builtin(GovXmlFenceRenderer::new().with_require_preview(true));
+    assert!(preview_ext.fence_capabilities("kml").is_none());
+    let kml_preview = preview_ext
+        .fence_capabilities("kml preview layout=diagram")
+        .expect("kml preview caps");
+    assert!(kml_preview.requires_preview);
+    assert!(kml_preview.produces_svg);
+
+    // Direct native FenceBlockDocument generation including signature status tone.
+    let signed_xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<公文書><通知書名称>ネイティブIR通知書</通知書名称>",
+        "<Signature xmlns=\"http://www.w3.org/2000/09/xmldsig#\" Id=\"sig-1\">",
+        "<SignedInfo/><SignatureValue>AAAA</SignatureValue></Signature>",
+        "</公文書>\n",
+    );
+    let block_doc = ext
+        .render_fence_blocks(signed_xml, "egov-xml", None)
+        .expect("egov-xml handled")
+        .expect("egov-xml renders blocks");
+    assert!(block_doc.blocks.iter().any(|b| matches!(
+        b,
+        FenceBlock::Heading { level: 3, text } if text.contains("ネイティブIR通知書")
+    )));
+    assert!(block_doc.blocks.iter().any(|b| matches!(
+        b,
+        FenceBlock::Table { caption: Some(cap), rows, .. }
+            if cap == "電子署名"
+                && rows[0][2].role.as_deref() == Some("status")
+                && rows[0][2].tone == FenceCellTone::Warning
+    )));
+
+    // Combined layout=diagram table=true emits both SVG and structured tables.
+    let combined = ext
+        .render_fence_blocks(signed_xml, "egov-xml layout=diagram table=true", None)
+        .expect("combined handled")
+        .expect("combined renders");
+    assert!(matches!(combined.blocks[0], FenceBlock::Svg { .. }));
+    assert!(
+        combined
+            .blocks
+            .iter()
+            .any(|b| matches!(b, FenceBlock::Table { .. }))
+    );
+
+    // parse_document_with_extensions embeds capabilities + rendered_blocks directly.
+    let md = format!("# Test\n\n```egov-xml\n{signed_xml}```\n");
+    let ir = parse_document_with_extensions(&md, &RenderOptions::default(), &mut ext)
+        .expect("parse_document_with_extensions ok");
+    assert!(ir.blocks.iter().any(|b| matches!(
+        b,
+        DocumentBlock::CodeFence {
+            language,
+            capabilities: Some(caps),
+            rendered_blocks: Some(rb),
+            ..
+        } if language == "egov-xml" && caps.is_extension && !rb.blocks.is_empty()
+    )));
+}

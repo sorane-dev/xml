@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>防災避難所・浸水想定区域マップ（サンプル）</name>
+    <Folder>
+      <name>避難施設・経路</name>
+      <Placemark>
+        <name>中央小学校避難所</name>
+        <ExtendedData>
+          <Data name="収容人数"><value>450</value></Data>
+          <Data name="種別"><value>指定避難所</value></Data>
+        </ExtendedData>
+        <Point>
+          <coordinates>139.7671,35.6812,12</coordinates>
+        </Point>
+      </Placemark>
+      <Placemark>
+        <name>主要避難経路</name>
+        <LineString>
+          <coordinates>139.7600,35.6795 139.7635,35.6805 139.7671,35.6812</coordinates>
+        </LineString>
+      </Placemark>
+      <Placemark>
+        <name>浸水想定区域サンプル</name>
+        <Polygon>
+          <outerBoundaryIs>
+            <LinearRing>
+              <coordinates>
+                139.7590,35.6785,0 139.7685,35.6785,0 139.7685,35.6830,0 139.7590,35.6830,0 139.7590,35.6785,0
+              </coordinates>
+            </LinearRing>
+          </outerBoundaryIs>
+          <innerBoundaryIs>
+            <LinearRing>
+              <coordinates>
+                139.7620,35.6800,0 139.7650,35.6800,0 139.7650,35.6818,0 139.7620,35.6818,0 139.7620,35.6800,0
+              </coordinates>
+            </LinearRing>
+          </innerBoundaryIs>
+        </Polygon>
+      </Placemark>
+    </Folder>
+  </Document>
+</kml>

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Order xmlns="urn:oasis:names:specification:ubl:schema:xsd:Order-2"
+       xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+       xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+  <cbc:CustomizationID>urn:fdc:peppol.eu:poacc:trns:order:3</cbc:CustomizationID>
+  <cbc:ID>PO-2026-9001</cbc:ID>
+  <cbc:IssueDate>2026-12-20</cbc:IssueDate>
+  <cbc:DocumentCurrencyCode>JPY</cbc:DocumentCurrencyCode>
+  <cac:BuyerCustomerParty>
+    <cac:Party>
+      <cac:PartyName><cbc:Name>発注元テスト株式会社</cbc:Name></cac:PartyName>
+    </cac:Party>
+  </cac:BuyerCustomerParty>
+  <cac:SellerSupplierParty>
+    <cac:Party>
+      <cac:PartyName><cbc:Name>供給元テスト株式会社</cbc:Name></cac:PartyName>
+    </cac:Party>
+  </cac:SellerSupplierParty>
+  <cac:AnticipatedMonetaryTotal>
+    <cbc:PayableAmount>110000</cbc:PayableAmount>
+  </cac:AnticipatedMonetaryTotal>
+  <cac:OrderLine>
+    <cac:LineItem>
+      <cbc:ID>1</cbc:ID>
+      <cbc:Quantity unitCode="EA">10</cbc:Quantity>
+      <cbc:LineExtensionAmount>80000</cbc:LineExtensionAmount>
+      <cac:Price><cbc:PriceAmount>8000</cbc:PriceAmount></cac:Price>
+      <cac:Item><cbc:Name>環境センサーユニット</cbc:Name></cac:Item>
+    </cac:LineItem>
+  </cac:OrderLine>
+  <cac:OrderLine>
+    <cac:LineItem>
+      <cbc:ID>2</cbc:ID>
+      <cbc:Quantity unitCode="EA">2</cbc:Quantity>
+      <cbc:LineExtensionAmount>20000</cbc:LineExtensionAmount>
+      <cac:Price><cbc:PriceAmount>10000</cbc:PriceAmount></cac:Price>
+      <cac:Item><cbc:Name>ゲートウェイ端末</cbc:Name></cac:Item>
+    </cac:LineItem>
+  </cac:OrderLine>
+</Order>

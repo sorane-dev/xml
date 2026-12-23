@@ -217,9 +217,38 @@ try {
   await expect(report).toContainText("不一致");
   await expect(document).toContainText("Changed document");
 
+  const realworld = new URL("../crates/sorane-gov-xml/tests/realworld-fixtures/", import.meta.url);
+  const realworldPath = (name) => fileURLToPath(new URL(name, realworld));
+
+  await input.setInputFiles(realworldPath("gsi_fgd_buildings.gml"));
+  await done();
+  await expect(document).toContainText("基盤地図情報");
+  await expect(document.locator("svg").first()).toBeVisible();
+
+  await input.setInputFiles(realworldPath("jlandxml_road.landxml"));
+  await done();
+  await expect(document).toContainText("国道サンプルバイパスICT土工");
+  await expect(document.locator("svg").first()).toBeVisible();
+
+  await input.setInputFiles(realworldPath("kml_shelter.kml"));
+  await done();
+  await expect(document).toContainText("防災避難所");
+  await expect(document.locator("svg").first()).toBeVisible();
+
+  const fgdGml = await readFile(realworldPath("gsi_fgd_buildings.gml"), "utf8");
+  const largeFgd = fgdGml.replace("</Dataset>", `<!-- ${"x".repeat(4 * 1024 * 1024 + 65536)} --></Dataset>`);
+  await input.setInputFiles({
+    name: "large-fgd.gml",
+    mimeType: "application/xml",
+    buffer: Buffer.from(largeFgd),
+  });
+  await expect(page.locator("#status")).toHaveText("署名検証を実行できませんでした。");
+  await expect(report).toContainText("4 MiB を超える XML のため署名検証を省略しました");
+  await expect(document.locator("svg").first()).toBeVisible();
+
   assert.deepEqual(requests.filter((url) => /^https?:/.test(url)), []);
   assert.deepEqual(errors, []);
-  console.log("Offline file viewer: XML, ZIP, PDF, TSA trust, coverage, preview and export passed.");
+  console.log("Offline file viewer: XML, ZIP, PDF, GML/LandXML/KML, >4 MiB preview, TSA trust, coverage, and export passed.");
 } finally {
   await browser.close();
 }

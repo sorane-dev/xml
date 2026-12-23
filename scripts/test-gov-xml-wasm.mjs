@@ -302,6 +302,40 @@ try {
     );
   }
 
+  const realworldDir = new URL("../crates/sorane-gov-xml/tests/realworld-fixtures/", import.meta.url);
+  const realworldCases = [
+    { file: "pmda_packins.xml", kind: "pmda-packins", formatId: "pmda-packins", expectSvg: false },
+    { file: "gsi_fgd_buildings.gml", kind: "gsi-gml", formatId: "gsi-gml", expectSvg: true },
+    { file: "plateau_citygml_bldg.gml", kind: "plateau-citygml", formatId: "plateau-citygml", expectSvg: true },
+    { file: "jlandxml_road.landxml", kind: "landxml", formatId: "landxml", expectSvg: true },
+    { file: "boring_log.xml", kind: "boring-log", formatId: "boring-log", expectSvg: true },
+    { file: "kml_shelter.kml", kind: "kml-gpx", formatId: "kml-gpx", expectSvg: true },
+    { file: "jma_cap_alert.xml", kind: "l-alert-commons", formatId: "l-alert-commons", expectSvg: true },
+    { file: "iso20022_pacs008.xml", kind: "iso20022", formatId: "iso20022", expectSvg: false },
+  ];
+  for (const tc of realworldCases) {
+    const fixtureUrl = new URL(tc.file, realworldDir);
+    const bytes = readFileSync(fixtureUrl);
+    const parsed = JSON.parse(await inspectXmlJson(bytes, { variant }));
+    assert.equal(parsed.kind, tc.kind, `${variant} ${tc.file} kind mismatch`);
+    assert.equal(parsed.format_id, tc.formatId, `${variant} ${tc.file} format_id mismatch`);
+    assert.ok(parsed.title && parsed.title.trim().length > 0, `${variant} ${tc.file} missing title`);
+    if (tc.expectSvg) {
+      assert.ok(parsed.preview_svg?.includes("<svg"), `${variant} ${tc.file} missing preview_svg`);
+      const svgOut = await inspectXmlSvg(bytes, { variant });
+      assert.ok(svgOut.includes("<svg"), `${variant} ${tc.file} inspectXmlSvg missing <svg`);
+    }
+    if (nativeBinary) {
+      const fixtureFsPath = join(tmpDir, tc.file);
+      await writeFile(fixtureFsPath, bytes);
+      assert.deepEqual(
+        parsed,
+        JSON.parse(runNative(["inspect", fixtureFsPath, "--json"])),
+        `${variant} ${tc.file} JSON parity mismatch vs native CLI`,
+      );
+    }
+  }
+
   if (compact) {
     await assert.rejects(
       () => verifyXmlSignaturesJson(new TextEncoder().encode(sampleXml), { variant }),

@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2"
+         version="1.2"
+         date="2026-12-15"
+         time="09:00:00">
+  <Units>
+    <Metric linearUnit="meter" areaUnit="squareMeter" volumeUnit="cubicMeter" angularUnit="decimal degrees"/>
+  </Units>
+  <CoordinateSystem horizontalDatum="JGD2011" verticalDatum="T.P." epsgCode="6677"/>
+  <Project name="国道サンプルバイパスICT土工" desc="J-LandXML 1.2 検証モデル"/>
+  <Application name="SoraneCivil" version="1.0" manufacturer="Sorane"/>
+  <Alignments>
+    <Alignment name="本線中心線" length="260.00" staStart="0.00">
+      <CoordGeom>
+        <Line length="100.00">
+          <Start>1000.0 2000.0</Start>
+          <End>1100.0 2000.0</End>
+        </Line>
+        <Curve length="78.54" radius="50.00" rot="cw">
+          <Start>1100.0 2000.0</Start>
+          <Center>1100.0 1950.0</Center>
+          <End>1150.0 1950.0</End>
+        </Curve>
+        <Spiral length="81.46" radiusStart="50.00" radiusEnd="INF" rot="cw" spiType="clothoid">
+          <Start>1150.0 1950.0</Start>
+          <PI>1150.0 1910.0</PI>
+          <End>1170.0 1875.0</End>
+        </Spiral>
+      </CoordGeom>
+      <Profile name="本線縦断計画"/>
+    </Alignment>
+  </Alignments>
+  <Surfaces>
+    <Surface name="計画法面・盛土TIN">
+      <Definition surfType="TIN">
+        <Pnts>
+          <P id="1">1000.0 1970.0 10.2</P>
+          <P id="2">1000.0 2030.0 11.4</P>
+          <P id="3">1100.0 2030.0 14.8</P>
+          <P id="4">1100.0 1970.0 12.6</P>
+          <P id="5">1150.0 1950.0 15.1</P>
+        </Pnts>
+        <Faces>
+          <F>1 2 3</F>
+          <F>1 3 4</F>
+          <F>4 3 5</F>
+        </Faces>
+      </Definition>
+    </Surface>
+  </Surfaces>
+  <Feature code="J-LandXML" name="DRAWING_INFO">
+    <Property label="工種" value="土工"/>
+  </Feature>
+  <Feature name="PHOTO_REF">
+    <Property label="備考" value="CALS/EC誤判定防止チェック"/>
+  </Feature>
+</LandXML>

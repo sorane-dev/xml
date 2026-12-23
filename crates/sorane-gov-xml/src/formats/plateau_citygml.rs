@@ -698,29 +698,17 @@ fn render_plateau_svg(
         );
     }
 
-    // North arrow
-    let na_x = map_left + map_w - 30.0;
-    let na_y = map_top + 46.0;
-    let _ = writeln!(
-        svg,
-        r##"<line x1="{na_x:.1}" y1="{:.1}" x2="{na_x:.1}" y2="{:.1}" stroke="#0f172a" stroke-width="2"/>"##,
-        na_y + 10.0,
-        na_y - 16.0
-    );
-    let _ = writeln!(
-        svg,
-        r##"<polygon points="{na_x:.1},{:.1} {:.1},{:.1} {:.1},{:.1}" fill="#0f172a"/>"##,
-        na_y - 22.0,
-        na_x - 5.0,
-        na_y - 10.0,
-        na_x + 5.0,
-        na_y - 10.0
-    );
-    let _ = writeln!(
-        svg,
-        r##"<text x="{na_x:.1}" y="{:.1}" text-anchor="middle" fill="#0f172a" font-family="sans-serif" font-size="11" font-weight="bold">N</text>"##,
-        na_y - 26.0
-    );
+    // North arrow & optional metric scale bar for projected CRS
+    super::geo_svg::draw_north_arrow(&mut svg, map_left + map_w - 30.0, map_top + 46.0);
+    if projected {
+        super::geo_svg::draw_metric_scale_bar(
+            &mut svg,
+            map_left + 14.0,
+            map_top + map_h - 18.0,
+            scale,
+            1.0,
+        );
+    }
 
     // Height choropleth legend in footer
     let legend = [

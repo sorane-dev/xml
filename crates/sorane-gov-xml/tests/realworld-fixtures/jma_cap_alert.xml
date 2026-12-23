@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<alert xmlns="urn:oasis:names:tc:emergency:cap:1.2">
+  <identifier>JP-SORANE-CAP-2026-0001</identifier>
+  <sender>bosai@example.lg.jp</sender>
+  <sent>2026-12-23T09:00:00+09:00</sent>
+  <status>Actual</status>
+  <msgType>Alert</msgType>
+  <scope>Public</scope>
+  <info>
+    <language>ja-JP</language>
+    <category>Met</category>
+    <event>土砂災害警戒情報（検証サンプル）</event>
+    <urgency>Immediate</urgency>
+    <severity>Severe</severity>
+    <certainty>Observed</certainty>
+    <headline>対象区域に土砂災害警戒情報が発表されました</headline>
+    <description>大雨の影響により土砂災害の危険度が非常に高まっています。</description>
+    <instruction>崖の近くや渓流沿いから速やかに離れ、安全な場所へ避難してください。</instruction>
+    <area>
+      <areaDesc>サンプル市北部丘陵地区</areaDesc>
+      <polygon>35.6800,139.7400 35.6800,139.7650 35.6980,139.7650 35.6980,139.7400 35.6800,139.7400</polygon>
+    </area>
+  </info>
+</alert>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08">
+  <FIToFICstmrCdtTrf>
+    <GrpHdr>
+      <MsgId>PACS-20261223-0001</MsgId>
+      <CreDtTm>2026-12-23T09:30:00+09:00</CreDtTm>
+      <NbOfTxs>2</NbOfTxs>
+      <SttlmInf><SttlmMtd>CLRG</SttlmMtd></SttlmInf>
+    </GrpHdr>
+    <CdtTrfTxInf>
+      <PmtId><EndToEndId>E2E-2026-0001</EndToEndId></PmtId>
+      <IntrBkSttlmAmt Ccy="JPY">750000</IntrBkSttlmAmt>
+      <IntrBkSttlmDt>2026-12-23</IntrBkSttlmDt>
+      <Dbtr><Nm>送金元サンプル株式会社</Nm></Dbtr>
+      <Cdtr><Nm>受取先サンプル株式会社</Nm></Cdtr>
+      <RmtInf><Ustrd>2026年12月分委託費（請求書#101）</Ustrd></RmtInf>
+    </CdtTrfTxInf>
+    <CdtTrfTxInf>
+      <PmtId><EndToEndId>E2E-2026-0002</EndToEndId></PmtId>
+      <IntrBkSttlmAmt Ccy="JPY">125000</IntrBkSttlmAmt>
+      <IntrBkSttlmDt>2026-12-23</IntrBkSttlmDt>
+      <Dbtr><Nm>送金元サンプル株式会社</Nm></Dbtr>
+      <Cdtr><Nm>保守運用サンプル株式会社</Nm></Cdtr>
+      <RmtInf><Ustrd>システム保守料（請求書#102）</Ustrd></RmtInf>
+    </CdtTrfTxInf>
+  </FIToFICstmrCdtTrf>
+</Document>

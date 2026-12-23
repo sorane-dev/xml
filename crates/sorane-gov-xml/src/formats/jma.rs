@@ -159,6 +159,18 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
                     value: v.to_owned(),
                 });
             }
+            if let Some(v) = child_text(h, "InfoType") {
+                metadata.push(KeyValue {
+                    label: "情報形態".into(),
+                    value: v.to_owned(),
+                });
+            }
+            if let Some(v) = child_text(h, "InfoKind") {
+                metadata.push(KeyValue {
+                    label: "情報種別".into(),
+                    value: v.to_owned(),
+                });
+            }
             if let Some(v) = first_descendant_text(h, &["Text"]) {
                 metadata.push(KeyValue {
                     label: "見出し".into(),

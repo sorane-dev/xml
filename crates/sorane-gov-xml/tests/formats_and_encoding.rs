@@ -185,13 +185,27 @@ fn inspects_etax_eltax_myna_jp_pint_jma_jpo_and_xml_view() {
     let jma = r#"<?xml version="1.0" encoding="UTF-8"?>
 <Report xmlns="http://xml.kishou.go.jp/jmaxml1/">
   <Control><Title>気象特別警報・警報・注意報</Title><DateTime>2026-12-21T03:00:00Z</DateTime><Status>通常</Status><PublishingOffice>気象庁</PublishingOffice></Control>
-  <Head><ReportDateTime>2026-12-21T12:00:00+09:00</ReportDateTime><Headline><Text>大雨警報を発表</Text></Headline></Head>
+  <Head><ReportDateTime>2026-12-21T12:00:00+09:00</ReportDateTime><InfoType>発表</InfoType><InfoKind>震源・震度に関する情報</InfoKind><Headline><Text>大雨警報を発表</Text></Headline></Head>
   <Body><Item><Kind><Name>大雨警報</Name></Kind><Area><Name>東京地方</Name></Area></Item></Body>
 </Report>"#
         .as_bytes();
     let jma_doc = inspect(jma).unwrap();
     assert_eq!(jma_doc.kind, DocKind::JmaDisaster);
-    assert!(jma_doc.to_markdown().contains("大雨警報を発表"));
+    assert!(
+        jma_doc
+            .metadata
+            .iter()
+            .any(|kv| kv.label == "情報形態" && kv.value == "発表")
+    );
+    assert!(
+        jma_doc
+            .metadata
+            .iter()
+            .any(|kv| kv.label == "情報種別" && kv.value == "震源・震度に関する情報")
+    );
+    let jma_md = jma_doc.to_markdown();
+    assert!(jma_md.contains("大雨警報を発表"));
+    assert!(jma_md.contains("震源・震度に関する情報"));
 
     let lalert = r#"<?xml version="1.0" encoding="UTF-8"?>
 <EDXLDistribution xmlns="urn:oasis:names:tc:emergency:EDXL:DE:1.0"><distributionID>LA-1</distributionID><senderID>city.example</senderID></EDXLDistribution>"#

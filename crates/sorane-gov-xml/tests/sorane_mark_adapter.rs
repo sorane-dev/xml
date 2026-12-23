@@ -470,3 +470,37 @@ fn gov_xml_fence_renderer_declares_capabilities_and_renders_native_blocks() {
         } if language == "egov-xml" && caps.is_extension && !rb.blocks.is_empty()
     )));
 }
+
+#[test]
+fn gov_document_to_blocks_emits_fields_table_for_etax() {
+    use sorane_mark::FenceBlock;
+
+    let renderer = GovXmlFenceRenderer::new();
+    let mut ext = RenderExtensions::new().before_builtin(renderer);
+    let etax_xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+        "<DATA xmlns=\"http://xml.e-tax.nta.go.jp/XSD/kyotsu\" VR=\"1.0\">",
+        "<IT><ZEIMUSHO>麹町税務署</ZEIMUSHO></IT>",
+        "</DATA>\n",
+    );
+    let block_doc = ext
+        .render_fence_blocks(etax_xml, "etax", None)
+        .expect("etax handled")
+        .expect("etax renders blocks");
+    assert!(
+        block_doc.blocks.iter().any(|b| matches!(
+            b,
+            FenceBlock::Table {
+                caption: Some(cap),
+                headers,
+                rows,
+            } if cap == "XML 項目"
+                && headers.len() == 2
+                && headers[0].text == "項目パス"
+                && headers[1].text == "値"
+                && rows.iter().any(|r| r[1].text == "麹町税務署")
+        )),
+        "blocks={:?}",
+        block_doc.blocks
+    );
+}

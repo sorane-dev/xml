@@ -518,6 +518,36 @@ fn gov_document_to_blocks(doc: &GovDocument, include_preview_svg: bool) -> Vec<F
         });
     }
 
+    if !doc.fields.is_empty() {
+        const MAX_BLOCK_FIELDS: usize = 200;
+        let rows = doc
+            .fields
+            .iter()
+            .take(MAX_BLOCK_FIELDS)
+            .map(|f| {
+                vec![
+                    FenceTableCell::plain(&f.path, false),
+                    FenceTableCell::plain(&f.value, false),
+                ]
+            })
+            .collect();
+        blocks.push(FenceBlock::Table {
+            caption: Some("XML 項目".to_owned()),
+            headers: vec![
+                FenceTableCell::plain("項目パス", true),
+                FenceTableCell::plain("値", true),
+            ],
+            rows,
+        });
+        if doc.fields.len() > MAX_BLOCK_FIELDS {
+            let note = format!("…他 {} 項目", doc.fields.len() - MAX_BLOCK_FIELDS);
+            blocks.push(FenceBlock::Paragraph {
+                inlines: vec![FenceInline::Text { text: note.clone() }],
+                text: note,
+            });
+        }
+    }
+
     if !doc.diagnostics.is_empty() {
         let items = doc
             .diagnostics

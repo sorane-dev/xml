@@ -72,6 +72,50 @@ fn jma_earthquake_and_intensity_extracts_epicenter_and_table() {
 
 #[cfg(feature = "jp-gov")]
 #[test]
+fn jma_warning_item_extracts_area_name_distinct_from_kind_name() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Report xmlns="http://xml.kishou.go.jp/jmaxml1/">
+  <Control>
+    <Title>気象特別警報・警報・注意報</Title>
+    <DateTime>2026-12-24T01:00:00Z</DateTime>
+    <Status>通常</Status>
+    <PublishingOffice>気象庁</PublishingOffice>
+  </Control>
+  <Body xmlns="http://xml.kishou.go.jp/jmaxml1/body/meteorology1/">
+    <Warning type="気象警報・注意報（細分区域等）">
+      <Item>
+        <Kind><Name>大雨警報</Name></Kind>
+        <Areas><Area><Name>東京地方</Name></Area></Areas>
+      </Item>
+      <Item>
+        <Kind><Name>暴風警報</Name></Kind>
+        <Area><Name>伊豆諸島北部</Name></Area>
+      </Item>
+      <Item>
+        <Kind><Name>雷注意報</Name></Kind>
+      </Item>
+    </Warning>
+  </Body>
+</Report>"#;
+    let doc = inspect(xml.as_bytes()).expect("inspect JMA warning");
+    assert_eq!(doc.kind, DocKind::JmaDisaster);
+    let sec = doc
+        .sections
+        .iter()
+        .find(|s| s.title == "対象区域・警報等")
+        .expect("warning area section");
+    assert_eq!(
+        sec.rows,
+        vec![
+            vec!["東京地方".to_owned(), "大雨警報".to_owned()],
+            vec!["伊豆諸島北部".to_owned(), "暴風警報".to_owned()],
+            vec!["-".to_owned(), "雷注意報".to_owned()],
+        ]
+    );
+}
+
+#[cfg(feature = "jp-gov")]
+#[test]
 fn jma_tsunami_volcano_and_typhoon_extract_tables() {
     let tsunami = r#"<?xml version="1.0" encoding="UTF-8"?>
 <Report xmlns="http://xml.kishou.go.jp/jmaxml1/">

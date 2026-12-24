@@ -212,8 +212,18 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
                 let kind_name = child_by_local(item, "Kind")
                     .and_then(|k| child_text(k, "Name"))
                     .unwrap_or("-");
-                let area_name =
-                    first_descendant_text(item, &["Name"]).unwrap_or_else(|| "-".into());
+                let area_name = child_by_local(item, "Areas")
+                    .and_then(|a| child_by_local(a, "Area"))
+                    .and_then(|a| child_text(a, "Name"))
+                    .or_else(|| child_by_local(item, "Area").and_then(|a| child_text(a, "Name")))
+                    .or_else(|| child_text(item, "Name"))
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        item.children()
+                            .filter(|c| c.is_element() && c.tag_name().name() != "Kind")
+                            .find_map(|c| first_descendant_text(c, &["Name"]))
+                    })
+                    .unwrap_or_else(|| "-".into());
                 if kind_name != "-" || area_name != "-" {
                     area_rows.push(vec![area_name, kind_name.to_owned()]);
                 }

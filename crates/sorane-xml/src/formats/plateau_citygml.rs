@@ -789,11 +789,38 @@ pub struct PlateauBuilding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub year_of_construction: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structure_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roof_edge_area_m2: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lods: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub flood_risks: Vec<PlateauFloodRisk>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub footprint: Vec<(f64, f64)>,
+}
+
+/// Typed representation of a non-`Building` major CityGML / PLATEAU city object
+/// (`Road`, `LandUse`, `WaterBody`, `Bridge`, or `BuildingPart`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlateauCityFeature {
+    pub id: String,
+    /// CityGML element local name (e.g. `"Road"`, `"LandUse"`, `"WaterBody"`, `"Bridge"`, `"BuildingPart"`).
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub function_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_height_m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lods: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub footprint: Vec<(f64, f64)>,
 }
@@ -810,12 +837,18 @@ pub struct PlateauCityModel {
     pub iur_modules: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub envelope: Option<((f64, f64), (f64, f64))>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lower_corner_raw: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upper_corner_raw: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub lod_counts: BTreeMap<String, usize>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub object_counts: BTreeMap<String, usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buildings: Vec<PlateauBuilding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<PlateauCityFeature>,
 }
 
 /// Parse a PLATEAU / CityGML 2.0 or 3.0 XML document into a typed [`PlateauCityModel`].
@@ -829,11 +862,12 @@ pub fn parse_plateau_citygml(data: &[u8]) -> Result<PlateauCityModel, GovXmlErro
     let model_name = direct_child_text(root, "name")
         .or_else(|| direct_child_text(root, "description"))
         .map(|s| truncate_chars(&s, 120));
-    let (srs_name, envelope, env_dim) = extract_envelope_info(root);
+    let (srs_name, envelope_raw, env_dim) = extract_envelope_info(root);
 
     let mut object_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut lod_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut buildings = Vec::new();
+    let mut features = Vec::new();
 
     for member in root
         .children()
@@ -842,48 +876,76 @@ pub fn parse_plateau_citygml(data: &[u8]) -> Result<PlateauCityModel, GovXmlErro
         for obj in member.children().filter(Node::is_element) {
             let local = obj.tag_name().name();
             *object_counts.entry(local.to_owned()).or_insert(0) += 1;
-            if local != "Building" {
-                continue;
-            }
-            let id = gml_id(obj).unwrap_or("-").to_owned();
-            let name = direct_child_text(obj, "name");
-            let usage_code = direct_child_text(obj, "usage");
-            let usage_label = usage_code.as_deref().map(decode_usage_code);
-            let storeys_above_ground =
-                direct_child_text(obj, "storeysAboveGround").and_then(|s| s.parse::<u32>().ok());
-            let storeys_below_ground =
-                direct_child_text(obj, "storeysBelowGround").and_then(|s| s.parse::<u32>().ok());
-            let measured_height_m = direct_child_text(obj, "measuredHeight")
-                .and_then(|s| s.parse::<f64>().ok())
-                .filter(|v| v.is_finite() && *v >= 0.0);
-            let year_of_construction =
-                direct_child_text(obj, "yearOfConstruction").and_then(|s| s.parse::<u32>().ok());
-            let address = extract_building_address(obj);
-            let lods = detect_building_lods(obj);
-            for lod in &lods {
-                *lod_counts.entry(lod.clone()).or_insert(0) += 1;
-            }
-            let flood_risks = extract_structured_flood_risks(obj);
-            let footprint = extract_building_footprint(obj, env_dim).unwrap_or_default();
+            if local == "Building" {
+                let id = gml_id(obj).unwrap_or("-").to_owned();
+                let name = direct_child_text(obj, "name");
+                let usage_code = direct_child_text(obj, "usage");
+                let usage_label = usage_code.as_deref().map(decode_usage_code);
+                let storeys_above_ground = direct_child_text(obj, "storeysAboveGround")
+                    .and_then(|s| s.parse::<u32>().ok());
+                let storeys_below_ground = direct_child_text(obj, "storeysBelowGround")
+                    .and_then(|s| s.parse::<u32>().ok());
+                let measured_height_m = direct_child_text(obj, "measuredHeight")
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|v| v.is_finite() && *v >= 0.0);
+                let year_of_construction = direct_child_text(obj, "yearOfConstruction")
+                    .and_then(|s| s.parse::<u32>().ok());
+                let structure_type = first_descendant_text(obj, "buildingStructureType");
+                let roof_edge_area_m2 = first_descendant_text(obj, "buildingRoofEdgeArea")
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .filter(|v| v.is_finite() && *v >= 0.0);
+                let address = extract_building_address(obj);
+                let lods = detect_building_lods(obj);
+                for lod in &lods {
+                    *lod_counts.entry(lod.clone()).or_insert(0) += 1;
+                }
+                let flood_risks = extract_structured_flood_risks(obj);
+                let footprint = extract_building_footprint(obj, env_dim).unwrap_or_default();
 
-            buildings.push(PlateauBuilding {
-                id,
-                name,
-                usage_code,
-                usage_label,
-                storeys_above_ground,
-                storeys_below_ground,
-                measured_height_m,
-                year_of_construction,
-                address,
-                lods,
-                flood_risks,
-                footprint,
-            });
+                buildings.push(PlateauBuilding {
+                    id,
+                    name,
+                    usage_code,
+                    usage_label,
+                    storeys_above_ground,
+                    storeys_below_ground,
+                    measured_height_m,
+                    year_of_construction,
+                    structure_type,
+                    roof_edge_area_m2,
+                    address,
+                    lods,
+                    flood_risks,
+                    footprint,
+                });
+
+                // Also extract nested BuildingPart elements inside consistsOfBuildingPart.
+                for part in obj
+                    .descendants()
+                    .filter(|n| n.is_element() && n.tag_name().name() == "BuildingPart")
+                {
+                    *object_counts.entry("BuildingPart".to_owned()).or_insert(0) += 1;
+                    features.push(extract_city_feature(part, "BuildingPart", env_dim));
+                }
+            } else if matches!(
+                local,
+                "Road" | "LandUse" | "WaterBody" | "Bridge" | "BuildingPart"
+            ) {
+                let feat = extract_city_feature(obj, local, env_dim);
+                for lod in &feat.lods {
+                    *lod_counts.entry(lod.clone()).or_insert(0) += 1;
+                }
+                features.push(feat);
+            }
         }
     }
 
-    let envelope = envelope.and_then(|(lc, uc)| {
+    let (lower_corner_raw, upper_corner_raw) = match &envelope_raw {
+        Some((lc, uc)) => (Some(lc.clone()), Some(uc.clone())),
+        None => (None, None),
+    };
+
+    let envelope = envelope_raw.and_then(|(lc, uc)| {
         let mut l = lc
             .split_whitespace()
             .filter_map(|t| t.parse::<f64>().ok())
@@ -901,10 +963,48 @@ pub fn parse_plateau_citygml(data: &[u8]) -> Result<PlateauCityModel, GovXmlErro
         srs_name,
         iur_modules,
         envelope,
+        lower_corner_raw,
+        upper_corner_raw,
         lod_counts,
         object_counts,
         buildings,
+        features,
     })
+}
+
+fn extract_city_feature(
+    obj: Node<'_, '_>,
+    kind: &str,
+    env_dim: Option<usize>,
+) -> PlateauCityFeature {
+    let id = gml_id(obj).unwrap_or("-").to_owned();
+    let name = direct_child_text(obj, "name");
+    let class_code = direct_child_text(obj, "class");
+    let function_code = direct_child_text(obj, "function");
+    let usage_code = direct_child_text(obj, "usage");
+    let measured_height_m = direct_child_text(obj, "measuredHeight")
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v >= 0.0);
+    let lods = detect_building_lods(obj);
+    let footprint = if kind == "BuildingPart" {
+        extract_building_footprint(obj, env_dim)
+            .or_else(|| extract_first_pos_list(obj, env_dim))
+            .unwrap_or_default()
+    } else {
+        extract_first_pos_list(obj, env_dim).unwrap_or_default()
+    };
+
+    PlateauCityFeature {
+        id,
+        kind: kind.to_owned(),
+        name,
+        class_code,
+        function_code,
+        usage_code,
+        measured_height_m,
+        lods,
+        footprint,
+    }
 }
 
 fn extract_building_address(building: Node<'_, '_>) -> Option<String> {

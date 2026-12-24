@@ -102,24 +102,25 @@ pub use formats::fhir::{
 pub use formats::gsi_dem::merge_dem_zip;
 #[cfg(feature = "jp-gov")]
 pub use formats::gsi_dem::{
-    DEFAULT_MAX_OUTPUT_DIM, DemGrid, DemMergeOptions, DemTileMeta, MAX_DEM_TILES, merge_dem_tiles,
-    parse_dem_tile,
+    DEFAULT_MAX_OUTPUT_DIM, DemGrid, DemMergeOptions, DemPointKind, DemPointKindCounts,
+    DemTileMeta, MAX_DEM_TILES, merge_dem_tiles, parse_dem_tile,
 };
 #[cfg(all(feature = "jp-gov", feature = "zip"))]
 pub use formats::gsi_gml::parse_fgd_zip;
 #[cfg(feature = "jp-gov")]
-pub use formats::gsi_gml::{merge_fgd_gml_files, parse_fgd_gml};
+pub use formats::gsi_gml::{merge_fgd_gml_files, parse_fgd_gml, validate_srs_name};
 pub use formats::jp_pint::{
     JpPintInvoice, JpPintLine, JpPintParty, build_jp_pint_invoice_xml, parse_jp_pint_invoice,
 };
 pub use formats::landxml::{
     LandXmlAlignment, LandXmlAlignmentSegment, LandXmlCrossSect, LandXmlCrossSectPoint,
-    LandXmlModel, LandXmlPoint2d, LandXmlPoint3d, LandXmlSpiral, LandXmlStaEquation,
-    LandXmlTinSurface, LandXmlTinTriangle, parse_landxml,
+    LandXmlModel, LandXmlPoint2d, LandXmlPoint3d, LandXmlProfile, LandXmlProfileElement,
+    LandXmlProfilePoint, LandXmlSpiral, LandXmlStaEquation, LandXmlTinSurface, LandXmlTinTriangle,
+    parse_landxml,
 };
 #[cfg(feature = "jp-gov")]
 pub use formats::plateau_citygml::{
-    PlateauBuilding, PlateauCityModel, PlateauFloodRisk, parse_plateau_citygml,
+    PlateauBuilding, PlateauCityFeature, PlateauCityModel, PlateauFloodRisk, parse_plateau_citygml,
     render_isometric_svg,
 };
 pub use formats::{

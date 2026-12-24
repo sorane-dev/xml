@@ -109,7 +109,7 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
         let local = child.tag_name().name();
         if matches!(
             local,
-            "Curve" | "LineString" | "Surface" | "Polygon" | "Point"
+            "Curve" | "LineString" | "Surface" | "PolyhedralSurface" | "Polygon" | "Point"
         ) && let Some(id) = gml_id(child)
             && let Some((kind, coords)) = extract_inline_geom(child, local)
         {
@@ -305,6 +305,7 @@ fn process_feature(
             | "Curve"
             | "LineString"
             | "Surface"
+            | "PolyhedralSurface"
             | "Polygon"
             | "Point"
             | "Grid"
@@ -443,10 +444,12 @@ fn extract_inline_geom(
         let dim = parse_srs_dim(pl).unwrap_or(2);
         let coords = parse_lat_lon_list(text, dim, MAX_VERTICES_PER_GEOM);
         if !coords.is_empty() {
-            let kind = if pl
-                .ancestors()
-                .any(|a| matches!(a.tag_name().name(), "Polygon" | "Surface" | "LinearRing"))
-            {
+            let kind = if pl.ancestors().any(|a| {
+                matches!(
+                    a.tag_name().name(),
+                    "Polygon" | "Surface" | "PolyhedralSurface" | "LinearRing"
+                )
+            }) {
                 GeomKind::Polygon
             } else if pl
                 .ancestors()
@@ -479,7 +482,9 @@ fn extract_inline_geom(
 
 fn default_geom_kind(tag: &str) -> GeomKind {
     match tag {
-        "BldA" | "AdmArea" | "WA" | "Surface" | "Polygon" => GeomKind::Polygon,
+        "BldA" | "AdmArea" | "WA" | "Surface" | "PolyhedralSurface" | "Polygon" => {
+            GeomKind::Polygon
+        }
         "ElevPt" | "GCP" | "CommPt" | "Point" => GeomKind::Point,
         _ => GeomKind::Polyline,
     }
@@ -601,6 +606,8 @@ fn feature_label(tag: &str) -> &str {
 
 fn summarize_feature_attrs(node: Node<'_, '_>) -> String {
     let preferred = [
+        "knj",
+        "pfName",
         "name",
         "type",
         "alti",
@@ -892,18 +899,92 @@ fn format_svg_points(coords: &[(f64, f64)], to_svg: impl Fn(f64, f64) -> (f64, f
 
 use crate::geo_ir::{GeoBounds, GeoCoord, GeoDataset, GeoFeature, GeoGeometry};
 
+/// Ring coordinates or curve references extracted for an indexed surface patch.
+#[derive(Clone)]
+enum RingSpec {
+    Refs(Vec<String>),
+    Inline(Vec<GeoCoord>),
+}
+
+/// Exterior and optional interior rings for a single polygon patch.
+#[derive(Clone)]
+struct PatchSpec {
+    exterior: RingSpec,
+    interiors: Vec<RingSpec>,
+}
+
 /// Raw indexed curve/point/surface primitive shared across all files in a merge.
+#[derive(Clone)]
 enum CrossGeom {
     Point(GeoCoord),
     Curve(Vec<GeoCoord>),
-    OrientableCurve {
-        href: String,
-        reversed: bool,
-    },
-    Surface {
-        exterior: Vec<String>,
-        interiors: Vec<Vec<String>>,
-    },
+    OrientableCurve { href: String, reversed: bool },
+    Surface(Vec<PatchSpec>),
+}
+
+/// Validate a GML `srsName` attribute value against known GSI / OGC / EPSG CRS identifiers.
+///
+/// Returns `Ok(())` for recognized CRS names (such as `fguuid:jgd2011.bl`, `EPSG:6668`,
+/// `http://www.opengis.net/def/crs/EPSG/0/6668`, `urn:ogc:def:crs:EPSG::6668`, `JGD2011`,
+/// `JGD2024`, `WGS84`, `CRS84`) and `Err(reason)` otherwise.
+pub fn validate_srs_name(srs: &str) -> Result<(), String> {
+    let trimmed = srs.trim();
+    if trimmed.is_empty() {
+        return Err("srsName is empty".into());
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err("srsName contains control characters".into());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let recognized = lower.starts_with("fguuid:")
+        || lower.starts_with("http://www.opengis.net/def/crs/")
+        || lower.starts_with("https://www.opengis.net/def/crs/")
+        || lower.starts_with("http://www.opengis.net/gml/srs/")
+        || lower.starts_with("urn:ogc:def:crs:")
+        || lower.starts_with("urn:x-ogc:def:crs:")
+        || lower
+            .strip_prefix("epsg:")
+            .is_some_and(|code| !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit()))
+        || matches!(
+            lower.as_str(),
+            "jgd2011" | "jgd2000" | "jgd2024" | "wgs84" | "crs84" | "tokyo"
+        )
+        || srs_hint(trimmed).is_some();
+    if recognized {
+        Ok(())
+    } else {
+        Err(format!("unrecognized CRS identifier `{trimmed}`"))
+    }
+}
+
+fn canonical_srs_key(srs: &str) -> String {
+    let lower = srs.trim().to_ascii_lowercase();
+    if lower.contains("jgd2024") {
+        return "jgd2024".into();
+    }
+    if lower.contains("6697") {
+        return "epsg:6697".into();
+    }
+    if lower.contains("6668") || lower.contains("jgd2011.bl") || lower == "jgd2011" {
+        return "epsg:6668".into();
+    }
+    if lower.contains("4612") || lower.contains("jgd2000.bl") || lower == "jgd2000" {
+        return "epsg:4612".into();
+    }
+    if lower.contains("4326") || lower.contains("wgs84") || lower.contains("crs84") {
+        return "epsg:4326".into();
+    }
+    for epsg in 6669..=6687 {
+        let code = epsg.to_string();
+        if lower.contains(&code) {
+            return format!("epsg:{code}");
+        }
+    }
+    lower
+}
+
+fn srs_names_compatible(a: &str, b: &str) -> bool {
+    canonical_srs_key(a) == canonical_srs_key(b)
 }
 
 /// Parse a standalone GSI FGD/DKGD/DKGNI or MLIT KSJ GML document into a structured [`GeoDataset`].
@@ -915,8 +996,9 @@ pub fn parse_fgd_gml(data: &[u8]) -> Result<GeoDataset, GovXmlError> {
 }
 
 /// Merge multiple FGD / KSJ GML files into a single [`GeoDataset`] with two-pass cross-file
-/// `gml:id` / `xlink:href` resolution (including `<OrientableCurve orientation="-">` reversal
-/// and `<Ring>` -> `<curveMember>` stitching for `<Surface>` / `<Polygon>`).
+/// `gml:id` / `xlink:href` resolution (including `<OrientableCurve orientation="-">` reversal,
+/// `<Ring>` -> `<curveMember>` stitching for `<Surface>` / `<Polygon>`, and
+/// `<gml:PolyhedralSurface>` `<gml:polygonPatches>` extraction).
 pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXmlError> {
     use std::collections::BTreeSet;
 
@@ -928,9 +1010,11 @@ pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXml
     let mut name: Option<String> = None;
     let mut srs_name: Option<String> = None;
     let mut source_files: Vec<String> = Vec::with_capacity(files.len());
+    let mut skipped_features_by_file: BTreeMap<String, usize> = BTreeMap::new();
     let mut diagnostics: Vec<String> = Vec::new();
 
-    // Pass 1: index all geometry primitives across all files under both `#id` and `file#id`.
+    // Pass 1: index all geometry primitives across all files under both `#id` and `file#id`,
+    // and validate `srsName` attributes.
     for &(filename, bytes) in files {
         source_files.push(filename.to_owned());
         let prepared = PreparedXml::from_bytes(bytes)?;
@@ -940,8 +1024,24 @@ pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXml
             name =
                 direct_child_text(root, "name").or_else(|| direct_child_text(root, "description"));
         }
-        if srs_name.is_none() {
-            srs_name = find_srs_name(root);
+        let mut seen_file_srs: BTreeSet<String> = BTreeSet::new();
+        for node in root.descendants().filter(Node::is_element) {
+            if let Some(raw_srs) = node.attribute("srsName") {
+                let trimmed = raw_srs.trim();
+                if seen_file_srs.insert(trimmed.to_owned()) {
+                    if let Err(reason) = validate_srs_name(trimmed) {
+                        diagnostics.push(format!("{filename}: invalid srsName ({reason})"));
+                    } else if let Some(ref primary) = srs_name {
+                        if !srs_names_compatible(primary, trimmed) {
+                            diagnostics.push(format!(
+                                "{filename}: mismatched srsName `{trimmed}` (expected `{primary}`)"
+                            ));
+                        }
+                    } else {
+                        srs_name = Some(trimmed.to_owned());
+                    }
+                }
+            }
         }
         let base = filename.rsplit('/').next().unwrap_or(filename);
         for node in root.descendants().filter(Node::is_element) {
@@ -982,24 +1082,10 @@ pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXml
                         None
                     }
                 }
-                "Surface" | "Polygon" => {
-                    let mut ext_refs = Vec::new();
-                    let mut int_refs = Vec::new();
-                    for desc in node.descendants().filter(Node::is_element) {
-                        if desc.tag_name().name() == "exterior" {
-                            ext_refs = collect_ring_curve_refs(desc);
-                        } else if desc.tag_name().name() == "interior" {
-                            let refs = collect_ring_curve_refs(desc);
-                            if !refs.is_empty() {
-                                int_refs.push(refs);
-                            }
-                        }
-                    }
-                    if !ext_refs.is_empty() {
-                        Some(CrossGeom::Surface {
-                            exterior: ext_refs,
-                            interiors: int_refs,
-                        })
+                "Surface" | "PolyhedralSurface" | "Polygon" => {
+                    let patches = extract_indexed_patches(node);
+                    if !patches.is_empty() {
+                        Some(CrossGeom::Surface(patches))
                     } else {
                         let cs = parse_node_coords(node, MAX_VERTICES_PER_GEOM * 4);
                         (!cs.is_empty()).then_some(CrossGeom::Curve(cs))
@@ -1010,10 +1096,10 @@ pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXml
             if let Some(prim) = entry {
                 geom_index
                     .entry(id.to_owned())
-                    .or_insert_with(|| clone_cross(&prim));
+                    .or_insert_with(|| prim.clone());
                 geom_index
                     .entry(format!("{base}#{id}"))
-                    .or_insert_with(|| clone_cross(&prim));
+                    .or_insert_with(|| prim.clone());
                 geom_index.entry(format!("{filename}#{id}")).or_insert(prim);
             }
         }
@@ -1051,6 +1137,7 @@ pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXml
                     | "LineString"
                     | "OrientableCurve"
                     | "Surface"
+                    | "PolyhedralSurface"
                     | "Polygon"
                     | "Point"
                     | "Grid"
@@ -1064,6 +1151,9 @@ pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXml
             let Some(geometry) =
                 extract_geo_feature_geometry(node, layer, base, &geom_index, &mut diagnostics)
             else {
+                *skipped_features_by_file
+                    .entry(filename.to_owned())
+                    .or_insert(0) += 1;
                 continue;
             };
             geometry.for_each_coord(|c| GeoBounds::extend_opt(&mut bounds, c));
@@ -1077,8 +1167,27 @@ pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXml
                     properties.insert(child.tag_name().name().to_owned(), val.to_owned());
                 }
             }
+            // Extract DKGNI / DKGD place name & annotation labels even when nested.
+            for label_key in ["knj", "pfName", "kana"] {
+                if !properties.contains_key(label_key)
+                    && let Some(val) = node
+                        .descendants()
+                        .find(|n| {
+                            n.is_element()
+                                && n.tag_name().name() == label_key
+                                && n.children().all(|c| !c.is_element())
+                        })
+                        .and_then(|n| n.text())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                {
+                    properties.insert(label_key.to_owned(), val.to_owned());
+                }
+            }
             let label = properties
-                .get("name")
+                .get("knj")
+                .or_else(|| properties.get("pfName"))
+                .or_else(|| properties.get("name"))
                 .or_else(|| properties.get("stationName"))
                 .cloned();
             features.push(GeoFeature {
@@ -1098,6 +1207,7 @@ pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXml
         layers: layers_set.into_iter().collect(),
         features,
         source_files,
+        skipped_features_by_file,
         diagnostics,
     })
 }
@@ -1165,22 +1275,48 @@ pub fn parse_fgd_zip(zip_bytes: &[u8]) -> Result<GeoDataset, GovXmlError> {
     merge_fgd_gml_files(&refs)
 }
 
-fn clone_cross(g: &CrossGeom) -> CrossGeom {
-    match g {
-        CrossGeom::Point(c) => CrossGeom::Point(*c),
-        CrossGeom::Curve(cs) => CrossGeom::Curve(cs.clone()),
-        CrossGeom::OrientableCurve { href, reversed } => CrossGeom::OrientableCurve {
-            href: href.clone(),
-            reversed: *reversed,
-        },
-        CrossGeom::Surface {
-            exterior,
-            interiors,
-        } => CrossGeom::Surface {
-            exterior: exterior.clone(),
-            interiors: interiors.clone(),
-        },
+fn extract_ring_spec(ring_container: Node<'_, '_>) -> Option<RingSpec> {
+    let refs = collect_ring_curve_refs(ring_container);
+    if !refs.is_empty() {
+        return Some(RingSpec::Refs(refs));
     }
+    let coords = parse_node_coords(ring_container, MAX_VERTICES_PER_GEOM * 4);
+    (coords.len() >= 3).then_some(RingSpec::Inline(coords))
+}
+
+fn extract_patch_spec(patch_node: Node<'_, '_>) -> Option<PatchSpec> {
+    let mut exterior = None;
+    let mut interiors = Vec::new();
+    for desc in patch_node.descendants().filter(Node::is_element) {
+        if desc.tag_name().name() == "exterior" && exterior.is_none() {
+            exterior = extract_ring_spec(desc);
+        } else if desc.tag_name().name() == "interior"
+            && let Some(ring) = extract_ring_spec(desc)
+        {
+            interiors.push(ring);
+        }
+    }
+    exterior.map(|exterior| PatchSpec {
+        exterior,
+        interiors,
+    })
+}
+
+fn extract_indexed_patches(surface_node: Node<'_, '_>) -> Vec<PatchSpec> {
+    let patch_nodes: Vec<Node<'_, '_>> = surface_node
+        .descendants()
+        .filter(|n| n.is_element() && matches!(n.tag_name().name(), "PolygonPatch" | "Polygon"))
+        .collect();
+    if !patch_nodes.is_empty() {
+        let patches: Vec<PatchSpec> = patch_nodes
+            .into_iter()
+            .filter_map(extract_patch_spec)
+            .collect();
+        if !patches.is_empty() {
+            return patches;
+        }
+    }
+    extract_patch_spec(surface_node).into_iter().collect()
 }
 
 fn xlink_href<'a>(node: Node<'a, '_>) -> Option<&'a str> {
@@ -1190,15 +1326,11 @@ fn xlink_href<'a>(node: Node<'a, '_>) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-fn resolve_curve_ref(
+fn lookup_cross_geom<'a>(
     href: &str,
     current_base: &str,
-    index: &HashMap<String, CrossGeom>,
-    depth: usize,
-) -> Option<Vec<GeoCoord>> {
-    if depth > 8 {
-        return None;
-    }
+    index: &'a HashMap<String, CrossGeom>,
+) -> Option<&'a CrossGeom> {
     let key = if let Some(id) = href.strip_prefix('#') {
         if index.contains_key(&format!("{current_base}#{id}")) {
             format!("{current_base}#{id}")
@@ -1217,8 +1349,19 @@ fn resolve_curve_ref(
     } else {
         href.to_owned()
     };
+    index.get(&key)
+}
 
-    match index.get(&key)? {
+fn resolve_curve_ref(
+    href: &str,
+    current_base: &str,
+    index: &HashMap<String, CrossGeom>,
+    depth: usize,
+) -> Option<Vec<GeoCoord>> {
+    if depth > 8 {
+        return None;
+    }
+    match lookup_cross_geom(href, current_base, index)? {
         CrossGeom::Curve(cs) => Some(cs.clone()),
         CrossGeom::Point(c) => Some(vec![*c]),
         CrossGeom::OrientableCurve {
@@ -1231,7 +1374,49 @@ fn resolve_curve_ref(
             }
             Some(cs)
         }
-        CrossGeom::Surface { .. } => None,
+        CrossGeom::Surface(_) => None,
+    }
+}
+
+fn resolve_ring_spec(
+    spec: &RingSpec,
+    current_base: &str,
+    index: &HashMap<String, CrossGeom>,
+) -> Vec<GeoCoord> {
+    match spec {
+        RingSpec::Inline(coords) => coords.clone(),
+        RingSpec::Refs(refs) => {
+            let segs: Vec<Vec<GeoCoord>> = refs
+                .iter()
+                .filter_map(|r| resolve_curve_ref(r, current_base, index, 0))
+                .collect();
+            stitch_ring_segments(segs)
+        }
+    }
+}
+
+fn polygons_to_geometry(
+    mut polys: Vec<(Vec<GeoCoord>, Vec<Vec<GeoCoord>>)>,
+) -> Option<GeoGeometry> {
+    if polys.is_empty() {
+        None
+    } else if polys.len() == 1 {
+        let (exterior, interiors) = polys.remove(0);
+        Some(GeoGeometry::Polygon {
+            exterior,
+            interiors,
+        })
+    } else {
+        let multi = polys
+            .into_iter()
+            .map(|(ext, mut ints)| {
+                let mut rings = Vec::with_capacity(1 + ints.len());
+                rings.push(ext);
+                rings.append(&mut ints);
+                rings
+            })
+            .collect();
+        Some(GeoGeometry::MultiPolygon(multi))
     }
 }
 
@@ -1269,7 +1454,41 @@ fn extract_geo_feature_geometry(
     index: &HashMap<String, CrossGeom>,
     diagnostics: &mut Vec<String>,
 ) -> Option<GeoGeometry> {
-    // 1. Check Surface / Polygon with exterior/interior Ring -> curveMember (including OrientableCurve)
+    // 1a. Check PolyhedralSurface / Surface with PolygonPatch elements (polygonPatches / patches).
+    let patch_nodes: Vec<Node<'_, '_>> = node
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "PolygonPatch")
+        .collect();
+    if !patch_nodes.is_empty() {
+        let mut resolved = Vec::new();
+        for patch in patch_nodes {
+            let mut ext_node = None;
+            let mut int_nodes = Vec::new();
+            for desc in patch.descendants().filter(Node::is_element) {
+                if desc.tag_name().name() == "exterior" && ext_node.is_none() {
+                    ext_node = Some(desc);
+                } else if desc.tag_name().name() == "interior" {
+                    int_nodes.push(desc);
+                }
+            }
+            if let Some(ext) = ext_node {
+                let exterior = resolve_ring_node(ext, current_base, index, diagnostics);
+                if exterior.len() >= 3 {
+                    let interiors = int_nodes
+                        .into_iter()
+                        .map(|n| resolve_ring_node(n, current_base, index, diagnostics))
+                        .filter(|r| r.len() >= 3)
+                        .collect();
+                    resolved.push((exterior, interiors));
+                }
+            }
+        }
+        if let Some(geom) = polygons_to_geometry(resolved) {
+            return Some(geom);
+        }
+    }
+
+    // 1b. Check Surface / Polygon with exterior/interior Ring -> curveMember (including OrientableCurve)
     let mut ext_node = None;
     let mut int_nodes = Vec::new();
     for desc in node.descendants().filter(Node::is_element) {
@@ -1337,33 +1556,23 @@ fn extract_geo_feature_geometry(
                     _ => GeoGeometry::LineString(cs),
                 });
             }
-            let key = href.strip_prefix('#').unwrap_or(href);
-            if let Some(CrossGeom::Surface {
-                exterior,
-                interiors,
-            }) = index.get(key)
+            if let Some(CrossGeom::Surface(patches)) = lookup_cross_geom(href, current_base, index)
             {
-                let ext_segs: Vec<Vec<GeoCoord>> = exterior
-                    .iter()
-                    .filter_map(|r| resolve_curve_ref(r, current_base, index, 0))
-                    .collect();
-                let ext_ring = stitch_ring_segments(ext_segs);
-                if ext_ring.len() >= 3 {
-                    let int_rings = interiors
-                        .iter()
-                        .map(|refs| {
-                            stitch_ring_segments(
-                                refs.iter()
-                                    .filter_map(|r| resolve_curve_ref(r, current_base, index, 0))
-                                    .collect(),
-                            )
-                        })
-                        .filter(|r| r.len() >= 3)
-                        .collect();
-                    return Some(GeoGeometry::Polygon {
-                        exterior: ext_ring,
-                        interiors: int_rings,
-                    });
+                let mut resolved = Vec::new();
+                for patch in patches {
+                    let ext_ring = resolve_ring_spec(&patch.exterior, current_base, index);
+                    if ext_ring.len() >= 3 {
+                        let int_rings = patch
+                            .interiors
+                            .iter()
+                            .map(|r| resolve_ring_spec(r, current_base, index))
+                            .filter(|r| r.len() >= 3)
+                            .collect();
+                        resolved.push((ext_ring, int_rings));
+                    }
+                }
+                if let Some(geom) = polygons_to_geometry(resolved) {
+                    return Some(geom);
                 }
             }
             diagnostics.push(format!("unresolved xlink:href: {href}"));

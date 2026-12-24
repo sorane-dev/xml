@@ -59,6 +59,30 @@ impl Default for DemMergeOptions {
     }
 }
 
+/// Classification of a GSI DEM grid sample extracted from `<gml:tupleList>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DemPointKind {
+    /// Missing / NoData sample (`データなし` or sentinel elevation `<= -999`).
+    #[default]
+    Missing,
+    /// Ground or surface elevation (`地表面`, `表層面`, etc.).
+    Land,
+    /// Sea or inland water surface (`海水面`, `内水面`, etc.).
+    Water,
+    /// Sea bed or inland water bed (`海水底面`, `内水底面`, etc.).
+    Bed,
+}
+
+/// Summary counts of each [`DemPointKind`] in a [`DemGrid`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DemPointKindCounts {
+    pub missing: usize,
+    pub land: usize,
+    pub water: usize,
+    pub bed: usize,
+}
+
 /// Merged North-to-South, West-to-East floating-point elevation grid.
 ///
 /// Missing / NoData cells store `f32::NAN`. `row = 0` corresponds to `max_lat` (North),
@@ -76,6 +100,8 @@ pub struct DemGrid {
     pub cell_size_lon: f64,
     pub cell_size_lat: f64,
     pub elevations: Vec<f32>,
+    /// Per-cell surface classification aligned 1:1 with `elevations`.
+    pub point_kinds: Vec<DemPointKind>,
     pub min_elevation: Option<f32>,
     pub max_elevation: Option<f32>,
     pub valid_samples: usize,
@@ -93,13 +119,39 @@ impl DemGrid {
         v.is_finite().then_some(v)
     }
 
-    /// Render a hypsometric (elevation color-ramp) SVG preview downsampled up to 120×120 cells.
-    pub fn render_hypsometric_svg(&self) -> Option<String> {
-        if self.cols == 0 || self.rows == 0 || self.valid_samples == 0 {
+    /// Return the [`DemPointKind`] at `(row, col)` if in bounds.
+    pub fn point_kind_at(&self, row: usize, col: usize) -> Option<DemPointKind> {
+        if row >= self.rows || col >= self.cols {
             return None;
         }
-        let min_z = self.min_elevation?;
-        let max_z = self.max_elevation?;
+        self.point_kinds.get(row * self.cols + col).copied()
+    }
+
+    /// Count cells by [`DemPointKind`] across the entire merged grid.
+    pub fn point_kind_counts(&self) -> DemPointKindCounts {
+        let mut counts = DemPointKindCounts::default();
+        for &kind in &self.point_kinds {
+            match kind {
+                DemPointKind::Missing => counts.missing += 1,
+                DemPointKind::Land => counts.land += 1,
+                DemPointKind::Water => counts.water += 1,
+                DemPointKind::Bed => counts.bed += 1,
+            }
+        }
+        counts
+    }
+
+    /// Render a hypsometric (elevation color-ramp) SVG preview downsampled up to 120×120 cells.
+    pub fn render_hypsometric_svg(&self) -> Option<String> {
+        let counts = self.point_kind_counts();
+        if self.cols == 0
+            || self.rows == 0
+            || (self.valid_samples == 0 && counts.water == 0 && counts.bed == 0)
+        {
+            return None;
+        }
+        let min_z = self.min_elevation.unwrap_or(0.0);
+        let max_z = self.max_elevation.unwrap_or(min_z);
         let span_z = (max_z - min_z).max(1e-3);
 
         let width = 800.0_f64;
@@ -166,21 +218,41 @@ impl DemGrid {
                     .min(self.cols);
                 let mut sum = 0.0_f64;
                 let mut cnt = 0usize;
+                let mut land_cnt = 0usize;
+                let mut water_cnt = 0usize;
+                let mut bed_cnt = 0usize;
                 for r in r0..r1 {
                     for c in c0..c1 {
-                        let v = self.elevations[r * self.cols + c];
+                        let idx = r * self.cols + c;
+                        let kind = self
+                            .point_kinds
+                            .get(idx)
+                            .copied()
+                            .unwrap_or(DemPointKind::Missing);
+                        match kind {
+                            DemPointKind::Land => land_cnt += 1,
+                            DemPointKind::Water => water_cnt += 1,
+                            DemPointKind::Bed => bed_cnt += 1,
+                            DemPointKind::Missing => {}
+                        }
+                        let v = self.elevations[idx];
                         if v.is_finite() {
                             sum += v as f64;
                             cnt += 1;
                         }
                     }
                 }
-                if cnt == 0 {
+                let color = if water_cnt > 0 && water_cnt >= land_cnt && water_cnt >= bed_cnt {
+                    "#38bdf8"
+                } else if bed_cnt > 0 && bed_cnt >= land_cnt {
+                    "#1e40af"
+                } else if cnt > 0 {
+                    let mean = (sum / cnt as f64) as f32;
+                    let t = ((mean - min_z) / span_z).clamp(0.0, 1.0);
+                    hypsometric_color(t)
+                } else {
                     continue;
-                }
-                let mean = (sum / cnt as f64) as f32;
-                let t = ((mean - min_z) / span_z).clamp(0.0, 1.0);
-                let color = hypsometric_color(t);
+                };
                 let rx = off_x + dc as f64 * cell_w;
                 let ry = off_y + dr as f64 * cell_h;
                 let _ = writeln!(
@@ -223,6 +295,28 @@ impl DemGrid {
             lx + 22.0,
             ly + lh + 2.0
         );
+        if counts.water > 0 {
+            let _ = writeln!(
+                svg,
+                r##"<rect x="{lx:.1}" y="412" width="12" height="12" fill="#38bdf8" stroke="#475569" stroke-width="0.6"/>"##
+            );
+            let _ = writeln!(
+                svg,
+                r##"<text x="{:.1}" y="422" fill="#334155" font-size="9">水面</text>"##,
+                lx + 16.0
+            );
+        }
+        if counts.bed > 0 {
+            let _ = writeln!(
+                svg,
+                r##"<rect x="{lx:.1}" y="430" width="12" height="12" fill="#1e40af" stroke="#475569" stroke-width="0.6"/>"##
+            );
+            let _ = writeln!(
+                svg,
+                r##"<text x="{:.1}" y="440" fill="#334155" font-size="9">底面</text>"##,
+                lx + 16.0
+            );
+        }
 
         geo_svg::draw_north_arrow(&mut svg, map_left + map_w - 28.0, map_top + 42.0);
         let _ = writeln!(
@@ -240,6 +334,7 @@ impl DemGrid {
 
     /// Convert this merged elevation grid into a [`GovDocument`].
     pub fn to_gov_document(&self) -> GovDocument {
+        let counts = self.point_kind_counts();
         let mut metadata = vec![
             KeyValue {
                 label: "タイル数".into(),
@@ -252,6 +347,13 @@ impl DemGrid {
             KeyValue {
                 label: "有効サンプル数".into(),
                 value: self.valid_samples.to_string(),
+            },
+            KeyValue {
+                label: "構成点種別".into(),
+                value: format!(
+                    "地表面 {} / 水面 {} / 底面 {} / 欠損 {}",
+                    counts.land, counts.water, counts.bed, counts.missing
+                ),
             },
         ];
         if let Some(t) = &self.dem_type {
@@ -600,12 +702,28 @@ fn allocate_merged_grid(
         cell_size_lon,
         cell_size_lat,
         elevations: vec![f32::NAN; cols * rows],
+        point_kinds: vec![DemPointKind::Missing; cols * rows],
         min_elevation: None,
         max_elevation: None,
         valid_samples: 0,
         tiles: metas.to_vec(),
         diagnostics,
     })
+}
+
+fn classify_dem_point_kind(label: &str, has_valid_elevation: bool) -> DemPointKind {
+    let trimmed = label.trim();
+    if trimmed.contains("底面") {
+        DemPointKind::Bed
+    } else if trimmed.contains("水面") || trimmed.contains("海面") {
+        DemPointKind::Water
+    } else if trimmed.contains("データなし") {
+        DemPointKind::Missing
+    } else if has_valid_elevation {
+        DemPointKind::Land
+    } else {
+        DemPointKind::Missing
+    }
 }
 
 fn stream_tile_into_grid(
@@ -639,11 +757,17 @@ fn stream_tile_into_grid(
         if local_row >= meta.rows {
             break;
         }
-        let val_str = trimmed.rsplit(',').next().unwrap_or(trimmed).trim();
-        if let Ok(z) = val_str.parse::<f32>()
-            && z.is_finite()
-            && z > NODATA_THRESHOLD
-        {
+        let (type_label, val_str) = match trimmed.rsplit_once(',') {
+            Some((lbl, val)) => (lbl.trim(), val.trim()),
+            None => ("", trimmed),
+        };
+        let z_valid = val_str
+            .parse::<f32>()
+            .ok()
+            .filter(|z| z.is_finite() && *z > NODATA_THRESHOLD);
+        let kind = classify_dem_point_kind(type_label, z_valid.is_some());
+
+        if z_valid.is_some() || kind != DemPointKind::Missing {
             let lat = meta.max_lat - (local_row as f64 + 0.5) * tile_cell_lat;
             let lon = meta.min_lon + (local_col as f64 + 0.5) * tile_cell_lon;
             let out_row = ((grid.max_lat - lat) / grid.cell_size_lat).floor() as isize;
@@ -654,13 +778,18 @@ fn stream_tile_into_grid(
                 && (out_col as usize) < grid.cols
             {
                 let idx = out_row as usize * grid.cols + out_col as usize;
-                let was_nan = grid.elevations[idx].is_nan();
-                grid.elevations[idx] = z;
-                if was_nan {
-                    grid.valid_samples += 1;
+                if let Some(z) = z_valid {
+                    let was_nan = grid.elevations[idx].is_nan();
+                    grid.elevations[idx] = z;
+                    if was_nan {
+                        grid.valid_samples += 1;
+                    }
+                    grid.min_elevation = Some(grid.min_elevation.map_or(z, |m| m.min(z)));
+                    grid.max_elevation = Some(grid.max_elevation.map_or(z, |m| m.max(z)));
                 }
-                grid.min_elevation = Some(grid.min_elevation.map_or(z, |m| m.min(z)));
-                grid.max_elevation = Some(grid.max_elevation.map_or(z, |m| m.max(z)));
+                if kind != DemPointKind::Missing {
+                    grid.point_kinds[idx] = kind;
+                }
             }
         }
         local_col += 1;

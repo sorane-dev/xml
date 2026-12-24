@@ -75,17 +75,19 @@ pub use sorane_xml::xslt;
 pub use sorane_xml::zip;
 
 pub use sorane_xml::{
-    DEFAULT_MAX_OUTPUT_DIM, DEFAULT_PRINT_CSS, DemGrid, DemMergeOptions, DemTileMeta, DocKind,
-    DoctypePolicy, EdinetFact, EdinetFinancialPackage, EdinetStatement, EdinetStatementRow,
-    EtaxFormRef, EtaxTypedDocument, FieldEntry, FormatRegistry, GeoBounds, GeoCoord, GeoDataset,
-    GeoFeature, GeoGeometry, GovDocument, GovXmlError, InspectOptions, JpPintInvoice, JpPintLine,
-    JpPintParty, KeyValue, LandXmlAlignment, LandXmlAlignmentSegment, LandXmlCrossSect,
-    LandXmlCrossSectPoint, LandXmlModel, LandXmlPoint2d, LandXmlPoint3d, LandXmlSpiral,
-    LandXmlStaEquation, LandXmlTinSurface, LandXmlTinTriangle, Locale, MAX_DEM_TILES, PackageEntry,
-    ParsedXml, PlateauBuilding, PlateauCityModel, PlateauFloodRisk, PreparedXml, PublicTrustAnchor,
-    PublicTrustPreset, SecurityFinding, SecurityFindingCode, SecuritySeverity, SignatureReference,
-    SignatureSummary, SignatureVerificationSummary, TableColumn, TableSection, ValueFormat,
-    ViewEntry, X509CertSummary, XmlDocument, XmlError, XmlFormatHandler, XmlParseOptions,
+    DEFAULT_MAX_OUTPUT_DIM, DEFAULT_PRINT_CSS, DemGrid, DemMergeOptions, DemPointKind,
+    DemPointKindCounts, DemTileMeta, DocKind, DoctypePolicy, EdinetFact, EdinetFinancialPackage,
+    EdinetStatement, EdinetStatementRow, EtaxFormRef, EtaxTypedDocument, FieldEntry,
+    FormatRegistry, GeoBounds, GeoCoord, GeoDataset, GeoFeature, GeoGeometry, GovDocument,
+    GovXmlError, InspectOptions, JpPintInvoice, JpPintLine, JpPintParty, KeyValue,
+    LandXmlAlignment, LandXmlAlignmentSegment, LandXmlCrossSect, LandXmlCrossSectPoint,
+    LandXmlModel, LandXmlPoint2d, LandXmlPoint3d, LandXmlProfile, LandXmlProfileElement,
+    LandXmlProfilePoint, LandXmlSpiral, LandXmlStaEquation, LandXmlTinSurface, LandXmlTinTriangle,
+    Locale, MAX_DEM_TILES, PackageEntry, ParsedXml, PlateauBuilding, PlateauCityFeature,
+    PlateauCityModel, PlateauFloodRisk, PreparedXml, PublicTrustAnchor, PublicTrustPreset,
+    SecurityFinding, SecurityFindingCode, SecuritySeverity, SignatureReference, SignatureSummary,
+    SignatureVerificationSummary, TableColumn, TableSection, ValueFormat, ViewEntry,
+    X509CertSummary, XmlDocument, XmlError, XmlFormatHandler, XmlParseOptions,
     XmlSecurityAuditOptions, XmlSecurityAuditReport, XmlViewDefinition, XmlViewMatch,
     all_trust_presets, audit_xml_security, audit_xml_security_with_options,
     build_jp_pint_invoice_xml, canonical_element_path, detect_kind, infer_xml_view,
@@ -97,6 +99,7 @@ pub use sorane_xml::{
     merge_dem_tiles, merge_fgd_gml_files, moj_commercial_registration_anchors, parse_dem_tile,
     parse_edinet_package_files, parse_etax_typed, parse_fgd_gml, parse_jp_pint_invoice,
     parse_landxml, parse_plateau_citygml, parse_xml_with_options, render_isometric_svg, sniff_head,
+    validate_srs_name,
 };
 #[cfg(feature = "sorane-mark")]
 pub use sorane_xml::{GovXmlFenceRenderer, SUPPORTED_FENCE_LANGUAGES, XmlFenceRenderer};

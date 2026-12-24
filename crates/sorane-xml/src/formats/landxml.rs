@@ -906,7 +906,89 @@ pub enum LandXmlAlignmentSegment {
     Spiral(LandXmlSpiral),
 }
 
-/// Complete horizontal alignment with station equations and projected cross-sections.
+/// Single vertical profile station/elevation point.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LandXmlProfilePoint {
+    pub sta: f64,
+    pub elevation: f64,
+}
+
+/// Vertical alignment element extracted from `<Profile>/<ProfAlign>`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LandXmlProfileElement {
+    /// Point of vertical intersection (`<PVI>`).
+    Pvi { sta: f64, elevation: f64 },
+    /// Symmetric parabolic vertical curve (`<ParaCurve length="L">`).
+    ParaCurve {
+        pvi_sta: f64,
+        pvi_elevation: f64,
+        length: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grade_in: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grade_out: Option<f64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sampled_points: Vec<LandXmlProfilePoint>,
+    },
+}
+
+/// Vertical profile (`<Profile>/<ProfAlign>`) attached to a [`LandXmlAlignment`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LandXmlProfile {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<LandXmlProfileElement>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sampled_points: Vec<LandXmlProfilePoint>,
+}
+
+impl LandXmlProfile {
+    /// Evaluate vertical elevation at `sta` using exact `<ParaCurve>` parabola equations
+    /// and linear interpolation along tangent grades.
+    pub fn elevation_at(&self, sta: f64) -> Option<f64> {
+        if !sta.is_finite() {
+            return None;
+        }
+        for elem in &self.elements {
+            if let LandXmlProfileElement::ParaCurve {
+                pvi_sta,
+                pvi_elevation,
+                length,
+                grade_in: Some(g1),
+                grade_out: Some(g2),
+                ..
+            } = elem
+                && *length > 1e-9
+            {
+                let half = 0.5 * length;
+                let s_start = pvi_sta - half;
+                let s_end = pvi_sta + half;
+                if sta >= s_start && sta <= s_end {
+                    let x = sta - s_start;
+                    let z_start = pvi_elevation - g1 * half;
+                    return Some(z_start + g1 * x + 0.5 * (g2 - g1) * x * x / length);
+                }
+            }
+        }
+        // Fall back to piecewise-linear interpolation across sampled profile vertices.
+        for w in self.sampled_points.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let (lo, hi) = if a.sta <= b.sta { (a, b) } else { (b, a) };
+            if sta >= lo.sta && sta <= hi.sta {
+                let span = hi.sta - lo.sta;
+                if span.abs() < 1e-12 {
+                    return Some(lo.elevation);
+                }
+                let t = (sta - lo.sta) / span;
+                return Some(lo.elevation + (hi.elevation - lo.elevation) * t);
+            }
+        }
+        None
+    }
+}
+
+/// Complete horizontal alignment with station equations, vertical profiles, and cross-sections.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LandXmlAlignment {
     pub name: String,
@@ -919,6 +1001,8 @@ pub struct LandXmlAlignment {
     pub segments: Vec<LandXmlAlignmentSegment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub centerline: Vec<LandXmlPoint2d>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<LandXmlProfile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cross_sects: Vec<LandXmlCrossSect>,
 }
@@ -1182,6 +1266,8 @@ pub fn parse_landxml(data: &[u8]) -> Result<LandXmlModel, GovXmlError> {
             }
         }
 
+        let profiles = extract_alignment_profiles(align);
+
         let mut cross_sects = Vec::new();
         if let Some(xs_container) = align
             .children()
@@ -1245,11 +1331,12 @@ pub fn parse_landxml(data: &[u8]) -> Result<LandXmlModel, GovXmlError> {
                 .into_iter()
                 .map(|(northing, easting)| LandXmlPoint2d { northing, easting })
                 .collect(),
+            profiles,
             cross_sects,
         });
     }
 
-    // Parse TIN 3D surfaces
+    // Parse TIN 3D surfaces with strict `i64` duplicate `<P id="...">` checking.
     let mut surfaces = Vec::new();
     for surf in root
         .descendants()
@@ -1263,7 +1350,7 @@ pub fn parse_landxml(data: &[u8]) -> Result<LandXmlModel, GovXmlError> {
             continue;
         };
         let mut vertices = Vec::new();
-        let mut id_to_idx: HashMap<String, usize> = HashMap::new();
+        let mut id_to_idx: HashMap<i64, usize> = HashMap::new();
         let mut min_z = f64::INFINITY;
         let mut max_z = f64::NEG_INFINITY;
 
@@ -1276,8 +1363,20 @@ pub fn parse_landxml(data: &[u8]) -> Result<LandXmlModel, GovXmlError> {
                 .filter(|n| n.is_element() && n.tag_name().name() == "P")
             {
                 let Some(id) = p.attribute("id").map(str::trim).filter(|s| !s.is_empty()) else {
-                    continue;
+                    return Err(GovXmlError::XmlParse(format!(
+                        "surface `{name}`: <P> element missing required `id` attribute"
+                    )));
                 };
+                let num_id = id.parse::<i64>().map_err(|_| {
+                    GovXmlError::XmlParse(format!(
+                        "surface `{name}`: invalid non-i64 <P id=\"{id}\">"
+                    ))
+                })?;
+                if id_to_idx.contains_key(&num_id) {
+                    return Err(GovXmlError::XmlParse(format!(
+                        "surface `{name}`: duplicate <P id=\"{num_id}\">"
+                    )));
+                }
                 let Some(text) = p.text() else {
                     continue;
                 };
@@ -1287,9 +1386,9 @@ pub fn parse_landxml(data: &[u8]) -> Result<LandXmlModel, GovXmlError> {
                     .filter(|v| v.is_finite());
                 if let (Some(n), Some(e), Some(z)) = (nums.next(), nums.next(), nums.next()) {
                     let idx = vertices.len();
-                    id_to_idx.insert(id.to_owned(), idx);
+                    id_to_idx.insert(num_id, idx);
                     vertices.push(LandXmlPoint3d {
-                        id: id.to_owned(),
+                        id: num_id.to_string(),
                         northing: n,
                         easting: e,
                         elevation: z,
@@ -1315,12 +1414,15 @@ pub fn parse_landxml(data: &[u8]) -> Result<LandXmlModel, GovXmlError> {
                 let Some(text) = f.text() else {
                     continue;
                 };
-                let ids: Vec<&str> = text.split_whitespace().collect();
+                let ids: Vec<i64> = text
+                    .split_whitespace()
+                    .filter_map(|t| t.parse::<i64>().ok())
+                    .collect();
                 if ids.len() >= 3
                     && let (Some(&v1), Some(&v2), Some(&v3)) = (
-                        id_to_idx.get(ids[0]),
-                        id_to_idx.get(ids[1]),
-                        id_to_idx.get(ids[2]),
+                        id_to_idx.get(&ids[0]),
+                        id_to_idx.get(&ids[1]),
+                        id_to_idx.get(&ids[2]),
                     )
                 {
                     triangles.push(LandXmlTinTriangle { v1, v2, v3 });
@@ -1347,6 +1449,156 @@ pub fn parse_landxml(data: &[u8]) -> Result<LandXmlModel, GovXmlError> {
     })
 }
 
+fn extract_alignment_profiles(align: Node<'_, '_>) -> Vec<LandXmlProfile> {
+    enum RawVert {
+        Pvi { sta: f64, elev: f64 },
+        Para { sta: f64, elev: f64, length: f64 },
+    }
+    impl RawVert {
+        fn sta_elev(&self) -> (f64, f64) {
+            match *self {
+                Self::Pvi { sta, elev } | Self::Para { sta, elev, .. } => (sta, elev),
+            }
+        }
+    }
+
+    const PARA_STEPS: usize = 16;
+    let mut profiles = Vec::new();
+
+    for prof in align
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name() == "Profile")
+    {
+        let prof_name = prof
+            .attribute("name")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("-");
+        for pa in prof
+            .children()
+            .filter(|n| n.is_element() && n.tag_name().name() == "ProfAlign")
+        {
+            let name = pa
+                .attribute("name")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(prof_name)
+                .to_owned();
+            let mut raw = Vec::new();
+            for child in pa.children().filter(Node::is_element) {
+                let tag = child.tag_name().name();
+                if !matches!(tag, "PVI" | "ParaCurve") {
+                    continue;
+                }
+                let Some(text) = child.text() else {
+                    continue;
+                };
+                let mut nums = text
+                    .split_whitespace()
+                    .filter_map(|t| t.parse::<f64>().ok())
+                    .filter(|v| v.is_finite());
+                let (Some(sta), Some(elev)) = (nums.next(), nums.next()) else {
+                    continue;
+                };
+                if tag == "ParaCurve" {
+                    let length = child
+                        .attribute("length")
+                        .and_then(|v| v.trim().parse::<f64>().ok())
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                        .unwrap_or(0.0);
+                    raw.push(RawVert::Para { sta, elev, length });
+                } else {
+                    raw.push(RawVert::Pvi { sta, elev });
+                }
+            }
+
+            let mut elements = Vec::with_capacity(raw.len());
+            let mut sampled_points: Vec<LandXmlProfilePoint> = Vec::new();
+            let push_prof_pt = |pts: &mut Vec<LandXmlProfilePoint>, pt: LandXmlProfilePoint| {
+                let dup = pts.last().is_some_and(|p| {
+                    (p.sta - pt.sta).abs() < 1e-9 && (p.elevation - pt.elevation).abs() < 1e-9
+                });
+                if !dup {
+                    pts.push(pt);
+                }
+            };
+
+            for (idx, item) in raw.iter().enumerate() {
+                match *item {
+                    RawVert::Pvi { sta, elev } => {
+                        push_prof_pt(
+                            &mut sampled_points,
+                            LandXmlProfilePoint {
+                                sta,
+                                elevation: elev,
+                            },
+                        );
+                        elements.push(LandXmlProfileElement::Pvi {
+                            sta,
+                            elevation: elev,
+                        });
+                    }
+                    RawVert::Para { sta, elev, length } => {
+                        let grade_in = idx.checked_sub(1).and_then(|pi| {
+                            let (ps, pz) = raw[pi].sta_elev();
+                            let ds = sta - ps;
+                            (ds.abs() > 1e-9).then_some((elev - pz) / ds)
+                        });
+                        let grade_out = raw.get(idx + 1).and_then(|next| {
+                            let (ns, nz) = next.sta_elev();
+                            let ds = ns - sta;
+                            (ds.abs() > 1e-9).then_some((nz - elev) / ds)
+                        });
+                        let mut curve_pts = Vec::new();
+                        if length > 1e-9
+                            && let (Some(g1), Some(g2)) = (grade_in, grade_out)
+                        {
+                            let half = 0.5 * length;
+                            let s_start = sta - half;
+                            let z_start = elev - g1 * half;
+                            for step in 0..=PARA_STEPS {
+                                let x = length * (step as f64 / PARA_STEPS as f64);
+                                let z = z_start + g1 * x + 0.5 * (g2 - g1) * x * x / length;
+                                let pt = LandXmlProfilePoint {
+                                    sta: s_start + x,
+                                    elevation: z,
+                                };
+                                curve_pts.push(pt);
+                                push_prof_pt(&mut sampled_points, pt);
+                            }
+                        } else {
+                            let pt = LandXmlProfilePoint {
+                                sta,
+                                elevation: elev,
+                            };
+                            curve_pts.push(pt);
+                            push_prof_pt(&mut sampled_points, pt);
+                        }
+                        elements.push(LandXmlProfileElement::ParaCurve {
+                            pvi_sta: sta,
+                            pvi_elevation: elev,
+                            length,
+                            grade_in,
+                            grade_out,
+                            sampled_points: curve_pts,
+                        });
+                    }
+                }
+            }
+
+            if !elements.is_empty() {
+                profiles.push(LandXmlProfile {
+                    name,
+                    elements,
+                    sampled_points,
+                });
+            }
+        }
+    }
+
+    profiles
+}
+
 fn parse_radius(raw: &str) -> Option<f64> {
     let t = raw.trim();
     if t.eq_ignore_ascii_case("INF") || t.eq_ignore_ascii_case("infinite") {
@@ -1356,7 +1608,7 @@ fn parse_radius(raw: &str) -> Option<f64> {
     }
 }
 
-/// Sample points along a clothoid (Euler spiral) using midpoint quadrature.
+/// Sample points along a clothoid (Euler spiral) using 8-point Gauss-Legendre quadrature.
 #[allow(clippy::too_many_arguments)]
 fn sample_spiral_points(
     start: Option<(f64, f64)>,
@@ -1369,6 +1621,14 @@ fn sample_spiral_points(
     rotation: &str,
 ) -> Vec<(f64, f64)> {
     const STEPS: usize = 16;
+    // Symmetric positive nodes and weights for 8-point Gauss-Legendre quadrature on [-1, 1].
+    const GL8: [(f64, f64); 4] = [
+        (0.183_434_642_495_649_8, 0.362_683_783_378_362),
+        (0.525_532_409_916_329, 0.313_706_645_877_887_29),
+        (0.796_666_477_413_626_7, 0.222_381_034_453_374_47),
+        (0.960_289_856_497_536_2, 0.101_228_536_290_376_26),
+    ];
+
     let Some(s) = start else {
         return end.into_iter().collect();
     };
@@ -1403,10 +1663,21 @@ fn sample_spiral_points(
     let mut pts = Vec::with_capacity(STEPS + 1);
     pts.push((n, e));
     for step in 0..STEPS {
-        let s_mid = (step as f64 + 0.5) * ds;
-        let theta = theta0 + sign * (k0 * s_mid + 0.5 * (k1 - k0) * s_mid * s_mid / length);
-        n += theta.cos() * ds;
-        e += theta.sin() * ds;
+        let a = step as f64 * ds;
+        let b = (step + 1) as f64 * ds;
+        let mid = 0.5 * (a + b);
+        let half = 0.5 * (b - a);
+        let mut dn_seg = 0.0_f64;
+        let mut de_seg = 0.0_f64;
+        for &(xi, w) in &GL8 {
+            for s_q in [mid - half * xi, mid + half * xi] {
+                let theta = theta0 + sign * (k0 * s_q + 0.5 * (k1 - k0) * s_q * s_q / length);
+                dn_seg += w * theta.cos();
+                de_seg += w * theta.sin();
+            }
+        }
+        n += half * dn_seg;
+        e += half * de_seg;
         pts.push((n, e));
     }
 

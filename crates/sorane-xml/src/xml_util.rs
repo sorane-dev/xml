@@ -1125,14 +1125,18 @@ pub fn format_compact_date(raw: &str) -> Option<String> {
     Some(format!("{}-{}-{}", &s[0..4], &s[4..6], &s[6..8]))
 }
 
-/// Insert ASCII thousands separators into an optional-sign integer string (up to 15 digits).
+/// Insert ASCII thousands separators into an optional-sign (`+` or `-`) integer string
+/// of arbitrary length.
 pub fn group_integer_digits(raw: &str) -> String {
     let trimmed = raw.trim();
-    let (sign, digits) = match trimmed.strip_prefix('-') {
-        Some(rest) => ("-", rest),
-        None => ("", trimmed),
+    let (sign, digits) = if let Some(rest) = trimmed.strip_prefix('-') {
+        ("-", rest)
+    } else if let Some(rest) = trimmed.strip_prefix('+') {
+        ("+", rest)
+    } else {
+        ("", trimmed)
     };
-    if digits.is_empty() || digits.len() > 15 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return trimmed.to_owned();
     }
     let mut out = String::with_capacity(sign.len() + digits.len() + digits.len() / 3);

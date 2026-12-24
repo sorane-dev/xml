@@ -184,6 +184,9 @@ pub struct GeoDataset {
     pub features: Vec<GeoFeature>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_files: Vec<String>,
+    /// Per-file count of feature elements omitted because they lacked drawable geometry.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skipped_features_by_file: BTreeMap<String, usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diagnostics: Vec<String>,
 }

@@ -5,11 +5,12 @@
 mod common;
 
 use sorane_xml::{
-    DemMergeOptions, GeoGeometry, InspectOptions, JpPintInvoice, JpPintLine, JpPintParty,
-    LandXmlAlignmentSegment, Locale, build_jp_pint_invoice_xml, formats::jp_pint,
-    inspect_fhir_with_options, inspect_with_locale, merge_dem_tiles, merge_fgd_gml_files,
-    parse_edinet_package_files, parse_etax_typed, parse_jp_pint_invoice, parse_landxml,
-    parse_plateau_citygml, render_isometric_svg,
+    DemMergeOptions, DemPointKind, GeoGeometry, InspectOptions, JpPintInvoice, JpPintLine,
+    JpPintParty, LandXmlAlignmentSegment, LandXmlProfileElement, Locale, build_jp_pint_invoice_xml,
+    formats::jp_pint, inspect_fhir_with_options, inspect_with_locale, merge_dem_tiles,
+    merge_fgd_gml_files, parse_dem_tile, parse_edinet_package_files, parse_etax_typed,
+    parse_jp_pint_invoice, parse_landxml, parse_plateau_citygml, render_isometric_svg,
+    validate_srs_name, xml_util::group_integer_digits,
 };
 
 #[cfg(feature = "zip")]
@@ -709,4 +710,407 @@ OBX|1|NM|4548-4^HbA1c||6.1|%|||H|||F\r";
             .iter()
             .any(|m| m.label == "Message Type" && m.value == "ORU^R01")
     );
+}
+
+#[test]
+fn gsi_dem_point_kinds_classify_land_water_bed_and_missing() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Dataset xmlns="http://fgd.gsi.go.jp/spec/2008/FGD_GMLSchema"
+         xmlns:gml="http://www.opengis.net/gml/3.2">
+  <DEM gml:id="DEM_53394600">
+    <mesh>53394600</mesh>
+    <type>5mメッシュ（標高）</type>
+    <coverage>
+      <gml:boundedBy>
+        <gml:Envelope srsName="fguuid:jgd2011.bl">
+          <gml:lowerCorner>35.0000 139.0000</gml:lowerCorner>
+          <gml:upperCorner>35.0100 139.0100</gml:upperCorner>
+        </gml:Envelope>
+      </gml:boundedBy>
+      <gml:gridDomain>
+        <gml:Grid dimension="2">
+          <gml:limits><gml:GridEnvelope><gml:low>0 0</gml:low><gml:high>1 1</gml:high></gml:GridEnvelope></gml:limits>
+        </gml:Grid>
+      </gml:gridDomain>
+      <gml:rangeSet>
+        <gml:DataBlock>
+          <gml:tupleList>
+地表面,12.50
+海水面,-9999.00
+海水底面,-3.20
+データなし,-9999.00
+          </gml:tupleList>
+        </gml:DataBlock>
+      </gml:rangeSet>
+      <gml:coverageFunction><gml:GridFunction><gml:startPoint>0 0</gml:startPoint></gml:GridFunction></gml:coverageFunction>
+    </coverage>
+  </DEM>
+</Dataset>"#
+        .as_bytes();
+
+    let grid = parse_dem_tile("dem.xml", xml).expect("parse_dem_tile");
+    assert_eq!(grid.point_kind_at(0, 0), Some(DemPointKind::Land));
+    assert_eq!(grid.point_kind_at(0, 1), Some(DemPointKind::Water));
+    assert_eq!(grid.point_kind_at(1, 0), Some(DemPointKind::Bed));
+    assert_eq!(grid.point_kind_at(1, 1), Some(DemPointKind::Missing));
+    assert_eq!(grid.elevation_at(0, 0), Some(12.5));
+    assert_eq!(grid.elevation_at(0, 1), None);
+    assert_eq!(grid.elevation_at(1, 0), Some(-3.2));
+    assert_eq!(grid.elevation_at(1, 1), None);
+
+    let counts = grid.point_kind_counts();
+    assert_eq!(counts.land, 1);
+    assert_eq!(counts.water, 1);
+    assert_eq!(counts.bed, 1);
+    assert_eq!(counts.missing, 1);
+
+    let svg = grid.render_hypsometric_svg().expect("svg");
+    assert!(svg.contains("#38bdf8"), "expected water fill in SVG");
+    assert!(svg.contains("#1e40af"), "expected bed fill in SVG");
+
+    let doc = grid.to_gov_document();
+    assert!(doc.metadata.iter().any(|kv| kv.label == "構成点種別"
+        && kv.value.contains("水面 1")
+        && kv.value.contains("底面 1")));
+}
+
+#[test]
+fn plateau_citygml_extracts_non_building_features_and_uro_fields() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0"
+                xmlns:bldg="http://www.opengis.net/citygml/building/2.0"
+                xmlns:tran="http://www.opengis.net/citygml/transportation/2.0"
+                xmlns:luse="http://www.opengis.net/citygml/landuse/2.0"
+                xmlns:wtr="http://www.opengis.net/citygml/waterbody/2.0"
+                xmlns:brid="http://www.opengis.net/citygml/bridge/2.0"
+                xmlns:gml="http://www.opengis.net/gml"
+                xmlns:uro="https://www.geospatial.jp/iur/uro/2.0">
+  <gml:boundedBy>
+    <gml:Envelope srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+      <gml:lowerCorner>35.6800 139.7600 1.25</gml:lowerCorner>
+      <gml:upperCorner>35.6850 139.7650 95.50</gml:upperCorner>
+    </gml:Envelope>
+  </gml:boundedBy>
+  <core:cityObjectMember>
+    <bldg:Building gml:id="bldg_100">
+      <gml:name>Marunouchi Hall</gml:name>
+      <bldg:measuredHeight uom="m">52.0</bldg:measuredHeight>
+      <uro:buildingDetailAttribute>
+        <uro:BuildingDetailAttribute>
+          <uro:buildingStructureType>鉄骨鉄筋コンクリート造</uro:buildingStructureType>
+          <uro:buildingRoofEdgeArea uom="m2">412.75</uro:buildingRoofEdgeArea>
+        </uro:BuildingDetailAttribute>
+      </uro:buildingDetailAttribute>
+      <bldg:consistsOfBuildingPart>
+        <bldg:BuildingPart gml:id="bp_100_a">
+          <bldg:measuredHeight uom="m">18.0</bldg:measuredHeight>
+          <bldg:lod0FootPrint>
+            <gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+              <gml:posList srsDimension="3">35.681 139.761 0 35.681 139.762 0 35.682 139.762 0 35.681 139.761 0</gml:posList>
+            </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface>
+          </bldg:lod0FootPrint>
+        </bldg:BuildingPart>
+      </bldg:consistsOfBuildingPart>
+    </bldg:Building>
+  </core:cityObjectMember>
+  <core:cityObjectMember>
+    <tran:Road gml:id="road_01">
+      <gml:name>Route 1</gml:name>
+      <tran:class>1</tran:class>
+      <tran:function>1020</tran:function>
+      <tran:lod1MultiSurface>
+        <gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+          <gml:posList srsDimension="3">35.680 139.760 0 35.680 139.764 0 35.681 139.764 0 35.680 139.760 0</gml:posList>
+        </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface>
+      </tran:lod1MultiSurface>
+    </tran:Road>
+  </core:cityObjectMember>
+  <core:cityObjectMember>
+    <luse:LandUse gml:id="luse_01">
+      <luse:class>211</luse:class>
+      <luse:lod1MultiSurface>
+        <gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+          <gml:posList srsDimension="3">35.682 139.760 0 35.682 139.761 0 35.683 139.761 0 35.682 139.760 0</gml:posList>
+        </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface>
+      </luse:lod1MultiSurface>
+    </luse:LandUse>
+  </core:cityObjectMember>
+  <core:cityObjectMember>
+    <wtr:WaterBody gml:id="wtr_01">
+      <gml:name>Outer Moat</gml:name>
+      <wtr:lod0MultiSurface>
+        <gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+          <gml:posList srsDimension="3">35.683 139.762 0 35.683 139.763 0 35.684 139.763 0 35.683 139.762 0</gml:posList>
+        </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface>
+      </wtr:lod0MultiSurface>
+    </wtr:WaterBody>
+  </core:cityObjectMember>
+  <core:cityObjectMember>
+    <brid:Bridge gml:id="brid_01">
+      <gml:name>Ote Bridge</gml:name>
+      <brid:lod2MultiSurface>
+        <gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+          <gml:posList srsDimension="3">35.684 139.763 5 35.684 139.764 5 35.685 139.764 5 35.684 139.763 5</gml:posList>
+        </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface>
+      </brid:lod2MultiSurface>
+    </brid:Bridge>
+  </core:cityObjectMember>
+</core:CityModel>"#
+        .as_bytes();
+
+    let model = parse_plateau_citygml(xml).expect("parse_plateau_citygml");
+    assert_eq!(
+        model.lower_corner_raw.as_deref(),
+        Some("35.6800 139.7600 1.25")
+    );
+    assert_eq!(
+        model.upper_corner_raw.as_deref(),
+        Some("35.6850 139.7650 95.50")
+    );
+
+    assert_eq!(model.buildings.len(), 1);
+    let b = &model.buildings[0];
+    assert_eq!(b.structure_type.as_deref(), Some("鉄骨鉄筋コンクリート造"));
+    assert_eq!(b.roof_edge_area_m2, Some(412.75));
+
+    let kinds: Vec<&str> = model.features.iter().map(|f| f.kind.as_str()).collect();
+    for expected in ["BuildingPart", "Road", "LandUse", "WaterBody", "Bridge"] {
+        assert!(
+            kinds.contains(&expected),
+            "expected feature kind {expected} in {kinds:?}"
+        );
+    }
+    let road = model
+        .features
+        .iter()
+        .find(|f| f.id == "road_01")
+        .expect("road_01");
+    assert_eq!(road.name.as_deref(), Some("Route 1"));
+    assert_eq!(road.class_code.as_deref(), Some("1"));
+    assert_eq!(road.function_code.as_deref(), Some("1020"));
+    assert!(road.footprint.len() >= 3);
+}
+
+#[test]
+fn fgd_polyhedral_surface_skipped_counts_srs_validation_and_dkgni_labels() {
+    assert!(validate_srs_name("fguuid:jgd2011.bl").is_ok());
+    assert!(validate_srs_name("http://www.opengis.net/def/crs/EPSG/0/6668").is_ok());
+    assert!(validate_srs_name("EPSG:6677").is_ok());
+    assert!(validate_srs_name("invalid-unknown-crs").is_err());
+    assert!(validate_srs_name("   ").is_err());
+
+    let poly_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Dataset xmlns="http://fgd.gsi.go.jp/spec/2008/FGD_GMLSchema"
+         xmlns:gml="http://www.opengis.net/gml/3.2">
+  <BldA gml:id="bld_polyhedral">
+    <area>
+      <gml:PolyhedralSurface srsName="fguuid:jgd2011.bl">
+        <gml:polygonPatches>
+          <gml:PolygonPatch>
+            <gml:exterior>
+              <gml:LinearRing>
+                <gml:posList>35.6800 139.7600 35.6800 139.7610 35.6810 139.7610 35.6800 139.7600</gml:posList>
+              </gml:LinearRing>
+            </gml:exterior>
+          </gml:PolygonPatch>
+          <gml:PolygonPatch>
+            <gml:exterior>
+              <gml:LinearRing>
+                <gml:posList>35.6820 139.7620 35.6820 139.7630 35.6830 139.7630 35.6820 139.7620</gml:posList>
+              </gml:LinearRing>
+            </gml:exterior>
+          </gml:PolygonPatch>
+        </gml:polygonPatches>
+      </gml:PolyhedralSurface>
+    </area>
+  </BldA>
+  <BldA gml:id="bld_no_geom">
+    <type>属性のみ</type>
+  </BldA>
+</Dataset>"#
+        .as_bytes();
+
+    let dkgni_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Dataset xmlns="http://gi.gsi.go.jp/spec/2018/DKGNI_GMLSchema"
+         xmlns:gml="http://www.opengis.net/gml/3.2">
+  <Anno gml:id="anno_1">
+    <knj>富士山</knj>
+    <kana>ふじさん</kana>
+    <pos><gml:Point srsName="EPSG:6677"><gml:pos>35.3606 138.7274</gml:pos></gml:Point></pos>
+  </Anno>
+  <PubFac gml:id="pf_1">
+    <pfName>東京都庁</pfName>
+    <pos><gml:Point srsName="not-a-valid-srs"><gml:pos>35.6896 139.6917</gml:pos></gml:Point></pos>
+  </PubFac>
+</Dataset>"#
+        .as_bytes();
+
+    let ds = merge_fgd_gml_files(&[("poly.gml", poly_xml), ("dkgni.gml", dkgni_xml)])
+        .expect("merge_fgd_gml_files");
+
+    let poly_feat = ds
+        .features
+        .iter()
+        .find(|f| f.id.as_deref() == Some("bld_polyhedral"))
+        .expect("polyhedral building");
+    match &poly_feat.geometry {
+        GeoGeometry::MultiPolygon(patches) => {
+            assert_eq!(patches.len(), 2, "expected 2 polygon patches");
+        }
+        other => panic!("expected MultiPolygon for 2-patch PolyhedralSurface, got {other:?}"),
+    }
+
+    assert_eq!(ds.skipped_features_by_file.get("poly.gml"), Some(&1));
+    assert_eq!(ds.skipped_features_by_file.get("dkgni.gml"), None);
+
+    let anno = ds
+        .features
+        .iter()
+        .find(|f| f.id.as_deref() == Some("anno_1"))
+        .expect("anno_1");
+    assert_eq!(anno.label.as_deref(), Some("富士山"));
+
+    let pf = ds
+        .features
+        .iter()
+        .find(|f| f.id.as_deref() == Some("pf_1"))
+        .expect("pf_1");
+    assert_eq!(pf.label.as_deref(), Some("東京都庁"));
+
+    assert!(
+        ds.diagnostics
+            .iter()
+            .any(|d| d.contains("mismatched srsName")),
+        "expected mismatched srsName diagnostic: {:?}",
+        ds.diagnostics
+    );
+    assert!(
+        ds.diagnostics.iter().any(|d| d.contains("invalid srsName")),
+        "expected invalid srsName diagnostic: {:?}",
+        ds.diagnostics
+    );
+}
+
+#[test]
+fn landxml_gl8_clothoid_paracurve_and_strict_i64_point_ids() {
+    // 1. Clothoid without explicit <End>: verify 8-point Gauss-Legendre accuracy against Fresnel series.
+    // For R0 = INF, R1 = 100, L = 50, theta(s) = s^2 / (2*R1*L) = s^2 / 10000.
+    // At s = L = 50, u = theta(L) = 50^2 / 10000 = 0.25 rad.
+    // Exact Fresnel integrals:
+    // N(L) = integral_0^L cos(s^2 / (2*R1*L)) ds = L * sum_{k=0..} (-1)^k * u^(2k) / ((2k)! * (4k+1))
+    // E(L) = integral_0^L sin(s^2 / (2*R1*L)) ds = L * sum_{k=0..} (-1)^k * u^(2k+1) / ((2k+1)! * (4k+3))
+    let l = 50.0_f64;
+    let u = 0.25_f64;
+    let exact_n = l
+        * (1.0 - u.powi(2) / (2.0 * 5.0) + u.powi(4) / (24.0 * 9.0) - u.powi(6) / (720.0 * 13.0)
+            + u.powi(8) / (40_320.0 * 17.0));
+    let exact_e = l
+        * (u / 3.0 - u.powi(3) / (6.0 * 7.0) + u.powi(5) / (120.0 * 11.0)
+            - u.powi(7) / (5040.0 * 15.0)
+            + u.powi(9) / (362_880.0 * 19.0));
+
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+  <Alignments>
+    <Alignment name="CL-GL8" length="200.0" staStart="0.0">
+      <CoordGeom>
+        <Spiral spiType="clothoid" length="50.0" radiusStart="INF" radiusEnd="100.0" rot="cw" dirStart="0.0">
+          <Start>0.0 0.0</Start>
+        </Spiral>
+      </CoordGeom>
+      <Profile name="DesignProf">
+        <ProfAlign name="Vertical-1">
+          <PVI>0.0 10.0</PVI>
+          <ParaCurve length="100.0">100.0 14.0</ParaCurve>
+          <PVI>200.0 12.0</PVI>
+        </ProfAlign>
+      </Profile>
+    </Alignment>
+  </Alignments>
+</LandXML>"#;
+
+    let model = parse_landxml(xml).expect("parse_landxml");
+    let al = &model.alignments[0];
+    let spiral = match &al.segments[0] {
+        LandXmlAlignmentSegment::Spiral(sp) => sp,
+        other => panic!("expected Spiral, got {other:?}"),
+    };
+    let end_pt = spiral.sampled_points.last().expect("end point");
+    assert!(
+        (end_pt.northing - exact_n).abs() < 1e-10,
+        "GL8 northing mismatch: got {}, exact {}",
+        end_pt.northing,
+        exact_n
+    );
+    assert!(
+        (end_pt.easting - exact_e).abs() < 1e-10,
+        "GL8 easting mismatch: got {}, exact {}",
+        end_pt.easting,
+        exact_e
+    );
+
+    // 2. Vertical ParaCurve verification:
+    // g1 = (14 - 10)/100 = +0.04, g2 = (12 - 14)/100 = -0.02, L = 100
+    // BVC at sta=50: z = 14 - 0.04*50 = 12.0
+    // At PVI sta=100 (x=50): z = 12.0 + 0.04*50 + 0.5*(-0.06)*2500/100 = 12.0 + 2.0 - 0.75 = 13.25
+    // EVC at sta=150 (x=100): z = 14 + (-0.02)*50 = 13.0
+    assert_eq!(al.profiles.len(), 1);
+    let prof = &al.profiles[0];
+    assert_eq!(prof.name, "Vertical-1");
+    assert!(prof.elements.iter().any(|e| matches!(
+        e,
+        LandXmlProfileElement::ParaCurve { length, sampled_points, .. }
+        if (*length - 100.0).abs() < 1e-9 && sampled_points.len() == 17
+    )));
+    assert!((prof.elevation_at(50.0).unwrap() - 12.0).abs() < 1e-9);
+    assert!((prof.elevation_at(100.0).unwrap() - 13.25).abs() < 1e-9);
+    assert!((prof.elevation_at(150.0).unwrap() - 13.0).abs() < 1e-9);
+    assert!((prof.elevation_at(25.0).unwrap() - 11.0).abs() < 1e-9);
+
+    // 3. Strict i64 duplicate <P id="..."> check (including numeric equivalence "1" vs "01").
+    let dup_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+  <Surfaces>
+    <Surface name="DupTIN">
+      <Definition surfType="TIN">
+        <Pnts>
+          <P id="1">0.0 0.0 10.0</P>
+          <P id="01">10.0 0.0 12.0</P>
+        </Pnts>
+      </Definition>
+    </Surface>
+  </Surfaces>
+</LandXML>"#;
+    let err = parse_landxml(dup_xml).expect_err("duplicate i64 P id must fail");
+    assert!(err.to_string().contains("duplicate"), "err={err}");
+
+    let non_int_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+  <Surfaces>
+    <Surface name="BadIdTIN">
+      <Definition surfType="TIN">
+        <Pnts>
+          <P id="P1">0.0 0.0 10.0</P>
+        </Pnts>
+      </Definition>
+    </Surface>
+  </Surfaces>
+</LandXML>"#;
+    let err2 = parse_landxml(non_int_xml).expect_err("non-i64 P id must fail");
+    assert!(err2.to_string().contains("non-i64"), "err={err2}");
+}
+
+#[test]
+fn group_integer_digits_supports_plus_sign_and_arbitrary_length() {
+    assert_eq!(group_integer_digits("+1234567"), "+1,234,567");
+    assert_eq!(group_integer_digits("-1234567"), "-1,234,567");
+    assert_eq!(
+        group_integer_digits("12345678901234567890"),
+        "12,345,678,901,234,567,890"
+    );
+    assert_eq!(
+        group_integer_digits("+98765432109876543210"),
+        "+98,765,432,109,876,543,210"
+    );
+    assert_eq!(group_integer_digits("not-a-number"), "not-a-number");
 }

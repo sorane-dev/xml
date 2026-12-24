@@ -293,15 +293,17 @@ try {
   await done();
   await expect(document).toContainText("様式フォント検証");
   let srcdoc = await page.locator("#preview-frame").getAttribute("srcdoc");
-  assert.ok(srcdoc?.includes("BIZ UDPGothic"), "expected XSLT outline font override by default");
+  assert.ok(!srcdoc?.includes("BIZ UDPGothic"), "expected original XSLT font by default");
 
   await page.locator("#display-settings > summary").click();
-  await page.locator("#override-xslt-fonts").uncheck();
+  await page.locator("#override-xslt-fonts").check();
   srcdoc = await page.locator("#preview-frame").getAttribute("srcdoc");
-  assert.ok(!srcdoc?.includes("BIZ UDPGothic"), "expected original XSLT font when override is unchecked");
+  assert.ok(srcdoc?.includes("BIZ UDPGothic"), "expected XSLT outline font override when checked");
   await expect(document).toContainText("様式フォント検証");
 
-  await page.locator("#override-xslt-fonts").check();
+  await page.locator("#override-xslt-fonts").uncheck();
+  srcdoc = await page.locator("#preview-frame").getAttribute("srcdoc");
+  assert.ok(!srcdoc?.includes("BIZ UDPGothic"), "expected original XSLT font when unchecked");
   await page.locator("#preview-zoom").selectOption("130");
   srcdoc = await page.locator("#preview-frame").getAttribute("srcdoc");
   assert.ok(srcdoc?.includes("zoom: 1.3"), "expected zoom: 1.3 in preview srcdoc");

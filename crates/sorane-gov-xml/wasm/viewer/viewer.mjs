@@ -283,7 +283,7 @@ function showSelectedPreview() {
   const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
   const zoom = Number($("preview-zoom")?.value || "100") / 100;
   const zoomRule = zoom !== 1 ? `html { zoom: ${zoom}; }` : "";
-  const overrideXsltFonts = $("override-xslt-fonts")?.checked ?? true;
+  const overrideXsltFonts = $("override-xslt-fonts")?.checked ?? false;
   const xsltFontOverride = overrideXsltFonts
     ? `body,table,th,td,div,p,span,li,dt,dd,a,caption{font-family:"BIZ UDPGothic","Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Yu Gothic","Meiryo","Noto Sans CJK JP","IPAexGothic",sans-serif!important;}pre,code,tt{font-family:"BIZ UDGothic","Cascadia Mono","SFMono-Regular",Consolas,"Menlo","Noto Sans Mono CJK JP",monospace!important;}`
     : "";

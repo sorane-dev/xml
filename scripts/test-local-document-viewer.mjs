@@ -66,6 +66,19 @@ try {
     await context.setOffline(true);
   }
   await expect(page).toHaveTitle("公文書ビューア");
+  const favicon = page.locator('link[rel="icon"]');
+  await expect(favicon).toHaveAttribute("type", "image/svg+xml");
+  await expect(favicon).toHaveAttribute("href", /^data:image\/svg\+xml,/);
+  const dadsTheme = await page.evaluate(() => {
+    const rootStyle = getComputedStyle(globalThis.document.documentElement);
+    const openBtn = globalThis.document.querySelector(".file-button");
+    return {
+      key900: rootStyle.getPropertyValue("--color-key-900").trim().toLowerCase(),
+      openBg: openBtn ? getComputedStyle(openBtn).backgroundColor : "",
+    };
+  });
+  assert.equal(dadsTheme.key900, "#0017c1", `expected DADS --color-key-900 token, got ${dadsTheme.key900}`);
+  assert.equal(dadsTheme.openBg, "rgb(0, 23, 193)", `expected DADS primary solid-fill open button, got ${dadsTheme.openBg}`);
   await expect(page.locator("#print-document")).toBeHidden();
   await expect(page.locator("#save-pdf")).toBeHidden();
   const initialDetailsBox = await page.locator("#toggle-details").boundingBox();

@@ -4,15 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#0017c1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230017c1'/%3E%3Cpath d='M8 5.5h9.5l5 5v16H8z' fill='%23fff'/%3E%3Cpath d='M17.5 5.5v5h5z' fill='%23c5d7fb'/%3E%3Crect x='10.5' y='13.5' width='9' height='2' rx='1' fill='%230017c1'/%3E%3Crect x='10.5' y='17.5' width='6.5' height='2' rx='1' fill='%230017c1'/%3E%3Ccircle cx='22.5' cy='22.5' r='6' fill='%23259d63' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M19.8 22.5l1.9 1.9 3.6-3.8' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <title>公文書ビューア</title>
   <style><!-- @STYLE@ --></style>
 </head>
 <body>
   <h1 class="visually-hidden">公文書ビューア</h1>
   <header class="toolbar">
-    <span class="brand">公文書ビューア</span>
-    <label class="button file-button">
+    <span class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
+        <rect width="32" height="32" rx="7" fill="#0017c1"/>
+        <path d="M8 5.5h9.5l5 5v16H8z" fill="#ffffff"/>
+        <path d="M17.5 5.5v5h5z" fill="#c5d7fb"/>
+        <rect x="10.5" y="13.5" width="9" height="2" rx="1" fill="#0017c1"/>
+        <rect x="10.5" y="17.5" width="6.5" height="2" rx="1" fill="#0017c1"/>
+        <circle cx="22.5" cy="22.5" r="6" fill="#259d63" stroke="#ffffff" stroke-width="2"/>
+        <path d="M19.8 22.5l1.9 1.9 3.6-3.8" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>公文書ビューア</span>
+    </span>
+    <label class="button primary file-button">
       開く
       <input id="document-file" type="file" aria-label="文書を開く" accept=".xml,.gml,.landxml,.kml,.xtx,.xbrl,.xhtml,.htm,.zip,.pdf,application/xml,text/xml,application/xhtml+xml,application/zip,application/pdf">
     </label>
@@ -31,8 +44,20 @@
   <main id="workspace" class="workspace">
     <section id="drop-zone" class="stage" aria-label="文書">
       <div id="empty-state" class="empty-state">
-        <strong>ここに文書をドロップ</strong>
-        <span>XML / GML / XTX / XBRL / ZIP / PDF</span>
+        <div class="empty-card">
+          <svg class="empty-icon" viewBox="0 0 32 32" width="44" height="44" aria-hidden="true">
+            <rect width="32" height="32" rx="7" fill="#e8f1fe"/>
+            <path d="M8 5.5h9.5l5 5v16H8z" fill="#ffffff" stroke="#0017c1" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M17.5 5.5v5h5" fill="#c5d7fb" stroke="#0017c1" stroke-width="1.5" stroke-linejoin="round"/>
+            <rect x="10.5" y="13.5" width="8.5" height="1.8" rx="0.9" fill="#0017c1"/>
+            <rect x="10.5" y="17.3" width="6" height="1.8" rx="0.9" fill="#0017c1"/>
+            <circle cx="22.5" cy="22.5" r="5.5" fill="#259d63" stroke="#ffffff" stroke-width="1.8"/>
+            <path d="M20.1 22.5l1.7 1.7 3.2-3.4" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <strong>ここに文書をドロップ</strong>
+          <span class="empty-formats">XML / GML / XTX / XBRL / ZIP / PDF</span>
+          <span class="empty-note">ファイルはブラウザ内のみで処理され、外部に送信されません</span>
+        </div>
       </div>
       <iframe id="preview-frame" title="文書の内容" sandbox="allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>
       <iframe id="pdf-frame" title="PDFの内容" referrerpolicy="no-referrer" hidden></iframe>

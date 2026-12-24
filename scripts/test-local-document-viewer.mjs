@@ -68,6 +68,7 @@ try {
   await expect(page).toHaveTitle("公文書ビューア");
   await expect(page.locator("#print-document")).toBeHidden();
   await expect(page.locator("#save-pdf")).toBeHidden();
+  const initialDetailsBox = await page.locator("#toggle-details").boundingBox();
   const input = page.locator("#document-file");
   const report = page.locator("#report");
   const document = page.frameLocator("#preview-frame").locator("body");
@@ -79,7 +80,8 @@ try {
   await expect(page.locator("#save-pdf")).toBeHidden();
   const detailsBtnBox = await page.locator("#toggle-details").boundingBox();
   const printBtnBox = await page.locator("#print-document").boundingBox();
-  assert.ok(printBtnBox.x >= detailsBtnBox.x + detailsBtnBox.width, "expected print button to the right of 署名・詳細");
+  assert.ok(printBtnBox.x + printBtnBox.width <= detailsBtnBox.x, "expected print button to the left of 署名・詳細");
+  assert.ok(Math.abs(detailsBtnBox.x - initialDetailsBox.x) <= 1, `expected 署名・詳細 not to shift horizontally: initial=${initialDetailsBox.x} after=${detailsBtnBox.x}`);
   const printedXml = await page.evaluate(() => {
     const frame = globalThis.document.getElementById("preview-frame");
     let called = false;
@@ -178,7 +180,8 @@ try {
   await expect(page.locator("#save-pdf")).toHaveAttribute("download", "signed.pdf");
   const pdfDetailsBox = await page.locator("#toggle-details").boundingBox();
   const savePdfBox = await page.locator("#save-pdf").boundingBox();
-  assert.ok(savePdfBox.x >= pdfDetailsBox.x + pdfDetailsBox.width, "expected PDF save button to the right of 署名・詳細");
+  assert.ok(savePdfBox.x + savePdfBox.width <= pdfDetailsBox.x, "expected PDF save button to the left of 署名・詳細");
+  assert.ok(Math.abs(pdfDetailsBox.x - initialDetailsBox.x) <= 1, `expected 署名・詳細 not to shift horizontally on PDF: initial=${initialDetailsBox.x} after=${pdfDetailsBox.x}`);
   const pdfDownloadPromise = page.waitForEvent("download");
   await page.locator("#save-pdf").click();
   const pdfDownload = await pdfDownloadPromise;

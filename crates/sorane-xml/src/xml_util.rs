@@ -728,32 +728,30 @@ fn is_safe_relative_stylesheet_href(href: &str) -> bool {
 /// Inspect `<Signature>` elements for XMLDSig / XAdES metadata without cryptographic verification.
 pub fn inspect_signature_summaries(doc: &Document<'_>) -> Vec<SignatureSummary> {
     let mut out = Vec::new();
-    for sig in doc
-        .descendants()
-        .filter(|n| is_xmldsig_or_local(*n, "Signature"))
-    {
+    for sig in doc.descendants().filter(|n| is_signature_element(*n)) {
+        let inherited_ns = sig.tag_name().namespace().filter(|ns| *ns != XMLDSIG_NS);
         let id = sig.attribute("Id").map(str::to_owned);
-        let c14n_method = first_desc_attr(sig, "CanonicalizationMethod", "Algorithm");
-        let signature_method = first_desc_attr(sig, "SignatureMethod", "Algorithm");
-        let x509_subject_name = first_desc_text(sig, "X509SubjectName");
-        let x509_cert_b64 = first_desc_text(sig, "X509Certificate");
+        let c14n_method = first_desc_attr(sig, "CanonicalizationMethod", "Algorithm", inherited_ns);
+        let signature_method = first_desc_attr(sig, "SignatureMethod", "Algorithm", inherited_ns);
+        let x509_subject_name = first_desc_text(sig, "X509SubjectName", inherited_ns);
+        let x509_cert_b64 = first_desc_text(sig, "X509Certificate", inherited_ns);
         let has_x509_certificate = x509_cert_b64.is_some()
             || sig
                 .descendants()
-                .any(|n| is_xmldsig_or_local(n, "X509Certificate"));
+                .any(|n| is_xmldsig_or_ns(n, "X509Certificate", inherited_ns));
         let x509_cert = x509_cert_b64
             .as_deref()
             .and_then(crate::x509::parse_x509_base64);
 
         let references = sig
             .descendants()
-            .filter(|n| is_xmldsig_or_local(*n, "Reference"))
+            .filter(|n| is_xmldsig_or_ns(*n, "Reference", inherited_ns))
             .map(|r| SignatureReference {
                 uri: r.attribute("URI").map(str::to_owned),
-                digest_method: first_desc_attr(r, "DigestMethod", "Algorithm"),
+                digest_method: first_desc_attr(r, "DigestMethod", "Algorithm", inherited_ns),
                 transforms: r
                     .descendants()
-                    .filter(|n| is_xmldsig_or_local(*n, "Transform"))
+                    .filter(|n| is_xmldsig_or_ns(*n, "Transform", inherited_ns))
                     .filter_map(|n| n.attribute("Algorithm").map(str::to_owned))
                     .collect(),
             })
@@ -807,25 +805,50 @@ pub fn inspect_signature_summaries(doc: &Document<'_>) -> Vec<SignatureSummary> 
     out
 }
 
-fn is_xmldsig_or_local(node: Node<'_, '_>, local: &str) -> bool {
+fn is_signature_element(node: Node<'_, '_>) -> bool {
+    if !node.is_element() || node.tag_name().name() != "Signature" {
+        return false;
+    }
+    if node
+        .tag_name()
+        .namespace()
+        .is_none_or(|ns| ns == XMLDSIG_NS)
+    {
+        return true;
+    }
+    node.children().any(|child| {
+        child.is_element()
+            && matches!(
+                child.tag_name().name(),
+                "SignedInfo" | "SignatureValue" | "KeyInfo"
+            )
+    })
+}
+
+fn is_xmldsig_or_ns(node: Node<'_, '_>, local: &str, allowed_ns: Option<&str>) -> bool {
     node.is_element()
         && node.tag_name().name() == local
         && node
             .tag_name()
             .namespace()
-            .is_none_or(|ns| ns == XMLDSIG_NS)
+            .is_none_or(|ns| ns == XMLDSIG_NS || allowed_ns.is_some_and(|a| ns == a))
 }
 
-fn first_desc_attr(node: Node<'_, '_>, local: &str, attr: &str) -> Option<String> {
+fn first_desc_attr(
+    node: Node<'_, '_>,
+    local: &str,
+    attr: &str,
+    allowed_ns: Option<&str>,
+) -> Option<String> {
     node.descendants()
-        .find(|n| is_xmldsig_or_local(*n, local))
+        .find(|n| is_xmldsig_or_ns(*n, local, allowed_ns))
         .and_then(|n| n.attribute(attr))
         .map(str::to_owned)
 }
 
-fn first_desc_text(node: Node<'_, '_>, local: &str) -> Option<String> {
+fn first_desc_text(node: Node<'_, '_>, local: &str, allowed_ns: Option<&str>) -> Option<String> {
     node.descendants()
-        .find(|n| is_xmldsig_or_local(*n, local))
+        .find(|n| is_xmldsig_or_ns(*n, local, allowed_ns))
         .and_then(|n| n.text())
         .map(str::trim)
         .filter(|s| !s.is_empty())

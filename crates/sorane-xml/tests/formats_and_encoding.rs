@@ -343,3 +343,71 @@ fn detects_and_inspects_utf16_eucjp_iso2022jp_and_utf8_boundary_xml() {
     let boundary_doc = inspect(boundary_bytes).expect("inspect UTF-8 boundary XML");
     assert_eq!(boundary_doc.title, "境界テスト通知書");
 }
+
+#[test]
+fn signature_summary_handles_inherited_default_namespace() {
+    let etax_signed = br##"<?xml version="1.0" encoding="UTF-8"?>
+<DATA xmlns="http://xml.e-tax.nta.go.jp/XSD/hojin">
+  <IT><ZEIMUSHO>Kojimachi</ZEIMUSHO></IT>
+  <Signature Id="sig-etax-1">
+    <SignedInfo>
+      <CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>
+      <SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>
+      <Reference URI="#target">
+        <Transforms>
+          <Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/>
+        </Transforms>
+        <DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
+        <DigestValue>AAAA</DigestValue>
+      </Reference>
+    </SignedInfo>
+    <SignatureValue>BBBB</SignatureValue>
+    <KeyInfo>
+      <X509Data>
+        <X509SubjectName>CN=Example Corp</X509SubjectName>
+        <X509Certificate>MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A</X509Certificate>
+      </X509Data>
+    </KeyInfo>
+  </Signature>
+</DATA>"##;
+
+    let doc = inspect(etax_signed).expect("inspect e-Tax with inherited-ns Signature");
+    assert_eq!(doc.signatures.len(), 1);
+    let sig = &doc.signatures[0];
+    assert_eq!(sig.id.as_deref(), Some("sig-etax-1"));
+    assert_eq!(
+        sig.c14n_method.as_deref(),
+        Some("http://www.w3.org/TR/2001/REC-xml-c14n-20010315")
+    );
+    assert_eq!(
+        sig.signature_method.as_deref(),
+        Some("http://www.w3.org/2001/04/xmldsig-more#rsa-sha256")
+    );
+    assert_eq!(sig.x509_subject_name.as_deref(), Some("CN=Example Corp"));
+    assert!(sig.has_x509_certificate);
+    assert_eq!(sig.references.len(), 1);
+    assert_eq!(sig.references[0].uri.as_deref(), Some("#target"));
+    assert_eq!(
+        sig.references[0].digest_method.as_deref(),
+        Some("http://www.w3.org/2001/04/xmlenc#sha256")
+    );
+    assert_eq!(
+        sig.references[0].transforms,
+        vec!["http://www.w3.org/2000/09/xmldsig#enveloped-signature"]
+    );
+
+    let keyinfo_only = br#"<?xml version="1.0" encoding="UTF-8"?>
+<DATA xmlns="http://xml.e-tax.nta.go.jp/XSD/hojin">
+  <Signature><KeyInfo><X509Data><X509Certificate>MIIB</X509Certificate></X509Data></KeyInfo></Signature>
+</DATA>"#;
+    let doc2 = inspect(keyinfo_only).expect("inspect keyinfo-only inherited-ns Signature");
+    assert_eq!(doc2.signatures.len(), 1);
+    assert!(doc2.signatures[0].has_x509_certificate);
+
+    let unrelated = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:example:custom">
+  <Signature><Author>Alice</Author></Signature>
+</Document>"#;
+    let doc3 = inspect(unrelated).expect("inspect unrelated Signature element");
+    assert!(doc3.signatures.is_empty());
+}

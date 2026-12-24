@@ -263,6 +263,10 @@ let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?
 Build and invoke the CLI with `--features cli`:
 
 ```sh
+# Statically audit XML, XSL, SVG, or ZIP archives for XXE, XInclude, XSLT, and XSW risks
+cargo run --locked -p sorane-gov-xml --features cli -- audit untrusted.xml --json
+cargo run --locked -p sorane-gov-xml --features cli -- audit package.zip
+
 # Inspect XML or ZIP archives as Markdown (default), JSON, HTML, printable HTML, or SVG
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --json --view views/custom.json

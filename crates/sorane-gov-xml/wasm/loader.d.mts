@@ -13,6 +13,11 @@ export interface InitGovXmlOptions {
 
 export function initGovXml(options?: InitGovXmlOptions): Promise<unknown>;
 
+export function auditXmlSecurityJson(
+  input: GovXmlInput,
+  options?: InitGovXmlOptions,
+): Promise<string>;
+
 export function inspectXmlJson(
   input: GovXmlInput,
   options?: InitGovXmlOptions,

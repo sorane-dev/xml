@@ -87,6 +87,8 @@ let renderer = GovXmlFenceRenderer::new().with_registry(&registry);
 
 ```sh
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml
+cargo run --locked -p sorane-gov-xml --features cli -- audit untrusted.xml --json
+cargo run --locked -p sorane-gov-xml --features cli -- audit package.zip
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --print-html
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --view views/custom.json --json
 cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --views-dir views/

@@ -64,6 +64,15 @@ export async function initGovXml(options = {}) {
 }
 
 /**
+ * Statically audit raw XML, XSL, SVG, or ZIP bytes for XXE, XInclude, XSLT,
+ * encoding, ZIP, and XML Signature Wrapping (XSW) risks.
+ */
+export async function auditXmlSecurityJson(input, options = {}) {
+  const mod = await initGovXml(options);
+  return mod.audit_xml_security_json(toBytes(input));
+}
+
+/**
  * Inspect raw XML or ZIP bytes and return a JSON-serialized `GovDocument`.
  */
 export async function inspectXmlJson(input, options = {}) {

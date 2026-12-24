@@ -31,10 +31,10 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    let result = if args.first().map(String::as_str) == Some("verify") {
-        run_verify(&args[1..])
-    } else {
-        run(&args).map(|()| ExitCode::SUCCESS)
+    let result = match args.first().map(String::as_str) {
+        Some("verify") => run_verify(&args[1..]),
+        Some("audit") => run_audit(&args[1..]),
+        _ => run(&args).map(|()| ExitCode::SUCCESS),
     };
     match result {
         Ok(code) => code,
@@ -70,12 +70,50 @@ fn print_usage() {
     eprintln!(
         "Usage:\n\
          \x20 sorane-gov-xml inspect <file.xml|file.zip> [--json|--html|--print-html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
+         \x20 sorane-gov-xml audit <file.xml|file.xsl|file.svg|file.zip> [--json]\n\
          \x20 sorane-gov-xml verify <file.xml|file.zip|file.pdf> [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
          \x20     [--tsa-trust-anchor <cert>]... [--tsa-intermediate <cert>]... [--tsa-crl <file>]... [--tsa-ocsp <file>]...\n\
          \x20 sorane-gov-xml render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 sorane-gov-xml validate-view <view.json|dir>...\n\
          \x20 sorane-gov-xml list-formats [--json] [--view <view.json>]... [--views-dir <dir>]"
     );
+}
+
+fn run_audit(args: &[String]) -> Result<ExitCode, String> {
+    let mut input = None;
+    let mut json = false;
+    for arg in args {
+        match arg.as_str() {
+            "--json" => json = true,
+            "-h" | "--help" | "help" => {
+                print_usage();
+                return Ok(ExitCode::SUCCESS);
+            }
+            other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
+            path if input.is_none() => input = Some(path),
+            other => return Err(format!("unexpected argument '{other}'")),
+        }
+    }
+    let path = input.ok_or("missing input file path")?;
+    let bytes = fs::read(path).map_err(|e| format!("failed to read '{path}': {e}"))?;
+    let report = if is_zip_bytes(&bytes) {
+        sorane_gov_xml::audit_zip_security(&bytes)
+    } else {
+        sorane_gov_xml::audit_xml_security(&bytes)
+    };
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        );
+    } else {
+        print!("{}", report.to_markdown());
+    }
+    Ok(if report.safe {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 fn run_verify(args: &[String]) -> Result<ExitCode, String> {

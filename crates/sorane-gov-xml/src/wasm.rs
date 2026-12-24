@@ -83,6 +83,21 @@ fn trust_buffers(
         .collect()
 }
 
+/// Statically audit raw XML, XSL, SVG, or ZIP bytes for XXE, XInclude, XSLT,
+/// encoding, ZIP, and XML Signature Wrapping (XSW) security risks.
+#[wasm_bindgen]
+pub fn audit_xml_security_json(bytes: &[u8]) -> Result<String, JsValue> {
+    #[cfg(feature = "zip")]
+    let report = if crate::zip::is_zip_bytes(bytes) {
+        crate::audit_zip_security(bytes)
+    } else {
+        crate::audit_xml_security(bytes)
+    };
+    #[cfg(not(feature = "zip"))]
+    let report = crate::audit_xml_security(bytes);
+    serde_json::to_string(&report).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
 /// Inspect raw XML or ZIP bytes and return a JSON-serialized [`crate::GovDocument`].
 #[wasm_bindgen]
 pub fn inspect_xml_json(bytes: &[u8]) -> Result<String, JsValue> {

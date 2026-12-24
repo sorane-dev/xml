@@ -11,12 +11,13 @@ Open the bundled `viewer.html` (公文書ビューア) in a browser to preview X
 | Variant | Exports | Included Features |
 | --- | --- | --- |
 | `full` (default) | Compact exports plus `verifyXmlSignaturesJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson` | XMLDSig verification, pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader |
-| `compact` | `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson` | XML inspection (incl. custom `xml_view` v1/v2 JSON views, format listing, validation, and multi-match inspection) only (smaller bundle without XSLT or ZIP) |
+| `compact` | `auditXmlSecurityJson`, `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson` | XML security audit (XXE/XInclude/XSLT/XSW) and XML inspection (incl. custom `xml_view` v1/v2 JSON views, format listing, validation, and multi-match inspection) only (smaller bundle without XSLT or ZIP) |
 
 ## Usage
 
 ```js
 import {
+  auditXmlSecurityJson,
   inspectXmlJson,
   inspectXmlMarkdown,
   inspectXmlHtml,
@@ -35,6 +36,9 @@ import {
   renderPackageJson,
   renderPackageWithViewsJson,
 } from "@sorane/gov-xml";
+
+// Statically audit untrusted XML, XSL, SVG, or ZIP bytes for XXE/XInclude/XSLT/XSW risks
+const auditReport = JSON.parse(await auditXmlSecurityJson(xmlBytes));
 
 // Inspect e-Gov, e-Tax, MynaPortal, PMDA, JP PINT/UBL, JMA/Atom/CAP, JPO, CALS, MOJ/Map,
 // EDINET XBRL/iXBRL, Law, FHIR, ISO 20022 (incl. pacs.008), J-LandXML, Borehole Log, GSI/KSJ GML, PLATEAU CityGML, or KML/GPX

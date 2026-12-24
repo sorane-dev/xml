@@ -41,6 +41,7 @@ console.log(
 );
 
 const {
+  auditXmlSecurityJson,
   inspectXmlJson,
   verifyXmlSignaturesJson,
   inspectXmlMarkdown,
@@ -268,6 +269,24 @@ try {
   const outDir = join(tmpDir, "rendered");
   await writeFile(xmlFile, sampleXml, "utf8");
   await writeFile(xslFile, sampleXsl, "utf8");
+
+  const xxePayload = `<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><foo>&xxe;</foo>`;
+  const xxeReport = JSON.parse(await auditXmlSecurityJson(xxePayload, { variant }));
+  assert.equal(xxeReport.safe, false, `${variant} audit should flag classic XXE`);
+  assert.equal(xxeReport.blocked_by_strict_parser, true);
+  assert.ok(xxeReport.findings.some((f) => f.code === "external_entity_declaration"));
+  const cleanReport = JSON.parse(await auditXmlSecurityJson(sampleXml, { variant }));
+  assert.equal(cleanReport.safe, true, `${variant} audit should accept clean XML`);
+  if (nativeBinary) {
+    const xxeFile = join(tmpDir, "xxe.xml");
+    await writeFile(xxeFile, xxePayload, "utf8");
+    const cliUnsafe = spawnSync(nativeBinary, ["audit", xxeFile, "--json"], { encoding: "utf8" });
+    assert.equal(cliUnsafe.status, 1);
+    assert.deepEqual(xxeReport, JSON.parse(cliUnsafe.stdout), `${variant} audit parity mismatch`);
+    const cliSafe = spawnSync(nativeBinary, ["audit", xmlFile, "--json"], { encoding: "utf8" });
+    assert.equal(cliSafe.status, 0, cliSafe.stderr);
+    assert.deepEqual(cleanReport, JSON.parse(cliSafe.stdout), `${variant} clean audit parity mismatch`);
+  }
 
   if (nativeBinary) {
     assert.deepEqual(

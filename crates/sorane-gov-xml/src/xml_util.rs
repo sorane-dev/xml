@@ -367,7 +367,7 @@ pub fn looks_like_xml(data: &[u8]) -> bool {
 }
 
 /// Extract the `encoding` attribute from an `<?xml ...?>` declaration in the first 256 ASCII bytes.
-fn sniff_xml_declared_encoding(data: &[u8]) -> Option<String> {
+pub(crate) fn sniff_xml_declared_encoding(data: &[u8]) -> Option<String> {
     xml_declared_encoding(&data[..data.len().min(256)])
 }
 

@@ -75,6 +75,7 @@ pub mod registry;
 pub mod render;
 #[cfg(feature = "xslt")]
 pub mod sandbox;
+pub mod security_audit;
 #[cfg(feature = "signature-verification")]
 pub mod signature;
 pub mod trust_anchors;
@@ -149,6 +150,12 @@ pub use registry::{FormatRegistry, XmlFormatHandler};
 pub use render::DEFAULT_PRINT_CSS;
 #[cfg(feature = "xslt")]
 pub use sandbox::{SandboxOptions, SanitizedHtml, build_sandboxed_iframe_tag, sanitize_form_html};
+pub use security_audit::{
+    SecurityFinding, SecurityFindingCode, SecuritySeverity, XmlSecurityAuditOptions,
+    XmlSecurityAuditReport, audit_xml_security, audit_xml_security_with_options,
+};
+#[cfg(feature = "zip")]
+pub use security_audit::{audit_zip_security, audit_zip_security_with_options};
 #[cfg(feature = "signature-verification")]
 pub use signature::VerifyOptions;
 #[cfg(feature = "signature-verification")]

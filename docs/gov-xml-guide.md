@@ -7,9 +7,9 @@ section: Guides
 
 # Japanese Official XML and XSLT 1.0 Guide (`sorane-gov-xml`)
 
-Back to [README](../README.md) · [sorane-gov-xml crate README](../crates/sorane-gov-xml/README.md) · [Runnable Showcase](../examples/gov-xml-showcase.md).
+Back to [README](../README.md) · [sorane-xml crate README](../crates/sorane-xml/README.md) · [sorane-gov-xml crate README](../crates/sorane-gov-xml/README.md) · [Runnable Showcase](../examples/gov-xml-showcase.md).
 
-`sorane-gov-xml` is a clean-room companion crate (`MIT OR Apache-2.0`, `#![forbid(unsafe_code)]`) for inspecting Japanese official XML documents and ZIP archives, transforming official forms with a pure-Rust XSLT 1.0 engine, and optionally rendering XML code fences inside `sorane-mark` documents.
+`sorane-xml` is the primary clean-room general-purpose XML crate (`MIT OR Apache-2.0`, `#![forbid(unsafe_code)]`) providing static XXE/XInclude/XSLT/XSW security auditing, international XML readers (ISO 20022, UBL/Peppol, FHIR, XBRL/iXBRL, CycloneDX/SPDX/SCAP, SAML/XACML, LandXML, KML/GPX, JATS/EPUB/TEI, RSS/Atom, OOXML/ODF), pure-Rust XSLT 1.0 form rendering, and XMLDSig verification. `sorane-gov-xml` is its Japanese public-document distribution facade enabling the `jp-gov` and `jp-trust-anchors` features plus the standalone offline `viewer.html`.
 
 ## Design Principles and Feature Flags
 

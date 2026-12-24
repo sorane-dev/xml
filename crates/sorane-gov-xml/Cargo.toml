@@ -1,10 +1,10 @@
 [package]
 name = "sorane-gov-xml"
-version = "0.8.3"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
-description = "Clean-room Japanese official XML reader, pure-Rust XSLT 1.0 form renderer, and sorane-mark FenceRenderer adapter"
+description = "Japanese public-document distribution and facade for sorane-xml (e-Gov, e-Tax, MynaPortal, MOJ, JMA, JP trust anchors, and offline viewer)"
 homepage = "https://sorane.dev"
 repository = "https://github.com/sorane-dev/mark"
 readme = "README.md"
@@ -25,53 +25,18 @@ required-features = ["cli"]
 
 [features]
 default = ["xslt", "zip"]
-xslt = ["dep:base64"]
-zip = ["dep:miniz_oxide"]
-sorane-mark = ["dep:sorane-mark"]
-cli = ["xslt", "zip", "pdf-signature-verification", "dep:pem-rfc7468", "dep:time"]
-wasm = ["dep:wasm-bindgen"]
-local-viewer = ["wasm", "xslt", "zip", "pdf-signature-verification"]
-pdf-signature-verification = ["signature-verification", "dep:lopdf"]
-signature-verification = [
-    "dep:base64",
-    "dep:bergshamra-c14n",
-    "dep:bergshamra-xml",
-    "dep:certval",
-    "dep:cms",
-    "dep:der",
-    "dep:hex",
-    "dep:js-sys",
-    "dep:percent-encoding",
-    "dep:rsa",
-    "dep:sha2",
-    "dep:x509-cert",
-]
+xslt = ["sorane-xml/xslt"]
+zip = ["sorane-xml/zip"]
+sorane-mark = ["sorane-xml/sorane-mark"]
+cli = ["xslt", "zip", "pdf-signature-verification", "sorane-xml/cli"]
+wasm = ["sorane-xml/wasm-api", "dep:wasm-bindgen"]
+local-viewer = ["wasm", "xslt", "zip", "pdf-signature-verification", "sorane-xml/local-viewer"]
+pdf-signature-verification = ["signature-verification", "sorane-xml/pdf-signature-verification"]
+signature-verification = ["sorane-xml/signature-verification", "dep:js-sys"]
 
 [dependencies]
-base64 = { version = "0.23", optional = true }
-bergshamra-c14n = { version = "0.12.3", optional = true }
-bergshamra-xml = { version = "0.12.3", optional = true }
-certval = { version = "0.2.0-rc.6", default-features = false, features = ["rsa", "revocation"], optional = true }
-cms = { version = "0.3.0-rc.2", default-features = false, optional = true }
-der = { version = "0.8", features = ["alloc", "derive"], default-features = false, optional = true }
-encoding_rs = "0.8"
-hex = { version = "0.4", optional = true }
-miniz_oxide = { version = "0.8", optional = true }
-pem-rfc7468 = { version = "1", features = ["alloc"], optional = true }
-percent-encoding = { version = "2.3", optional = true }
-roxmltree = "0.21"
-rsa = { version = "0.10", default-features = false, features = ["encoding", "pkcs1v15"], optional = true }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = { version = "0.11", default-features = false, features = ["oid"], optional = true }
-sorane-mark = { version = "0.11.0", path = "../..", default-features = false, optional = true }
-time = { version = "0.3", features = ["parsing"], optional = true }
-x509-cert = { version = "0.3.2", default-features = false, optional = true }
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-lopdf = { version = "0.48", default-features = false, optional = true }
+sorane-xml = { version = "0.9.0", path = "../sorane-xml", default-features = false, features = ["jp-gov", "jp-trust-anchors"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-lopdf = { version = "0.48", default-features = false, features = ["wasm_js"], optional = true }
 js-sys = { version = "=0.3.105", optional = true }
 wasm-bindgen = { version = "=0.2.128", optional = true }

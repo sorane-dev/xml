@@ -321,7 +321,7 @@ try {
     );
   }
 
-  const realworldDir = new URL("../crates/sorane-gov-xml/tests/realworld-fixtures/", import.meta.url);
+  const realworldDir = new URL("../crates/sorane-xml/tests/realworld-fixtures/", import.meta.url);
   const realworldCases = [
     { file: "pmda_packins.xml", kind: "pmda-package-insert", formatId: "pmda-packins", expectSvg: false },
     { file: "gsi_fgd_buildings.gml", kind: "gsi-gml", formatId: "gsi-gml", expectSvg: true },
@@ -379,7 +379,7 @@ try {
     console.log("[compact] inspection, formats, views, and full-variant guards OK");
   } else {
     const signedXmlPath = new URL(
-      "../crates/sorane-gov-xml/tests/signature-fixtures/exclusive-id-fragment.xml",
+      "../crates/sorane-xml/tests/signature-fixtures/exclusive-id-fragment.xml",
       import.meta.url,
     );
     const signedXml = readFileSync(signedXmlPath);
@@ -406,7 +406,7 @@ try {
     }
 
     const pkiFixtures = new URL(
-      "../crates/sorane-gov-xml/tests/signature-fixtures/pki/",
+      "../crates/sorane-xml/tests/signature-fixtures/pki/",
       import.meta.url,
     );
     const fixture = (name) => readFileSync(new URL(name, pkiFixtures));

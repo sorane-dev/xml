@@ -10,7 +10,7 @@ import { chromium, expect } from "@playwright/test";
 const target = process.argv[2] ?? "target/viewer.html";
 const hosted = /^https?:/.test(target);
 const viewer = hosted ? new URL(target) : pathToFileURL(resolve(target));
-const fixtures = new URL("../crates/sorane-gov-xml/tests/signature-fixtures/", import.meta.url);
+const fixtures = new URL("../crates/sorane-xml/tests/signature-fixtures/", import.meta.url);
 const fixture = (path) => fileURLToPath(new URL(path, fixtures));
 
 function storedZip(entries) {
@@ -246,7 +246,7 @@ try {
   await expect(report).toContainText("不一致");
   await expect(document).toContainText("Changed document");
 
-  const realworld = new URL("../crates/sorane-gov-xml/tests/realworld-fixtures/", import.meta.url);
+  const realworld = new URL("../crates/sorane-xml/tests/realworld-fixtures/", import.meta.url);
   const realworldPath = (name) => fileURLToPath(new URL(name, realworld));
 
   await input.setInputFiles(realworldPath("gsi_fgd_buildings.gml"));

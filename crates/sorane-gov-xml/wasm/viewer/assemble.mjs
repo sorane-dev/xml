@@ -15,7 +15,7 @@ const [html, css, ui, worker, glue, wasm, mit, apache] = await Promise.all([
 
 async function loadCerts(list = []) {
   return Promise.all(list.map(async (entry) => {
-    const der = await readFile(new URL(`../../assets/trust_anchors/${entry.file}`, import.meta.url));
+    const der = await readFile(new URL(`../../../sorane-xml/assets/trust_anchors/${entry.file}`, import.meta.url));
     if (createHash("sha256").update(der).digest("hex") !== entry.sha256) {
       throw new Error(`Trust-anchor fingerprint mismatch for ${entry.file}`);
     }
@@ -23,7 +23,7 @@ async function loadCerts(list = []) {
   }));
 }
 
-const preset = JSON.parse(await source("../../assets/trust_anchors/public-documents.json"));
+const preset = JSON.parse(await source("../../../sorane-xml/assets/trust_anchors/public-documents.json"));
 const anchors = await loadCerts(preset.anchors);
 const intermediates = await loadCerts(preset.intermediates ?? []);
 const optional_presets = await Promise.all((preset.optional_presets ?? []).map(async (opt) => ({

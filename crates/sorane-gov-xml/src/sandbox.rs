@@ -423,18 +423,33 @@ fn sanitize_attrs(
     stripped_attrs: &mut usize,
     rewritten_links: &mut usize,
 ) -> String {
+    let parsed = parse_attrs(attr_str);
+    let has_rewritten_package_link = tag_lower == "a"
+        && parsed.iter().any(|(name, val)| {
+            if !name.eq_ignore_ascii_case("href") {
+                return false;
+            }
+            let compact = compact_decoded_url(val);
+            rewritten_package_href(&compact, val, options).is_some()
+        });
     let mut out = String::new();
-    for (name, val) in parse_attrs(attr_str) {
+    for (name, val) in parsed {
         let lower_name = name.to_ascii_lowercase();
         if lower_name.starts_with("on") || lower_name == "srcdoc" {
             *stripped_attrs += 1;
             continue;
         }
+        if has_rewritten_package_link && lower_name == "target" {
+            continue;
+        }
         if lower_name == "style" {
-            let safe_css = sanitize_inline_css(&val, options);
+            let mut safe_css = sanitize_inline_css(&val, options);
             if safe_css.is_empty() {
                 *stripped_attrs += 1;
                 continue;
+            }
+            if tag_lower == "pre" {
+                safe_css = normalize_pre_inline_style(&safe_css);
             }
             out.push_str(&format!(r#" style="{}""#, escape_html(&safe_css)));
             continue;
@@ -464,23 +479,16 @@ fn sanitize_attrs(
                 continue;
             }
 
-            if tag_lower == "a" && lower_name == "href" {
-                let is_external = compact.starts_with("http://")
-                    || compact.starts_with("https://")
-                    || compact.starts_with("mailto:")
-                    || compact.starts_with('#');
-                if !is_external
-                    && !options.rewrite_package_links.is_empty()
-                    && let Ok(norm) = normalize_rel_path(&options.base_dir, &val)
-                    && options.rewrite_package_links.contains(&norm)
-                {
-                    *rewritten_links += 1;
-                    out.push_str(&format!(
-                        r##" href="#sorane-package-link" data-sorane-package-href="{}""##,
-                        escape_html(&norm)
-                    ));
-                    continue;
-                }
+            if tag_lower == "a"
+                && lower_name == "href"
+                && let Some(norm) = rewritten_package_href(&compact, &val, options)
+            {
+                *rewritten_links += 1;
+                out.push_str(&format!(
+                    r##" href="#sorane-package-link" data-sorane-package-href="{}""##,
+                    escape_html(&norm)
+                ));
+                continue;
             }
         }
         if lower_name == "srcset" {
@@ -505,6 +513,30 @@ fn sanitize_attrs(
         out.push('"');
     }
     out
+}
+
+fn rewritten_package_href(
+    compact: &str,
+    raw_val: &str,
+    options: &SandboxOptions,
+) -> Option<String> {
+    if compact.starts_with("javascript:")
+        || compact.starts_with("vbscript:")
+        || compact.starts_with("file:")
+        || compact.starts_with("data:")
+        || compact.starts_with("http://")
+        || compact.starts_with("https://")
+        || compact.starts_with("mailto:")
+        || compact.starts_with('#')
+        || options.rewrite_package_links.is_empty()
+    {
+        return None;
+    }
+    let norm = normalize_rel_path(&options.base_dir, raw_val).ok()?;
+    options
+        .rewrite_package_links
+        .contains(&norm)
+        .then_some(norm)
 }
 
 fn is_external_url(compact_lower: &str) -> bool {
@@ -642,7 +674,195 @@ fn sanitize_style_block(css: &str, options: &SandboxOptions) -> String {
         cleaned.push_str(&sanitize_inline_css_clean(body, options));
         cleaned.push('\n');
     }
-    cleaned
+    normalize_pre_wrapping_css(&cleaned)
+}
+
+fn css_declarations(decl_lower: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let bytes = decl_lower.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut paren_depth = 0usize;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+        } else {
+            match b {
+                b'"' | b'\'' => quote = Some(b),
+                b'(' => paren_depth += 1,
+                b')' => paren_depth = paren_depth.saturating_sub(1),
+                b';' if paren_depth == 0 => {
+                    parts.push(&decl_lower[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    parts.push(&decl_lower[start..]);
+    parts
+}
+
+fn css_decl_requests_wrap(decl_lower: &str) -> bool {
+    css_declarations(decl_lower).into_iter().any(|decl| {
+        let Some((prop, raw_val)) = decl.split_once(':') else {
+            return false;
+        };
+        let prop = prop.trim();
+        let val = raw_val.trim();
+        let val = val.strip_suffix("!important").map_or(val, str::trim);
+        match prop {
+            "word-wrap" => val == "break-word",
+            "overflow-wrap" => matches!(val, "break-word" | "anywhere"),
+            "line-break" => val == "anywhere",
+            _ => false,
+        }
+    })
+}
+
+fn css_decl_has_white_space(decl_lower: &str) -> bool {
+    css_declarations(decl_lower).into_iter().any(|decl| {
+        let Some((prop, _)) = decl.split_once(':') else {
+            return false;
+        };
+        prop.trim() == "white-space"
+    })
+}
+
+fn selector_targets_pre(selector: &str) -> bool {
+    let bytes = selector.as_bytes();
+    let mut i = 0usize;
+    let mut bracket_depth = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'[' => {
+                bracket_depth += 1;
+                i += 1;
+            }
+            b']' => {
+                bracket_depth = bracket_depth.saturating_sub(1);
+                i += 1;
+            }
+            _ if bracket_depth > 0 => {
+                i += 1;
+            }
+            b if b.eq_ignore_ascii_case(&b'p')
+                && bytes.len() >= i + 3
+                && bytes[i + 1].eq_ignore_ascii_case(&b'r')
+                && bytes[i + 2].eq_ignore_ascii_case(&b'e') =>
+            {
+                let prev_ok = i == 0
+                    || !matches!(
+                        bytes[i - 1],
+                        b'.' | b'#' | b':' | b'-' | b'_' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9'
+                    );
+                let next = i + 3;
+                let next_ok = next == bytes.len()
+                    || !matches!(
+                        bytes[next],
+                        b'-' | b'_' | b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9'
+                    );
+                if prev_ok && next_ok {
+                    return true;
+                }
+                i += 1;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    false
+}
+
+fn append_pre_wrap_fallback(target: &mut String, existing: &str) {
+    let trimmed = existing.trim_end();
+    if !trimmed.is_empty() && !trimmed.ends_with(';') {
+        target.push(';');
+    }
+    if !existing.is_empty() && !existing.ends_with(char::is_whitespace) {
+        target.push(' ');
+    }
+    target.push_str("white-space: pre-wrap; white-space: break-spaces;");
+}
+
+fn normalize_pre_inline_style(css: &str) -> String {
+    let lower = css.to_ascii_lowercase();
+    if css_decl_requests_wrap(&lower) && !css_decl_has_white_space(&lower) {
+        let mut out = css.to_owned();
+        append_pre_wrap_fallback(&mut out, css);
+        out
+    } else {
+        css.to_owned()
+    }
+}
+
+fn normalize_pre_wrapping_css(css: &str) -> String {
+    let mut out = String::with_capacity(css.len() + 64);
+    let mut blocks: Vec<(String, usize, bool)> = Vec::new();
+    let mut seg_start = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut escaped = false;
+
+    for (idx, ch) in css.char_indices() {
+        if let Some(q) = quote {
+            out.push(ch);
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch.is_ascii() && ch as u8 == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '"' | '\'' => {
+                quote = Some(ch as u8);
+                out.push(ch);
+            }
+            '{' => {
+                if let Some(parent) = blocks.last_mut() {
+                    parent.2 = true;
+                }
+                let selector = css[seg_start..idx].to_owned();
+                blocks.push((selector, out.len(), false));
+                out.push('{');
+                seg_start = idx + 1;
+            }
+            '}' => {
+                if let Some((selector, open_pos, has_nested)) = blocks.pop()
+                    && !has_nested
+                    && !selector.trim_start().starts_with('@')
+                    && selector_targets_pre(&selector)
+                {
+                    let body_lower = out[open_pos + 1..].to_ascii_lowercase();
+                    if css_decl_requests_wrap(&body_lower) && !css_decl_has_white_space(&body_lower)
+                    {
+                        let existing = out[open_pos + 1..].to_owned();
+                        append_pre_wrap_fallback(&mut out, &existing);
+                    }
+                }
+                out.push('}');
+                seg_start = idx + 1;
+            }
+            ';' => {
+                out.push(';');
+                seg_start = idx + 1;
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 fn contains_css_func_call(lower: &str, name: &str) -> bool {

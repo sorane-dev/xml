@@ -268,6 +268,13 @@ function showReport(result) {
   $("export-report").hidden = false;
 }
 
+function currentDocumentTitle() {
+  const selected = documents[Number($("preview-select").value)];
+  const rawName = selected?.path || currentFile?.name || "";
+  const fileName = rawName.split("/").pop() || rawName;
+  return fileName.replace(/\.[^.]+$/, "") || fileName || document.title;
+}
+
 function showSelectedPreview() {
   const selected = documents[Number($("preview-select").value)];
   if (!selected?.html) return;
@@ -294,9 +301,10 @@ function showSelectedPreview() {
         .sorane-gov-preview-svg svg { display: block; margin: auto; }
         td, dd { overflow-wrap: anywhere; }
       }</style>`
-    : `<style>html,body{text-rendering:optimizeLegibility;font-optical-sizing:auto;}${xsltFontOverride}@media screen{${zoomRule}}</style>`;
+    : `<style>html,body{text-rendering:optimizeLegibility;font-optical-sizing:auto;}${xsltFontOverride}@media screen{${zoomRule}}@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}</style>`;
   $("preview-frame").srcdoc = doctype + policy + layout + html.slice(doctype.length);
   $("preview-frame").hidden = false;
+  $("print-document").hidden = false;
 }
 
 function showPreview(result) {
@@ -309,6 +317,9 @@ function showPreview(result) {
     pdfUrl = URL.createObjectURL(new Blob([currentFile], { type: "application/pdf" }));
     $("pdf-open").href = pdfUrl;
     $("pdf-open").hidden = false;
+    $("save-pdf").href = pdfUrl;
+    $("save-pdf").download = currentFile.name;
+    $("save-pdf").hidden = false;
     if (navigator.pdfViewerEnabled) {
       $("pdf-frame").src = `${pdfUrl}#pagemode=none&view=FitH`;
       $("pdf-frame").hidden = false;
@@ -359,9 +370,11 @@ function clearPreview() {
   pdfUrl = undefined;
   hasPreview = false;
   $("pdf-open").removeAttribute("href");
+  $("save-pdf").removeAttribute("href");
+  $("save-pdf").removeAttribute("download");
   $("pdf-frame").removeAttribute("src");
   $("preview-frame").removeAttribute("srcdoc");
-  for (const key of ["pdf-open", "pdf-frame", "preview-picker", "preview-frame", "document-information"]) $(key).hidden = true;
+  for (const key of ["pdf-open", "pdf-frame", "preview-picker", "preview-frame", "print-document", "save-pdf", "document-information"]) $(key).hidden = true;
   $("preview-message").replaceChildren();
   $("metadata").replaceChildren();
   documents = [];
@@ -634,6 +647,47 @@ $("cancel").addEventListener("click", () => {
 $("preview-select").addEventListener("change", showSelectedPreview);
 $("override-xslt-fonts").addEventListener("change", () => { if (documents.length) showSelectedPreview(); });
 $("preview-zoom").addEventListener("change", () => { if (documents.length) showSelectedPreview(); });
+
+$("preview-frame").addEventListener("load", () => {
+  const doc = $("preview-frame").contentDocument;
+  if (!doc) return;
+  if (!doc.title?.trim()) doc.title = currentDocumentTitle();
+  for (const link of doc.querySelectorAll("a[href]")) {
+    if (link.hasAttribute("data-sorane-package-href")) {
+      link.removeAttribute("target");
+    } else if (/^https?:\/\//i.test(link.getAttribute("href")?.trim() ?? "")) {
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
+    }
+  }
+  doc.addEventListener("click", (event) => {
+    const link = event.target?.closest?.("a[data-sorane-package-href]");
+    if (!link) return;
+    event.preventDefault();
+    const targetPath = link.getAttribute("data-sorane-package-href");
+    const index = documents.findIndex((item) => item.path === targetPath);
+    if (index >= 0) {
+      $("preview-select").value = String(index);
+      showSelectedPreview();
+      $("preview-frame").focus();
+    } else {
+      setStatus(`ZIP内の「${targetPath}」はプレビューに表示できません。`);
+    }
+  });
+});
+
+$("print-document").addEventListener("click", () => {
+  const frame = $("preview-frame");
+  if (frame.hidden || !frame.contentWindow) return;
+  const previousTitle = document.title;
+  try {
+    document.title = frame.contentDocument?.title?.trim() || currentDocumentTitle();
+    frame.contentWindow.focus();
+    frame.contentWindow.print();
+  } finally {
+    document.title = previousTitle;
+  }
+});
 
 const drop = $("drop-zone");
 drop.addEventListener("dragenter", (event) => {

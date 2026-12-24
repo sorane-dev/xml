@@ -66,6 +66,8 @@ try {
     await context.setOffline(true);
   }
   await expect(page).toHaveTitle("公文書ビューア");
+  await expect(page.locator("#print-document")).toBeHidden();
+  await expect(page.locator("#save-pdf")).toBeHidden();
   const input = page.locator("#document-file");
   const report = page.locator("#report");
   const document = page.frameLocator("#preview-frame").locator("body");
@@ -73,6 +75,19 @@ try {
 
   await input.setInputFiles(fixture("timestamp/signed.xml"));
   await done();
+  await expect(page.locator("#print-document")).toBeVisible();
+  await expect(page.locator("#save-pdf")).toBeHidden();
+  const detailsBtnBox = await page.locator("#toggle-details").boundingBox();
+  const printBtnBox = await page.locator("#print-document").boundingBox();
+  assert.ok(printBtnBox.x >= detailsBtnBox.x + detailsBtnBox.width, "expected print button to the right of 署名・詳細");
+  const printedXml = await page.evaluate(() => {
+    const frame = globalThis.document.getElementById("preview-frame");
+    let called = false;
+    frame.contentWindow.print = () => { called = true; };
+    globalThis.document.getElementById("print-document").click();
+    return called;
+  });
+  assert.equal(printedXml, true, "expected #print-document to invoke iframe contentWindow.print()");
   await expect(page.locator("#details-panel")).toBeHidden();
   await expect(page.getByText("文書プレビュー", { exact: true })).toHaveCount(0);
   const canvas = await page.locator("#preview-frame").boundingBox();
@@ -158,6 +173,17 @@ try {
   await expect(page.locator("#pdf-open")).toHaveAttribute("href", /^blob:/);
   await expect(page.locator("#pdf-open")).toHaveAttribute("target", "_blank");
   await expect(page.locator("#pdf-open")).toHaveAttribute("rel", /\bnoopener\b/);
+  await expect(page.locator("#print-document")).toBeHidden();
+  await expect(page.locator("#save-pdf")).toBeVisible();
+  await expect(page.locator("#save-pdf")).toHaveAttribute("download", "signed.pdf");
+  const pdfDetailsBox = await page.locator("#toggle-details").boundingBox();
+  const savePdfBox = await page.locator("#save-pdf").boundingBox();
+  assert.ok(savePdfBox.x >= pdfDetailsBox.x + pdfDetailsBox.width, "expected PDF save button to the right of 署名・詳細");
+  const pdfDownloadPromise = page.waitForEvent("download");
+  await page.locator("#save-pdf").click();
+  const pdfDownload = await pdfDownloadPromise;
+  assert.equal(pdfDownload.suggestedFilename(), "signed.pdf");
+  assert.deepEqual(await readFile(await pdfDownload.path()), pdf);
   if (await page.evaluate(() => navigator.pdfViewerEnabled)) {
     await expect(page.locator("#pdf-frame")).toBeVisible();
     await expect(page.locator("#pdf-frame")).toHaveAttribute("src", /^blob:/);
@@ -276,6 +302,52 @@ try {
   await page.locator("#preview-zoom").selectOption("130");
   srcdoc = await page.locator("#preview-frame").getAttribute("srcdoc");
   assert.ok(srcdoc?.includes("zoom: 1.3"), "expected zoom: 1.3 in preview srcdoc");
+
+  await page.locator("#preview-zoom").selectOption("100");
+  await input.setInputFiles({
+    name: "package-links-and-wrap.zip",
+    mimeType: "application/zip",
+    buffer: storedZip([
+      [
+        "cover.xml",
+        Buffer.from('<?xml version="1.0" encoding="UTF-8"?><?xml-stylesheet type="text/xsl" href="cover.xsl"?><Doc><Title>鑑</Title></Doc>'),
+      ],
+      [
+        "cover.xsl",
+        Buffer.from('<?xml version="1.0" encoding="UTF-8"?><xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:output method="html"/><xsl:template match="/"><html><body><a id="pkg-link" href="notice.xml" target="_blank">通知書を開く</a><a id="ext-link" href="https://example.invalid/info">外部案内</a></body></html></xsl:template></xsl:stylesheet>'),
+      ],
+      [
+        "notice.xml",
+        Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><?xml-stylesheet type="text/xsl" href="notice.xsl"?><Notice><Body>${"折り返し表示確認".repeat(20)}</Body></Notice>`),
+      ],
+      [
+        "notice.xsl",
+        Buffer.from('<?xml version="1.0" encoding="UTF-8"?><xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:output method="html"/><xsl:template match="/"><html><head><style>table{table-layout:fixed;width:250px;}pre.oshirase{word-wrap:break-word;overflow-wrap:break-word;line-break:anywhere;}</style></head><body><table><tr><td><pre class="oshirase"><xsl:value-of select="/Notice/Body"/></pre></td></tr></table></body></html></xsl:template></xsl:stylesheet>'),
+      ],
+    ]),
+  });
+  await done();
+  await page.locator("#preview-select").selectOption({ label: "cover.xml" });
+  const extLink = document.locator("#ext-link");
+  await expect(extLink).toHaveAttribute("target", "_blank");
+  await expect(extLink).toHaveAttribute("rel", "noopener noreferrer");
+  await document.locator("#pkg-link").click();
+  await expect(page.locator("#preview-select")).toHaveValue("1");
+  const wrapMetrics = await document.locator("pre.oshirase").evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+    whiteSpace: getComputedStyle(el).whiteSpace,
+  }));
+  assert.equal(wrapMetrics.whiteSpace, "break-spaces");
+  assert.ok(wrapMetrics.scrollWidth <= wrapMetrics.clientWidth, `expected wrapped pre, got ${JSON.stringify(wrapMetrics)}`);
+  const printedZip = await page.evaluate(() => {
+    const frame = globalThis.document.getElementById("preview-frame");
+    let called = false;
+    frame.contentWindow.print = () => { called = true; };
+    globalThis.document.getElementById("print-document").click();
+    return called;
+  });
+  assert.equal(printedZip, true, "expected #print-document to invoke iframe contentWindow.print() for ZIP");
 
   assert.deepEqual(requests.filter((url) => /^https?:/.test(url)), []);
   assert.deepEqual(errors, []);

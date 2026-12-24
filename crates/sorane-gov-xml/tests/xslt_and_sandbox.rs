@@ -251,3 +251,100 @@ fn supports_custom_xslt_engine_trait_and_guards_infinite_recursion() {
     );
     assert!(matches!(err, Err(GovXmlError::Xslt(_))));
 }
+
+#[test]
+fn sandbox_strips_target_on_rewritten_package_links() {
+    let mut opts = SandboxOptions::default();
+    opts.rewrite_package_links.insert("dir/notice.xml".into());
+    opts.base_dir = "dir".into();
+
+    let html = r#"<html><body><a href="notice.xml" target="_blank">通知書</a><a href="https://example.invalid/" target="_blank">外部</a></body></html>"#;
+    let san = sanitize_form_html(html, &opts);
+
+    assert_eq!(san.rewritten_links, 1);
+    assert!(
+        san.html
+            .contains(r##"<a href="#sorane-package-link" data-sorane-package-href="dir/notice.xml">通知書</a>"##),
+        "got: {}",
+        san.html
+    );
+    assert!(
+        san.html
+            .contains(r#"<a href="https://example.invalid/" target="_blank">外部</a>"#),
+        "got: {}",
+        san.html
+    );
+}
+
+#[test]
+fn sandbox_normalizes_pre_wrapping_css_only_when_requested() {
+    let html = r#"<html><head><style>
+@media screen and (-webkit-min-device-pixel-ratio: 0) {
+  _::-webkit-full-page-media, _:future, :root pre.oshirase {
+    white-space: break-spaces;
+  }
+}
+pre.oshirase {
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  line-break: anywhere;
+  font-size: 7pt;
+}
+pre.kyouji {
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  line-break: anywhere
+}
+pre.plain {
+  font-family: monospace;
+}
+.preview {
+  word-wrap: break-word;
+}
+td {
+  word-wrap: break-word;
+}
+pre.explicit {
+  word-wrap: break-word;
+  white-space: nowrap;
+}
+</style></head><body><pre style="word-wrap: break-word">wrap</pre><pre style="word-wrap: break-word; white-space: nowrap">nowrap</pre></body></html>"#;
+
+    let san = sanitize_form_html(html, &SandboxOptions::default());
+
+    let extract_rule = |selector: &str| {
+        let start = san.html.find(selector).expect(selector);
+        let open = start + san.html[start..].find('{').unwrap();
+        let close = open + san.html[open..].find('}').unwrap();
+        &san.html[open..=close]
+    };
+
+    assert!(
+        extract_rule("\npre.oshirase")
+            .contains("white-space: pre-wrap; white-space: break-spaces;"),
+        "got: {}",
+        san.html
+    );
+    assert!(
+        extract_rule("\npre.kyouji").contains("white-space: pre-wrap; white-space: break-spaces;"),
+        "got: {}",
+        san.html
+    );
+    assert!(!extract_rule("\npre.plain").contains("white-space:"));
+    assert!(!extract_rule("\n.preview").contains("white-space:"));
+    assert!(!extract_rule("\ntd").contains("white-space:"));
+    assert!(extract_rule("\npre.explicit").contains("white-space: nowrap;"));
+    assert!(!extract_rule("\npre.explicit").contains("white-space: pre-wrap;"));
+    assert!(
+        san.html
+            .contains(r#"<pre style="word-wrap: break-word; white-space: pre-wrap; white-space: break-spaces;">wrap</pre>"#),
+        "got: {}",
+        san.html
+    );
+    assert!(
+        san.html
+            .contains(r#"<pre style="word-wrap: break-word; white-space: nowrap">nowrap</pre>"#),
+        "got: {}",
+        san.html
+    );
+}

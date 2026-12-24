@@ -25,6 +25,8 @@
     </div>
     <a id="pdf-open" class="button" target="_blank" rel="noopener noreferrer" hidden>PDFを別タブで開く</a>
     <button id="toggle-details" class="button" type="button" aria-expanded="false" aria-controls="details-panel">署名・詳細</button>
+    <button id="print-document" class="button" type="button" title="表示中の文書を印刷またはPDFとして保存（元の電子署名は引き継がれません）" hidden>印刷 / PDF</button>
+    <a id="save-pdf" class="button" hidden>PDFを保存</a>
   </header>
   <main id="workspace" class="workspace">
     <section id="drop-zone" class="stage" aria-label="文書">
@@ -32,7 +34,7 @@
         <strong>ここに文書をドロップ</strong>
         <span>XML / GML / XTX / XBRL / ZIP / PDF</span>
       </div>
-      <iframe id="preview-frame" title="文書の内容" sandbox referrerpolicy="no-referrer" hidden></iframe>
+      <iframe id="preview-frame" title="文書の内容" sandbox="allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>
       <iframe id="pdf-frame" title="PDFの内容" referrerpolicy="no-referrer" hidden></iframe>
       <div id="preview-message" class="stage-message"></div>
       <div class="activity">

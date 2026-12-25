@@ -6,6 +6,13 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { Script, createContext } from "node:vm";
+import { bundleViewerScript } from "../crates/sorane-gov-xml/wasm/viewer/assemble.mjs";
+import { verificationStatus as directVerificationStatus } from "../crates/sorane-gov-xml/wasm/viewer/modules/status.mjs";
+import {
+  buildStoredZip,
+  crc32Bytes,
+  normalizeVirtualPath,
+} from "../crates/sorane-gov-xml/wasm/viewer/modules/zip-drop.mjs";
 
 class MockElement {
   constructor(tagName, id = "") {
@@ -158,11 +165,8 @@ async function testWorkerDispatch() {
 }
 
 async function testViewerWebMcp() {
-  const viewerSource = await readFile(
-    new URL("../crates/sorane-gov-xml/wasm/viewer/viewer.mjs", import.meta.url),
-    "utf8",
-  );
-  assert.ok(!/<\/script/i.test(viewerSource), "viewer.mjs must not contain </script");
+  const viewerSource = await bundleViewerScript();
+  assert.ok(!/<\/script/i.test(viewerSource), "bundled viewer.mjs must not contain </script");
 
   const elements = new Map();
   const ids = [
@@ -504,6 +508,28 @@ async function testViewerWebMcp() {
   assert.equal(tamperedDigestStatus, "bad");
 }
 
+function testViewerPureModules() {
+  assert.equal(normalizeVirtualPath("foo\\bar/../baz/./notice.xml"), "foo/bar/baz/notice.xml");
+  assert.equal(crc32Bytes(new TextEncoder().encode("123456789")), 0xcbf43926);
+  const zip = buildStoredZip([
+    { path: "notice.xml", bytes: new TextEncoder().encode("<Notice/>") },
+    { path: "notice.xsl", bytes: new TextEncoder().encode("<xsl:stylesheet/>") },
+  ]);
+  assert.equal(zip[0], 0x50);
+  assert.equal(zip[1], 0x4b);
+  assert.equal(zip[2], 0x03);
+  assert.equal(zip[3], 0x04);
+  assert.equal(
+    directVerificationStatus({
+      kind: "xml",
+      report: [],
+      securityAudit: { safe: false, findings: [{ code: "xxe", severity: "critical", message: "test" }] },
+    }),
+    "warn",
+  );
+}
+
+testViewerPureModules();
 await testWorkerDispatch();
 await testViewerWebMcp();
-console.log("Viewer WebMCP & Worker tests passed.");
+console.log("Viewer pure module, WebMCP & Worker tests passed.");

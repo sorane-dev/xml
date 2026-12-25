@@ -2,147 +2,224 @@
 
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const args = process.argv.slice(2);
-let strictCsp = false;
-let revocationProxy = "";
-const positional = [];
-for (let i = 0; i < args.length; i++) {
-  if (args[i] === "--strict-csp") {
-    strictCsp = true;
-  } else if (args[i] === "--revocation-proxy") {
-    revocationProxy = args[++i] ?? "";
-    if (!revocationProxy.startsWith("/") || revocationProxy.startsWith("//") || /["'<>]/.test(revocationProxy)) {
-      throw new Error(`--revocation-proxy must be a safe same-origin absolute path starting with '/', got: ${revocationProxy}`);
+const viewerDir = dirname(fileURLToPath(import.meta.url));
+const STATIC_IMPORT_RE = /^import\s+[\s\S]*?\s+from\s+["'](\.[^"']+)["'];?\r?\n/gm;
+const TOP_LEVEL_DECL_RE = /^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)|^(?:const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm;
+
+/**
+ * Deterministically bundles viewer ES modules rooted at `entryPath` into a single
+ * self-contained script with zero external bundler dependencies.
+ */
+export async function bundleViewerScript(entryPath = join(viewerDir, "viewer.mjs")) {
+  const resolvedEntry = resolve(entryPath);
+  const visited = new Set();
+  const visiting = new Set();
+  const ordered = [];
+
+  async function visit(filePath) {
+    if (visited.has(filePath)) return;
+    if (visiting.has(filePath)) {
+      throw new Error(`Circular viewer module dependency detected at ${filePath}`);
     }
-  } else {
-    positional.push(args[i]);
-  }
-}
-
-const [scratch, dest] = positional;
-if (!scratch || !dest) {
-  throw new Error("Usage: assemble.mjs [--strict-csp] [--revocation-proxy /path] <scratch-dir> <dest>");
-}
-
-const source = (name) => readFile(new URL(name, import.meta.url), "utf8");
-const [html, css, ui, worker, glue, wasm, mit, apache] = await Promise.all([
-  source("viewer.html"), source("viewer.css"), source("viewer.mjs"), source("worker.js"),
-  readFile(join(scratch, "sorane_gov_xml.js"), "utf8"),
-  readFile(join(scratch, "sorane_gov_xml_bg.wasm")),
-  source("../../../../LICENSE-MIT"), source("../../../../LICENSE-APACHE"),
-]);
-
-async function loadCerts(list = []) {
-  return Promise.all(list.map(async (entry) => {
-    const der = await readFile(new URL(`../../../sorane-xml/assets/trust_anchors/${entry.file}`, import.meta.url));
-    if (createHash("sha256").update(der).digest("hex") !== entry.sha256) {
-      throw new Error(`Trust-anchor fingerprint mismatch for ${entry.file}`);
+    visiting.add(filePath);
+    const raw = await readFile(filePath, "utf8");
+    const deps = [];
+    for (const match of raw.matchAll(STATIC_IMPORT_RE)) {
+      deps.push(resolve(dirname(filePath), match[1]));
     }
-    return { ...entry, der: der.toString("base64") };
-  }));
-}
-
-const preset = JSON.parse(await source("../../../sorane-xml/assets/trust_anchors/public-documents.json"));
-const anchors = await loadCerts(preset.anchors);
-const intermediates = await loadCerts(preset.intermediates ?? []);
-const optional_presets = await Promise.all((preset.optional_presets ?? []).map(async (opt) => ({
-  ...opt,
-  anchors: await loadCerts(opt.anchors),
-  intermediates: await loadCerts(opt.intermediates ?? []),
-})));
-const trustRaw = JSON.stringify({ ...preset, anchors, intermediates, optional_presets });
-const trustEmbedded = trustRaw.replaceAll("<", "\\u003c");
-const licenses = `${mit}\n${apache}`;
-
-function sha256Hex(data) {
-  return createHash("sha256").update(data).digest("hex");
-}
-
-function sriSha384(data) {
-  return `sha384-${createHash("sha384").update(data).digest("base64")}`;
-}
-
-if (strictCsp) {
-  const outDir = resolve(dest);
-  await mkdir(outDir, { recursive: true });
-  const strictCspPolicy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self' data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
-  const cssSri = sriSha384(css);
-  const uiSri = sriSha384(ui);
-  const proxyAttr = revocationProxy ? ` data-revocation-proxy="${revocationProxy}"` : "";
-
-  let indexHtml = html
-    .replace('<html lang="ja">', `<html lang="ja" data-viewer-mode="strict-csp"${proxyAttr}>`)
-    .replace(
-      /<meta http-equiv="Content-Security-Policy" content="[^"]*">/,
-      `<meta http-equiv="Content-Security-Policy" content="${strictCspPolicy}">`,
-    )
-    .replace(
-      "<style><!-- @STYLE@ --></style>",
-      `<link rel="stylesheet" href="./viewer.css" integrity="${cssSri}" crossorigin="anonymous">`,
-    )
-    .replace(
-      /\s*<script id="public-trust"[\s\S]*?<script type="text\/plain" id="licenses"><!-- @LICENSES@ --><\/script>/,
-      `\n  <script type="module" src="./viewer.mjs" integrity="${uiSri}" crossorigin="anonymous"></script>`,
-    );
-
-  if (indexHtml.includes("unsafe-inline")) {
-    throw new Error("Strict-CSP index.html must not contain unsafe-inline");
-  }
-  if (/<!-- @[A-Z]+@ -->/.test(indexHtml)) {
-    throw new Error("Unreplaced template placeholder remains in strict-CSP index.html");
+    for (const dep of deps) {
+      await visit(dep);
+    }
+    visiting.delete(filePath);
+    visited.add(filePath);
+    ordered.push({ filePath, raw });
   }
 
-  const assets = [
-    ["index.html", Buffer.from(indexHtml, "utf8")],
-    ["viewer.css", Buffer.from(css, "utf8")],
-    ["viewer.mjs", Buffer.from(ui, "utf8")],
-    ["worker.js", Buffer.from(worker, "utf8")],
-    ["sorane_gov_xml.js", Buffer.from(glue, "utf8")],
-    ["sorane_gov_xml_bg.wasm", wasm],
-    ["public-trust.json", Buffer.from(trustRaw, "utf8")],
-    ["licenses.txt", Buffer.from(licenses, "utf8")],
-  ];
+  await visit(resolvedEntry);
 
-  const manifestFiles = {};
-  const checksumLines = [];
-  for (const [name, content] of assets) {
-    await writeFile(join(outDir, name), content);
-    const sha256 = sha256Hex(content);
-    manifestFiles[name] = {
-      bytes: content.length,
-      sha256,
-      integrity: sriSha384(content),
-    };
-    checksumLines.push(`${sha256}  ${name}`);
+  const seenDecls = new Map();
+  const chunks = ["// SPDX-License-Identifier: MIT OR Apache-2.0\n"];
+  for (const { filePath, raw } of ordered) {
+    const label = relative(viewerDir, filePath).replaceAll("\\", "/");
+    let body = raw
+      .replace(/^\/\/\s*SPDX-License-Identifier:.*\r?\n+/m, "")
+      .replace(STATIC_IMPORT_RE, "")
+      .replace(/^export\s+(?=(?:async\s+)?function\b|const\b|let\b|var\b|class\b)/gm, "")
+      .trim();
+
+    if (/^(?:import|export)\s/m.test(body)) {
+      throw new Error(`Unsupported import/export syntax remaining in ${label}`);
+    }
+    for (const match of body.matchAll(TOP_LEVEL_DECL_RE)) {
+      const name = match[1] ?? match[2];
+      if (seenDecls.has(name)) {
+        throw new Error(
+          `Duplicate top-level identifier '${name}' across viewer modules (${seenDecls.get(name)} and ${label})`,
+        );
+      }
+      seenDecls.set(name, label);
+    }
+    chunks.push(`// --- ${label} ---\n${body}\n`);
   }
 
-  const manifest = `${JSON.stringify({
-    mode: "strict-csp",
-    csp: strictCspPolicy,
-    revocation_proxy: revocationProxy || null,
-    files: manifestFiles,
-  }, null, 2)}\n`;
-  await writeFile(join(outDir, "manifest.json"), manifest);
-  checksumLines.push(`${sha256Hex(manifest)}  manifest.json`);
-  await writeFile(join(outDir, "SHA256SUMS.txt"), `${checksumLines.join("\n")}\n`);
-  console.log(outDir);
-} else {
-  const embed = new Map([
-    ["STYLE", css], ["APP", ui], ["WORKER", worker], ["BINDINGS", glue],
-    ["WASM", wasm.toString("base64")], ["TRUST", trustEmbedded], ["LICENSES", licenses],
+  const bundled = chunks.join("\n");
+  if (/<\/script[\s>/]/i.test(bundled)) {
+    throw new Error("Unsafe script end tag in bundled viewer script");
+  }
+  return bundled;
+}
+
+async function runCli(argv) {
+  let strictCsp = false;
+  let revocationProxy = "";
+  const positional = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--strict-csp") {
+      strictCsp = true;
+    } else if (argv[i] === "--revocation-proxy") {
+      revocationProxy = argv[++i] ?? "";
+      if (!revocationProxy.startsWith("/") || revocationProxy.startsWith("//") || /["'<>]/.test(revocationProxy)) {
+        throw new Error(`--revocation-proxy must be a safe same-origin absolute path starting with '/', got: ${revocationProxy}`);
+      }
+    } else {
+      positional.push(argv[i]);
+    }
+  }
+
+  const [scratch, dest] = positional;
+  if (!scratch || !dest) {
+    throw new Error("Usage: assemble.mjs [--strict-csp] [--revocation-proxy /path] <scratch-dir> <dest>");
+  }
+
+  const source = (name) => readFile(new URL(name, import.meta.url), "utf8");
+  const [html, css, ui, worker, glue, wasm, mit, apache] = await Promise.all([
+    source("viewer.html"),
+    source("viewer.css"),
+    bundleViewerScript(),
+    source("worker.js"),
+    readFile(join(scratch, "sorane_gov_xml.js"), "utf8"),
+    readFile(join(scratch, "sorane_gov_xml_bg.wasm")),
+    source("../../../../LICENSE-MIT"),
+    source("../../../../LICENSE-APACHE"),
   ]);
-  for (const key of ["APP", "WORKER", "BINDINGS"]) {
-    if (/<\/script[\s>/]/i.test(embed.get(key))) {
-      throw new Error(`Unsafe script end tag in ${key}`);
-    }
+
+  async function loadCerts(list = []) {
+    return Promise.all(list.map(async (entry) => {
+      const der = await readFile(new URL(`../../../sorane-xml/assets/trust_anchors/${entry.file}`, import.meta.url));
+      if (createHash("sha256").update(der).digest("hex") !== entry.sha256) {
+        throw new Error(`Trust-anchor fingerprint mismatch for ${entry.file}`);
+      }
+      return { ...entry, der: der.toString("base64") };
+    }));
   }
-  const standalone = html.replace(/<!-- @([A-Z]+)@ -->/g, (_, key) => {
-    if (!embed.has(key)) throw new Error(`Unknown viewer asset ${key}`);
-    return embed.get(key);
-  });
-  await mkdir(dirname(resolve(dest)), { recursive: true });
-  await writeFile(dest, standalone);
-  console.log(resolve(dest));
+
+  const preset = JSON.parse(await source("../../../sorane-xml/assets/trust_anchors/public-documents.json"));
+  const anchors = await loadCerts(preset.anchors);
+  const intermediates = await loadCerts(preset.intermediates ?? []);
+  const optional_presets = await Promise.all((preset.optional_presets ?? []).map(async (opt) => ({
+    ...opt,
+    anchors: await loadCerts(opt.anchors),
+    intermediates: await loadCerts(opt.intermediates ?? []),
+  })));
+  const trustRaw = JSON.stringify({ ...preset, anchors, intermediates, optional_presets });
+  const trustEmbedded = trustRaw.replaceAll("<", "\\u003c");
+  const licenses = `${mit}\n${apache}`;
+
+  function sha256Hex(data) {
+    return createHash("sha256").update(data).digest("hex");
+  }
+
+  function sriSha384(data) {
+    return `sha384-${createHash("sha384").update(data).digest("base64")}`;
+  }
+
+  if (strictCsp) {
+    const outDir = resolve(dest);
+    await mkdir(outDir, { recursive: true });
+    const strictCspPolicy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self' data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
+    const cssSri = sriSha384(css);
+    const uiSri = sriSha384(ui);
+    const proxyAttr = revocationProxy ? ` data-revocation-proxy="${revocationProxy}"` : "";
+
+    let indexHtml = html
+      .replace('<html lang="ja">', `<html lang="ja" data-viewer-mode="strict-csp"${proxyAttr}>`)
+      .replace(
+        /<meta http-equiv="Content-Security-Policy" content="[^"]*">/,
+        `<meta http-equiv="Content-Security-Policy" content="${strictCspPolicy}">`,
+      )
+      .replace(
+        "<style><!-- @STYLE@ --></style>",
+        `<link rel="stylesheet" href="./viewer.css" integrity="${cssSri}" crossorigin="anonymous">`,
+      )
+      .replace(
+        /\s*<script id="public-trust"[\s\S]*?<script type="text\/plain" id="licenses"><!-- @LICENSES@ --><\/script>/,
+        `\n  <script type="module" src="./viewer.mjs" integrity="${uiSri}" crossorigin="anonymous"></script>`,
+      );
+
+    if (indexHtml.includes("unsafe-inline")) {
+      throw new Error("Strict-CSP index.html must not contain unsafe-inline");
+    }
+    if (/<!-- @[A-Z]+@ -->/.test(indexHtml)) {
+      throw new Error("Unreplaced template placeholder remains in strict-CSP index.html");
+    }
+
+    const assets = [
+      ["index.html", Buffer.from(indexHtml, "utf8")],
+      ["viewer.css", Buffer.from(css, "utf8")],
+      ["viewer.mjs", Buffer.from(ui, "utf8")],
+      ["worker.js", Buffer.from(worker, "utf8")],
+      ["sorane_gov_xml.js", Buffer.from(glue, "utf8")],
+      ["sorane_gov_xml_bg.wasm", wasm],
+      ["public-trust.json", Buffer.from(trustRaw, "utf8")],
+      ["licenses.txt", Buffer.from(licenses, "utf8")],
+    ];
+
+    const manifestFiles = {};
+    const checksumLines = [];
+    for (const [name, content] of assets) {
+      await writeFile(join(outDir, name), content);
+      const sha256 = sha256Hex(content);
+      manifestFiles[name] = {
+        bytes: content.length,
+        sha256,
+        integrity: sriSha384(content),
+      };
+      checksumLines.push(`${sha256}  ${name}`);
+    }
+
+    const manifest = `${JSON.stringify({
+      mode: "strict-csp",
+      csp: strictCspPolicy,
+      revocation_proxy: revocationProxy || null,
+      files: manifestFiles,
+    }, null, 2)}\n`;
+    await writeFile(join(outDir, "manifest.json"), manifest);
+    checksumLines.push(`${sha256Hex(manifest)}  manifest.json`);
+    await writeFile(join(outDir, "SHA256SUMS.txt"), `${checksumLines.join("\n")}\n`);
+    console.log(outDir);
+  } else {
+    const embed = new Map([
+      ["STYLE", css], ["APP", ui], ["WORKER", worker], ["BINDINGS", glue],
+      ["WASM", wasm.toString("base64")], ["TRUST", trustEmbedded], ["LICENSES", licenses],
+    ]);
+    for (const key of ["APP", "WORKER", "BINDINGS"]) {
+      if (/<\/script[\s>/]/i.test(embed.get(key))) {
+        throw new Error(`Unsafe script end tag in ${key}`);
+      }
+    }
+    const standalone = html.replace(/<!-- @([A-Z]+)@ -->/g, (_, key) => {
+      if (!embed.has(key)) throw new Error(`Unknown viewer asset ${key}`);
+      return embed.get(key);
+    });
+    await mkdir(dirname(resolve(dest)), { recursive: true });
+    await writeFile(dest, standalone);
+    console.log(resolve(dest));
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await runCli(process.argv.slice(2));
 }

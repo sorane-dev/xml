@@ -108,5 +108,5 @@ Cross-Origin-Resource-Policy: same-origin
 ## 6. 信頼アンカー・SBOM・サプライチェーン運用ガバナンス
 
 1. **信頼アンカー更新管理**: `crates/sorane-xml/assets/trust_anchors/public-documents.json` の各証明書は公式配布 URL・公表フィンガープリント URL・SHA-256 と紐付けて管理され、ビルド時に自動検証されます。
-2. **SBOM（CycloneDX 1.6 JSON）生成**: `node scripts/generate-sbom.mjs target/sbom.cdx.json` により、`Cargo.lock` ベースの全依存クレートとライセンス一覧をゼロ外部依存で生成し、GitHub Release に自動添付します。
+2. **SBOM（CycloneDX 1.6 JSON）生成**: `node scripts/generate-sbom.mjs --package sorane-gov-xml --features local-viewer --target wasm32-unknown-unknown target/sorane-gov-xml.cdx.json` により、公文書ビューアの実依存クレート（`sorane-mark` 等の無関係なワークスペース依存を除外）とライセンス一覧をゼロ外部依存で生成し、GitHub Release に自動添付します。
 3. **配布物完全性検証**: リリース成果物（バイナリ、`viewer.html`、Strict-CSP アーカイブ、SBOM）はすべて `SHA256SUMS.txt` と併せて公開され、脆弱性報告窓口および対応方針は [`SECURITY.md`](../SECURITY.md) に定めています。

@@ -49,6 +49,9 @@ try {
 
   const css = await readFile(join(strictDir, "viewer.css"));
   const ui = await readFile(join(strictDir, "viewer.mjs"));
+  const uiText = ui.toString("utf8");
+  assert.ok(!/^(?:import|export)\s/m.test(uiText), "bundled viewer.mjs must not contain raw import/export statements");
+  execFileSync(process.execPath, ["--check", join(strictDir, "viewer.mjs")], { stdio: "pipe" });
   const expectedCssSri = `sha384-${createHash("sha384").update(css).digest("base64")}`;
   const expectedUiSri = `sha384-${createHash("sha384").update(ui).digest("base64")}`;
   assert.ok(indexHtml.includes(`integrity="${expectedCssSri}"`), "viewer.css SRI mismatch");

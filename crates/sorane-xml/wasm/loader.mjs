@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// Generated from scripts/sync-wasm-loaders.mjs — do not edit by hand.
 
 const loaded = new Map();
 const textEncoder = new TextEncoder();
@@ -147,21 +148,33 @@ function toDerArray(input) {
   });
 }
 
+/**
+ * Inspect raw XML or ZIP bytes and return rendered Markdown.
+ */
 export async function inspectXmlMarkdown(input, options = {}) {
   const mod = await initXml(options);
   return mod.inspect_xml_markdown(toBytes(input));
 }
 
+/**
+ * Inspect raw XML or ZIP bytes and return rendered HTML summary markup.
+ */
 export async function inspectXmlHtml(input, options = {}) {
   const mod = await initXml(options);
   return mod.inspect_xml_html(toBytes(input));
 }
 
+/**
+ * Inspect raw XML or ZIP bytes and return a standalone printable HTML document.
+ */
 export async function inspectXmlPrintableHtml(input, options = {}) {
   const mod = await initXml(options);
   return mod.inspect_xml_printable_html(toBytes(input));
 }
 
+/**
+ * Inspect raw XML or ZIP bytes and return a summary SVG card.
+ */
 export async function inspectXmlSvg(input, options = {}) {
   const mod = await initXml(options);
   return mod.inspect_xml_svg(toBytes(input));
@@ -173,42 +186,70 @@ function serializeViews(views) {
   throw new TypeError("views must be a JSON string, view object, or array of view objects");
 }
 
+/**
+ * Inspect raw XML or ZIP bytes with custom JSON view definitions and return JSON.
+ */
 export async function inspectXmlWithViewsJson(input, views, options = {}) {
   const mod = await initXml(options);
   return mod.inspect_xml_with_views_json(toBytes(input), serializeViews(views));
 }
 
+/**
+ * Inspect raw XML or ZIP bytes with custom JSON view definitions and return rendered Markdown.
+ */
 export async function inspectXmlWithViewsMarkdown(input, views, options = {}) {
   const mod = await initXml(options);
   return mod.inspect_xml_with_views_markdown(toBytes(input), serializeViews(views));
 }
 
+/**
+ * Inspect raw XML or ZIP bytes with custom JSON view definitions and return rendered HTML summary markup.
+ */
 export async function inspectXmlWithViewsHtml(input, views, options = {}) {
   const mod = await initXml(options);
   return mod.inspect_xml_with_views_html(toBytes(input), serializeViews(views));
 }
 
+/**
+ * Inspect raw XML or ZIP bytes with custom JSON view definitions and return a standalone printable HTML document.
+ */
 export async function inspectXmlWithViewsPrintableHtml(input, views, options = {}) {
   const mod = await initXml(options);
   return mod.inspect_xml_with_views_printable_html(toBytes(input), serializeViews(views));
 }
 
+/**
+ * List registered format handlers (optionally including custom JSON view definitions)
+ * as a JSON array matching `sorane-xml list-formats --json`.
+ */
 export async function listFormatsJson(options = {}) {
   const mod = await initXml(options);
   const viewsJson = options.views !== undefined ? serializeViews(options.views) : undefined;
   return mod.list_formats_json(viewsJson);
 }
 
+/**
+ * Validate one or more declarative JSON view definitions (object, array, or JSON string)
+ * and return `{ valid: true, count, ids }` as JSON.
+ */
 export async function validateViewJson(views, options = {}) {
   const mod = await initXml(options);
   return mod.validate_view_json(serializeViews(views));
 }
 
+/**
+ * Match raw XML bytes against declarative JSON view definitions, returning a discriminated
+ * JSON object with `status` set to `"none"`, `"unique"`, or `"multiple"`.
+ */
 export async function matchViewsJson(input, views, options = {}) {
   const mod = await initXml(options);
   return mod.match_views_json(toBytes(input), serializeViews(views));
 }
 
+/**
+ * Transform a single XML document using an explicit XSL stylesheet and return a JSON summary.
+ * Requires the `"full"` variant.
+ */
 export async function renderXmlWithXslJson(xmlInput, xslInput, options = {}) {
   const variant = resolveVariant(options.variant);
   const mod = await initXml({ ...options, variant });
@@ -220,6 +261,10 @@ export async function renderXmlWithXslJson(xmlInput, xslInput, options = {}) {
   return mod.render_xml_with_xsl_json(toBytes(xmlInput), toBytes(xslInput));
 }
 
+/**
+ * Transform a single XML document using an explicit XSL stylesheet and custom JSON view
+ * definitions, returning a JSON summary. Requires the `"full"` variant.
+ */
 export async function renderXmlWithXslWithViewsJson(xmlInput, xslInput, views, options = {}) {
   const variant = resolveVariant(options.variant);
   const mod = await initXml({ ...options, variant });
@@ -235,6 +280,10 @@ export async function renderXmlWithXslWithViewsJson(xmlInput, xslInput, views, o
   );
 }
 
+/**
+ * Transform and sanitize an official document ZIP package and return a JSON summary object.
+ * Requires the `"full"` variant.
+ */
 export async function renderPackageJson(zipBytes, options = {}) {
   const variant = resolveVariant(options.variant);
   const mod = await initXml({ ...options, variant });
@@ -246,6 +295,10 @@ export async function renderPackageJson(zipBytes, options = {}) {
   return mod.render_package_json(toBytes(zipBytes));
 }
 
+/**
+ * Transform and sanitize an official document ZIP package using custom JSON view definitions
+ * and return a JSON summary object. Requires the `"full"` variant.
+ */
 export async function renderPackageWithViewsJson(zipBytes, views, options = {}) {
   const variant = resolveVariant(options.variant);
   const mod = await initXml({ ...options, variant });

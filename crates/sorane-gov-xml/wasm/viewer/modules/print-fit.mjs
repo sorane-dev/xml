@@ -60,9 +60,11 @@ export function applyPrintFit(frame) {
     ? Math.max(0.45, Math.min(1, targetWidth / contentWidth))
     : 1;
   if (!styleEl) {
+    const mount = doc.head || doc.documentElement;
+    if (!mount) return;
     styleEl = doc.createElement("style");
     styleEl.id = "sorane-print-fit";
-    (doc.head || doc.documentElement).append(styleEl);
+    mount.append(styleEl);
   }
   const scaleRule = scale < 0.999 ? `html { zoom: ${scale.toFixed(4)}; }` : "";
   styleEl.textContent = `@media print { @page { size: A4 ${orientation}; margin: 10mm; } ${scaleRule} body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }`;

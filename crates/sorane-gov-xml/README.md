@@ -4,12 +4,13 @@ Japanese public-document distribution and backward-compatible facade for [`soran
 
 `sorane-gov-xml` re-exports all public APIs of `sorane-xml` with the `jp-gov` and `jp-trust-anchors` features enabled, providing:
 
-- Japanese agency XML readers (e-Gov, e-Tax/eLTAX, NTA deduction certificates, MOJ online registration & cadastral maps, MynaPortal HL7 CDA, PMDA electronic package inserts, JMA/L-Alert, e-Gov Law XML, JPO patents, CALS/EC, GSI FGD/DEM/KSJ GML, PLATEAU/CityGML, borehole logs)
+- Japanese agency XML readers (e-Gov, e-Tax/eLTAX, NTA deduction certificates, MOJ online registration & cadastral maps, MynaPortal HL7 CDA, PMDA electronic package inserts, JMA/L-Alert, e-Gov Law XML, JPO patents, CALS/EC, GSI FGD/DEM/KSJ GML, PLATEAU/CityGML, borehole logs) and typed geospatial/business IRs (`FgdGmlOptions`/`GeoDataset`, `DemMergeOptions`/`DemGrid`, `PlateauCityModel`, `LandXmlOptions`/`parse_landxml_parsed`, `EtaxTypedDocument`, `EdinetFinancialPackage`)
 - Bundled official Japanese CA DER certificates (`GPKI`, `LGPKI`, `MOJ CRCA`, `JPKI`) via `sorane_gov_xml::trust_anchors`
 - Static XXE / XInclude / XSLT / encoding / ZIP / XSW security auditing (`audit_xml_security`, `audit_zip_security`, `sorane-gov-xml audit`)
-- Pure-Rust XSLT 1.0 form rendering and sandboxed HTML output
-- XMLDSig / XAdES / RFC 3161 / PDF signature verification (`verify`)
-- Standalone offline public document viewer (`viewer.html` / 公文書ビューア) in `@sorane/gov-xml`
+- Pure-Rust Content Disarm & Reconstruction (`disarm_xml`, `disarm_svg`, `disarm_zip`, `disarm_document`, SARIF 2.1.0) and unified one-shot pipeline (`process_document`)
+- Pure-Rust XSLT 1.0 form rendering and mXSS-hardened sandboxed HTML output (`SandboxOptions::strict()`, `STRICT_SANDBOX_CSP`)
+- XMLDSig / XAdES / RFC 3161 / PDF signature verification (`verify`) plus zero-dependency PQC OID metadata (`algorithm_oid_name`)
+- Standalone offline public document viewer (`viewer.html` / 公文書ビューア) in `@sorane/gov-xml` with Web Worker isolation, client-side CDR/AI Markdown export, and 7 WebMCP browser-agent tools
 
 For general-purpose international XML usage without Japanese agency formats or bundled Japanese CA certificates, depend on [`sorane-xml`](../sorane-xml/README.md) (`@sorane/xml`) directly.
 

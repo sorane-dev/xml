@@ -1,6 +1,6 @@
 ---
 title: Japanese Official XML and XSLT 1.0 Guide (sorane-gov-xml)
-description: Architecture, supported Japanese official XML formats, FormatRegistry, xml_view v2 schemas, bounded XML parsing and DoctypePolicy, pure-Rust XSLT 1.0 form rendering, sorane-mark FenceRenderer caching, CLI, and @sorane/gov-xml WebAssembly reference.
+description: Architecture, XML security auditing, Content Disarm & Reconstruction (CDR), supported formats, FormatRegistry, xml_view v2, bounded XML parsing, pure-Rust XSLT 1.0 rendering, typed geospatial/business IRs, CLI, WebMCP offline viewer, and @sorane/gov-xml WebAssembly reference.
 lang: en
 section: Guides
 ---
@@ -9,56 +9,63 @@ section: Guides
 
 Back to [README](../README.md) · [sorane-xml crate README](../crates/sorane-xml/README.md) · [sorane-gov-xml crate README](../crates/sorane-gov-xml/README.md) · [Runnable Showcase](../examples/gov-xml-showcase.md).
 
-`sorane-xml` is the primary clean-room general-purpose XML crate (`MIT OR Apache-2.0`, `#![forbid(unsafe_code)]`) providing static XXE/XInclude/XSLT/XSW security auditing, international XML readers (ISO 20022, UBL/Peppol, FHIR, XBRL/iXBRL, CycloneDX/SPDX/SCAP, SAML/XACML, LandXML, KML/GPX, JATS/EPUB/TEI, RSS/Atom, OOXML/ODF), pure-Rust XSLT 1.0 form rendering, and XMLDSig verification. `sorane-gov-xml` is its Japanese public-document distribution facade enabling the `jp-gov` and `jp-trust-anchors` features plus the standalone offline `viewer.html`.
+`sorane-xml` is the primary clean-room general-purpose XML crate (`MIT OR Apache-2.0`, `#![forbid(unsafe_code)]`) providing static XXE/XInclude/XSLT/XSW security auditing, Content Disarm & Reconstruction (`disarm_xml`/`disarm_svg`/`disarm_zip`), a unified one-shot pipeline (`process_document`), international XML readers (ISO 20022, UBL/Peppol, FHIR, XBRL/iXBRL, CycloneDX/SPDX/SCAP, SAML/XACML, LandXML, KML/GPX, JATS/EPUB/TEI, RSS/Atom, OOXML/ODF), pure-Rust XSLT 1.0 form rendering, and XMLDSig verification. `sorane-gov-xml` is its Japanese public-document distribution facade enabling the `jp-gov` and `jp-trust-anchors` features plus the standalone offline `viewer.html`.
 
 ## Design Principles and Feature Flags
 
 - **Optional signature verification**. Bergshamra canonicalization and RustCrypto verification are enabled by `signature-verification`.
 - **Zero bloat to `sorane-mark`**: `sorane-mark` does not depend on `sorane-gov-xml`. Host applications opt in by enabling the `sorane-mark` feature on `sorane-gov-xml`.
-- **Safe offline defaults**: DTD internal subsets are rejected (`allow_dtd = false`), external-only `<!DOCTYPE ...>` declarations are stripped or rejected based on `DoctypePolicy`, ZIP readers enforce Zip-Slip and decompression-bomb limits, XSLT execution enforces depth/step/output budgets, and transformed form HTML is sanitized for sandboxed iframe rendering.
+- **Safe offline defaults**: DTD internal subsets are rejected (`allow_dtd = false`), external-only `<!DOCTYPE ...>` declarations are stripped or rejected based on `DoctypePolicy`, iterative nesting depth (`DEFAULT_MAX_XML_DEPTH = 128`) and strict encoding decoding (`decode_xml_bytes_strict`) are enforced, ZIP readers enforce Zip-Slip, CRC-32, overlapping-LFH, and cumulative decompression-bomb limits, XSLT execution enforces XPath-depth/step/output budgets, and transformed form HTML is sanitized for sandboxed iframe rendering.
 - **No-default-features compatibility**: the inspection core builds with `--no-default-features` on both native targets and `wasm32-unknown-unknown`.
 
 | Feature flag | Default | Purpose |
 | --- | --- | --- |
 | `default` | Enabled | Enables `xslt` and `zip`. |
 | `xslt` | Yes | Exposes `XsltEngine`, `PureRustXslt1Engine`, `sanitize_form_html`, `build_sandboxed_iframe_tag`, and `render_xml_with_xsl*`. |
-| `zip` | Yes | Enables the bounded Central-Directory ZIP reader (`CP932` filenames, Zip-Slip guard, nested ZIP expansion) and `render_official_package*`. |
+| `zip` | Yes | Enables the bounded Central-Directory ZIP reader (`CP932` filenames, Zip-Slip/CRC-32/bomb guard, nested ZIP expansion), `disarm_zip`, and `render_official_package*`. |
 | `sorane-mark` | No | Exposes `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` and `SUPPORTED_FENCE_LANGUAGES`. |
-| `signature-verification` | No | Enables XMLDSig, RFC 3161 and offline certificate validation. |
+| `signature-verification` | No | Enables XMLDSig, XAdES, RFC 3161, and offline certificate validation. |
 | `pdf-signature-verification` | No | Enables the PDF signature verification API. |
 | `experimental-pqc` (`sorane-xml`) | No | Opt-in post-quantum signature verification on `sorane-xml` (ML-DSA, SLH-DSA, and Composite ML-DSA for X.509, CMS, PDF, RFC 3161, and draft XMLDSig). |
-| `cli` | No | Builds the `sorane-gov-xml` CLI, including `verify` for XML, e-Gov ZIPs and PDF. |
+| `cli` | No | Builds the `sorane-gov-xml` CLI, including `audit`, `inspect`, `verify` (XML, e-Gov ZIP, PDF), `render`, `validate-view`, and `list-formats`. |
 | `wasm` | No | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` (`@sorane/gov-xml`). |
 
-## Supported Japanese Official XML Formats and Dispatch Precedence
+## Supported XML Formats and Dispatch Precedence
 
-`FormatRegistry::builtin()` dispatches handlers in ascending `(priority, registration_order)` order. When a document matches multiple handlers, the lowest priority number wins.
+`FormatRegistry::builtin()` dispatches handlers in ascending `(priority, registration_order)` order. When a document matches multiple handlers, the lowest priority number wins. Handlers tagged `jp-gov` are enabled by default in `sorane-gov-xml` and opt-in on `sorane-xml`.
 
 | Priority | Handler ID | `DocKind` | Fence languages | Format scope |
 | ---: | --- | --- | --- | --- |
-| 100 | `eltax` | `Eltax` | `eltax` | Local tax eLTAX electronic filing XML |
-| 110 | `tax-deduction-cert` | `TaxDeductionCert` | `tax-deduction`, `kojo-xml` | NTA electronic tax deduction certificates, withholding slips, brokerage reports, and payment reports (`TEG104`–`TEG109`, `TEG200`/`TEG204`, `TEG300`, `TEG407`–`TEG408`, `TEG700`, `TEG800`–`TEG913`, `HSZ361`, `HSZ401`, `HSZ831`, `HSZ841`, `HSZ941`) |
-| 120 | `etax` | `Etax` | `etax` | NTA e-Tax (`.xtx` / XML) national tax filing XML (with Japanese form-name resolution for major e-Tax/eLTAX forms) |
+| 100 | `eltax` | `Eltax` | `eltax` | Local tax eLTAX electronic filing XML (`jp-gov`) |
+| 110 | `tax-deduction-cert` | `TaxDeductionCert` | `tax-deduction`, `kojo-xml` | NTA electronic tax deduction certificates, withholding slips, brokerage reports, and payment reports (`TEG104`–`TEG110`, `TEG200`/`TEG204`, `TEG300`, `TEG407`–`TEG409`, `TEG700`, `TEG800`–`TEG914`, `HSZ361`, `HSZ401`, `HSZ831`, `HSZ841`, `HSZ941`; `jp-gov`) |
+| 120 | `etax` | `Etax` | `etax` | NTA e-Tax (`.xtx` / XML) national tax filing XML (with Japanese form-name resolution for major e-Tax/eLTAX forms; `jp-gov`) |
 | 200 | `jp-pint-invoice` | `JpPintInvoice` | `jp-pint`, `peppol-ubl`, `ubl-xml` | JP PINT / Peppol BIS / UBL 2.1 trade documents (`Invoice`, `CreditNote`, `Order`, `OrderResponse`, `OrderResponseSimple`, `DespatchAdvice`, `ReceiptAdvice`, `ApplicationResponse` / MLR) |
-| 210 | `myna-health-check` | `MynaHealthCheck` | `myna-xml` | MynaPortal HL7 CDA health checkup and electronic prescription XML |
+| 210 | `myna-health-check` | `MynaHealthCheck` | `myna-xml` | MynaPortal HL7 CDA health checkup, referral/discharge sections, and electronic prescription XML (`jp-gov`) |
 | 215 | `fhir-document` | `FhirDocument` | `fhir-xml`, `jp-fhir` | HL7 FHIR R4 / JP Core clinical XML (`Bundle`, `Composition`, `MedicationRequest`, `Observation`) |
-| 218 | `pmda-packins` | `PmdaPackageInsert` | `pmda-xml`, `packins-xml` | PMDA electronic package insert XML (医療用医薬品・医療機器 電子添文; `<PackIns>`, revision history, product/approval details, clinical/safety sections) |
-| 220 | `myna-medical-expense` | `MynaMedicalExpense` | `myna-xml` | MynaPortal medical expense notice XML |
-| 230 | `jma-disaster` | `JmaDisaster` | `jma-xml` | JMA disaster prevention information XML and JMA Atom 1.0 feeds |
-| 240 | `l-alert-commons` | `LAlertCommons` | `l-alert`, `cap-xml` | L-Alert / Public Information Commons EDXL XML and OASIS CAP 1.2/1.1 alerts (with polygon area SVG) |
-| 245 | `egov-law` | `EgovLaw` | `egov-law-xml`, `law-xml` | e-Gov standard Japanese law XML (`<Law>` / `<LawFullText>`) |
-| 250 | `jpo-patent` | `JpoPatent` | `jpo-xml` | JPO / WIPO ST.96 and ST.36 patent XML |
+| 218 | `pmda-packins` | `PmdaPackageInsert` | `pmda-xml`, `packins-xml` | PMDA electronic package insert XML (医療用医薬品・医療機器 電子添文; `<PackIns>`, revision history, product/approval details, clinical/safety sections; `jp-gov`) |
+| 220 | `myna-medical-expense` | `MynaMedicalExpense` | `myna-xml` | MynaPortal medical expense notice XML (`jp-gov`) |
+| 230 | `jma-disaster` | `JmaDisaster` | `jma-xml` | JMA disaster prevention information XML (earthquake, intensity, tsunami, volcano, typhoon/weather) and JMA Atom 1.0 feeds (`jp-gov`) |
+| 240 | `l-alert-commons` | `LAlertCommons` | `l-alert`, `cap-xml` | L-Alert / Public Information Commons EDXL XML and OASIS CAP 1.2/1.1 alerts (with polygon area SVG; `jp-gov`) |
+| 245 | `egov-law` | `EgovLaw` | `egov-law-xml`, `law-xml` | e-Gov standard Japanese law XML (`<Law>` / `<LawFullText>`; `jp-gov`) |
+| 250 | `jpo-patent` | `JpoPatent` | `jpo-xml` | JPO / WIPO ST.96 and ST.36 patent XML (`jp-gov`) |
 | 252 | `edinet-xbrl` | `EdinetXbrl` | `edinet-xbrl`, `xbrl-xml`, `ixbrl` | FSA EDINET / TDnet XBRL & Inline XBRL (iXBRL XHTML) financial disclosure XML (DEI metadata, unit/context resolution, `scale`/`sign`/`ix:exclude`/`ix:continuation`, concept labels) |
 | 255 | `iso20022` | `Iso20022` | `iso20022`, `zengin-xml` | ISO 20022 / Zengin EDI (ZEDI) financial XML (`pain.001`/`002`, `pacs.008`, `camt.052`–`054`) |
-| 258 | `boring-log` | `BoringLog` | `boring-xml`, `kunijiban` | MLIT borehole columnar log XML (ボーリング柱状図 XML / KuniJiban; strata, SPT N-values, SVG columnar diagram) |
-| 260 | `cals-ec` | `CalsEc` | `cals-xml` | MLIT, MAFF, and municipal CALS/EC electronic delivery XML |
-| 262 | `landxml` | `LandXml` | `landxml`, `j-landxml` | MLIT i-Construction J-LandXML / LandXML 1.2 3D design data (alignments with arc interpolation, TIN surfaces, Feature properties, metric scale bar, North-up SVG plan view) |
-| 265 | `gsi-gml` | `GsiGml` | `gsi-gml`, `fgd-gml`, `ksj-gml` | GSI FGD/DKGD/DKGNI GML (incl. DEM stats & projected CRS metric scale bar) and MLIT KSJ GML with North-up SVG map preview |
-| 270 | `plateau-citygml` | `PlateauCityGml` | `citygml`, `plateau-gml` | MLIT PLATEAU / CityGML 2.0 & 3.0 3D city models (i-UR `uro:`/`urf:` & `BuildingDetailAttribute`, `lod0MultiSurface` & LOD1/LOD2 horizontal ring fallback, height-shaded North-up SVG footprint preview) |
+| 258 | `boring-log` | `BoringLog` | `boring-xml`, `kunijiban` | MLIT borehole columnar log XML (ボーリング柱状図 XML / KuniJiban; strata, SPT N-values, SVG columnar diagram; `jp-gov`) |
+| 260 | `cals-ec` | `CalsEc` | `cals-xml` | MLIT, MAFF, and municipal CALS/EC electronic delivery XML (`jp-gov`) |
+| 262 | `landxml` | `LandXml` | `landxml`, `j-landxml` | MLIT i-Construction J-LandXML / LandXML 1.2 3D design data (alignments with clothoid/arc interpolation, vertical `ParaCurve`, cross-sections, TIN surfaces, metric scale bar, North-up SVG plan view) |
+| 265 | `gsi-gml` | `GsiGml` | `gsi-gml`, `fgd-gml`, `ksj-gml` | GSI FGD/DKGD/DKGNI GML (incl. DEM stats, `PolyhedralSurface`, mixed `<gml:Ring>` curves & projected CRS metric scale bar) and MLIT KSJ GML with North-up SVG map preview (`jp-gov`) |
+| 270 | `plateau-citygml` | `PlateauCityGml` | `citygml`, `plateau-gml` | MLIT PLATEAU / CityGML 2.0 & 3.0 3D city models (all `cityObjectMember` kinds, i-UR `uro:`/`urf:` & `BuildingDetailAttribute`, `lod0MultiSurface` & LOD1/LOD2 horizontal ring fallback, height-shaded North-up SVG footprint preview; `jp-gov`) |
 | 275 | `kml-gpx` | `GeoXml` | `kml`, `kml-xml`, `gpx-xml` | KML 2.2 / GPX 1.1 geospatial XML with North-up SVG map preview (omits bare `gpx` to avoid shadowing `sorane-mark`) |
-| 295 | `moj-cadastral-map` | `MojCadastralMap` | `moj-map`, `chizu-xml` | MOJ cadastral map XML (登記所備付地図 XML; parcel table, shoelace area, North-up SVG boundary preview) |
-| 300 | `moj-touki` | `MojTouki` | `moj-touki`, `touki-xml` | MOJ Online Registration & Deposit XML (completion certificates, real estate/commercial/corporate/movable/receivables registration, deposit, electronic notarization) |
-| 400 | `egov-official` | `EgovOfficial` | `egov-xml`, `egov-notice` | e-Gov and Japan Pension Service official notices and applications |
+| 295 | `moj-cadastral-map` | `MojCadastralMap` | `moj-map`, `chizu-xml` | MOJ cadastral map XML (登記所備付地図 XML; parcel table, shoelace area, North-up SVG boundary preview; `jp-gov`) |
+| 300 | `moj-touki` | `MojTouki` | `moj-touki`, `touki-xml` | MOJ Online Registration & Deposit XML (completion certificates, real estate/commercial/corporate/movable/receivables registration, deposit, electronic notarization; `jp-gov`) |
+| 310 | `security-advisory-xml` | `SecurityAdvisoryXml` | `cyclonedx-xml`, `spdx-xml`, `jvn-xml`, `scap-xml`, `oval-xml`, `xccdf-xml` | CycloneDX XML, SPDX RDF/XML, JVN iPedia RDF/XML, and OVAL/XCCDF/SCAP security advisory XML |
+| 320 | `academic-publication-xml` | `AcademicPublicationXml` | `jats-xml`, `epub-opf`, `tei-xml` | JATS/BITS scholarly articles, EPUB OPF/NCX manifests, and TEI P5 scholarly editions |
+| 330 | `bim-ifc-xml` | `BimIfcXml` | `ifc-xml`, `ifcxml` | buildingSMART IFCXML architectural/civil BIM/CIM models |
+| 340 | `data-catalog-xml` | `DataCatalogXml` | `dcat-xml` | DCAT / open-data catalog RDF/XML |
+| 350 | `auth-policy-xml` | `AuthPolicyXml` | `saml-xml`, `xacml-xml` | SAML 2.0 metadata/assertions and XACML authorization policy XML |
+| 360 | `office-xml` | `OfficeXml` | `ooxml-xml`, `odf-xml` | OOXML and ODF office document XML |
+| 370 | `web-feed-xml` | `WebFeedXml` | `rss-xml`, `atom-xml` | RSS 2.0 / 1.0 RDF and Atom 1.0 syndication feeds |
+| 400 | `egov-official` | `EgovOfficial` | `egov-xml`, `egov-notice` | e-Gov and Japan Pension Service official notices and applications (`jp-gov`) |
 | Fallback | `generic` | `GenericXml` | `gov-xml` | Arbitrary well-formed XML (automatic title, key metadata, compact/era date, and repeating sibling table inference) |
 
 ### Embedded XMLDSig X.509 Certificate Metadata Inspection
@@ -135,16 +142,18 @@ The crate root re-exports lightweight sniffing and bounded parsing helpers that 
 - **`looks_like_xml(data)`**: detects optional UTF-8/UTF-16 BOMs, BOM-less UTF-16LE/BE `<?` declarations, and leading ASCII whitespace followed by `<`.
 - **`sniff_head(data, max_bytes)`**: decodes a bounded prefix for fast format classification without decoding the entire payload.
 - **`decode_xml_bytes(data)`**: honors UTF-8/UTF-16 BOMs and `<?xml ... encoding="..."?>` declarations covering UTF-8, UTF-16LE/BE, Shift_JIS, CP932, MS932, Windows-31J, EUC-JP, and ISO-2022-JP.
+- **`decode_xml_bytes_strict(data)`**: rejects conflicting BOM vs declared encodings, UTF-7 payloads, and malformed byte sequences without lossy replacement.
 - **`DoctypePolicy`**:
   - `DoctypePolicy::StripExternal` (default): strips external-only `<!DOCTYPE ...>` declarations while rejecting any declaration containing an internal DTD subset (`[`).
   - `DoctypePolicy::RejectAll`: rejects every `<!DOCTYPE ...>` declaration, including external-only declarations.
   - Both policies keep `roxmltree::ParsingOptions::allow_dtd` set to `false`.
-- **`XmlParseOptions`**, **`parse_xml_with_options`**, and **`PreparedXml::{from_bytes_with_options, parse_with_options}`**: enforce input size, node count, and DOCTYPE policy in a single DOM parse pass.
+- **`XmlParseOptions`**, **`XmlParseOptions::strict()`**, **`parse_xml_with_options`**, and **`PreparedXml::{from_bytes_with_options, parse_with_options}`**: enforce input size, node count, iterative nesting depth, strict encoding mode, and DOCTYPE policy in a single DOM parse pass.
 
 | Constant | Default value | Meaning |
 | --- | ---: | --- |
 | `DEFAULT_MAX_XML_BYTES` | 16 MiB | Maximum raw XML input size accepted by inspection and parsing. |
 | `DEFAULT_MAX_XML_NODES` | 65,536 | Maximum XML node count passed to `roxmltree`. |
+| `DEFAULT_MAX_XML_DEPTH` | 128 | Maximum XML element nesting depth enforced iteratively after parsing. |
 | `DEFAULT_MAX_FIELDS` | 500 | Maximum flattened leaf fields collected into a `GovDocument`. |
 
 ```rust
@@ -153,11 +162,11 @@ use sorane_gov_xml::{DoctypePolicy, PreparedXml, XmlParseOptions, looks_like_xml
 fn parse_strict(bytes: &[u8]) -> Result<PreparedXml, sorane_gov_xml::GovXmlError> {
     assert!(looks_like_xml(bytes));
     let _prefix = sniff_head(bytes, 512);
-    let opts = XmlParseOptions {
-        max_bytes: 2 * 1024 * 1024,
-        max_nodes: 16_384,
-        doctype_policy: DoctypePolicy::RejectAll,
-    };
+    let opts = XmlParseOptions::strict()
+        .with_max_bytes(2 * 1024 * 1024)
+        .with_max_nodes(16_384)
+        .with_max_depth(64)
+        .with_doctype_policy(DoctypePolicy::RejectAll);
     PreparedXml::from_bytes_with_options(bytes, opts)
 }
 ```
@@ -246,9 +255,9 @@ let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?
 
 ### Supported Fence Languages and Attributes
 
-`SUPPORTED_FENCE_LANGUAGES` registers 43 language tags: `gov-xml`, `egov-xml`, `egov-notice`, `etax`, `eltax`, `tax-deduction`, `kojo-xml`, `moj-touki`, `touki-xml`, `moj-map`, `chizu-xml`, `myna-xml`, `fhir-xml`, `jp-fhir`, `pmda-xml`, `packins-xml`, `jp-pint`, `peppol-ubl`, `ubl-xml`, `jma-xml`, `l-alert`, `cap-xml`, `egov-law-xml`, `law-xml`, `jpo-xml`, `edinet-xbrl`, `xbrl-xml`, `ixbrl`, `iso20022`, `zengin-xml`, `boring-xml`, `kunijiban`, `cals-xml`, `landxml`, `j-landxml`, `gsi-gml`, `fgd-gml`, `ksj-gml`, `citygml`, `plateau-gml`, `kml`, `kml-xml`, and `gpx-xml`.
+`SUPPORTED_FENCE_LANGUAGES` registers 61 language tags: `gov-xml`, `egov-xml`, `egov-notice`, `etax`, `eltax`, `tax-deduction`, `kojo-xml`, `moj-touki`, `touki-xml`, `moj-map`, `chizu-xml`, `myna-xml`, `fhir-xml`, `jp-fhir`, `pmda-xml`, `packins-xml`, `jp-pint`, `peppol-ubl`, `ubl-xml`, `jma-xml`, `l-alert`, `cap-xml`, `egov-law-xml`, `law-xml`, `jpo-xml`, `edinet-xbrl`, `xbrl-xml`, `ixbrl`, `iso20022`, `zengin-xml`, `boring-xml`, `kunijiban`, `cals-xml`, `landxml`, `j-landxml`, `gsi-gml`, `fgd-gml`, `ksj-gml`, `citygml`, `plateau-gml`, `kml`, `kml-xml`, `gpx-xml`, `cyclonedx-xml`, `spdx-xml`, `jvn-xml`, `scap-xml`, `oval-xml`, `xccdf-xml`, `jats-xml`, `epub-opf`, `tei-xml`, `ifc-xml`, `ifcxml`, `dcat-xml`, `saml-xml`, `xacml-xml`, `ooxml-xml`, `odf-xml`, `rss-xml`, and `atom-xml`.
 
-`egov-law-xml`/`law-xml` intentionally omit bare `egov-law` and `gpx-xml` intentionally omits bare `gpx` so `sorane-mark`'s built-in legal provision and GPX renderers stay unshadowed.
+`egov-law-xml`/`law-xml`, `gpx-xml`, `cyclonedx-xml`, `spdx-xml`, `dcat-xml`, `rss-xml`, and `atom-xml` intentionally use non-colliding tags so `sorane-mark`'s built-in renderers stay unshadowed.
 
 | Attribute | Values | Behavior |
 | --- | --- | --- |
@@ -267,6 +276,16 @@ let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?
 ### Deterministic XML-to-PDF Output with `sorane-typeset`
 
 `GovDocument::to_printable_html()` wraps `to_html()` (including domain `preview_svg` figures such as MOJ cadastral boundary maps, GSI/KSJ maps, PLATEAU building footprint maps, J-LandXML plan views, borehole columnar logs, and KML/GPX maps) with `DEFAULT_PRINT_CSS` (`@page { size: A4; margin: 18mm; }`). Output from either `to_printable_html()` or `render_official_package()` passes directly into `sorane-typeset` (see [Pure Rust CSS Paged Media Typesetting](../crates/sorane-typeset/README.md)) to generate deterministic, browser-free PDFs.
+
+## Structured Geospatial & Typed Business IRs
+
+Beyond `GovDocument` summaries, `sorane-xml` and `sorane-gov-xml` expose typed IR parsers with explicit bounded [`XmlParseOptions`] controls:
+
+- **GSI FGD / DKGD / DKGNI / KSJ GML (`GeoDataset`, `FgdGmlOptions`)** (`jp-gov`): `parse_fgd_gml_with_options`, `merge_fgd_gml_files_with_options`, and `parse_fgd_zip_with_options` perform two-pass cross-file `gml:id` / `xlink:href` resolution (supporting `PolyhedralSurface`, mixed inline `<gml:Curve>` + `<gml:OrientableCurve orientation="-">` rings, relative path resolution, and skipping incomplete rings with unresolved `xlink:href` without partial fallback). `GeoDataset` tracks `feature_counts_by_file`, `skipped_features_by_file`, and per-feature `GeoFeature::source_file`; `FgdGmlOptions` supports `with_include_empty_geometry`, `with_allowed_srs_names`, `with_validate_srs`, and `with_include_gml_attributes` (preserving `gml:id`, `srsName`, and wrapped `<gml:timePosition>` children such as `lfSpanFr` / `devDate`).
+- **GSI DEM Elevation Grids (`DemGrid`, `DemMergeOptions`)** (`jp-gov`): `parse_dem_tile_with_options`, `merge_dem_tiles`, and `merge_dem_zip` support streaming multi-tile merging (up to `MAX_DEM_TILES`), whitespace-delimited `<gml:tupleList>`, `DemPointKind` classification, `with_max_cells`, `with_allowed_srs_names`, `with_validate_srs`, `with_strict_point_kinds`, and hypsometric SVG output.
+- **PLATEAU / CityGML (`PlateauCityModel`)** (`jp-gov`): `parse_plateau_citygml_with_options` extracts `PlateauBuilding` (including `uro:` disaster risk and `yearOfConstruction` descendant fallback), all non-building `cityObjectMember` kinds (`PlateauCityFeature`), and renders pseudo-3D `render_isometric_svg`.
+- **LandXML 1.2 / J-LandXML (`LandXmlModel`, `LandXmlOptions`)**: `parse_landxml_with_options` (accepting `LandXmlOptions` or `XmlParseOptions`) and `parse_landxml_parsed(&ParsedXml, ...)` (for zero-double-parse integration with `roxmltree::Node` callers) extract clothoid alignments (8-point Gauss-Legendre), vertical `ParaCurve` profiles, projected cross-sections, and TIN meshes (`LandXmlTinSurface` with `group_name`, `surf_type`, `invalid_points`, `hidden_faces`, `invalid_faces` including 3D collinear/coincident triangle rejection, `with_tin_surfaces_only`, and `with_allow_invalid_point_ids`).
+- **Typed Business & Tax IRs**: `parse_etax_typed` (`jp-gov`), `parse_edinet_package_files` / `parse_edinet_zip` (iXBRL/XBRL), and `parse_jp_pint_invoice` / `build_jp_pint_invoice_xml`.
 
 ## CLI Reference (`sorane-gov-xml`)
 

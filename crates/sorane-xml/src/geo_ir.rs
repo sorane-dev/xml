@@ -173,6 +173,9 @@ pub struct GeoFeature {
     pub layer: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Source filename from which this feature was parsed (when available).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_file: Option<String>,
     pub geometry: GeoGeometry,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub properties: BTreeMap<String, String>,
@@ -193,6 +196,9 @@ pub struct GeoDataset {
     pub features: Vec<GeoFeature>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub source_files: Vec<String>,
+    /// Per-file total count of feature elements encountered (including skipped/empty-geometry features).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub feature_counts_by_file: BTreeMap<String, usize>,
     /// Per-file count of feature elements omitted because they lacked drawable geometry.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skipped_features_by_file: BTreeMap<String, usize>,

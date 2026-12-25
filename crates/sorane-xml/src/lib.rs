@@ -132,9 +132,10 @@ pub use formats::jp_pint::{
 };
 pub use formats::landxml::{
     LandXmlAlignment, LandXmlAlignmentSegment, LandXmlCrossSect, LandXmlCrossSectPoint,
-    LandXmlModel, LandXmlPoint2d, LandXmlPoint3d, LandXmlProfile, LandXmlProfileElement,
-    LandXmlProfilePoint, LandXmlSpiral, LandXmlStaEquation, LandXmlTinSurface, LandXmlTinTriangle,
-    parse_landxml, parse_landxml_with_options,
+    LandXmlModel, LandXmlOptions, LandXmlPoint2d, LandXmlPoint3d, LandXmlProfile,
+    LandXmlProfileElement, LandXmlProfilePoint, LandXmlSpiral, LandXmlStaEquation,
+    LandXmlTinSurface, LandXmlTinTriangle, parse_landxml, parse_landxml_parsed,
+    parse_landxml_with_options,
 };
 #[cfg(feature = "jp-gov")]
 pub use formats::plateau_citygml::{

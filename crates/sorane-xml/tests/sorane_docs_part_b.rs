@@ -5,14 +5,15 @@
 mod common;
 
 use sorane_xml::{
-    DemMergeOptions, DemPointKind, FgdGmlOptions, GeoGeometry, GovXmlError, InspectOptions,
-    JpPintInvoice, JpPintLine, JpPintParty, LandXmlAlignmentSegment, LandXmlProfileElement, Locale,
-    XmlParseOptions, build_jp_pint_invoice_xml, formats::jp_pint, inspect_fhir_with_options,
+    DemMergeOptions, DemPointKind, FgdGmlOptions, GeoCoord, GeoGeometry, GovXmlError,
+    InspectOptions, JpPintInvoice, JpPintLine, JpPintParty, LandXmlAlignmentSegment,
+    LandXmlOptions, LandXmlProfileElement, Locale, PreparedXml, XmlParseOptions,
+    build_jp_pint_invoice_xml, formats::jp_pint, inspect, inspect_fhir_with_options,
     inspect_with_locale, merge_dem_tiles, merge_fgd_gml_files, merge_fgd_gml_files_with_options,
     parse_dem_tile, parse_dem_tile_with_options, parse_edinet_package_files, parse_etax_typed,
-    parse_fgd_gml_with_options, parse_jp_pint_invoice, parse_landxml, parse_landxml_with_options,
-    parse_plateau_citygml, parse_plateau_citygml_with_options, render_isometric_svg,
-    validate_srs_name, xml_util::group_integer_digits,
+    parse_fgd_gml_with_options, parse_jp_pint_invoice, parse_landxml, parse_landxml_parsed,
+    parse_landxml_with_options, parse_plateau_citygml, parse_plateau_citygml_with_options,
+    render_isometric_svg, validate_srs_name, xml_util::group_integer_digits,
 };
 
 #[cfg(feature = "zip")]
@@ -1480,9 +1481,342 @@ fn landxml_tin_surface_tracks_group_name_and_invalid_hidden_counts() {
     let surf = &model.surfaces[0];
     assert_eq!(surf.name, "FinishedGrade");
     assert_eq!(surf.group_name.as_deref(), Some("RoadwayGroup"));
+    assert_eq!(surf.surf_type.as_deref(), Some("TIN"));
     assert_eq!(surf.vertices.len(), 4);
     assert_eq!(surf.invalid_points, 3);
     assert_eq!(surf.triangles.len(), 1);
     assert_eq!(surf.hidden_faces, 2);
     assert_eq!(surf.invalid_faces, 4);
+}
+
+#[test]
+fn fgd_mixed_inline_curve_and_orientable_curve_ring_and_unresolved_skip() {
+    let lines_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Dataset xmlns="http://fgd.gsi.go.jp/spec/2008/FGD_GMLSchema" xmlns:gml="http://www.opengis.net/gml/3.2">
+  <AdmBdry gml:id="bdry_1"><loc>
+    <gml:Curve gml:id="a" srsName="fguuid:jgd2011.bl"><gml:segments><gml:LineStringSegment>
+      <gml:posList>35 139 36 139 36 140</gml:posList>
+    </gml:LineStringSegment></gml:segments></gml:Curve>
+  </loc></AdmBdry>
+</Dataset>"#;
+
+    let areas_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Dataset xmlns="http://fgd.gsi.go.jp/spec/2008/FGD_GMLSchema" xmlns:gml="http://www.opengis.net/gml/3.2">
+  <AdmArea gml:id="area_ok" xmlns:xlink="http://www.w3.org/1999/xlink"><area>
+    <gml:PolyhedralSurface srsName="fguuid:jgd2011.bl"><gml:polygonPatches><gml:PolygonPatch><gml:exterior><gml:Ring>
+      <gml:curveMember><gml:Curve><gml:segments><gml:LineStringSegment><gml:posList>35 139 36 140</gml:posList></gml:LineStringSegment></gml:segments></gml:Curve></gml:curveMember>
+      <gml:curveMember><gml:OrientableCurve orientation="-"><gml:baseCurve xlink:href="../lines/FG-GML-544022-AdmBdry-20260101-0001.xml#a"/></gml:OrientableCurve></gml:curveMember>
+    </gml:Ring></gml:exterior></gml:PolygonPatch></gml:polygonPatches></gml:PolyhedralSurface>
+  </area></AdmArea>
+  <AdmArea gml:id="area_broken" xmlns:xlink="http://www.w3.org/1999/xlink"><area>
+    <gml:PolyhedralSurface srsName="fguuid:jgd2011.bl"><gml:polygonPatches><gml:PolygonPatch><gml:exterior><gml:Ring>
+      <gml:curveMember><gml:Curve><gml:segments><gml:LineStringSegment><gml:posList>35 139 36 140 36 139</gml:posList></gml:LineStringSegment></gml:segments></gml:Curve></gml:curveMember>
+      <gml:curveMember><gml:OrientableCurve orientation="-"><gml:baseCurve xlink:href="../lines/missing.xml#does_not_exist"/></gml:OrientableCurve></gml:curveMember>
+    </gml:Ring></gml:exterior></gml:PolygonPatch></gml:polygonPatches></gml:PolyhedralSurface>
+  </area></AdmArea>
+  <AdmArea gml:id="area_broken_member" xmlns:xlink="http://www.w3.org/1999/xlink"><area>
+    <gml:Surface srsName="fguuid:jgd2011.bl"><gml:patches><gml:PolygonPatch><gml:exterior><gml:Ring>
+      <gml:curveMember><gml:Curve><gml:segments><gml:LineStringSegment><gml:posList>35 139 36 140 36 139</gml:posList></gml:LineStringSegment></gml:segments></gml:Curve></gml:curveMember>
+      <gml:curveMember xlink:href="../lines/missing.xml#missing_member"/>
+    </gml:Ring></gml:exterior></gml:PolygonPatch></gml:patches></gml:Surface>
+  </area></AdmArea>
+</Dataset>"#;
+
+    let lines_path = "lines/FG-GML-544022-AdmBdry-20260101-0001.xml";
+    let areas_path = "areas/FG-GML-544022-AdmArea-20260101-0001.xml";
+
+    let ds = merge_fgd_gml_files(&[(lines_path, lines_xml), (areas_path, areas_xml)])
+        .expect("merge_fgd_gml_files");
+
+    assert_eq!(ds.feature_counts_by_file.get(lines_path), Some(&1));
+    assert_eq!(ds.feature_counts_by_file.get(areas_path), Some(&3));
+    assert_eq!(ds.skipped_features_by_file.get(lines_path), None);
+    assert_eq!(ds.skipped_features_by_file.get(areas_path), Some(&2));
+    // Only AdmBdry + area_ok should be drawn; area_broken and area_broken_member must be skipped.
+    assert_eq!(ds.features.len(), 2);
+
+    let area = ds
+        .features
+        .iter()
+        .find(|f| f.id.as_deref() == Some("area_ok"))
+        .expect("area_ok feature");
+    assert_eq!(area.source_file.as_deref(), Some(areas_path));
+    match &area.geometry {
+        GeoGeometry::Polygon {
+            exterior,
+            interiors,
+        } => {
+            assert!(interiors.is_empty());
+            assert_eq!(
+                exterior,
+                &vec![
+                    GeoCoord::xy(139.0, 35.0),
+                    GeoCoord::xy(140.0, 36.0),
+                    GeoCoord::xy(139.0, 36.0),
+                    GeoCoord::xy(139.0, 35.0),
+                ]
+            );
+        }
+        other => panic!("expected Polygon for area_ok, got {other:?}"),
+    }
+
+    assert!(
+        ds.diagnostics
+            .iter()
+            .any(|d| d.contains("missing.xml#does_not_exist")),
+        "expected unresolved diagnostic, got {:?}",
+        ds.diagnostics
+    );
+
+    // With include_empty_geometry, broken areas appear as GeoGeometry::Empty rather than partial polygons.
+    let opts = FgdGmlOptions::default().with_include_empty_geometry(true);
+    let ds_empty = merge_fgd_gml_files_with_options(
+        &[(lines_path, lines_xml), (areas_path, areas_xml)],
+        &opts,
+    )
+    .expect("merge with empty geometry");
+    assert_eq!(ds_empty.features.len(), 4);
+    let broken = ds_empty
+        .features
+        .iter()
+        .find(|f| f.id.as_deref() == Some("area_broken"))
+        .expect("area_broken retained");
+    assert_eq!(broken.geometry, GeoGeometry::Empty);
+}
+
+#[test]
+fn fgd_strict_srs_allowlist_and_gml_attribute_preservation() {
+    let curves_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Dataset xmlns="http://fgd.gsi.go.jp/spec/2008/FGD_GMLSchema"
+         xmlns:gml="http://www.opengis.net/gml/3.2">
+  <gml:Curve gml:id="c_1" srsName="fguuid:jgd2011.bl">
+    <gml:segments><gml:LineStringSegment><gml:posList>35.68 139.76 35.69 139.77</gml:posList></gml:LineStringSegment></gml:segments>
+  </gml:Curve>
+</Dataset>"#;
+
+    let features_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Dataset xmlns="http://fgd.gsi.go.jp/spec/2008/FGD_GMLSchema"
+         xmlns:gml="http://www.opengis.net/gml/3.2"
+         xmlns:xlink="http://www.w3.org/1999/xlink">
+  <BldA gml:id="K00001">
+    <fid>fgoid-10-1</fid>
+    <lfSpanFr gml:id="K00001-fr"><gml:timePosition>2016-05-01</gml:timePosition></lfSpanFr>
+    <devDate gml:id="K00001-dev"><gml:TimeInstant><gml:timePosition>2024-04-01</gml:timePosition></gml:TimeInstant></devDate>
+    <type>普通建物</type>
+    <area><gml:Surface srsName="jpsuuid:jgd2024.bl"><gml:patches><gml:PolygonPatch><gml:exterior><gml:LinearRing>
+      <gml:posList>35.68 139.76 35.68 139.77 35.69 139.77 35.68 139.76</gml:posList>
+    </gml:LinearRing></gml:exterior></gml:PolygonPatch></gml:patches></gml:Surface></area>
+  </BldA>
+  <RdEdg gml:id="K00002">
+    <loc><gml:OrientableCurve orientation="-"><gml:baseCurve xlink:href="curves.xml#c_1"/></gml:OrientableCurve></loc>
+  </RdEdg>
+</Dataset>"#
+        .as_bytes();
+
+    let opts = FgdGmlOptions::default()
+        .with_allowed_srs_names([
+            "fguuid:jgd2011.bl",
+            "fguuid:jgd2024.bl",
+            "jpsuuid:jgd2011.bl",
+            "jpsuuid:jgd2024.bl",
+        ])
+        .with_validate_srs(true)
+        .with_include_gml_attributes(true);
+
+    let ds = merge_fgd_gml_files_with_options(
+        &[("curves.xml", curves_xml), ("features.xml", features_xml)],
+        &opts,
+    )
+    .expect("allowed srs + gml attributes");
+
+    assert_eq!(ds.feature_counts_by_file.get("curves.xml"), Some(&0));
+    assert_eq!(ds.feature_counts_by_file.get("features.xml"), Some(&2));
+    assert_eq!(ds.features.len(), 2);
+
+    let bld = &ds.features[0];
+    assert_eq!(bld.source_file.as_deref(), Some("features.xml"));
+    assert_eq!(
+        bld.properties.get("gml:id").map(String::as_str),
+        Some("K00001")
+    );
+    assert_eq!(
+        bld.properties.get("srsName").map(String::as_str),
+        Some("jpsuuid:jgd2024.bl")
+    );
+    assert_eq!(
+        bld.properties.get("lfSpanFr").map(String::as_str),
+        Some("2016-05-01")
+    );
+    assert_eq!(
+        bld.properties.get("devDate").map(String::as_str),
+        Some("2024-04-01")
+    );
+    assert_eq!(
+        bld.properties.get("type").map(String::as_str),
+        Some("普通建物")
+    );
+
+    let rd = &ds.features[1];
+    assert_eq!(
+        rd.properties.get("gml:id").map(String::as_str),
+        Some("K00002")
+    );
+    assert_eq!(
+        rd.properties.get("srsName").map(String::as_str),
+        Some("fguuid:jgd2011.bl")
+    );
+
+    // Unlisted srsName must fail when allowed_srs_names is set.
+    let strict_only_2011 = FgdGmlOptions::default().with_allowed_srs_names(["fguuid:jgd2011.bl"]);
+    let err = merge_fgd_gml_files_with_options(
+        &[("curves.xml", curves_xml), ("features.xml", features_xml)],
+        &strict_only_2011,
+    )
+    .expect_err("unlisted srsName must fail");
+    assert!(err.to_string().contains("allowed_srs_names"), "err={err}");
+
+    // Missing srsName must fail when allowed_srs_names or validate_srs is set.
+    let no_srs_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Dataset xmlns="http://fgd.gsi.go.jp/spec/2008/FGD_GMLSchema" xmlns:gml="http://www.opengis.net/gml/3.2">
+  <ElevPt gml:id="p1"><pos><gml:Point><gml:pos>35.0 139.0</gml:pos></gml:Point></pos></ElevPt>
+</Dataset>"#;
+    let err_missing = parse_fgd_gml_with_options(no_srs_xml, &strict_only_2011)
+        .expect_err("missing srsName must fail with allowlist");
+    assert!(
+        err_missing.to_string().contains("missing srsName"),
+        "err={err_missing}"
+    );
+}
+
+#[test]
+fn landxml_tin_surf_type_invalid_point_ids_collinear_faces_and_parsed() {
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+  <Surfaces name="DesignGroup">
+    <Surface name="MainTin">
+      <Definition surfType="TIN">
+        <Pnts>
+          <P id="1">0.0 0.0 10.0</P>
+          <P id="2">10.0 0.0 10.0</P>
+          <P id="3">0.0 10.0 12.0</P>
+          <P id="4">5.0 0.0 10.0</P>
+          <P id="5">0.0 0.0 10.0</P>
+          <P id="6">2.0 4.0 6.0</P>
+          <P id="7">4.0 8.0 12.0</P>
+          <P id="8">6.0 12.0 18.0</P>
+          <P>1.0 2.0 3.0</P>
+          <P id="P_NON_INT">4.0 5.0 6.0</P>
+        </Pnts>
+        <Faces>
+          <F>1 2 3</F>
+          <F>1 4 2</F>
+          <F>1 5 3</F>
+          <F>6 7 8</F>
+          <F i="1">1 2 3</F>
+        </Faces>
+      </Definition>
+    </Surface>
+    <Surface name="RasterGrid">
+      <Definition surfType="grid">
+        <Pnts>
+          <P id="1">0.0 0.0 1.0</P>
+        </Pnts>
+      </Definition>
+    </Surface>
+  </Surfaces>
+</LandXML>"#;
+
+    // Default behavior still rejects missing/non-i64 <P id>.
+    assert!(parse_landxml(xml).is_err());
+
+    // Opt-in allow_invalid_point_ids counts missing/non-i64 <P id> into invalid_points,
+    // exposes surf_type on every surface, and counts collinear/coincident triangles in invalid_faces.
+    let opts_all = LandXmlOptions::default().with_allow_invalid_point_ids(true);
+    let model_all =
+        parse_landxml_with_options(xml, opts_all).expect("parse with invalid id opt-in");
+    assert_eq!(model_all.surfaces.len(), 2);
+    assert_eq!(model_all.surfaces[0].surf_type.as_deref(), Some("TIN"));
+    assert_eq!(model_all.surfaces[1].surf_type.as_deref(), Some("grid"));
+
+    let tin = &model_all.surfaces[0];
+    assert_eq!(tin.vertices.len(), 8);
+    assert_eq!(tin.invalid_points, 2);
+    assert_eq!(tin.triangles.len(), 1); // only 1-2-3 is non-degenerate
+    assert_eq!(tin.hidden_faces, 1);
+    assert_eq!(tin.invalid_faces, 3); // 1-4-2 collinear, 1-5-3 coincident, 6-7-8 3D collinear
+
+    // tin_surfaces_only filters out surfType="grid".
+    let opts_tin_only = opts_all.with_tin_surfaces_only(true);
+    let model_tin = parse_landxml_with_options(xml, opts_tin_only).expect("tin_surfaces_only");
+    assert_eq!(model_tin.surfaces.len(), 1);
+    assert_eq!(model_tin.surfaces[0].name, "MainTin");
+
+    // Pre-parsed entry point avoids double XML parsing and produces an identical model.
+    let prepared = PreparedXml::from_bytes(xml).expect("prepare");
+    let parsed = prepared.parse(xml).expect("parse");
+    let from_parsed = parse_landxml_parsed(&parsed, opts_tin_only).expect("parse_landxml_parsed");
+    assert_eq!(from_parsed, model_tin);
+
+    // Duplicate numeric <P id> still errors even when allow_invalid_point_ids is enabled.
+    let dup_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+  <Surfaces>
+    <Surface name="Dup">
+      <Definition surfType="TIN">
+        <Pnts>
+          <P id="1">0.0 0.0 0.0</P>
+          <P id="01">1.0 0.0 0.0</P>
+        </Pnts>
+      </Definition>
+    </Surface>
+  </Surfaces>
+</LandXML>"#;
+    let dup_err = parse_landxml_with_options(dup_xml, opts_all)
+        .expect_err("duplicate numeric P id must still fail");
+    assert!(dup_err.to_string().contains("duplicate"), "err={dup_err}");
+}
+
+#[test]
+fn plateau_citygml_year_of_construction_descendant_fallback() {
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0"
+                xmlns:bldg="http://www.opengis.net/citygml/building/2.0"
+                xmlns:uro="https://www.geospatial.jp/iur/uro/2.0"
+                xmlns:gml="http://www.opengis.net/gml">
+  <core:cityObjectMember>
+    <bldg:Building gml:id="bldg_nested_year">
+      <uro:buildingDetailAttribute>
+        <uro:BuildingDetailAttribute>
+          <bldg:yearOfConstruction>1998</bldg:yearOfConstruction>
+        </uro:BuildingDetailAttribute>
+      </uro:buildingDetailAttribute>
+    </bldg:Building>
+  </core:cityObjectMember>
+  <core:cityObjectMember>
+    <bldg:Building gml:id="bldg_direct_year">
+      <bldg:yearOfConstruction>2022</bldg:yearOfConstruction>
+      <uro:buildingDetailAttribute>
+        <uro:BuildingDetailAttribute>
+          <bldg:yearOfConstruction>1990</bldg:yearOfConstruction>
+        </uro:BuildingDetailAttribute>
+      </uro:buildingDetailAttribute>
+    </bldg:Building>
+  </core:cityObjectMember>
+</core:CityModel>"#;
+
+    let model = parse_plateau_citygml(xml).expect("parse_plateau_citygml");
+    assert_eq!(model.buildings.len(), 2);
+    assert_eq!(model.buildings[0].year_of_construction, Some(1998));
+    assert_eq!(model.buildings[1].year_of_construction, Some(2022));
+
+    let doc = inspect(xml).expect("inspect plateau");
+    let rows_text = doc
+        .sections
+        .iter()
+        .flat_map(|s| s.rows.iter().flatten())
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(rows_text.contains("1998"), "expected 1998 in {rows_text}");
+    assert!(rows_text.contains("2022"), "expected 2022 in {rows_text}");
 }

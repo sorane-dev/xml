@@ -84,8 +84,8 @@ pub use sorane_xml::{
     EtaxFormRef, EtaxTypedDocument, FgdGmlOptions, FieldEntry, FormatRegistry, GeoBounds, GeoCoord,
     GeoDataset, GeoFeature, GeoGeometry, GovDocument, GovXmlError, InspectOptions, JpPintInvoice,
     JpPintLine, JpPintParty, KeyValue, LandXmlAlignment, LandXmlAlignmentSegment, LandXmlCrossSect,
-    LandXmlCrossSectPoint, LandXmlModel, LandXmlPoint2d, LandXmlPoint3d, LandXmlProfile,
-    LandXmlProfileElement, LandXmlProfilePoint, LandXmlSpiral, LandXmlStaEquation,
+    LandXmlCrossSectPoint, LandXmlModel, LandXmlOptions, LandXmlPoint2d, LandXmlPoint3d,
+    LandXmlProfile, LandXmlProfileElement, LandXmlProfilePoint, LandXmlSpiral, LandXmlStaEquation,
     LandXmlTinSurface, LandXmlTinTriangle, Locale, MAX_DEM_TILES, PackageEntry, ParsedXml,
     PlateauBuilding, PlateauCityFeature, PlateauCityModel, PlateauFloodRisk, PreparedXml,
     ProcessDocumentOptions, ProcessedDocument, PublicTrustAnchor, PublicTrustPreset,
@@ -104,9 +104,10 @@ pub use sorane_xml::{
     merge_dem_tiles, merge_fgd_gml_files, merge_fgd_gml_files_with_options,
     moj_commercial_registration_anchors, parse_dem_tile, parse_dem_tile_with_options,
     parse_edinet_package_files, parse_etax_typed, parse_fgd_gml, parse_fgd_gml_with_options,
-    parse_jp_pint_invoice, parse_landxml, parse_landxml_with_options, parse_plateau_citygml,
-    parse_plateau_citygml_with_options, parse_xml_with_options, process_document,
-    process_document_json_string, render_isometric_svg, sha256_hex, sniff_head, validate_srs_name,
+    parse_jp_pint_invoice, parse_landxml, parse_landxml_parsed, parse_landxml_with_options,
+    parse_plateau_citygml, parse_plateau_citygml_with_options, parse_xml_with_options,
+    process_document, process_document_json_string, render_isometric_svg, sha256_hex, sniff_head,
+    validate_srs_name,
 };
 #[cfg(feature = "zip")]
 pub use sorane_xml::{

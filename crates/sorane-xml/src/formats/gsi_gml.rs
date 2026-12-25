@@ -895,10 +895,18 @@ fn format_svg_points(coords: &[(f64, f64)], to_svg: impl Fn(f64, f64) -> (f64, f
 
 use crate::geo_ir::{GeoBounds, GeoCoord, GeoDataset, GeoFeature, GeoGeometry};
 
-/// Ring coordinates or curve references extracted for an indexed surface patch.
+/// One ordered curve segment within an indexed surface ring.
+#[derive(Clone)]
+enum RingSegmentSpec {
+    Ref { href: String, reversed: bool },
+    Inline(Vec<GeoCoord>),
+}
+
+/// Ring coordinates or ordered curve segments extracted for an indexed surface patch.
 #[derive(Clone)]
 enum RingSpec {
-    Refs(Vec<String>),
+    Segments(Vec<RingSegmentSpec>),
+    Incomplete,
     Inline(Vec<GeoCoord>),
 }
 
@@ -989,9 +997,9 @@ fn srs_names_compatible(a: &str, b: &str) -> bool {
     canonical_srs_key(a) == canonical_srs_key(b)
 }
 
-/// Options controlling bounded XML limits and non-drawable feature handling for GSI FGD / DKGD /
-/// DKGNI / MLIT KSJ GML parsing and merging.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Options controlling bounded XML limits, CRS validation, attribute preservation, and
+/// non-drawable feature handling for GSI FGD / DKGD / DKGNI / MLIT KSJ GML parsing and merging.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FgdGmlOptions {
     /// Bounded XML parsing options (byte limit, node limit, DOCTYPE policy).
     pub xml_options: XmlParseOptions,
@@ -999,18 +1007,49 @@ pub struct FgdGmlOptions {
     /// [`GeoGeometry::Empty`] (preserving document order, IDs, layers, labels, and attributes)
     /// in addition to recording their per-file counts in [`GeoDataset::skipped_features_by_file`].
     pub include_empty_geometry: bool,
+    /// Optional case-insensitive allowlist of accepted `srsName` attribute values.
+    /// When `Some`, any unlisted `srsName` (or a dataset carrying no `srsName`) returns an error.
+    pub allowed_srs_names: Option<Vec<String>>,
+    /// When true, validate every `srsName` via [`validate_srs_name`] and reject missing or
+    /// unrecognized values with an error.
+    pub validate_srs: bool,
+    /// When true, preserve `gml:id`, `srsName`, and child elements wrapping `<gml:timePosition>`
+    /// (such as `lfSpanFr`, `lfSpanTo`, `devDate`) inside [`GeoFeature::properties`].
+    pub include_gml_attributes: bool,
 }
 
 impl FgdGmlOptions {
     /// Override the bounded [`XmlParseOptions`] used to decode and parse each GML file.
-    pub const fn with_xml_options(mut self, xml_options: XmlParseOptions) -> Self {
+    pub fn with_xml_options(mut self, xml_options: XmlParseOptions) -> Self {
         self.xml_options = xml_options;
         self
     }
 
     /// Control whether features lacking drawable geometry are retained as [`GeoGeometry::Empty`].
-    pub const fn with_include_empty_geometry(mut self, include_empty_geometry: bool) -> Self {
+    pub fn with_include_empty_geometry(mut self, include_empty_geometry: bool) -> Self {
         self.include_empty_geometry = include_empty_geometry;
+        self
+    }
+
+    /// Set a case-insensitive allowlist of permitted `srsName` attribute values.
+    pub fn with_allowed_srs_names(
+        mut self,
+        allowed: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.allowed_srs_names = Some(allowed.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Enable or disable strict built-in `srsName` validation via [`validate_srs_name`].
+    pub fn with_validate_srs(mut self, validate_srs: bool) -> Self {
+        self.validate_srs = validate_srs;
+        self
+    }
+
+    /// Control whether `gml:id`, `srsName`, and wrapped `<gml:timePosition>` elements are
+    /// preserved inside [`GeoFeature::properties`].
+    pub fn with_include_gml_attributes(mut self, include_gml_attributes: bool) -> Self {
+        self.include_gml_attributes = include_gml_attributes;
         self
     }
 }
@@ -1019,7 +1058,7 @@ impl From<XmlParseOptions> for FgdGmlOptions {
     fn from(xml_options: XmlParseOptions) -> Self {
         Self {
             xml_options,
-            include_empty_geometry: false,
+            ..Self::default()
         }
     }
 }
@@ -1049,8 +1088,8 @@ pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXml
 }
 
 /// Merge multiple FGD / KSJ GML files into a single [`GeoDataset`] with explicit [`FgdGmlOptions`]
-/// (including custom [`XmlParseOptions`] limits and optional retention of attribute-only features
-/// as [`GeoGeometry::Empty`]).
+/// (including custom [`XmlParseOptions`] limits, strict `srsName` allowlisting, GML attribute
+/// preservation, and optional retention of attribute-only features as [`GeoGeometry::Empty`]).
 pub fn merge_fgd_gml_files_with_options(
     files: &[(&str, &[u8])],
     options: &FgdGmlOptions,
@@ -1062,14 +1101,16 @@ pub fn merge_fgd_gml_files_with_options(
     }
 
     let mut geom_index: HashMap<String, CrossGeom> = HashMap::new();
+    let mut geom_srs_index: HashMap<String, String> = HashMap::new();
     let mut name: Option<String> = None;
     let mut srs_name: Option<String> = None;
     let mut source_files: Vec<String> = Vec::with_capacity(files.len());
+    let mut feature_counts_by_file: BTreeMap<String, usize> = BTreeMap::new();
     let mut skipped_features_by_file: BTreeMap<String, usize> = BTreeMap::new();
     let mut diagnostics: Vec<String> = Vec::new();
 
-    // Pass 1: index all geometry primitives across all files under both `#id` and `file#id`,
-    // and validate `srsName` attributes.
+    // Pass 1: index all geometry primitives across all files under `#id`, `base#id`, and
+    // `filename#id`, and validate `srsName` attributes.
     for &(filename, bytes) in files {
         source_files.push(filename.to_owned());
         let prepared = PreparedXml::from_bytes_with_options(bytes, options.xml_options)?;
@@ -1084,16 +1125,39 @@ pub fn merge_fgd_gml_files_with_options(
             if let Some(raw_srs) = node.attribute("srsName") {
                 let trimmed = raw_srs.trim();
                 if seen_file_srs.insert(trimmed.to_owned()) {
-                    if let Err(reason) = validate_srs_name(trimmed) {
+                    if let Some(ref allowlist) = options.allowed_srs_names
+                        && (trimmed.is_empty()
+                            || !allowlist
+                                .iter()
+                                .any(|a| a.trim().eq_ignore_ascii_case(trimmed)))
+                    {
+                        return Err(GovXmlError::XmlParse(format!(
+                            "{filename}: srsName `{trimmed}` is not in allowed_srs_names"
+                        )));
+                    }
+                    if options.validate_srs {
+                        validate_srs_name(trimmed).map_err(|reason| {
+                            GovXmlError::XmlParse(format!("{filename}: invalid srsName ({reason})"))
+                        })?;
+                    }
+                    let accepted_for_primary = if options.allowed_srs_names.is_some() {
+                        true
+                    } else if let Err(reason) = validate_srs_name(trimmed) {
                         diagnostics.push(format!("{filename}: invalid srsName ({reason})"));
-                    } else if let Some(ref primary) = srs_name {
-                        if !srs_names_compatible(primary, trimmed) {
-                            diagnostics.push(format!(
-                                "{filename}: mismatched srsName `{trimmed}` (expected `{primary}`)"
-                            ));
-                        }
+                        false
                     } else {
-                        srs_name = Some(trimmed.to_owned());
+                        true
+                    };
+                    if accepted_for_primary {
+                        if let Some(ref primary) = srs_name {
+                            if !srs_names_compatible(primary, trimmed) {
+                                diagnostics.push(format!(
+                                    "{filename}: mismatched srsName `{trimmed}` (expected `{primary}`)"
+                                ));
+                            }
+                        } else {
+                            srs_name = Some(trimmed.to_owned());
+                        }
                     }
                 }
             }
@@ -1110,7 +1174,7 @@ pub fn merge_fgd_gml_files_with_options(
                     .next()
                     .map(CrossGeom::Point),
                 "Curve" | "LineString" => {
-                    let cs = parse_node_coords(node, MAX_VERTICES_PER_GEOM * 4);
+                    let cs = parse_curve_coords(node, MAX_VERTICES_PER_GEOM * 4);
                     (!cs.is_empty()).then_some(CrossGeom::Curve(cs))
                 }
                 "OrientableCurve" => {
@@ -1127,7 +1191,7 @@ pub fn merge_fgd_gml_files_with_options(
                                 reversed,
                             })
                         } else {
-                            let mut cs = parse_node_coords(bc, MAX_VERTICES_PER_GEOM * 4);
+                            let mut cs = parse_curve_coords(bc, MAX_VERTICES_PER_GEOM * 4);
                             if reversed {
                                 cs.reverse();
                             }
@@ -1156,8 +1220,28 @@ pub fn merge_fgd_gml_files_with_options(
                     .entry(format!("{base}#{id}"))
                     .or_insert_with(|| prim.clone());
                 geom_index.entry(format!("{filename}#{id}")).or_insert(prim);
+
+                if let Some(node_srs) = node
+                    .attribute("srsName")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    geom_srs_index
+                        .entry(id.to_owned())
+                        .or_insert_with(|| node_srs.to_owned());
+                    geom_srs_index
+                        .entry(format!("{base}#{id}"))
+                        .or_insert_with(|| node_srs.to_owned());
+                    geom_srs_index
+                        .entry(format!("{filename}#{id}"))
+                        .or_insert_with(|| node_srs.to_owned());
+                }
             }
         }
+    }
+
+    if (options.allowed_srs_names.is_some() || options.validate_srs) && srs_name.is_none() {
+        return Err(GovXmlError::XmlParse("missing srsName attribute".into()));
     }
 
     // Pass 2: extract features across all files using the shared cross-file index.
@@ -1166,10 +1250,12 @@ pub fn merge_fgd_gml_files_with_options(
     let mut bounds: Option<GeoBounds> = None;
 
     for &(filename, bytes) in files {
+        feature_counts_by_file
+            .entry(filename.to_owned())
+            .or_insert(0);
         let prepared = PreparedXml::from_bytes_with_options(bytes, options.xml_options)?;
         let parsed = prepared.parse_with_options(bytes, options.xml_options)?;
         let root = parsed.root();
-        let base = filename.rsplit('/').next().unwrap_or(filename);
 
         let mut feature_nodes = Vec::new();
         for child in root.children().filter(Node::is_element) {
@@ -1203,10 +1289,14 @@ pub fn merge_fgd_gml_files_with_options(
             ) {
                 continue;
             }
+            *feature_counts_by_file
+                .entry(filename.to_owned())
+                .or_insert(0) += 1;
+
             let geometry = match extract_geo_feature_geometry(
                 node,
                 layer,
-                base,
+                filename,
                 &geom_index,
                 &mut diagnostics,
             ) {
@@ -1230,6 +1320,33 @@ pub fn merge_fgd_gml_files_with_options(
                     && let Some(val) = child.text().map(str::trim).filter(|s| !s.is_empty())
                 {
                     properties.insert(child.tag_name().name().to_owned(), val.to_owned());
+                }
+            }
+            if options.include_gml_attributes {
+                if let Some(id) = gml_id(node) {
+                    properties.insert("gml:id".to_owned(), id.to_owned());
+                }
+                if let Some(srs) = find_feature_srs_name(node, filename, &geom_srs_index) {
+                    properties.insert("srsName".to_owned(), srs);
+                }
+                for child in node.children().filter(Node::is_element) {
+                    let key = child.tag_name().name();
+                    if properties.contains_key(key) {
+                        continue;
+                    }
+                    if let Some(tp) = child
+                        .descendants()
+                        .find(|n| {
+                            n.is_element()
+                                && n.tag_name().name() == "timePosition"
+                                && n.children().all(|c| !c.is_element())
+                        })
+                        .and_then(|n| n.text())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        properties.insert(key.to_owned(), tp.to_owned());
+                    }
                 }
             }
             // Extract DKGNI / DKGD place name & annotation labels even when nested.
@@ -1259,6 +1376,7 @@ pub fn merge_fgd_gml_files_with_options(
                 id: gml_id(node).map(str::to_owned),
                 layer: layer.to_owned(),
                 label,
+                source_file: Some(filename.to_owned()),
                 geometry,
                 properties,
             });
@@ -1272,6 +1390,7 @@ pub fn merge_fgd_gml_files_with_options(
         layers: layers_set.into_iter().collect(),
         features,
         source_files,
+        feature_counts_by_file,
         skipped_features_by_file,
         diagnostics,
     })
@@ -1349,12 +1468,151 @@ pub fn parse_fgd_zip_with_options(
     merge_fgd_gml_files_with_options(&refs, options)
 }
 
-fn extract_ring_spec(ring_container: Node<'_, '_>) -> Option<RingSpec> {
-    let refs = collect_ring_curve_refs(ring_container);
-    if !refs.is_empty() {
-        return Some(RingSpec::Refs(refs));
+fn collect_curve_element_specs(
+    elem: Node<'_, '_>,
+    reversed: bool,
+    out: &mut Vec<RingSegmentSpec>,
+) -> bool {
+    match elem.tag_name().name() {
+        "OrientableCurve" => {
+            let rev = reversed
+                ^ elem
+                    .attribute("orientation")
+                    .is_some_and(|o| o.trim() == "-");
+            if let Some(bc) = elem
+                .children()
+                .find(|n| n.is_element() && n.tag_name().name() == "baseCurve")
+            {
+                if let Some(href) = xlink_href(bc) {
+                    out.push(RingSegmentSpec::Ref {
+                        href: href.to_owned(),
+                        reversed: rev,
+                    });
+                    return true;
+                }
+                if let Some(inner) = bc.children().find(Node::is_element) {
+                    return collect_curve_element_specs(inner, rev, out);
+                }
+                let mut cs = parse_curve_coords(bc, MAX_VERTICES_PER_GEOM * 4);
+                if cs.is_empty() {
+                    return false;
+                }
+                if rev {
+                    cs.reverse();
+                }
+                out.push(RingSegmentSpec::Inline(cs));
+                return true;
+            }
+            if let Some(href) = xlink_href(elem) {
+                out.push(RingSegmentSpec::Ref {
+                    href: href.to_owned(),
+                    reversed: rev,
+                });
+                return true;
+            }
+            false
+        }
+        "CompositeCurve" => {
+            let mut sub = Vec::new();
+            let mut found = false;
+            for child in elem.children().filter(Node::is_element) {
+                if child.tag_name().name() == "curveMember" {
+                    found = true;
+                    if !collect_curve_member_specs(child, false, &mut sub) {
+                        return false;
+                    }
+                }
+            }
+            if !found {
+                return false;
+            }
+            if reversed {
+                sub.reverse();
+                for seg in &mut sub {
+                    match seg {
+                        RingSegmentSpec::Ref { reversed: r, .. } => *r = !*r,
+                        RingSegmentSpec::Inline(cs) => cs.reverse(),
+                    }
+                }
+            }
+            out.extend(sub);
+            true
+        }
+        _ => {
+            if let Some(href) = xlink_href(elem) {
+                out.push(RingSegmentSpec::Ref {
+                    href: href.to_owned(),
+                    reversed,
+                });
+                return true;
+            }
+            let mut cs = parse_curve_coords(elem, MAX_VERTICES_PER_GEOM * 4);
+            if cs.is_empty() {
+                return false;
+            }
+            if reversed {
+                cs.reverse();
+            }
+            out.push(RingSegmentSpec::Inline(cs));
+            true
+        }
     }
-    let coords = parse_node_coords(ring_container, MAX_VERTICES_PER_GEOM * 4);
+}
+
+fn collect_curve_member_specs(
+    member: Node<'_, '_>,
+    reversed: bool,
+    out: &mut Vec<RingSegmentSpec>,
+) -> bool {
+    if let Some(href) = xlink_href(member) {
+        out.push(RingSegmentSpec::Ref {
+            href: href.to_owned(),
+            reversed,
+        });
+        return true;
+    }
+    if let Some(child) = member.children().find(Node::is_element) {
+        return collect_curve_element_specs(child, reversed, out);
+    }
+    false
+}
+
+fn extract_ring_spec(ring_container: Node<'_, '_>) -> Option<RingSpec> {
+    let ring_host = ring_container
+        .descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == "Ring")
+        .unwrap_or(ring_container);
+
+    let mut segs = Vec::new();
+    let mut found_member = false;
+    let mut incomplete = false;
+
+    for child in ring_host.children().filter(Node::is_element) {
+        match child.tag_name().name() {
+            "curveMember" => {
+                found_member = true;
+                if !collect_curve_member_specs(child, false, &mut segs) {
+                    incomplete = true;
+                }
+            }
+            "OrientableCurve" | "Curve" | "LineString" | "CompositeCurve" => {
+                found_member = true;
+                if !collect_curve_element_specs(child, false, &mut segs) {
+                    incomplete = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if found_member {
+        if incomplete || segs.is_empty() {
+            return Some(RingSpec::Incomplete);
+        }
+        return Some(RingSpec::Segments(segs));
+    }
+
+    let coords = parse_curve_coords(ring_container, MAX_VERTICES_PER_GEOM * 4);
     (coords.len() >= 3).then_some(RingSpec::Inline(coords))
 }
 
@@ -1400,49 +1658,114 @@ fn xlink_href<'a>(node: Node<'a, '_>) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
+fn resolve_relative_href_path(current_filename: &str, href_file: &str) -> String {
+    let current_norm = current_filename.replace('\\', "/");
+    let href_norm = href_file.replace('\\', "/");
+    let mut parts: Vec<&str> = Vec::new();
+    if !href_norm.starts_with('/')
+        && let Some((dir, _)) = current_norm.rsplit_once('/')
+    {
+        for seg in dir.split('/') {
+            if !seg.is_empty() && seg != "." {
+                parts.push(seg);
+            }
+        }
+    }
+    for seg in href_norm.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
+}
+
+fn lookup_cross_map<'a, T>(
+    href: &str,
+    current_filename: &str,
+    index: &'a HashMap<String, T>,
+) -> Option<&'a T> {
+    let current_base = current_filename
+        .rsplit('/')
+        .next()
+        .unwrap_or(current_filename);
+    if let Some(id) = href.strip_prefix('#') {
+        index
+            .get(&format!("{current_filename}#{id}"))
+            .or_else(|| index.get(&format!("{current_base}#{id}")))
+            .or_else(|| index.get(id))
+    } else if let Some((file, id)) = href.split_once('#') {
+        let resolved = resolve_relative_href_path(current_filename, file);
+        let base = file.rsplit('/').next().unwrap_or(file);
+        index
+            .get(&format!("{resolved}#{id}"))
+            .or_else(|| index.get(&format!("{file}#{id}")))
+            .or_else(|| index.get(&format!("{base}#{id}")))
+            .or_else(|| index.get(id))
+    } else {
+        index.get(href)
+    }
+}
+
 fn lookup_cross_geom<'a>(
     href: &str,
-    current_base: &str,
+    current_filename: &str,
     index: &'a HashMap<String, CrossGeom>,
 ) -> Option<&'a CrossGeom> {
-    let key = if let Some(id) = href.strip_prefix('#') {
-        if index.contains_key(&format!("{current_base}#{id}")) {
-            format!("{current_base}#{id}")
-        } else {
-            id.to_owned()
+    lookup_cross_map(href, current_filename, index)
+}
+
+fn find_feature_srs_name(
+    node: Node<'_, '_>,
+    current_filename: &str,
+    geom_srs_index: &HashMap<String, String>,
+) -> Option<String> {
+    if let Some(srs) = node
+        .attribute("srsName")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(srs.to_owned());
+    }
+    for desc in node.descendants().filter(Node::is_element) {
+        if let Some(srs) = desc
+            .attribute("srsName")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(srs.to_owned());
         }
-    } else if let Some((file, id)) = href.split_once('#') {
-        let base = file.rsplit('/').next().unwrap_or(file);
-        if index.contains_key(&format!("{file}#{id}")) {
-            format!("{file}#{id}")
-        } else if index.contains_key(&format!("{base}#{id}")) {
-            format!("{base}#{id}")
-        } else {
-            id.to_owned()
+    }
+    for desc in node.descendants().filter(Node::is_element) {
+        if let Some(href) = xlink_href(desc)
+            && let Some(srs) = lookup_cross_map(href, current_filename, geom_srs_index)
+        {
+            return Some(srs.clone());
         }
-    } else {
-        href.to_owned()
-    };
-    index.get(&key)
+    }
+    None
 }
 
 fn resolve_curve_ref(
     href: &str,
-    current_base: &str,
+    current_filename: &str,
     index: &HashMap<String, CrossGeom>,
     depth: usize,
 ) -> Option<Vec<GeoCoord>> {
     if depth > 8 {
         return None;
     }
-    match lookup_cross_geom(href, current_base, index)? {
+    match lookup_cross_geom(href, current_filename, index)? {
         CrossGeom::Curve(cs) => Some(cs.clone()),
         CrossGeom::Point(c) => Some(vec![*c]),
         CrossGeom::OrientableCurve {
             href: inner_href,
             reversed,
         } => {
-            let mut cs = resolve_curve_ref(inner_href, current_base, index, depth + 1)?;
+            let mut cs = resolve_curve_ref(inner_href, current_filename, index, depth + 1)?;
             if *reversed {
                 cs.reverse();
             }
@@ -1454,17 +1777,39 @@ fn resolve_curve_ref(
 
 fn resolve_ring_spec(
     spec: &RingSpec,
-    current_base: &str,
+    current_filename: &str,
     index: &HashMap<String, CrossGeom>,
+    diagnostics: &mut Vec<String>,
 ) -> Vec<GeoCoord> {
     match spec {
+        RingSpec::Incomplete => Vec::new(),
         RingSpec::Inline(coords) => coords.clone(),
-        RingSpec::Refs(refs) => {
-            let segs: Vec<Vec<GeoCoord>> = refs
-                .iter()
-                .filter_map(|r| resolve_curve_ref(r, current_base, index, 0))
-                .collect();
-            stitch_ring_segments(segs)
+        RingSpec::Segments(segments) => {
+            let mut resolved = Vec::with_capacity(segments.len());
+            for seg in segments {
+                match seg {
+                    RingSegmentSpec::Inline(cs) => {
+                        if cs.is_empty() {
+                            return Vec::new();
+                        }
+                        resolved.push(cs.clone());
+                    }
+                    RingSegmentSpec::Ref { href, reversed } => {
+                        if let Some(mut cs) = resolve_curve_ref(href, current_filename, index, 0)
+                            && !cs.is_empty()
+                        {
+                            if *reversed {
+                                cs.reverse();
+                            }
+                            resolved.push(cs);
+                        } else {
+                            diagnostics.push(format!("unresolved ring curve href: {href}"));
+                            return Vec::new();
+                        }
+                    }
+                }
+            }
+            stitch_ring_segments(resolved)
         }
     }
 }
@@ -1494,18 +1839,6 @@ fn polygons_to_geometry(
     }
 }
 
-fn collect_ring_curve_refs(container: Node<'_, '_>) -> Vec<String> {
-    let mut out = Vec::new();
-    for node in container.descendants().filter(Node::is_element) {
-        if matches!(node.tag_name().name(), "curveMember" | "baseCurve")
-            && let Some(href) = xlink_href(node)
-        {
-            out.push(href.to_owned());
-        }
-    }
-    out
-}
-
 fn stitch_ring_segments(segments: Vec<Vec<GeoCoord>>) -> Vec<GeoCoord> {
     let mut ring: Vec<GeoCoord> = Vec::new();
     for seg in segments {
@@ -1524,7 +1857,7 @@ fn stitch_ring_segments(segments: Vec<Vec<GeoCoord>>) -> Vec<GeoCoord> {
 fn extract_geo_feature_geometry(
     node: Node<'_, '_>,
     layer: &str,
-    current_base: &str,
+    current_filename: &str,
     index: &HashMap<String, CrossGeom>,
     diagnostics: &mut Vec<String>,
 ) -> Option<GeoGeometry> {
@@ -1546,20 +1879,18 @@ fn extract_geo_feature_geometry(
                 }
             }
             if let Some(ext) = ext_node {
-                let exterior = resolve_ring_node(ext, current_base, index, diagnostics);
+                let exterior = resolve_ring_node(ext, current_filename, index, diagnostics);
                 if exterior.len() >= 3 {
                     let interiors = int_nodes
                         .into_iter()
-                        .map(|n| resolve_ring_node(n, current_base, index, diagnostics))
+                        .map(|n| resolve_ring_node(n, current_filename, index, diagnostics))
                         .filter(|r| r.len() >= 3)
                         .collect();
                     resolved.push((exterior, interiors));
                 }
             }
         }
-        if let Some(geom) = polygons_to_geometry(resolved) {
-            return Some(geom);
-        }
+        return polygons_to_geometry(resolved);
     }
 
     // 1b. Check Surface / Polygon with exterior/interior Ring -> curveMember (including OrientableCurve)
@@ -1573,11 +1904,11 @@ fn extract_geo_feature_geometry(
         }
     }
     if let Some(ext) = ext_node {
-        let exterior = resolve_ring_node(ext, current_base, index, diagnostics);
+        let exterior = resolve_ring_node(ext, current_filename, index, diagnostics);
         if exterior.len() >= 3 {
             let interiors = int_nodes
                 .into_iter()
-                .map(|n| resolve_ring_node(n, current_base, index, diagnostics))
+                .map(|n| resolve_ring_node(n, current_filename, index, diagnostics))
                 .filter(|r| r.len() >= 3)
                 .collect();
             return Some(GeoGeometry::Polygon {
@@ -1585,6 +1916,7 @@ fn extract_geo_feature_geometry(
                 interiors,
             });
         }
+        return None;
     }
 
     // 2. Direct OrientableCurve child
@@ -1598,29 +1930,30 @@ fn extract_geo_feature_geometry(
             .find(|n| n.is_element() && n.tag_name().name() == "baseCurve")
         {
             if let Some(href) = xlink_href(bc) {
-                if let Some(mut cs) = resolve_curve_ref(href, current_base, index, 0) {
+                if let Some(mut cs) = resolve_curve_ref(href, current_filename, index, 0) {
                     if reversed {
                         cs.reverse();
                     }
                     return Some(GeoGeometry::LineString(cs));
                 }
                 diagnostics.push(format!("unresolved OrientableCurve xlink:href: {href}"));
-            } else {
-                let mut cs = parse_node_coords(bc, MAX_VERTICES_PER_GEOM * 4);
-                if reversed {
-                    cs.reverse();
-                }
-                if !cs.is_empty() {
-                    return Some(GeoGeometry::LineString(cs));
-                }
+                return None;
+            }
+            let mut cs = parse_curve_coords(bc, MAX_VERTICES_PER_GEOM * 4);
+            if reversed {
+                cs.reverse();
+            }
+            if !cs.is_empty() {
+                return Some(GeoGeometry::LineString(cs));
             }
         }
+        return None;
     }
 
     // 3. Direct xlink:href references on geometry properties (KSJ / FGD)
     for desc in node.descendants().filter(Node::is_element) {
         if let Some(href) = xlink_href(desc) {
-            if let Some(cs) = resolve_curve_ref(href, current_base, index, 0) {
+            if let Some(cs) = resolve_curve_ref(href, current_filename, index, 0) {
                 return Some(match default_geom_kind(layer) {
                     GeomKind::Polygon if cs.len() >= 3 => GeoGeometry::Polygon {
                         exterior: cs,
@@ -1630,24 +1963,24 @@ fn extract_geo_feature_geometry(
                     _ => GeoGeometry::LineString(cs),
                 });
             }
-            if let Some(CrossGeom::Surface(patches)) = lookup_cross_geom(href, current_base, index)
+            if let Some(CrossGeom::Surface(patches)) =
+                lookup_cross_geom(href, current_filename, index)
             {
                 let mut resolved = Vec::new();
                 for patch in patches {
-                    let ext_ring = resolve_ring_spec(&patch.exterior, current_base, index);
+                    let ext_ring =
+                        resolve_ring_spec(&patch.exterior, current_filename, index, diagnostics);
                     if ext_ring.len() >= 3 {
                         let int_rings = patch
                             .interiors
                             .iter()
-                            .map(|r| resolve_ring_spec(r, current_base, index))
+                            .map(|r| resolve_ring_spec(r, current_filename, index, diagnostics))
                             .filter(|r| r.len() >= 3)
                             .collect();
                         resolved.push((ext_ring, int_rings));
                     }
                 }
-                if let Some(geom) = polygons_to_geometry(resolved) {
-                    return Some(geom);
-                }
+                return polygons_to_geometry(resolved);
             }
             diagnostics.push(format!("unresolved xlink:href: {href}"));
         }
@@ -1671,60 +2004,54 @@ fn extract_geo_feature_geometry(
 
 fn resolve_ring_node(
     ring_container: Node<'_, '_>,
-    current_base: &str,
+    current_filename: &str,
     index: &HashMap<String, CrossGeom>,
     diagnostics: &mut Vec<String>,
 ) -> Vec<GeoCoord> {
+    let Some(spec) = extract_ring_spec(ring_container) else {
+        return Vec::new();
+    };
+    resolve_ring_spec(&spec, current_filename, index, diagnostics)
+}
+
+fn parse_curve_coords(node: Node<'_, '_>, max_pts: usize) -> Vec<GeoCoord> {
     let mut segs: Vec<Vec<GeoCoord>> = Vec::new();
-    let mut found_member = false;
-    for desc in ring_container.descendants().filter(Node::is_element) {
-        let local = desc.tag_name().name();
-        if local == "OrientableCurve" {
-            found_member = true;
-            let reversed = desc
-                .attribute("orientation")
-                .is_some_and(|o| o.trim() == "-");
-            if let Some(bc) = desc
-                .children()
-                .find(|n| n.is_element() && n.tag_name().name() == "baseCurve")
-            {
-                if let Some(href) = xlink_href(bc) {
-                    if let Some(mut cs) = resolve_curve_ref(href, current_base, index, 0) {
-                        if reversed {
-                            cs.reverse();
-                        }
-                        segs.push(cs);
-                    } else {
-                        diagnostics.push(format!("unresolved ring OrientableCurve href: {href}"));
-                    }
-                } else {
-                    let mut cs = parse_node_coords(bc, MAX_VERTICES_PER_GEOM * 4);
-                    if reversed {
-                        cs.reverse();
-                    }
-                    if !cs.is_empty() {
-                        segs.push(cs);
-                    }
-                }
-            }
-        } else if local == "curveMember" {
-            found_member = true;
-            if let Some(href) = xlink_href(desc) {
-                if let Some(cs) = resolve_curve_ref(href, current_base, index, 0) {
-                    segs.push(cs);
-                } else {
-                    diagnostics.push(format!("unresolved ring curveMember href: {href}"));
-                }
+    let mut remaining = max_pts;
+    for pl in node
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "posList")
+    {
+        if remaining == 0 {
+            break;
+        }
+        if let Some(text) = pl.text() {
+            let dim = parse_srs_dim(pl).unwrap_or(2);
+            let pts = parse_geo_coords_lat_lon(text, dim, remaining);
+            if !pts.is_empty() {
+                remaining = remaining.saturating_sub(pts.len());
+                segs.push(pts);
             }
         }
     }
-    if !found_member || segs.is_empty() {
-        let inline = parse_node_coords(ring_container, MAX_VERTICES_PER_GEOM * 4);
-        if !inline.is_empty() {
-            return inline;
+    if !segs.is_empty() {
+        return stitch_ring_segments(segs);
+    }
+    let mut pos_pts = Vec::new();
+    for pos in node.descendants().filter(|n| {
+        n.is_element()
+            && n.tag_name().name() == "pos"
+            && n.children().all(|c| !c.is_element())
+            && n.text().is_some_and(|t| !t.trim().is_empty())
+    }) {
+        if pos_pts.len() >= max_pts {
+            break;
+        }
+        if let Some(text) = pos.text() {
+            let dim = parse_srs_dim(pos).unwrap_or(2);
+            pos_pts.extend(parse_geo_coords_lat_lon(text, dim, 1));
         }
     }
-    stitch_ring_segments(segs)
+    pos_pts
 }
 
 fn parse_node_coords(node: Node<'_, '_>, max_pts: usize) -> Vec<GeoCoord> {

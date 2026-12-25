@@ -100,8 +100,9 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
                     .unwrap_or_else(|| "-".into());
                 let storeys =
                     direct_child_text(obj, "storeysAboveGround").unwrap_or_else(|| "-".into());
-                let year =
-                    direct_child_text(obj, "yearOfConstruction").unwrap_or_else(|| "-".into());
+                let year = direct_child_text(obj, "yearOfConstruction")
+                    .or_else(|| first_descendant_text(obj, "yearOfConstruction"))
+                    .unwrap_or_else(|| "-".into());
                 let mut details = Vec::new();
                 if let Some(bd) = extract_building_detail(obj) {
                     details.push(bd);
@@ -902,6 +903,7 @@ pub fn parse_plateau_citygml_with_options(
                     .and_then(|s| s.parse::<f64>().ok())
                     .filter(|v| v.is_finite() && *v >= 0.0);
                 let year_of_construction = direct_child_text(obj, "yearOfConstruction")
+                    .or_else(|| first_descendant_text(obj, "yearOfConstruction"))
                     .and_then(|s| s.parse::<u32>().ok());
                 let structure_type = first_descendant_text(obj, "buildingStructureType");
                 let roof_edge_area_m2 = first_descendant_text(obj, "buildingRoofEdgeArea")

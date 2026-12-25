@@ -1039,13 +1039,16 @@ pub struct LandXmlTinTriangle {
     pub v3: usize,
 }
 
-/// Structured 3D TIN surface mesh extracted from `<Surface>/<Definition type="TIN">`.
+/// Structured 3D TIN surface mesh extracted from `<Surface>/<Definition surfType="TIN">`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LandXmlTinSurface {
     pub name: String,
     /// Optional `name` attribute of the enclosing `<Surfaces name="...">` group element.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_name: Option<String>,
+    /// Optional `surfType` attribute on `<Definition surfType="...">` (e.g. `"TIN"`, `"grid"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surf_type: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vertices: Vec<LandXmlPoint3d>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1054,13 +1057,13 @@ pub struct LandXmlTinSurface {
     pub min_elevation: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_elevation: Option<f64>,
-    /// Number of `<P>` elements skipped because their coordinate text was missing or non-finite.
+    /// Number of `<P>` elements skipped because their ID or coordinate text was invalid or non-finite.
     #[serde(default)]
     pub invalid_points: usize,
     /// Number of hidden `<F i="1">` faces skipped.
     #[serde(default)]
     pub hidden_faces: usize,
-    /// Number of visible `<F>` faces skipped due to malformed, missing, or degenerate vertex IDs.
+    /// Number of visible `<F>` faces skipped due to malformed, missing, duplicate, or collinear vertex IDs.
     #[serde(default)]
     pub invalid_faces: usize,
 }
@@ -1081,19 +1084,82 @@ pub struct LandXmlModel {
     pub surfaces: Vec<LandXmlTinSurface>,
 }
 
+/// Options controlling bounded XML limits and TIN surface parsing for LandXML 1.2 / J-LandXML.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct LandXmlOptions {
+    /// Bounded XML parsing options (byte limit, node limit, DOCTYPE policy).
+    pub xml_options: XmlParseOptions,
+    /// When true, only `<Surface>/<Definition>` elements with `surfType="TIN"` (case-insensitive)
+    /// are included in [`LandXmlModel::surfaces`]; non-TIN definitions (such as `surfType="grid"`)
+    /// are skipped.
+    pub tin_surfaces_only: bool,
+    /// When true, `<P>` elements missing an `id` attribute or carrying a non-`i64` `id` are
+    /// counted in [`LandXmlTinSurface::invalid_points`] instead of returning an error.
+    /// Duplicate numeric `<P id="...">` values still return an error.
+    pub allow_invalid_point_ids: bool,
+}
+
+impl LandXmlOptions {
+    /// Override the bounded [`XmlParseOptions`] used to decode and parse the LandXML document.
+    pub const fn with_xml_options(mut self, xml_options: XmlParseOptions) -> Self {
+        self.xml_options = xml_options;
+        self
+    }
+
+    /// Control whether non-TIN `<Definition surfType="...">` surfaces (e.g. `"grid"`) are skipped.
+    pub const fn with_tin_surfaces_only(mut self, tin_surfaces_only: bool) -> Self {
+        self.tin_surfaces_only = tin_surfaces_only;
+        self
+    }
+
+    /// Control whether `<P>` elements missing an `id` or carrying a non-`i64` `id` are counted in
+    /// [`LandXmlTinSurface::invalid_points`] instead of returning an error.
+    pub const fn with_allow_invalid_point_ids(mut self, allow_invalid_point_ids: bool) -> Self {
+        self.allow_invalid_point_ids = allow_invalid_point_ids;
+        self
+    }
+}
+
+impl From<XmlParseOptions> for LandXmlOptions {
+    fn from(xml_options: XmlParseOptions) -> Self {
+        Self {
+            xml_options,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<&LandXmlOptions> for LandXmlOptions {
+    fn from(options: &LandXmlOptions) -> Self {
+        *options
+    }
+}
+
 /// Parse a LandXML 1.2 / J-LandXML file into a structured [`LandXmlModel`].
 pub fn parse_landxml(data: &[u8]) -> Result<LandXmlModel, GovXmlError> {
-    parse_landxml_with_options(data, XmlParseOptions::default())
+    parse_landxml_with_options(data, LandXmlOptions::default())
 }
 
 /// Parse a LandXML 1.2 / J-LandXML file into a structured [`LandXmlModel`] using explicit
-/// [`XmlParseOptions`] (e.g. expanded `max_bytes` / `max_nodes` for large TIN meshes).
+/// [`LandXmlOptions`] or [`XmlParseOptions`] (e.g. expanded `max_bytes` / `max_nodes` for large
+/// TIN meshes, `tin_surfaces_only`, or `allow_invalid_point_ids`).
 pub fn parse_landxml_with_options(
     data: &[u8],
-    options: XmlParseOptions,
+    options: impl Into<LandXmlOptions>,
 ) -> Result<LandXmlModel, GovXmlError> {
-    let prepared = PreparedXml::from_bytes_with_options(data, options)?;
-    let parsed = prepared.parse_with_options(data, options)?;
+    let options = options.into();
+    let prepared = PreparedXml::from_bytes_with_options(data, options.xml_options)?;
+    let parsed = prepared.parse_with_options(data, options.xml_options)?;
+    parse_landxml_parsed(&parsed, options)
+}
+
+/// Parse a pre-parsed [`ParsedXml`] LandXML 1.2 / J-LandXML document into a structured
+/// [`LandXmlModel`] without re-parsing XML bytes.
+pub fn parse_landxml_parsed(
+    parsed: &ParsedXml<'_>,
+    options: impl Into<LandXmlOptions>,
+) -> Result<LandXmlModel, GovXmlError> {
+    let options = options.into();
     let root = parsed.root();
 
     let version = root.attribute("version").unwrap_or("1.2").trim().to_owned();
@@ -1381,6 +1447,18 @@ pub fn parse_landxml_with_options(
         else {
             continue;
         };
+        let surf_type = def
+            .attribute("surfType")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if options.tin_surfaces_only
+            && !surf_type
+                .as_deref()
+                .is_some_and(|t| t.eq_ignore_ascii_case("TIN"))
+        {
+            continue;
+        }
         let mut vertices = Vec::new();
         let mut seen_ids: HashSet<i64> = HashSet::new();
         let mut id_to_idx: HashMap<i64, usize> = HashMap::new();
@@ -1397,15 +1475,26 @@ pub fn parse_landxml_with_options(
                 .filter(|n| n.is_element() && n.tag_name().name() == "P")
             {
                 let Some(id) = p.attribute("id").map(str::trim).filter(|s| !s.is_empty()) else {
+                    if options.allow_invalid_point_ids {
+                        invalid_points += 1;
+                        continue;
+                    }
                     return Err(GovXmlError::XmlParse(format!(
                         "surface `{name}`: <P> element missing required `id` attribute"
                     )));
                 };
-                let num_id = id.parse::<i64>().map_err(|_| {
-                    GovXmlError::XmlParse(format!(
-                        "surface `{name}`: invalid non-i64 <P id=\"{id}\">"
-                    ))
-                })?;
+                let num_id = match id.parse::<i64>() {
+                    Ok(v) => v,
+                    Err(_) => {
+                        if options.allow_invalid_point_ids {
+                            invalid_points += 1;
+                            continue;
+                        }
+                        return Err(GovXmlError::XmlParse(format!(
+                            "surface `{name}`: invalid non-i64 <P id=\"{id}\">"
+                        )));
+                    }
+                };
                 if !seen_ids.insert(num_id) {
                     return Err(GovXmlError::XmlParse(format!(
                         "surface `{name}`: duplicate <P id=\"{num_id}\">"
@@ -1484,6 +1573,7 @@ pub fn parse_landxml_with_options(
                     && v1 != v2
                     && v2 != v3
                     && v1 != v3
+                    && !is_degenerate_triangle(&vertices[v1], &vertices[v2], &vertices[v3])
                 {
                     triangles.push(LandXmlTinTriangle { v1, v2, v3 });
                 } else {
@@ -1495,6 +1585,7 @@ pub fn parse_landxml_with_options(
         surfaces.push(LandXmlTinSurface {
             name,
             group_name,
+            surf_type,
             vertices,
             triangles,
             min_elevation: min_z.is_finite().then_some(min_z),
@@ -1513,6 +1604,27 @@ pub fn parse_landxml_with_options(
         alignments,
         surfaces,
     })
+}
+
+fn is_degenerate_triangle(p1: &LandXmlPoint3d, p2: &LandXmlPoint3d, p3: &LandXmlPoint3d) -> bool {
+    let dn1 = p2.northing - p1.northing;
+    let de1 = p2.easting - p1.easting;
+    let dz1 = p2.elevation - p1.elevation;
+    let dn2 = p3.northing - p1.northing;
+    let de2 = p3.easting - p1.easting;
+    let dz2 = p3.elevation - p1.elevation;
+
+    let len1_sq = dn1 * dn1 + de1 * de1 + dz1 * dz1;
+    let len2_sq = dn2 * dn2 + de2 * de2 + dz2 * dz2;
+    if !len1_sq.is_finite() || !len2_sq.is_finite() || len1_sq == 0.0 || len2_sq == 0.0 {
+        return true;
+    }
+
+    let cx = de1 * dz2 - dz1 * de2;
+    let cy = dz1 * dn2 - dn1 * dz2;
+    let cz = dn1 * de2 - de1 * dn2;
+    let cross_sq = cx * cx + cy * cy + cz * cz;
+    !cross_sq.is_finite() || cross_sq <= 1e-24 * len1_sq * len2_sq
 }
 
 fn extract_alignment_profiles(align: Node<'_, '_>) -> Vec<LandXmlProfile> {

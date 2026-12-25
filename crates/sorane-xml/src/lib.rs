@@ -105,8 +105,9 @@ pub use formats::edinet_xbrl::{
 };
 #[cfg(feature = "zip")]
 pub use formats::egov::{
-    inspect_zip, inspect_zip_with_inspect_options, inspect_zip_with_registry,
-    inspect_zip_with_registry_and_options,
+    ZipPackageKind, classify_zip_package, inspect_zip, inspect_zip_with_inspect_options,
+    inspect_zip_with_registry, inspect_zip_with_registry_and_options, is_egov_zip,
+    is_excluded_container_entry, is_official_xml_package_zip,
 };
 #[cfg(feature = "jp-gov")]
 pub use formats::etax::{EtaxFormRef, EtaxTypedDocument, parse_etax_typed};

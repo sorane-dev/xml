@@ -347,6 +347,72 @@ pub fn is_zip_bytes(data: &[u8]) -> bool {
     data.starts_with(&LFH_SIG)
 }
 
+/// Scan Central Directory entry names without enforcing entry/size/encryption limits
+/// or decompressing payloads, returning `true` if any non-directory entry matches `predicate`.
+///
+/// Returns `false` if the input is not a valid ZIP or its Central Directory is truncated/malformed.
+pub(crate) fn cd_has_entry(data: &[u8], mut predicate: impl FnMut(&str) -> bool) -> bool {
+    if !data.starts_with(&LFH_SIG) && !data.starts_with(&EOCD_SIG) {
+        return false;
+    }
+    let Some(eocd_pos) = find_eocd(data) else {
+        return false;
+    };
+    if eocd_pos + 22 > data.len() {
+        return false;
+    }
+    let disk_number = read_u16(data, eocd_pos + 4);
+    let cd_disk = read_u16(data, eocd_pos + 6);
+    let disk_entries = read_u16(data, eocd_pos + 8) as usize;
+    let total_entries = read_u16(data, eocd_pos + 10) as usize;
+    if disk_number != 0 || cd_disk != 0 || disk_entries != total_entries {
+        return false;
+    }
+    let cd_size = read_u32(data, eocd_pos + 12) as usize;
+    let cd_offset = read_u32(data, eocd_pos + 16) as usize;
+    let Some(cd_end) = cd_offset.checked_add(cd_size) else {
+        return false;
+    };
+    if cd_end > eocd_pos || cd_end > data.len() {
+        return false;
+    }
+
+    let mut pos = cd_offset;
+    for _ in 0..total_entries {
+        if pos + 46 > cd_end || data[pos..pos + 4] != CD_SIG {
+            return false;
+        }
+        let flags = read_u16(data, pos + 8);
+        let name_len = read_u16(data, pos + 28) as usize;
+        let extra_len = read_u16(data, pos + 30) as usize;
+        let comment_len = read_u16(data, pos + 32) as usize;
+        let meta_end = pos + 46;
+        let Some(name_end) = meta_end.checked_add(name_len) else {
+            return false;
+        };
+        let Some(next_pos) = name_end
+            .checked_add(extra_len)
+            .and_then(|v| v.checked_add(comment_len))
+        else {
+            return false;
+        };
+        if next_pos > cd_end {
+            return false;
+        }
+        let raw_name = &data[meta_end..name_end];
+        let decoded = decode_entry_name(raw_name, (flags & UTF8_FLAG) != 0);
+        let is_dir = decoded.ends_with('/') || decoded.ends_with('\\');
+        if !is_dir {
+            let normalized = normalize_entry_path(&decoded, false).unwrap_or(decoded);
+            if predicate(&normalized) {
+                return true;
+            }
+        }
+        pos = next_pos;
+    }
+    false
+}
+
 pub(crate) fn nested_zip_stem(path: &str) -> Option<&str> {
     let (stem, extension) = path.rsplit_once('.')?;
     extension.eq_ignore_ascii_case("zip").then_some(stem)

@@ -11,8 +11,8 @@ use crate::{
     error::GovXmlError,
     ir::{DocKind, FieldEntry, GovDocument, KeyValue, TableSection},
     xml_util::{
-        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, escape_xml, looks_like_xml, sniff_head,
-        truncate_chars,
+        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, XmlParseOptions, escape_xml, looks_like_xml,
+        sniff_head, truncate_chars,
     },
 };
 
@@ -517,7 +517,10 @@ fn decode_usage_code(code: &str) -> String {
 fn city_object_label(tag: &str) -> &str {
     match tag {
         "Building" => "建築物",
+        "BuildingPart" => "建築物部分",
         "Road" => "道路",
+        "TrafficArea" => "交通領域",
+        "AuxiliaryTrafficArea" => "補助交通領域",
         "Bridge" => "橋梁",
         "Tunnel" => "トンネル",
         "LandUse" => "土地利用",
@@ -526,7 +529,7 @@ fn city_object_label(tag: &str) -> &str {
         "Vegetation" | "SolitaryVegetationObject" | "PlantCover" => "植生",
         "CityFurniture" => "都市設備",
         "GenericCityObject" => "汎用都市オブジェクト",
-        "FloodingRisk" => "浸水想定区域",
+        "FloodingRisk" | "RiverFloodingRisk" => "浸水想定区域",
         other => other,
     }
 }
@@ -802,12 +805,13 @@ pub struct PlateauBuilding {
     pub footprint: Vec<(f64, f64)>,
 }
 
-/// Typed representation of a non-`Building` major CityGML / PLATEAU city object
-/// (`Road`, `LandUse`, `WaterBody`, `Bridge`, or `BuildingPart`).
+/// Typed representation of a non-`Building` CityGML / PLATEAU city object
+/// (`Road`, `LandUse`, `WaterBody`, `Bridge`, `BuildingPart`, `SolitaryVegetationObject`,
+/// `PlantCover`, `TrafficArea`, `AuxiliaryTrafficArea`, `FloodingRisk`, `RiverFloodingRisk`, etc.).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlateauCityFeature {
     pub id: String,
-    /// CityGML element local name (e.g. `"Road"`, `"LandUse"`, `"WaterBody"`, `"Bridge"`, `"BuildingPart"`).
+    /// CityGML element local name (e.g. `"Road"`, `"LandUse"`, `"SolitaryVegetationObject"`, `"RiverFloodingRisk"`).
     pub kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -853,8 +857,17 @@ pub struct PlateauCityModel {
 
 /// Parse a PLATEAU / CityGML 2.0 or 3.0 XML document into a typed [`PlateauCityModel`].
 pub fn parse_plateau_citygml(data: &[u8]) -> Result<PlateauCityModel, GovXmlError> {
-    let prepared = PreparedXml::from_bytes(data)?;
-    let parsed = prepared.parse(data)?;
+    parse_plateau_citygml_with_options(data, XmlParseOptions::default())
+}
+
+/// Parse a PLATEAU / CityGML 2.0 or 3.0 XML document into a typed [`PlateauCityModel`] using
+/// explicit [`XmlParseOptions`] (e.g. expanded `max_bytes` / `max_nodes` for large city tiles).
+pub fn parse_plateau_citygml_with_options(
+    data: &[u8],
+    options: XmlParseOptions,
+) -> Result<PlateauCityModel, GovXmlError> {
+    let prepared = PreparedXml::from_bytes_with_options(data, options)?;
+    let parsed = prepared.parse_with_options(data, options)?;
     let root = parsed.root();
 
     let version = detect_citygml_version(root).to_owned();
@@ -927,10 +940,7 @@ pub fn parse_plateau_citygml(data: &[u8]) -> Result<PlateauCityModel, GovXmlErro
                     *object_counts.entry("BuildingPart".to_owned()).or_insert(0) += 1;
                     features.push(extract_city_feature(part, "BuildingPart", env_dim));
                 }
-            } else if matches!(
-                local,
-                "Road" | "LandUse" | "WaterBody" | "Bridge" | "BuildingPart"
-            ) {
+            } else {
                 let feat = extract_city_feature(obj, local, env_dim);
                 for lod in &feat.lods {
                     *lod_counts.entry(lod.clone()).or_insert(0) += 1;
@@ -983,6 +993,8 @@ fn extract_city_feature(
     let function_code = direct_child_text(obj, "function");
     let usage_code = direct_child_text(obj, "usage");
     let measured_height_m = direct_child_text(obj, "measuredHeight")
+        .or_else(|| direct_child_text(obj, "height"))
+        .or_else(|| direct_child_text(obj, "averageHeight"))
         .and_then(|s| s.parse::<f64>().ok())
         .filter(|v| v.is_finite() && *v >= 0.0);
     let lods = detect_building_lods(obj);

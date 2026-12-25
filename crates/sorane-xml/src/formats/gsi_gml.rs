@@ -14,8 +14,8 @@ use crate::{
     error::GovXmlError,
     ir::{DocKind, FieldEntry, GovDocument, KeyValue, TableSection},
     xml_util::{
-        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, escape_xml, looks_like_xml, sniff_head,
-        truncate_chars,
+        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, XmlParseOptions, escape_xml, looks_like_xml,
+        sniff_head, truncate_chars,
     },
 };
 
@@ -379,12 +379,8 @@ fn extract_dem_summary(node: Node<'_, '_>) -> DemSummary {
         .find(|n| n.is_element() && n.tag_name().name() == "tupleList")
         && let Some(raw) = tuple_node.text()
     {
-        for line in raw.lines().take(MAX_DEM_TUPLES) {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let val_str = trimmed.rsplit(',').next().unwrap_or(trimmed).trim();
+        for token in raw.split_whitespace().take(MAX_DEM_TUPLES) {
+            let val_str = token.rsplit(',').next().unwrap_or(token).trim();
             if let Ok(z) = val_str.parse::<f64>()
                 && z.is_finite()
                 && z > -999.0
@@ -924,9 +920,10 @@ enum CrossGeom {
 
 /// Validate a GML `srsName` attribute value against known GSI / OGC / EPSG CRS identifiers.
 ///
-/// Returns `Ok(())` for recognized CRS names (such as `fguuid:jgd2011.bl`, `EPSG:6668`,
-/// `http://www.opengis.net/def/crs/EPSG/0/6668`, `urn:ogc:def:crs:EPSG::6668`, `JGD2011`,
-/// `JGD2024`, `WGS84`, `CRS84`) and `Err(reason)` otherwise.
+/// Returns `Ok(())` for recognized CRS names (such as `fguuid:jgd2011.bl`, `jpsuuid:jgd2011.bl`,
+/// `jpsuuid:jgd2024.bl`, `EPSG:6668`, `http://www.opengis.net/def/crs/EPSG/0/6668`,
+/// `urn:ogc:def:crs:EPSG::6668`, `JGD2011`, `JGD2024`, `WGS84`, `CRS84`) and `Err(reason)`
+/// otherwise.
 pub fn validate_srs_name(srs: &str) -> Result<(), String> {
     let trimmed = srs.trim();
     if trimmed.is_empty() {
@@ -936,7 +933,12 @@ pub fn validate_srs_name(srs: &str) -> Result<(), String> {
         return Err("srsName contains control characters".into());
     }
     let lower = trimmed.to_ascii_lowercase();
-    let recognized = lower.starts_with("fguuid:")
+    let recognized = lower
+        .strip_prefix("fguuid:")
+        .is_some_and(|rest| !rest.is_empty())
+        || lower
+            .strip_prefix("jpsuuid:")
+            .is_some_and(|rest| !rest.is_empty())
         || lower.starts_with("http://www.opengis.net/def/crs/")
         || lower.starts_with("https://www.opengis.net/def/crs/")
         || lower.starts_with("http://www.opengis.net/gml/srs/")
@@ -987,12 +989,55 @@ fn srs_names_compatible(a: &str, b: &str) -> bool {
     canonical_srs_key(a) == canonical_srs_key(b)
 }
 
+/// Options controlling bounded XML limits and non-drawable feature handling for GSI FGD / DKGD /
+/// DKGNI / MLIT KSJ GML parsing and merging.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FgdGmlOptions {
+    /// Bounded XML parsing options (byte limit, node limit, DOCTYPE policy).
+    pub xml_options: XmlParseOptions,
+    /// When true, retain features lacking drawable geometry in [`GeoDataset::features`] with
+    /// [`GeoGeometry::Empty`] (preserving document order, IDs, layers, labels, and attributes)
+    /// in addition to recording their per-file counts in [`GeoDataset::skipped_features_by_file`].
+    pub include_empty_geometry: bool,
+}
+
+impl FgdGmlOptions {
+    /// Override the bounded [`XmlParseOptions`] used to decode and parse each GML file.
+    pub const fn with_xml_options(mut self, xml_options: XmlParseOptions) -> Self {
+        self.xml_options = xml_options;
+        self
+    }
+
+    /// Control whether features lacking drawable geometry are retained as [`GeoGeometry::Empty`].
+    pub const fn with_include_empty_geometry(mut self, include_empty_geometry: bool) -> Self {
+        self.include_empty_geometry = include_empty_geometry;
+        self
+    }
+}
+
+impl From<XmlParseOptions> for FgdGmlOptions {
+    fn from(xml_options: XmlParseOptions) -> Self {
+        Self {
+            xml_options,
+            include_empty_geometry: false,
+        }
+    }
+}
+
 /// Parse a standalone GSI FGD/DKGD/DKGNI or MLIT KSJ GML document into a structured [`GeoDataset`].
 ///
 /// Note: GML `posList` values are encoded as `(lat, lon)` (or `(northing, easting)`); they are
 /// normalized into [`GeoCoord`] as `{ x: lon, y: lat, z }`.
 pub fn parse_fgd_gml(data: &[u8]) -> Result<GeoDataset, GovXmlError> {
-    merge_fgd_gml_files(&[("input.gml", data)])
+    parse_fgd_gml_with_options(data, &FgdGmlOptions::default())
+}
+
+/// Parse a standalone GSI FGD/DKGD/DKGNI or MLIT KSJ GML document with explicit [`FgdGmlOptions`].
+pub fn parse_fgd_gml_with_options(
+    data: &[u8],
+    options: &FgdGmlOptions,
+) -> Result<GeoDataset, GovXmlError> {
+    merge_fgd_gml_files_with_options(&[("input.gml", data)], options)
 }
 
 /// Merge multiple FGD / KSJ GML files into a single [`GeoDataset`] with two-pass cross-file
@@ -1000,6 +1045,16 @@ pub fn parse_fgd_gml(data: &[u8]) -> Result<GeoDataset, GovXmlError> {
 /// `<Ring>` -> `<curveMember>` stitching for `<Surface>` / `<Polygon>`, and
 /// `<gml:PolyhedralSurface>` `<gml:polygonPatches>` extraction).
 pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXmlError> {
+    merge_fgd_gml_files_with_options(files, &FgdGmlOptions::default())
+}
+
+/// Merge multiple FGD / KSJ GML files into a single [`GeoDataset`] with explicit [`FgdGmlOptions`]
+/// (including custom [`XmlParseOptions`] limits and optional retention of attribute-only features
+/// as [`GeoGeometry::Empty`]).
+pub fn merge_fgd_gml_files_with_options(
+    files: &[(&str, &[u8])],
+    options: &FgdGmlOptions,
+) -> Result<GeoDataset, GovXmlError> {
     use std::collections::BTreeSet;
 
     if files.is_empty() {
@@ -1017,8 +1072,8 @@ pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXml
     // and validate `srsName` attributes.
     for &(filename, bytes) in files {
         source_files.push(filename.to_owned());
-        let prepared = PreparedXml::from_bytes(bytes)?;
-        let parsed = prepared.parse(bytes)?;
+        let prepared = PreparedXml::from_bytes_with_options(bytes, options.xml_options)?;
+        let parsed = prepared.parse_with_options(bytes, options.xml_options)?;
         let root = parsed.root();
         if name.is_none() {
             name =
@@ -1111,8 +1166,8 @@ pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXml
     let mut bounds: Option<GeoBounds> = None;
 
     for &(filename, bytes) in files {
-        let prepared = PreparedXml::from_bytes(bytes)?;
-        let parsed = prepared.parse(bytes)?;
+        let prepared = PreparedXml::from_bytes_with_options(bytes, options.xml_options)?;
+        let parsed = prepared.parse_with_options(bytes, options.xml_options)?;
         let root = parsed.root();
         let base = filename.rsplit('/').next().unwrap_or(filename);
 
@@ -1148,13 +1203,23 @@ pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXml
             ) {
                 continue;
             }
-            let Some(geometry) =
-                extract_geo_feature_geometry(node, layer, base, &geom_index, &mut diagnostics)
-            else {
-                *skipped_features_by_file
-                    .entry(filename.to_owned())
-                    .or_insert(0) += 1;
-                continue;
+            let geometry = match extract_geo_feature_geometry(
+                node,
+                layer,
+                base,
+                &geom_index,
+                &mut diagnostics,
+            ) {
+                Some(geometry) => geometry,
+                None => {
+                    *skipped_features_by_file
+                        .entry(filename.to_owned())
+                        .or_insert(0) += 1;
+                    if !options.include_empty_geometry {
+                        continue;
+                    }
+                    GeoGeometry::Empty
+                }
             };
             geometry.for_each_coord(|c| GeoBounds::extend_opt(&mut bounds, c));
             layers_set.insert(layer.to_owned());
@@ -1215,6 +1280,15 @@ pub fn merge_fgd_gml_files(files: &[(&str, &[u8])]) -> Result<GeoDataset, GovXml
 /// Extract and merge FGD / KSJ GML vector files from a ZIP archive (including 1-level nested ZIPs).
 #[cfg(feature = "zip")]
 pub fn parse_fgd_zip(zip_bytes: &[u8]) -> Result<GeoDataset, GovXmlError> {
+    parse_fgd_zip_with_options(zip_bytes, &FgdGmlOptions::default())
+}
+
+/// Extract and merge FGD / KSJ GML vector files from a ZIP archive with explicit [`FgdGmlOptions`].
+#[cfg(feature = "zip")]
+pub fn parse_fgd_zip_with_options(
+    zip_bytes: &[u8],
+    options: &FgdGmlOptions,
+) -> Result<GeoDataset, GovXmlError> {
     let archive = crate::zip::ZipArchive::open(zip_bytes)?;
     let mut owned: Vec<(String, Vec<u8>)> = Vec::new();
     let mut dem_fallback: Vec<(String, Vec<u8>)> = Vec::new();
@@ -1272,7 +1346,7 @@ pub fn parse_fgd_zip(zip_bytes: &[u8]) -> Result<GeoDataset, GovXmlError> {
         .iter()
         .map(|(n, b)| (n.as_str(), b.as_slice()))
         .collect();
-    merge_fgd_gml_files(&refs)
+    merge_fgd_gml_files_with_options(&refs, options)
 }
 
 fn extract_ring_spec(ring_container: Node<'_, '_>) -> Option<RingSpec> {

@@ -12,7 +12,7 @@ use crate::{
     error::GovXmlError,
     formats::geo_svg,
     ir::{DocKind, GovDocument, KeyValue, TableSection},
-    xml_util::{PreparedXml, escape_xml},
+    xml_util::{PreparedXml, XmlParseOptions, escape_xml},
 };
 
 /// Default maximum number of DEM XML tiles accepted in a single merge.
@@ -41,13 +41,27 @@ pub struct DemTileMeta {
     pub start_row: usize,
 }
 
-/// Bounds and resolution options for merging multiple DEM tiles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Bounds, resolution, XML limit, and validation options for parsing/merging DEM tiles.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DemMergeOptions {
     /// Maximum number of DEM tiles to merge (clamped to at least 1).
     pub max_tiles: usize,
     /// Maximum output width or height in grid cells.
     pub max_output_dim: usize,
+    /// Bounded XML parsing options (byte limit, node limit, DOCTYPE policy) applied to each tile.
+    pub xml_options: XmlParseOptions,
+    /// Optional hard limit on total grid cells (`cols * rows`) enforced for each tile and the
+    /// merged output grid.
+    pub max_cells: Option<usize>,
+    /// Optional case-insensitive allowlist of accepted `<Envelope srsName="...">` values.
+    /// When `Some`, any tile missing `srsName` or carrying an unlisted value returns an error.
+    pub allowed_srs_names: Option<Vec<String>>,
+    /// When true, validate every tile's `srsName` via [`crate::validate_srs_name`] and reject
+    /// missing or unrecognized values.
+    pub validate_srs: bool,
+    /// When true, reject unrecognized `<gml:tupleList>` point-type labels with an error instead
+    /// of falling back to [`DemPointKind::Land`] or [`DemPointKind::Missing`].
+    pub strict_point_kinds: bool,
 }
 
 impl Default for DemMergeOptions {
@@ -55,7 +69,59 @@ impl Default for DemMergeOptions {
         Self {
             max_tiles: MAX_DEM_TILES,
             max_output_dim: DEFAULT_MAX_OUTPUT_DIM,
+            xml_options: XmlParseOptions::default(),
+            max_cells: None,
+            allowed_srs_names: None,
+            validate_srs: false,
+            strict_point_kinds: false,
         }
+    }
+}
+
+impl DemMergeOptions {
+    /// Override the maximum number of DEM tiles accepted in a single merge.
+    pub fn with_max_tiles(mut self, max_tiles: usize) -> Self {
+        self.max_tiles = max_tiles;
+        self
+    }
+
+    /// Override the maximum output width or height in grid cells.
+    pub fn with_max_output_dim(mut self, max_output_dim: usize) -> Self {
+        self.max_output_dim = max_output_dim;
+        self
+    }
+
+    /// Override the bounded [`XmlParseOptions`] used when decoding and parsing each DEM XML tile.
+    pub fn with_xml_options(mut self, xml_options: XmlParseOptions) -> Self {
+        self.xml_options = xml_options;
+        self
+    }
+
+    /// Set a hard limit on total grid cells (`cols * rows`) per tile and for the merged grid.
+    pub fn with_max_cells(mut self, max_cells: usize) -> Self {
+        self.max_cells = Some(max_cells);
+        self
+    }
+
+    /// Set a case-insensitive allowlist of permitted `<Envelope srsName="...">` values.
+    pub fn with_allowed_srs_names(
+        mut self,
+        allowed: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        self.allowed_srs_names = Some(allowed.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Enable or disable built-in `srsName` validation via [`crate::validate_srs_name`].
+    pub fn with_validate_srs(mut self, validate_srs: bool) -> Self {
+        self.validate_srs = validate_srs;
+        self
+    }
+
+    /// Enable or disable strict validation of `<gml:tupleList>` point-type labels.
+    pub fn with_strict_point_kinds(mut self, strict: bool) -> Self {
+        self.strict_point_kinds = strict;
+        self
     }
 }
 
@@ -409,9 +475,19 @@ impl DemGrid {
     }
 }
 
-/// Parse a single GSI DEM XML file into a [`DemGrid`].
+/// Parse a single GSI DEM XML file into a [`DemGrid`] using default [`DemMergeOptions`].
 pub fn parse_dem_tile(source_name: &str, data: &[u8]) -> Result<DemGrid, GovXmlError> {
-    merge_dem_tiles(&[(source_name, data)], &DemMergeOptions::default())
+    parse_dem_tile_with_options(source_name, data, &DemMergeOptions::default())
+}
+
+/// Parse a single GSI DEM XML file into a [`DemGrid`] with explicit [`DemMergeOptions`]
+/// (including [`XmlParseOptions`], `max_cells`, `srsName` validation, and strict point kinds).
+pub fn parse_dem_tile_with_options(
+    source_name: &str,
+    data: &[u8],
+    options: &DemMergeOptions,
+) -> Result<DemGrid, GovXmlError> {
+    merge_dem_tiles(&[(source_name, data)], options)
 }
 
 /// Merge multiple GSI DEM XML byte slices into a single streaming North-up [`DemGrid`].
@@ -438,18 +514,18 @@ pub fn merge_dem_tiles(
     let mut metas = Vec::with_capacity(slice.len());
     let mut srs_name = None;
     for &(name, bytes) in slice {
-        let (meta, srs) = scan_dem_meta(name, bytes)?;
+        let (meta, srs) = scan_dem_meta(name, bytes, options)?;
         if srs_name.is_none() {
             srs_name = srs;
         }
         metas.push(meta);
     }
 
-    let mut grid = allocate_merged_grid(&metas, srs_name, options.max_output_dim, diagnostics)?;
+    let mut grid = allocate_merged_grid(&metas, srs_name, options, diagnostics)?;
 
     // Pass 2: stream each tile one at a time directly into the single merged buffer.
     for (idx, &(_, bytes)) in slice.iter().enumerate() {
-        stream_tile_into_grid(bytes, &metas[idx], &mut grid)?;
+        stream_tile_into_grid(bytes, &metas[idx], &mut grid, options)?;
     }
     Ok(grid)
 }
@@ -540,12 +616,16 @@ pub fn merge_dem_zip(zip_bytes: &[u8], options: &DemMergeOptions) -> Result<DemG
     let mut srs_name = None;
     for loc in locs {
         let (label, bytes) = read_loc(&loc)?;
-        if let Ok((meta, srs)) = scan_dem_meta(&label, &bytes) {
-            if srs_name.is_none() {
-                srs_name = srs;
+        match scan_dem_meta(&label, &bytes, options) {
+            Ok((meta, srs)) => {
+                if srs_name.is_none() {
+                    srs_name = srs;
+                }
+                metas.push(meta);
+                active_locs.push(loc);
             }
-            metas.push(meta);
-            active_locs.push(loc);
+            Err(e @ GovXmlError::SizeLimit(_)) => return Err(e),
+            Err(_) => {}
         }
     }
 
@@ -555,12 +635,12 @@ pub fn merge_dem_zip(zip_bytes: &[u8], options: &DemMergeOptions) -> Result<DemG
         ));
     }
 
-    let mut grid = allocate_merged_grid(&metas, srs_name, options.max_output_dim, diagnostics)?;
+    let mut grid = allocate_merged_grid(&metas, srs_name, options, diagnostics)?;
 
     // Pass 2: decompress & stream one tile at a time into the merged buffer.
     for (idx, loc) in active_locs.iter().enumerate() {
         let (_, bytes) = read_loc(loc)?;
-        stream_tile_into_grid(&bytes, &metas[idx], &mut grid)?;
+        stream_tile_into_grid(&bytes, &metas[idx], &mut grid, options)?;
     }
 
     Ok(grid)
@@ -569,9 +649,10 @@ pub fn merge_dem_zip(zip_bytes: &[u8], options: &DemMergeOptions) -> Result<DemG
 fn scan_dem_meta(
     source_name: &str,
     data: &[u8],
+    options: &DemMergeOptions,
 ) -> Result<(DemTileMeta, Option<String>), GovXmlError> {
-    let prepared = PreparedXml::from_bytes(data)?;
-    let parsed = prepared.parse(data)?;
+    let prepared = PreparedXml::from_bytes_with_options(data, options.xml_options)?;
+    let parsed = prepared.parse_with_options(data, options.xml_options)?;
     let root = parsed.root();
 
     let dem = root
@@ -591,6 +672,28 @@ fn scan_dem_meta(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+    if let Some(ref allowlist) = options.allowed_srs_names {
+        let Some(ref srs) = srs_name else {
+            return Err(GovXmlError::XmlParse(format!(
+                "{source_name}: missing srsName attribute"
+            )));
+        };
+        if !allowlist.iter().any(|a| a.trim().eq_ignore_ascii_case(srs)) {
+            return Err(GovXmlError::XmlParse(format!(
+                "{source_name}: srsName `{srs}` is not in allowed_srs_names"
+            )));
+        }
+    }
+    if options.validate_srs {
+        let Some(ref srs) = srs_name else {
+            return Err(GovXmlError::XmlParse(format!(
+                "{source_name}: missing srsName attribute"
+            )));
+        };
+        crate::formats::gsi_gml::validate_srs_name(srs).map_err(|reason| {
+            GovXmlError::XmlParse(format!("{source_name}: invalid srsName ({reason})"))
+        })?;
+    }
     let lc = parse_pair(&child_text(env, "lowerCorner").unwrap_or_default())
         .ok_or_else(|| GovXmlError::XmlParse(format!("{source_name}: invalid lowerCorner")))?;
     let uc = parse_pair(&child_text(env, "upperCorner").unwrap_or_default())
@@ -604,8 +707,20 @@ fn scan_dem_meta(
     let high = parse_int_pair(&child_text(ge, "high").unwrap_or_default()).ok_or_else(|| {
         GovXmlError::XmlParse(format!("{source_name}: invalid GridEnvelope/high"))
     })?;
-    let cols = (high.0 - low.0 + 1).max(1) as usize;
-    let rows = (high.1 - low.1 + 1).max(1) as usize;
+    let cols = high.0.saturating_sub(low.0).saturating_add(1).max(1) as usize;
+    let rows = high.1.saturating_sub(low.1).saturating_add(1).max(1) as usize;
+    if let Some(limit) = options.max_cells {
+        let cells = cols.checked_mul(rows).ok_or_else(|| {
+            GovXmlError::SizeLimit(format!(
+                "{source_name}: DEM grid cell count overflows max_cells {limit}"
+            ))
+        })?;
+        if cells > limit {
+            return Err(GovXmlError::SizeLimit(format!(
+                "{source_name}: DEM grid cell count {cells} exceeds max_cells {limit}"
+            )));
+        }
+    }
 
     let (start_col, start_row) = dem
         .descendants()
@@ -636,7 +751,7 @@ fn scan_dem_meta(
 fn allocate_merged_grid(
     metas: &[DemTileMeta],
     srs_name: Option<String>,
-    max_output_dim: usize,
+    options: &DemMergeOptions,
     diagnostics: Vec<String>,
 ) -> Result<DemGrid, GovXmlError> {
     let min_lat = metas
@@ -672,7 +787,7 @@ fn allocate_merged_grid(
         .filter(|v| *v > 0.0 && v.is_finite())
         .fold(f64::INFINITY, f64::min);
 
-    let max_dim = max_output_dim.clamp(1, 4096);
+    let max_dim = options.max_output_dim.clamp(1, 4096);
     let raw_cols = if base_cell_lon.is_finite() && base_cell_lon > 0.0 {
         ((max_lon - min_lon) / base_cell_lon).round().max(1.0) as usize
     } else {
@@ -686,6 +801,16 @@ fn allocate_merged_grid(
 
     let cols = raw_cols.clamp(1, max_dim);
     let rows = raw_rows.clamp(1, max_dim);
+    let total_cells = cols
+        .checked_mul(rows)
+        .ok_or_else(|| GovXmlError::SizeLimit("merged DEM grid cell count overflow".into()))?;
+    if let Some(limit) = options.max_cells
+        && total_cells > limit
+    {
+        return Err(GovXmlError::SizeLimit(format!(
+            "merged DEM grid cell count {total_cells} exceeds max_cells {limit}"
+        )));
+    }
     let cell_size_lon = (max_lon - min_lon).max(1e-9) / cols as f64;
     let cell_size_lat = (max_lat - min_lat).max(1e-9) / rows as f64;
     let dem_type = metas.iter().find_map(|m| m.dem_type.clone());
@@ -701,8 +826,8 @@ fn allocate_merged_grid(
         rows,
         cell_size_lon,
         cell_size_lat,
-        elevations: vec![f32::NAN; cols * rows],
-        point_kinds: vec![DemPointKind::Missing; cols * rows],
+        elevations: vec![f32::NAN; total_cells],
+        point_kinds: vec![DemPointKind::Missing; total_cells],
         min_elevation: None,
         max_elevation: None,
         valid_samples: 0,
@@ -726,13 +851,31 @@ fn classify_dem_point_kind(label: &str, has_valid_elevation: bool) -> DemPointKi
     }
 }
 
+fn classify_dem_point_kind_strict(
+    label: &str,
+    has_valid_elevation: bool,
+) -> Result<DemPointKind, String> {
+    match label.trim() {
+        "地表面" | "表層面" | "障害物" | "その他" => Ok(if has_valid_elevation {
+            DemPointKind::Land
+        } else {
+            DemPointKind::Missing
+        }),
+        "海水面" | "内水面" => Ok(DemPointKind::Water),
+        "海水底面" | "内水底面" => Ok(DemPointKind::Bed),
+        "データなし" => Ok(DemPointKind::Missing),
+        other => Err(format!("unknown DEM point kind `{other}`")),
+    }
+}
+
 fn stream_tile_into_grid(
     data: &[u8],
     meta: &DemTileMeta,
     grid: &mut DemGrid,
+    options: &DemMergeOptions,
 ) -> Result<(), GovXmlError> {
-    let prepared = PreparedXml::from_bytes(data)?;
-    let parsed = prepared.parse(data)?;
+    let prepared = PreparedXml::from_bytes_with_options(data, options.xml_options)?;
+    let parsed = prepared.parse_with_options(data, options.xml_options)?;
     let root = parsed.root();
 
     let Some(tuple_text) = root
@@ -749,23 +892,25 @@ fn stream_tile_into_grid(
     let mut local_col = meta.start_col;
     let mut local_row = meta.start_row;
 
-    for raw_line in tuple_text.lines() {
-        let trimmed = raw_line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
+    for token in tuple_text.split_whitespace() {
         if local_row >= meta.rows {
             break;
         }
-        let (type_label, val_str) = match trimmed.rsplit_once(',') {
+        let (type_label, val_str) = match token.rsplit_once(',') {
             Some((lbl, val)) => (lbl.trim(), val.trim()),
-            None => ("", trimmed),
+            None => ("", token),
         };
         let z_valid = val_str
             .parse::<f32>()
             .ok()
             .filter(|z| z.is_finite() && *z > NODATA_THRESHOLD);
-        let kind = classify_dem_point_kind(type_label, z_valid.is_some());
+        let kind = if options.strict_point_kinds {
+            classify_dem_point_kind_strict(type_label, z_valid.is_some()).map_err(|reason| {
+                GovXmlError::XmlParse(format!("{}: {reason}", meta.source_name))
+            })?
+        } else {
+            classify_dem_point_kind(type_label, z_valid.is_some())
+        };
 
         if z_valid.is_some() || kind != DemPointKind::Missing {
             let lat = meta.max_lat - (local_row as f64 + 0.5) * tile_cell_lat;

@@ -77,7 +77,7 @@ pub use sorane_xml::zip;
 pub use sorane_xml::{
     DEFAULT_MAX_OUTPUT_DIM, DEFAULT_PRINT_CSS, DemGrid, DemMergeOptions, DemPointKind,
     DemPointKindCounts, DemTileMeta, DocKind, DoctypePolicy, EdinetFact, EdinetFinancialPackage,
-    EdinetStatement, EdinetStatementRow, EtaxFormRef, EtaxTypedDocument, FieldEntry,
+    EdinetStatement, EdinetStatementRow, EtaxFormRef, EtaxTypedDocument, FgdGmlOptions, FieldEntry,
     FormatRegistry, GeoBounds, GeoCoord, GeoDataset, GeoFeature, GeoGeometry, GovDocument,
     GovXmlError, InspectOptions, JpPintInvoice, JpPintLine, JpPintParty, KeyValue,
     LandXmlAlignment, LandXmlAlignmentSegment, LandXmlCrossSect, LandXmlCrossSectPoint,
@@ -96,9 +96,11 @@ pub use sorane_xml::{
     jp_public_document_anchor_ders, jp_public_document_anchors,
     jp_public_document_intermediate_ders, jp_public_document_intermediates, jpki_signing_anchors,
     looks_like_xml, match_xml_views, match_xml_views_parsed, match_xml_views_with_options,
-    merge_dem_tiles, merge_fgd_gml_files, moj_commercial_registration_anchors, parse_dem_tile,
-    parse_edinet_package_files, parse_etax_typed, parse_fgd_gml, parse_jp_pint_invoice,
-    parse_landxml, parse_plateau_citygml, parse_xml_with_options, render_isometric_svg, sniff_head,
+    merge_dem_tiles, merge_fgd_gml_files, merge_fgd_gml_files_with_options,
+    moj_commercial_registration_anchors, parse_dem_tile, parse_dem_tile_with_options,
+    parse_edinet_package_files, parse_etax_typed, parse_fgd_gml, parse_fgd_gml_with_options,
+    parse_jp_pint_invoice, parse_landxml, parse_landxml_with_options, parse_plateau_citygml,
+    parse_plateau_citygml_with_options, parse_xml_with_options, render_isometric_svg, sniff_head,
     validate_srs_name,
 };
 #[cfg(feature = "sorane-mark")]
@@ -121,6 +123,7 @@ pub use sorane_xml::{
     audit_zip_security, audit_zip_security_with_options, inspect_zip,
     inspect_zip_with_inspect_options, inspect_zip_with_registry,
     inspect_zip_with_registry_and_options, merge_dem_zip, parse_edinet_zip, parse_fgd_zip,
+    parse_fgd_zip_with_options,
 };
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]

@@ -2,7 +2,10 @@
 
 //! Reader for LandXML 1.2 / MLIT i-Construction J-LandXML 3D design data.
 
-use std::{collections::HashMap, fmt::Write as _};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Write as _,
+};
 
 use roxmltree::Node;
 
@@ -10,8 +13,8 @@ use crate::{
     error::GovXmlError,
     ir::{DocKind, FieldEntry, GovDocument, KeyValue, TableSection},
     xml_util::{
-        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, escape_xml, looks_like_xml, sniff_head,
-        truncate_chars,
+        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, XmlParseOptions, escape_xml, looks_like_xml,
+        sniff_head, truncate_chars,
     },
 };
 
@@ -1040,6 +1043,9 @@ pub struct LandXmlTinTriangle {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LandXmlTinSurface {
     pub name: String,
+    /// Optional `name` attribute of the enclosing `<Surfaces name="...">` group element.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_name: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vertices: Vec<LandXmlPoint3d>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1048,6 +1054,15 @@ pub struct LandXmlTinSurface {
     pub min_elevation: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_elevation: Option<f64>,
+    /// Number of `<P>` elements skipped because their coordinate text was missing or non-finite.
+    #[serde(default)]
+    pub invalid_points: usize,
+    /// Number of hidden `<F i="1">` faces skipped.
+    #[serde(default)]
+    pub hidden_faces: usize,
+    /// Number of visible `<F>` faces skipped due to malformed, missing, or degenerate vertex IDs.
+    #[serde(default)]
+    pub invalid_faces: usize,
 }
 
 /// Structured J-LandXML / LandXML 1.2 geometric model.
@@ -1068,8 +1083,17 @@ pub struct LandXmlModel {
 
 /// Parse a LandXML 1.2 / J-LandXML file into a structured [`LandXmlModel`].
 pub fn parse_landxml(data: &[u8]) -> Result<LandXmlModel, GovXmlError> {
-    let prepared = PreparedXml::from_bytes(data)?;
-    let parsed = prepared.parse(data)?;
+    parse_landxml_with_options(data, XmlParseOptions::default())
+}
+
+/// Parse a LandXML 1.2 / J-LandXML file into a structured [`LandXmlModel`] using explicit
+/// [`XmlParseOptions`] (e.g. expanded `max_bytes` / `max_nodes` for large TIN meshes).
+pub fn parse_landxml_with_options(
+    data: &[u8],
+    options: XmlParseOptions,
+) -> Result<LandXmlModel, GovXmlError> {
+    let prepared = PreparedXml::from_bytes_with_options(data, options)?;
+    let parsed = prepared.parse_with_options(data, options)?;
     let root = parsed.root();
 
     let version = root.attribute("version").unwrap_or("1.2").trim().to_owned();
@@ -1343,6 +1367,14 @@ pub fn parse_landxml(data: &[u8]) -> Result<LandXmlModel, GovXmlError> {
         .filter(|n| n.is_element() && n.tag_name().name() == "Surface")
     {
         let name = surf.attribute("name").unwrap_or("-").trim().to_owned();
+        let group_name = surf
+            .ancestors()
+            .skip(1)
+            .find(|n| n.is_element() && n.tag_name().name() == "Surfaces")
+            .and_then(|s| s.attribute("name"))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         let Some(def) = surf
             .children()
             .find(|n| n.is_element() && n.tag_name().name() == "Definition")
@@ -1350,9 +1382,11 @@ pub fn parse_landxml(data: &[u8]) -> Result<LandXmlModel, GovXmlError> {
             continue;
         };
         let mut vertices = Vec::new();
+        let mut seen_ids: HashSet<i64> = HashSet::new();
         let mut id_to_idx: HashMap<i64, usize> = HashMap::new();
         let mut min_z = f64::INFINITY;
         let mut max_z = f64::NEG_INFINITY;
+        let mut invalid_points = 0usize;
 
         if let Some(pnts) = def
             .children()
@@ -1372,19 +1406,28 @@ pub fn parse_landxml(data: &[u8]) -> Result<LandXmlModel, GovXmlError> {
                         "surface `{name}`: invalid non-i64 <P id=\"{id}\">"
                     ))
                 })?;
-                if id_to_idx.contains_key(&num_id) {
+                if !seen_ids.insert(num_id) {
                     return Err(GovXmlError::XmlParse(format!(
                         "surface `{name}`: duplicate <P id=\"{num_id}\">"
                     )));
                 }
                 let Some(text) = p.text() else {
+                    invalid_points += 1;
                     continue;
                 };
-                let mut nums = text
-                    .split_whitespace()
-                    .filter_map(|t| t.parse::<f64>().ok())
-                    .filter(|v| v.is_finite());
-                if let (Some(n), Some(e), Some(z)) = (nums.next(), nums.next(), nums.next()) {
+                let mut toks = text.split_whitespace();
+                let parsed_xyz = match (toks.next(), toks.next(), toks.next()) {
+                    (Some(sn), Some(se), Some(sz)) => match (
+                        sn.parse::<f64>().ok().filter(|v| v.is_finite()),
+                        se.parse::<f64>().ok().filter(|v| v.is_finite()),
+                        sz.parse::<f64>().ok().filter(|v| v.is_finite()),
+                    ) {
+                        (Some(n), Some(e), Some(z)) => Some((n, e, z)),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some((n, e, z)) = parsed_xyz {
                     let idx = vertices.len();
                     id_to_idx.insert(num_id, idx);
                     vertices.push(LandXmlPoint3d {
@@ -1395,11 +1438,15 @@ pub fn parse_landxml(data: &[u8]) -> Result<LandXmlModel, GovXmlError> {
                     });
                     min_z = min_z.min(z);
                     max_z = max_z.max(z);
+                } else {
+                    invalid_points += 1;
                 }
             }
         }
 
         let mut triangles = Vec::new();
+        let mut hidden_faces = 0usize;
+        let mut invalid_faces = 0usize;
         if let Some(faces) = def
             .children()
             .find(|n| n.is_element() && n.tag_name().name() == "Faces")
@@ -1409,33 +1456,52 @@ pub fn parse_landxml(data: &[u8]) -> Result<LandXmlModel, GovXmlError> {
                 .filter(|n| n.is_element() && n.tag_name().name() == "F")
             {
                 if f.attribute("i").is_some_and(|v| v.trim() == "1") {
+                    hidden_faces += 1;
                     continue;
                 }
                 let Some(text) = f.text() else {
+                    invalid_faces += 1;
                     continue;
                 };
-                let ids: Vec<i64> = text
-                    .split_whitespace()
-                    .filter_map(|t| t.parse::<i64>().ok())
-                    .collect();
-                if ids.len() >= 3
+                let mut toks = text.split_whitespace();
+                let parsed_ids = match (toks.next(), toks.next(), toks.next()) {
+                    (Some(a), Some(b), Some(c)) => match (
+                        a.parse::<i64>().ok(),
+                        b.parse::<i64>().ok(),
+                        c.parse::<i64>().ok(),
+                    ) {
+                        (Some(id1), Some(id2), Some(id3)) => Some((id1, id2, id3)),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some((id1, id2, id3)) = parsed_ids
                     && let (Some(&v1), Some(&v2), Some(&v3)) = (
-                        id_to_idx.get(&ids[0]),
-                        id_to_idx.get(&ids[1]),
-                        id_to_idx.get(&ids[2]),
+                        id_to_idx.get(&id1),
+                        id_to_idx.get(&id2),
+                        id_to_idx.get(&id3),
                     )
+                    && v1 != v2
+                    && v2 != v3
+                    && v1 != v3
                 {
                     triangles.push(LandXmlTinTriangle { v1, v2, v3 });
+                } else {
+                    invalid_faces += 1;
                 }
             }
         }
 
         surfaces.push(LandXmlTinSurface {
             name,
+            group_name,
             vertices,
             triangles,
             min_elevation: min_z.is_finite().then_some(min_z),
             max_elevation: max_z.is_finite().then_some(max_z),
+            invalid_points,
+            hidden_faces,
+            invalid_faces,
         });
     }
 

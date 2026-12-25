@@ -89,6 +89,8 @@ impl GeoBounds {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum GeoGeometry {
+    /// Feature without drawable geometry (e.g. attribute-only GML features).
+    Empty,
     Point(GeoCoord),
     LineString(Vec<GeoCoord>),
     Polygon {
@@ -102,9 +104,15 @@ pub enum GeoGeometry {
 }
 
 impl GeoGeometry {
+    /// Return true if this geometry carries no drawable coordinates ([`Self::Empty`]).
+    pub const fn is_empty(&self) -> bool {
+        matches!(self, Self::Empty)
+    }
+
     /// Short display label for tables and summaries.
     pub const fn kind_name(&self) -> &'static str {
         match self {
+            Self::Empty => "Empty",
             Self::Point(_) => "Point",
             Self::LineString(_) => "LineString",
             Self::Polygon { .. } => "Polygon",
@@ -117,6 +125,7 @@ impl GeoGeometry {
     /// Visit every coordinate inside this geometry.
     pub fn for_each_coord(&self, mut f: impl FnMut(GeoCoord)) {
         match self {
+            Self::Empty => {}
             Self::Point(c) => f(*c),
             Self::LineString(cs) | Self::MultiPoint(cs) => {
                 for &c in cs {

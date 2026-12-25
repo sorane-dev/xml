@@ -5,11 +5,13 @@
 mod common;
 
 use sorane_xml::{
-    DemMergeOptions, DemPointKind, GeoGeometry, InspectOptions, JpPintInvoice, JpPintLine,
-    JpPintParty, LandXmlAlignmentSegment, LandXmlProfileElement, Locale, build_jp_pint_invoice_xml,
-    formats::jp_pint, inspect_fhir_with_options, inspect_with_locale, merge_dem_tiles,
-    merge_fgd_gml_files, parse_dem_tile, parse_edinet_package_files, parse_etax_typed,
-    parse_jp_pint_invoice, parse_landxml, parse_plateau_citygml, render_isometric_svg,
+    DemMergeOptions, DemPointKind, FgdGmlOptions, GeoGeometry, GovXmlError, InspectOptions,
+    JpPintInvoice, JpPintLine, JpPintParty, LandXmlAlignmentSegment, LandXmlProfileElement, Locale,
+    XmlParseOptions, build_jp_pint_invoice_xml, formats::jp_pint, inspect_fhir_with_options,
+    inspect_with_locale, merge_dem_tiles, merge_fgd_gml_files, merge_fgd_gml_files_with_options,
+    parse_dem_tile, parse_dem_tile_with_options, parse_edinet_package_files, parse_etax_typed,
+    parse_fgd_gml_with_options, parse_jp_pint_invoice, parse_landxml, parse_landxml_with_options,
+    parse_plateau_citygml, parse_plateau_citygml_with_options, render_isometric_svg,
     validate_srs_name, xml_util::group_integer_digits,
 };
 
@@ -1113,4 +1115,374 @@ fn group_integer_digits_supports_plus_sign_and_arbitrary_length() {
         "+98,765,432,109,876,543,210"
     );
     assert_eq!(group_integer_digits("not-a-number"), "not-a-number");
+}
+
+#[test]
+fn geospatial_parsers_respect_custom_xml_parse_options() {
+    let tiny = XmlParseOptions::default().with_max_bytes(64);
+    let large_dem = XmlParseOptions::default()
+        .with_max_bytes(32 * 1024 * 1024)
+        .with_max_nodes(500_000);
+    let large_geo = XmlParseOptions::default()
+        .with_max_bytes(96 * 1024 * 1024)
+        .with_max_nodes(1_000_000);
+
+    let dem_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Dataset xmlns="http://fgd.gsi.go.jp/spec/2008/FGD_GMLSchema" xmlns:gml="http://www.opengis.net/gml/3.2">
+  <DEM gml:id="DEM_1">
+    <coverage>
+      <gml:boundedBy><gml:Envelope srsName="fguuid:jgd2011.bl"><gml:lowerCorner>35.0 139.0</gml:lowerCorner><gml:upperCorner>35.1 139.1</gml:upperCorner></gml:Envelope></gml:boundedBy>
+      <gml:gridDomain><gml:Grid dimension="2"><gml:limits><gml:GridEnvelope><gml:low>0 0</gml:low><gml:high>1 0</gml:high></gml:GridEnvelope></gml:limits></gml:Grid></gml:gridDomain>
+      <gml:rangeSet><gml:DataBlock><gml:tupleList>地表面,10.0 地表面,12.0</gml:tupleList></gml:DataBlock></gml:rangeSet>
+    </coverage>
+  </DEM>
+</Dataset>"#.as_bytes();
+    assert!(matches!(
+        parse_dem_tile_with_options(
+            "dem.xml",
+            dem_xml,
+            &DemMergeOptions::default().with_xml_options(tiny)
+        ),
+        Err(GovXmlError::SizeLimit(_))
+    ));
+    assert!(matches!(
+        merge_dem_tiles(
+            &[("dem.xml", dem_xml)],
+            &DemMergeOptions::default().with_xml_options(tiny)
+        ),
+        Err(GovXmlError::SizeLimit(_))
+    ));
+    let dem_ok = parse_dem_tile_with_options(
+        "dem.xml",
+        dem_xml,
+        &DemMergeOptions::default().with_xml_options(large_dem),
+    )
+    .expect("parse_dem_tile_with_options large");
+    assert_eq!(dem_ok.valid_samples, 2);
+
+    let plateau_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0" xmlns:bldg="http://www.opengis.net/citygml/building/2.0" xmlns:gml="http://www.opengis.net/gml">
+  <core:cityObjectMember><bldg:Building gml:id="b1"><gml:name>Tower</gml:name></bldg:Building></core:cityObjectMember>
+</core:CityModel>"#;
+    assert!(matches!(
+        parse_plateau_citygml_with_options(plateau_xml, tiny),
+        Err(GovXmlError::SizeLimit(_))
+    ));
+    let city_ok = parse_plateau_citygml_with_options(plateau_xml, large_geo)
+        .expect("parse_plateau_citygml_with_options large");
+    assert_eq!(city_ok.buildings.len(), 1);
+
+    let fgd_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Dataset xmlns="http://fgd.gsi.go.jp/spec/2008/FGD_GMLSchema" xmlns:gml="http://www.opengis.net/gml/3.2">
+  <ElevPt gml:id="p1"><pos><gml:Point srsName="fguuid:jgd2011.bl"><gml:pos>35.0 139.0</gml:pos></gml:Point></pos></ElevPt>
+</Dataset>"#;
+    assert!(matches!(
+        parse_fgd_gml_with_options(fgd_xml, &FgdGmlOptions::from(tiny)),
+        Err(GovXmlError::SizeLimit(_))
+    ));
+    assert!(matches!(
+        merge_fgd_gml_files_with_options(&[("f.gml", fgd_xml)], &FgdGmlOptions::from(tiny)),
+        Err(GovXmlError::SizeLimit(_))
+    ));
+    let fgd_ok =
+        merge_fgd_gml_files_with_options(&[("f.gml", fgd_xml)], &FgdGmlOptions::from(large_geo))
+            .expect("merge_fgd_gml_files_with_options large");
+    assert_eq!(fgd_ok.features.len(), 1);
+
+    let landxml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+  <Project name="BigRoad"/>
+</LandXML>"#;
+    assert!(matches!(
+        parse_landxml_with_options(landxml, tiny),
+        Err(GovXmlError::SizeLimit(_))
+    ));
+    let lx_ok =
+        parse_landxml_with_options(landxml, large_geo).expect("parse_landxml_with_options large");
+    assert_eq!(lx_ok.project_name.as_deref(), Some("BigRoad"));
+}
+
+#[test]
+fn gsi_dem_whitespace_tuples_cell_limits_srs_allowlist_and_strict_point_kinds() {
+    let single_line_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Dataset xmlns="http://fgd.gsi.go.jp/spec/2008/FGD_GMLSchema"
+         xmlns:gml="http://www.opengis.net/gml/3.2">
+  <DEM gml:id="DEM_WS">
+    <mesh>53394601</mesh>
+    <type>5mメッシュ（標高）</type>
+    <coverage>
+      <gml:boundedBy>
+        <gml:Envelope srsName="jpsuuid:jgd2024.bl">
+          <gml:lowerCorner>35.0000 139.0000</gml:lowerCorner>
+          <gml:upperCorner>35.0100 139.0100</gml:upperCorner>
+        </gml:Envelope>
+      </gml:boundedBy>
+      <gml:gridDomain>
+        <gml:Grid dimension="2">
+          <gml:limits><gml:GridEnvelope><gml:low>0 0</gml:low><gml:high>1 1</gml:high></gml:GridEnvelope></gml:limits>
+        </gml:Grid>
+      </gml:gridDomain>
+      <gml:rangeSet>
+        <gml:DataBlock>
+          <gml:tupleList>地表面,0 海水面,0 データなし,-9999. 海水底面,-2</gml:tupleList>
+        </gml:DataBlock>
+      </gml:rangeSet>
+      <gml:coverageFunction><gml:GridFunction><gml:startPoint>0 0</gml:startPoint></gml:GridFunction></gml:coverageFunction>
+    </coverage>
+  </DEM>
+</Dataset>"#
+        .as_bytes();
+
+    let strict_opts = DemMergeOptions::default()
+        .with_max_cells(4)
+        .with_validate_srs(true)
+        .with_allowed_srs_names(["fguuid:jgd2011.bl", "jpsuuid:jgd2024.bl"])
+        .with_strict_point_kinds(true);
+
+    let grid = parse_dem_tile_with_options("ws.xml", single_line_xml, &strict_opts)
+        .expect("single-line whitespace DEM should parse");
+    assert_eq!(grid.point_kind_at(0, 0), Some(DemPointKind::Land));
+    assert_eq!(grid.elevation_at(0, 0), Some(0.0));
+    assert_eq!(grid.point_kind_at(0, 1), Some(DemPointKind::Water));
+    assert_eq!(grid.elevation_at(0, 1), Some(0.0));
+    assert_eq!(grid.point_kind_at(1, 0), Some(DemPointKind::Missing));
+    assert_eq!(grid.elevation_at(1, 0), None);
+    assert_eq!(grid.point_kind_at(1, 1), Some(DemPointKind::Bed));
+    assert_eq!(grid.elevation_at(1, 1), Some(-2.0));
+
+    // max_cells exceeded
+    let too_small = DemMergeOptions::default().with_max_cells(3);
+    assert!(matches!(
+        parse_dem_tile_with_options("ws.xml", single_line_xml, &too_small),
+        Err(GovXmlError::SizeLimit(_))
+    ));
+
+    // srsName not in allowlist
+    let wrong_srs = DemMergeOptions::default().with_allowed_srs_names(["fguuid:jgd2011.bl"]);
+    let err = parse_dem_tile_with_options("ws.xml", single_line_xml, &wrong_srs)
+        .expect_err("unlisted srsName must fail");
+    assert!(err.to_string().contains("allowed_srs_names"), "err={err}");
+
+    // Unknown point kind rejected when strict_point_kinds=true, tolerated when false
+    let unknown_kind_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Dataset xmlns="http://fgd.gsi.go.jp/spec/2008/FGD_GMLSchema" xmlns:gml="http://www.opengis.net/gml/3.2">
+  <DEM gml:id="DEM_UNK">
+    <coverage>
+      <gml:boundedBy><gml:Envelope srsName="fguuid:jgd2011.bl"><gml:lowerCorner>35.0 139.0</gml:lowerCorner><gml:upperCorner>35.1 139.1</gml:upperCorner></gml:Envelope></gml:boundedBy>
+      <gml:gridDomain><gml:Grid dimension="2"><gml:limits><gml:GridEnvelope><gml:low>0 0</gml:low><gml:high>0 0</gml:high></gml:GridEnvelope></gml:limits></gml:Grid></gml:gridDomain>
+      <gml:rangeSet><gml:DataBlock><gml:tupleList>未知種別,5.0</gml:tupleList></gml:DataBlock></gml:rangeSet>
+    </coverage>
+  </DEM>
+</Dataset>"#
+        .as_bytes();
+    let err_kind = parse_dem_tile_with_options(
+        "unk.xml",
+        unknown_kind_xml,
+        &DemMergeOptions::default().with_strict_point_kinds(true),
+    )
+    .expect_err("unknown point kind must fail in strict mode");
+    assert!(
+        err_kind.to_string().contains("unknown DEM point kind"),
+        "err={err_kind}"
+    );
+    let permissive = parse_dem_tile("unk.xml", unknown_kind_xml).expect("permissive DEM");
+    assert_eq!(permissive.point_kind_at(0, 0), Some(DemPointKind::Land));
+}
+
+#[test]
+fn fgd_jpsuuid_srs_validation_and_empty_geometry_features() {
+    assert!(validate_srs_name("jpsuuid:jgd2011.bl").is_ok());
+    assert!(validate_srs_name("jpsuuid:jgd2024.bl").is_ok());
+    assert!(validate_srs_name("jpsuuid:").is_err());
+    assert!(validate_srs_name("fguuid:").is_err());
+
+    let xml_a = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Dataset xmlns="http://fgd.gsi.go.jp/spec/2008/FGD_GMLSchema"
+         xmlns:gml="http://www.opengis.net/gml/3.2">
+  <BldA gml:id="bld_1">
+    <type>普通建物</type>
+    <area><gml:Surface srsName="fguuid:jgd2011.bl"><gml:patches><gml:PolygonPatch><gml:exterior><gml:LinearRing>
+      <gml:posList>35.68 139.76 35.68 139.77 35.69 139.77 35.68 139.76</gml:posList>
+    </gml:LinearRing></gml:exterior></gml:PolygonPatch></gml:patches></gml:Surface></area>
+  </BldA>
+  <BldA gml:id="bld_attr_only">
+    <type>属性のみ建物</type>
+    <name>無図形地物</name>
+  </BldA>
+</Dataset>"#
+        .as_bytes();
+
+    let xml_b = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Dataset xmlns="http://gi.gsi.go.jp/spec/2018/DKGNI_GMLSchema"
+         xmlns:gml="http://www.opengis.net/gml/3.2">
+  <Anno gml:id="anno_jps">
+    <knj>皇居</knj>
+    <pos><gml:Point srsName="jpsuuid:jgd2011.bl"><gml:pos>35.6852 139.7528</gml:pos></gml:Point></pos>
+  </Anno>
+</Dataset>"#
+        .as_bytes();
+
+    let opts = FgdGmlOptions::default().with_include_empty_geometry(true);
+    let ds = merge_fgd_gml_files_with_options(&[("a.gml", xml_a), ("b.gml", xml_b)], &opts)
+        .expect("merge_fgd_gml_files_with_options");
+
+    assert!(
+        ds.diagnostics.is_empty(),
+        "fguuid:jgd2011.bl and jpsuuid:jgd2011.bl must be valid and compatible: {:?}",
+        ds.diagnostics
+    );
+    assert_eq!(ds.skipped_features_by_file.get("a.gml"), Some(&1));
+    assert_eq!(ds.features.len(), 3);
+    assert_eq!(ds.features[0].id.as_deref(), Some("bld_1"));
+    assert!(!ds.features[0].geometry.is_empty());
+
+    let empty = &ds.features[1];
+    assert_eq!(empty.id.as_deref(), Some("bld_attr_only"));
+    assert_eq!(empty.layer, "BldA");
+    assert_eq!(empty.label.as_deref(), Some("無図形地物"));
+    assert_eq!(empty.geometry, GeoGeometry::Empty);
+    assert!(empty.geometry.is_empty());
+    assert_eq!(empty.geometry.kind_name(), "Empty");
+    assert_eq!(
+        empty.properties.get("type").map(String::as_str),
+        Some("属性のみ建物")
+    );
+
+    assert_eq!(ds.features[2].id.as_deref(), Some("anno_jps"));
+    assert!(
+        ds.to_svg().is_some(),
+        "SVG preview should still render drawable features"
+    );
+}
+
+#[test]
+fn plateau_citygml_extracts_all_city_object_member_kinds() {
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0"
+                xmlns:veg="http://www.opengis.net/citygml/vegetation/2.0"
+                xmlns:tran="http://www.opengis.net/citygml/transportation/2.0"
+                xmlns:urf="https://www.geospatial.jp/iur/urf/2.0"
+                xmlns:gml="http://www.opengis.net/gml">
+  <core:cityObjectMember>
+    <veg:SolitaryVegetationObject gml:id="veg_1">
+      <gml:name>Keyaki Tree</gml:name>
+      <veg:class>1000</veg:class>
+      <veg:height uom="m">11.5</veg:height>
+      <veg:lod1Geometry>
+        <gml:Polygon><gml:exterior><gml:LinearRing>
+          <gml:posList srsDimension="3">35.68 139.76 0 35.68 139.761 0 35.681 139.761 0 35.68 139.76 0</gml:posList>
+        </gml:LinearRing></gml:exterior></gml:Polygon>
+      </veg:lod1Geometry>
+    </veg:SolitaryVegetationObject>
+  </core:cityObjectMember>
+  <core:cityObjectMember>
+    <veg:PlantCover gml:id="pc_1">
+      <veg:averageHeight uom="m">3.2</veg:averageHeight>
+      <veg:lod2MultiSurface>
+        <gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+          <gml:posList srsDimension="3">35.681 139.761 0 35.681 139.762 0 35.682 139.762 0 35.681 139.761 0</gml:posList>
+        </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface>
+      </veg:lod2MultiSurface>
+    </veg:PlantCover>
+  </core:cityObjectMember>
+  <core:cityObjectMember>
+    <tran:TrafficArea gml:id="ta_1">
+      <tran:function>1000</tran:function>
+    </tran:TrafficArea>
+  </core:cityObjectMember>
+  <core:cityObjectMember>
+    <tran:AuxiliaryTrafficArea gml:id="ata_1">
+      <tran:function>2000</tran:function>
+    </tran:AuxiliaryTrafficArea>
+  </core:cityObjectMember>
+  <core:cityObjectMember>
+    <urf:FloodingRisk gml:id="fr_1"/>
+  </core:cityObjectMember>
+  <core:cityObjectMember>
+    <urf:RiverFloodingRisk gml:id="rfr_1">
+      <gml:name>Arakawa L2</gml:name>
+      <urf:lod0MultiSurface>
+        <gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+          <gml:posList srsDimension="3">35.682 139.762 0 35.682 139.763 0 35.683 139.763 0 35.682 139.762 0</gml:posList>
+        </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface>
+      </urf:lod0MultiSurface>
+    </urf:RiverFloodingRisk>
+  </core:cityObjectMember>
+</core:CityModel>"#;
+
+    let model = parse_plateau_citygml(xml).expect("parse_plateau_citygml");
+    assert_eq!(model.features.len(), 6);
+    let kinds: Vec<&str> = model.features.iter().map(|f| f.kind.as_str()).collect();
+    for expected in [
+        "SolitaryVegetationObject",
+        "PlantCover",
+        "TrafficArea",
+        "AuxiliaryTrafficArea",
+        "FloodingRisk",
+        "RiverFloodingRisk",
+    ] {
+        assert!(kinds.contains(&expected), "missing {expected} in {kinds:?}");
+        assert_eq!(model.object_counts.get(expected), Some(&1));
+    }
+    let veg = model
+        .features
+        .iter()
+        .find(|f| f.id == "veg_1")
+        .expect("veg_1");
+    assert_eq!(veg.name.as_deref(), Some("Keyaki Tree"));
+    assert_eq!(veg.measured_height_m, Some(11.5));
+    assert_eq!(veg.lods, vec!["LOD1".to_owned()]);
+    assert!(veg.footprint.len() >= 3);
+
+    let pc = model
+        .features
+        .iter()
+        .find(|f| f.id == "pc_1")
+        .expect("pc_1");
+    assert_eq!(pc.measured_height_m, Some(3.2));
+    assert_eq!(model.lod_counts.get("LOD0"), Some(&1));
+    assert_eq!(model.lod_counts.get("LOD1"), Some(&1));
+    assert_eq!(model.lod_counts.get("LOD2"), Some(&1));
+}
+
+#[test]
+fn landxml_tin_surface_tracks_group_name_and_invalid_hidden_counts() {
+    let xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+  <Surfaces name="RoadwayGroup">
+    <Surface name="FinishedGrade">
+      <Definition surfType="TIN">
+        <Pnts>
+          <P id="1">0.0 0.0 10.0</P>
+          <P id="2">10.0 0.0 11.0</P>
+          <P id="3">0.0 10.0 12.0</P>
+          <P id="4">10.0 10.0 13.0</P>
+          <P id="5">1.0 2.0</P>
+          <P id="6">1.0 NaN 3.0</P>
+          <P id="7"/>
+        </Pnts>
+        <Faces>
+          <F>1 2 3</F>
+          <F i="1">2 3 4</F>
+          <F i="1">1 3 4</F>
+          <F>1 2 999</F>
+          <F>1 1 2</F>
+          <F>bad face</F>
+          <F/>
+        </Faces>
+      </Definition>
+    </Surface>
+  </Surfaces>
+</LandXML>"#;
+
+    let model = parse_landxml(xml).expect("parse_landxml");
+    assert_eq!(model.surfaces.len(), 1);
+    let surf = &model.surfaces[0];
+    assert_eq!(surf.name, "FinishedGrade");
+    assert_eq!(surf.group_name.as_deref(), Some("RoadwayGroup"));
+    assert_eq!(surf.vertices.len(), 4);
+    assert_eq!(surf.invalid_points, 3);
+    assert_eq!(surf.triangles.len(), 1);
+    assert_eq!(surf.hidden_faces, 2);
+    assert_eq!(surf.invalid_faces, 4);
 }

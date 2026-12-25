@@ -434,6 +434,74 @@ async function testViewerWebMcp() {
   const formResult = await respondedPromise;
   assert.equal(formResult.ok, true);
   assert.equal(formResult.report.profile, "ai_ingest");
+
+  // Security audit findings must yield yellow ("warn"), never red ("bad").
+  const auditOnlyStatus = ctx.verificationStatus({
+    kind: "xml",
+    report: [],
+    securityAudit: {
+      safe: false,
+      findings: [
+        {
+          code: "doctype_external_system",
+          severity: "critical",
+          message: "DOCTYPE declaration references an external SYSTEM or PUBLIC DTD",
+        },
+      ],
+    },
+  });
+  assert.equal(
+    auditOnlyStatus,
+    "warn",
+    "security audit findings alone must map to yellow warn, not red bad",
+  );
+
+  // Even a valid signature + critical security audit finding maps to yellow ("warn"), not red ("bad").
+  const validSigWithAuditFinding = ctx.verificationStatus({
+    kind: "xml",
+    report: [
+      {
+        signature_value: { status: "match" },
+        references: [{ digest: { status: "match" } }],
+        signer_trust: "path_validated",
+        timestamps: [],
+      },
+    ],
+    securityAudit: {
+      safe: false,
+      findings: [{ code: "doctype_external_system", severity: "critical", message: "ext dtd" }],
+    },
+  });
+  assert.equal(validSigWithAuditFinding, "warn");
+
+  // Authenticity / tampering failures (e.g. signature or digest mismatch) must map to red ("bad").
+  const tamperedSigStatus = ctx.verificationStatus({
+    kind: "xml",
+    report: [
+      {
+        signature_value: { status: "mismatch" },
+        references: [{ digest: { status: "match" } }],
+        signer_trust: "path_validated",
+        timestamps: [],
+      },
+    ],
+    securityAudit: { safe: true, findings: [] },
+  });
+  assert.equal(tamperedSigStatus, "bad");
+
+  const tamperedDigestStatus = ctx.verificationStatus({
+    kind: "xml",
+    report: [
+      {
+        signature_value: { status: "match" },
+        references: [{ digest: { status: "mismatch" } }],
+        signer_trust: "path_validated",
+        timestamps: [],
+      },
+    ],
+    securityAudit: { safe: true, findings: [] },
+  });
+  assert.equal(tamperedDigestStatus, "bad");
 }
 
 await testWorkerDispatch();

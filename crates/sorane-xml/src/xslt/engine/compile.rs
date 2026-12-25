@@ -183,9 +183,12 @@ pub(super) fn compile_stylesheet_doc(
                 }
             }
             "variable" | "param" => {
-                sheet
-                    .top_level_vars
-                    .push(compile_var_binding(child, &exclude_prefixes)?);
+                sheet.top_level_vars.push(compile_var_binding(
+                    child,
+                    &exclude_prefixes,
+                    0,
+                    options.max_depth,
+                )?);
             }
             "template" => {
                 let match_branches = match child.attribute("match") {
@@ -204,14 +207,21 @@ pub(super) fn compile_stylesheet_doc(
                         && n.tag_name().namespace() == Some(XSLT_NS)
                         && n.tag_name().name() == "param"
                     {
-                        params.push(compile_var_binding(n, &exclude_prefixes)?);
+                        params.push(compile_var_binding(
+                            n,
+                            &exclude_prefixes,
+                            0,
+                            options.max_depth,
+                        )?);
                     } else {
                         body_nodes.push(n);
                     }
                 }
                 let mut body = Vec::new();
                 for n in body_nodes {
-                    if let Some(instr) = compile_node(n, &exclude_prefixes, sheet)? {
+                    if let Some(instr) =
+                        compile_node(n, &exclude_prefixes, sheet, 0, options.max_depth)?
+                    {
                         body.push(instr);
                     }
                 }
@@ -283,7 +293,8 @@ pub(super) fn compile_stylesheet_doc(
                 for attr_node in child.children().filter(Node::is_element) {
                     if attr_node.tag_name().namespace() == Some(XSLT_NS)
                         && attr_node.tag_name().name() == "attribute"
-                        && let Some(instr) = compile_node(attr_node, &exclude_prefixes, sheet)?
+                        && let Some(instr) =
+                            compile_node(attr_node, &exclude_prefixes, sheet, 0, options.max_depth)?
                     {
                         attrs.push(instr);
                     }
@@ -311,7 +322,14 @@ pub(super) fn compile_stylesheet_doc(
 fn compile_var_binding(
     node: Node<'_, '_>,
     exclude_prefixes: &BTreeSet<String>,
+    depth: usize,
+    max_depth: usize,
 ) -> Result<VarBinding, GovXmlError> {
+    if depth > max_depth {
+        return Err(GovXmlError::Xslt(format!(
+            "XSLT stylesheet nesting depth exceeded ({max_depth})"
+        )));
+    }
     let name = node
         .attribute("name")
         .ok_or_else(|| GovXmlError::Xslt("xsl:variable/param missing 'name'".into()))?
@@ -322,7 +340,7 @@ fn compile_var_binding(
     };
     let mut dummy = CompiledStylesheet::default();
     let body = if select.is_none() {
-        compile_children(node, exclude_prefixes, &mut dummy)?
+        compile_children(node, exclude_prefixes, &mut dummy, depth + 1, max_depth)?
     } else {
         Vec::new()
     };
@@ -338,10 +356,17 @@ fn compile_children(
     node: Node<'_, '_>,
     exclude_prefixes: &BTreeSet<String>,
     sheet: &mut CompiledStylesheet,
+    depth: usize,
+    max_depth: usize,
 ) -> Result<Vec<Instr>, GovXmlError> {
+    if depth > max_depth {
+        return Err(GovXmlError::Xslt(format!(
+            "XSLT stylesheet nesting depth exceeded ({max_depth})"
+        )));
+    }
     let mut out = Vec::new();
     for child in node.children() {
-        if let Some(instr) = compile_node(child, exclude_prefixes, sheet)? {
+        if let Some(instr) = compile_node(child, exclude_prefixes, sheet, depth, max_depth)? {
             out.push(instr);
         }
     }
@@ -352,7 +377,14 @@ fn compile_node(
     node: Node<'_, '_>,
     exclude_prefixes: &BTreeSet<String>,
     sheet: &mut CompiledStylesheet,
+    depth: usize,
+    max_depth: usize,
 ) -> Result<Option<Instr>, GovXmlError> {
+    if depth > max_depth {
+        return Err(GovXmlError::Xslt(format!(
+            "XSLT stylesheet nesting depth exceeded ({max_depth})"
+        )));
+    }
     if node.is_text() {
         let text = node.text().unwrap_or("");
         if text.trim().is_empty() {
@@ -408,9 +440,12 @@ fn compile_node(
                     if c.tag_name().namespace() == Some(XSLT_NS) {
                         match c.tag_name().name() {
                             "sort" => sorts.push(compile_sort(c)?),
-                            "with-param" => {
-                                with_params.push(compile_with_param(c, exclude_prefixes)?)
-                            }
+                            "with-param" => with_params.push(compile_with_param(
+                                c,
+                                exclude_prefixes,
+                                depth + 1,
+                                max_depth,
+                            )?),
                             _ => {}
                         }
                     }
@@ -434,7 +469,12 @@ fn compile_node(
                     if c.tag_name().namespace() == Some(XSLT_NS)
                         && c.tag_name().name() == "with-param"
                     {
-                        with_params.push(compile_with_param(c, exclude_prefixes)?);
+                        with_params.push(compile_with_param(
+                            c,
+                            exclude_prefixes,
+                            depth + 1,
+                            max_depth,
+                        )?);
                     }
                 }
                 Ok(Some(Instr::CallTemplate { name, with_params }))
@@ -451,7 +491,9 @@ fn compile_node(
                         && c.tag_name().name() == "sort"
                     {
                         sorts.push(compile_sort(c)?);
-                    } else if let Some(instr) = compile_node(c, exclude_prefixes, sheet)? {
+                    } else if let Some(instr) =
+                        compile_node(c, exclude_prefixes, sheet, depth + 1, max_depth)?
+                    {
                         body.push(instr);
                     }
                 }
@@ -468,7 +510,7 @@ fn compile_node(
                     .ok_or_else(|| GovXmlError::Xslt("xsl:if missing 'test'".into()))?;
                 Ok(Some(Instr::If {
                     test: parse_expr(test)?,
-                    body: compile_children(node, exclude_prefixes, sheet)?,
+                    body: compile_children(node, exclude_prefixes, sheet, depth + 1, max_depth)?,
                     namespaces: ns_map,
                 }))
             }
@@ -487,11 +529,12 @@ fn compile_node(
                             whens.push((
                                 parse_expr(test)?,
                                 in_scope_namespaces(c),
-                                compile_children(c, exclude_prefixes, sheet)?,
+                                compile_children(c, exclude_prefixes, sheet, depth + 1, max_depth)?,
                             ));
                         }
                         "otherwise" => {
-                            otherwise = compile_children(c, exclude_prefixes, sheet)?;
+                            otherwise =
+                                compile_children(c, exclude_prefixes, sheet, depth + 1, max_depth)?;
                         }
                         _ => {}
                     }
@@ -501,10 +544,12 @@ fn compile_node(
             "variable" | "param" => Ok(Some(Instr::Variable(compile_var_binding(
                 node,
                 exclude_prefixes,
+                depth + 1,
+                max_depth,
             )?))),
             "copy" => Ok(Some(Instr::Copy {
                 use_attribute_sets: parse_name_list(node.attribute("use-attribute-sets")),
-                body: compile_children(node, exclude_prefixes, sheet)?,
+                body: compile_children(node, exclude_prefixes, sheet, depth + 1, max_depth)?,
             })),
             "copy-of" => {
                 let sel = node
@@ -522,7 +567,13 @@ fn compile_node(
                 Ok(Some(Instr::Element {
                     name: compile_avt(name, &ns_map)?,
                     use_attribute_sets: parse_name_list(node.attribute("use-attribute-sets")),
-                    children: compile_children(node, exclude_prefixes, sheet)?,
+                    children: compile_children(
+                        node,
+                        exclude_prefixes,
+                        sheet,
+                        depth + 1,
+                        max_depth,
+                    )?,
                 }))
             }
             "attribute" => {
@@ -531,11 +582,11 @@ fn compile_node(
                     .ok_or_else(|| GovXmlError::Xslt("xsl:attribute missing 'name'".into()))?;
                 Ok(Some(Instr::Attribute {
                     name: compile_avt(name, &ns_map)?,
-                    body: compile_children(node, exclude_prefixes, sheet)?,
+                    body: compile_children(node, exclude_prefixes, sheet, depth + 1, max_depth)?,
                 }))
             }
             "comment" => Ok(Some(Instr::Comment {
-                body: compile_children(node, exclude_prefixes, sheet)?,
+                body: compile_children(node, exclude_prefixes, sheet, depth + 1, max_depth)?,
             })),
             "number" => {
                 let value = match node.attribute("value") {
@@ -595,7 +646,7 @@ fn compile_node(
         }
         attrs.push((attr.name().to_owned(), compile_avt(attr.value(), &ns_map)?));
     }
-    let children = compile_children(node, exclude_prefixes, sheet)?;
+    let children = compile_children(node, exclude_prefixes, sheet, depth + 1, max_depth)?;
     Ok(Some(Instr::LiteralElem {
         tag,
         use_attribute_sets,
@@ -622,8 +673,10 @@ fn compile_sort(node: Node<'_, '_>) -> Result<SortSpec, GovXmlError> {
 fn compile_with_param(
     node: Node<'_, '_>,
     exclude_prefixes: &BTreeSet<String>,
+    depth: usize,
+    max_depth: usize,
 ) -> Result<WithParam, GovXmlError> {
-    let binding = compile_var_binding(node, exclude_prefixes)?;
+    let binding = compile_var_binding(node, exclude_prefixes, depth, max_depth)?;
     Ok(WithParam {
         name: binding.name,
         select: binding.select,

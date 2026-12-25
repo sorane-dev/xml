@@ -814,6 +814,7 @@ pub struct EvalContext<'a, 'i, 'e> {
     pub space_rules: &'e [SpaceRule],
     pub steps: &'e mut usize,
     pub max_steps: usize,
+    pub max_string_bytes: usize,
 }
 
 impl<'a, 'i, 'e> EvalContext<'a, 'i, 'e> {

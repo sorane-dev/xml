@@ -21,13 +21,34 @@ const XINCLUDE_NS: &str = "http://www.w3.org/2001/XInclude";
 const XSI_NS: &str = "http://www.w3.org/2001/XMLSchema-instance";
 const XSLT_NS: &str = "http://www.w3.org/1999/XSL/Transform";
 const MSXSL_NS: &str = "urn:schemas-microsoft-com:xslt";
-const XALAN_JAVA_PREFIX: &str = "http://xml.apache.org/xalan/java";
-const SAXON_NS: &str = "http://saxon.sf.net/";
-const PHP_XSL_NS: &str = "http://php.net/xsl";
 const EXSL_COMMON_NS: &str = "http://exslt.org/common";
 const XALAN_REDIRECT_NS: &str = "http://xml.apache.org/xalan/redirect";
 const SAML2_ASSERTION_NS: &str = "urn:oasis:names:tc:SAML:2.0:assertion";
 const SAML1_ASSERTION_NS: &str = "urn:oasis:names:tc:SAML:1.0:assertion";
+const WSU_NS: &str =
+    "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd";
+
+const DANGEROUS_XSLT_NS_PREFIXES: &[&str] = &[
+    "urn:schemas-microsoft-com:xslt",
+    "http://xml.apache.org/xalan/java",
+    "http://xml.apache.org/xalan/redirect",
+    "http://saxon.sf.net",
+    "http://icl.com/saxon",
+    "http://php.net/xsl",
+    "http://exslt.org/common",
+    "http://exslt.org/dynamic",
+    "http://exslt.org/functions",
+    "http://xmlsoft.org/xslt",
+    "http://www.jclark.com/xt",
+    "java:",
+];
+
+fn is_dangerous_xslt_ns(uri: &str) -> bool {
+    let lower = uri.trim().to_ascii_lowercase();
+    DANGEROUS_XSLT_NS_PREFIXES
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+}
 
 /// Severity rating of a [`SecurityFinding`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -79,7 +100,7 @@ pub enum SecurityFindingCode {
     XsltExternalDocument,
     /// Dangerous XSLT extension namespace or element (`msxsl:script`, Xalan Java, Saxon, PHP, write).
     XsltScriptExtension,
-    /// Repeated `ID`/`Id`/`id`/`xml:id` attribute value across multiple elements.
+    /// Repeated `ID`/`Id`/`id`/`xml:id`/`wsu:Id` attribute value across multiple elements.
     DuplicateIdAttribute,
     /// XML Signature Wrapping (XSW) indicators when `<ds:Signature>` is present.
     SignatureWrappingRisk,
@@ -111,11 +132,11 @@ impl SecurityFindingCode {
             | Self::ExternalStylesheetPi
             | Self::DuplicateIdAttribute
             | Self::SignatureWrappingRisk
+            | Self::UnsafeXmlEncoding
             | Self::InputSizeLimitExceeded
+            | Self::MalformedXml
             | Self::ZipBombRisk => SecuritySeverity::High,
-            Self::ExternalSchemaLocation | Self::UnsafeXmlEncoding | Self::MalformedXml => {
-                SecuritySeverity::Medium
-            }
+            Self::ExternalSchemaLocation => SecuritySeverity::Medium,
         }
     }
 
@@ -340,8 +361,12 @@ pub fn audit_xml_security_with_options(
     let stripped = strip_external_doctype(&decoded);
     let dom_opts = XmlParseOptions::new(options.max_bytes, options.max_nodes)
         .with_doctype_policy(DoctypePolicy::StripExternal);
+    let mut dom_scan_ok = false;
     match parse_xml_with_options(&stripped, dom_opts) {
-        Ok(doc) => dom_scan(&doc, options, &mut findings),
+        Ok(doc) => {
+            dom_scan_ok = true;
+            dom_scan(&doc, options, &mut findings);
+        }
         Err(err) => {
             if !has_dtd_finding {
                 findings.push(finding(
@@ -354,12 +379,13 @@ pub fn audit_xml_security_with_options(
         }
     }
 
-    let safe = !findings.iter().any(|f| {
-        matches!(
-            f.severity,
-            SecuritySeverity::Critical | SecuritySeverity::High
-        )
-    });
+    let safe = dom_scan_ok
+        && !findings.iter().any(|f| {
+            matches!(
+                f.severity,
+                SecuritySeverity::Critical | SecuritySeverity::High
+            )
+        });
     XmlSecurityAuditReport {
         safe,
         blocked_by_strict_parser,
@@ -384,6 +410,7 @@ pub fn audit_zip_security_with_options(
 ) -> XmlSecurityAuditReport {
     let mut findings = Vec::new();
     let mut blocked_by_strict_parser = false;
+    let mut all_safe = true;
 
     let archive = match crate::zip::ZipArchive::open(bytes) {
         Ok(a) => a,
@@ -419,6 +446,7 @@ pub fn audit_zip_security_with_options(
         }
         let sub = audit_xml_security_with_options(entry_bytes, options);
         blocked_by_strict_parser |= sub.blocked_by_strict_parser;
+        all_safe &= sub.safe;
         for mut f in sub.findings {
             f.location = Some(match f.location {
                 Some(loc) => format!("{path}: {loc}"),
@@ -428,12 +456,13 @@ pub fn audit_zip_security_with_options(
         }
     }
 
-    let safe = !findings.iter().any(|f| {
-        matches!(
-            f.severity,
-            SecuritySeverity::Critical | SecuritySeverity::High
-        )
-    });
+    let safe = all_safe
+        && !findings.iter().any(|f| {
+            matches!(
+                f.severity,
+                SecuritySeverity::Critical | SecuritySeverity::High
+            )
+        });
     XmlSecurityAuditReport {
         safe,
         blocked_by_strict_parser,
@@ -531,13 +560,19 @@ fn is_utf7_payload(bytes: &[u8], declared: Option<&str>) -> bool {
     {
         return true;
     }
-    let head = &bytes[..bytes.len().min(256)];
-    let trimmed = head
+    if bytes.starts_with(b"+/v8")
+        || bytes.starts_with(b"+/v9")
+        || bytes.starts_with(b"+/v+")
+        || bytes.starts_with(b"+/v/")
+    {
+        return true;
+    }
+    let head = &bytes[..bytes.len().min(4096)];
+    let trimmed_start = head
         .iter()
-        .copied()
-        .skip_while(|b| b.is_ascii_whitespace())
-        .collect::<Vec<_>>();
-    trimmed.starts_with(b"+ADw-")
+        .position(|b| !b.is_ascii_whitespace())
+        .unwrap_or(head.len());
+    head[trimmed_start..].starts_with(b"+ADw-")
         || head
             .windows(6)
             .any(|w| w.eq_ignore_ascii_case(b"utf-7\"") || w.eq_ignore_ascii_case(b"utf-7'"))
@@ -692,6 +727,12 @@ fn scan_entities_in_slice(
             i = end;
             continue;
         }
+        if bytes[i..].starts_with(b"<?") {
+            let end = find_bytes(bytes, i + 2, b"?>").map_or(bytes.len(), |p| p + 2);
+            line += bytes[i..end].iter().filter(|&&b| b == b'\n').count();
+            i = end;
+            continue;
+        }
         if starts_with_ignore_ascii_case(&bytes[i..], b"<!entity") {
             let end = scan_markup_decl_end(bytes, i + 8);
             record_entity_decl(
@@ -821,7 +862,7 @@ fn dom_scan(
         let ns = tag.namespace();
         let local = tag.name();
 
-        if ns == Some(XMLDSIG_NS) && local == "Signature" {
+        if local == "Signature" && (ns == Some(XMLDSIG_NS) || ns.is_none()) {
             has_signature = true;
         }
         if matches!(ns, Some(SAML2_ASSERTION_NS | SAML1_ASSERTION_NS)) && local == "Assertion" {
@@ -847,12 +888,14 @@ fn dom_scan(
             ));
         }
 
-        // Duplicate ID attribute check (ID, Id, id, xml:id).
+        // Duplicate ID attribute check (ID, Id, id, xml:id, wsu:Id).
         for attr in node.attributes() {
             let attr_name = attr.name();
             let attr_ns = attr.namespace();
             if matches!(attr_name, "ID" | "Id" | "id")
-                && (attr_ns.is_none() || attr_ns == Some("http://www.w3.org/XML/1998/namespace"))
+                && (attr_ns.is_none()
+                    || attr_ns == Some("http://www.w3.org/XML/1998/namespace")
+                    || attr_ns == Some(WSU_NS))
                 && !attr.value().is_empty()
             {
                 let count = ids.entry(attr.value().to_owned()).or_insert(0);
@@ -915,18 +958,17 @@ fn dom_scan(
             }
             if (ns == Some(EXSL_COMMON_NS) && local == "document")
                 || (ns == Some(XALAN_REDIRECT_NS) && local == "write")
+                || (ns == Some(XSLT_NS) && matches!(local, "result-document" | "evaluate"))
             {
                 findings.push(finding(
                     SecurityFindingCode::XsltScriptExtension,
-                    format!("XSLT contains file-writing extension element <{local}>"),
+                    format!("XSLT contains dangerous extension or I/O element <{local}>"),
                     Some(format!("<{local}>")),
                     None,
                 ));
             }
             if let Some(uri) = ns
-                && (uri.starts_with(XALAN_JAVA_PREFIX)
-                    || uri.starts_with(SAXON_NS)
-                    || uri.starts_with(PHP_XSL_NS))
+                && is_dangerous_xslt_ns(uri)
                 && reported_ext_ns.insert(uri.to_owned())
             {
                 findings.push(finding(
@@ -936,39 +978,37 @@ fn dom_scan(
                     None,
                 ));
             }
+            for declared_ns in node.namespaces() {
+                let uri = declared_ns.uri();
+                if is_dangerous_xslt_ns(uri) && reported_ext_ns.insert(uri.to_owned()) {
+                    findings.push(finding(
+                        SecurityFindingCode::XsltScriptExtension,
+                        format!("XSLT declares dangerous extension namespace '{uri}'"),
+                        Some(format!("xmlns:{}", declared_ns.name().unwrap_or(""))),
+                        None,
+                    ));
+                }
+            }
 
+            // Inspect all attributes (including AVTs `{...}` on literal result elements).
             for attr in node.attributes() {
-                if matches!(attr.name(), "select" | "test" | "match" | "use")
-                    && let Some(uri) = find_external_document_call(attr.value())
+                let check_val = if ns == Some(XSLT_NS)
+                    && matches!(attr.name(), "select" | "test" | "match" | "use")
                 {
+                    true
+                } else {
+                    attr.value().contains('{')
+                };
+                if check_val && let Some(uri) = find_external_document_call(attr.value()) {
                     findings.push(finding(
                         SecurityFindingCode::XsltExternalDocument,
                         format!(
-                            "XSLT document() call references external or traversal URI '{uri}'"
+                            "XSLT external resource function call references unsafe URI or dynamic target '{uri}'"
                         ),
                         Some(format!("<{local} @{}>", attr.name())),
                         Some(truncated_snippet(attr.value(), 160)),
                     ));
                 }
-            }
-        }
-    }
-
-    // Namespace declarations inside XSLT root/elements referencing dangerous extensions.
-    if is_xslt {
-        for ns in root.namespaces() {
-            let uri = ns.uri();
-            if (uri.starts_with(XALAN_JAVA_PREFIX)
-                || uri.starts_with(SAXON_NS)
-                || uri.starts_with(PHP_XSL_NS))
-                && reported_ext_ns.insert(uri.to_owned())
-            {
-                findings.push(finding(
-                    SecurityFindingCode::XsltScriptExtension,
-                    format!("XSLT declares dangerous extension namespace '{uri}'"),
-                    Some(format!("xmlns:{}", ns.name().unwrap_or(""))),
-                    None,
-                ));
             }
         }
     }
@@ -1016,31 +1056,39 @@ fn has_xi_prefix_in_scope(node: roxmltree::Node<'_, '_>) -> bool {
 }
 
 fn find_external_document_call(expr: &str) -> Option<String> {
+    const FUNCS: &[&str] = &["document", "doc", "unparsed-text", "collection"];
     let lower = expr.to_ascii_lowercase();
-    let mut rest = expr;
-    let mut lower_rest = lower.as_str();
-    while let Some(pos) = lower_rest.find("document") {
-        let prev_ok = pos == 0
-            || !matches!(
-                lower_rest.as_bytes()[pos - 1],
-                b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b':'
-            );
-        let after = &rest[pos + 8..];
-        let trimmed = after.trim_start();
-        if prev_ok && let Some(inner) = trimmed.strip_prefix('(') {
-            let arg = inner.trim_start();
-            if let Some(q @ ('\'' | '"')) = arg.chars().next() {
-                let val_start = &arg[1..];
-                if let Some(end_q) = val_start.find(q) {
-                    let uri = &val_start[..end_q];
-                    if is_external_or_traversal_uri(uri) {
-                        return Some(uri.to_owned());
+    for &func in FUNCS {
+        let mut rest = expr;
+        let mut lower_rest = lower.as_str();
+        while let Some(pos) = lower_rest.find(func) {
+            let prev_ok = pos == 0
+                || !matches!(
+                    lower_rest.as_bytes()[pos - 1],
+                    b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b':'
+                );
+            let after = &rest[pos + func.len()..];
+            let trimmed = after.trim_start();
+            if prev_ok && let Some(inner) = trimmed.strip_prefix('(') {
+                let arg = inner.trim_start();
+                if let Some(q @ ('\'' | '"')) = arg.chars().next() {
+                    let val_start = &arg[1..];
+                    if let Some(end_q) = val_start.find(q) {
+                        let uri = &val_start[..end_q];
+                        if is_external_or_traversal_uri(uri) {
+                            return Some(uri.to_owned());
+                        }
+                    } else {
+                        return Some(format!("{func}(...)"));
                     }
+                } else if !arg.starts_with(')') {
+                    // Dynamic/non-literal argument (e.g. variable or concat(...)).
+                    return Some(truncated_snippet(arg, 60));
                 }
             }
+            rest = after;
+            lower_rest = &lower_rest[pos + func.len()..];
         }
-        rest = after;
-        lower_rest = &lower_rest[pos + 8..];
     }
     None
 }
@@ -1059,6 +1107,8 @@ fn is_external_or_traversal_uri(uri: &str) -> bool {
         || lower.starts_with("data:")
         || lower.starts_with("javascript:")
         || lower.starts_with("//")
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
         || trimmed.split(['/', '\\']).any(|seg| seg == "..")
 }
 
@@ -1137,6 +1187,10 @@ fn scan_doctype(bytes: &[u8], start: usize) -> (usize, bool) {
         }
         if bytes[i..].starts_with(b"<!--") {
             i = find_bytes(bytes, i + 4, b"-->").map_or(bytes.len(), |p| p + 3);
+            continue;
+        }
+        if bytes[i..].starts_with(b"<?") {
+            i = find_bytes(bytes, i + 2, b"?>").map_or(bytes.len(), |p| p + 2);
             continue;
         }
         match b {

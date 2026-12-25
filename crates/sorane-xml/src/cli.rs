@@ -24,8 +24,8 @@ use crate::{
         },
         xml::{MAX_XML_SIGNATURE_INPUT_BYTES, verify_xml_signatures_with_policy},
     },
-    xml_util::escape_html,
-    zip::is_zip_bytes,
+    xml_util::{DEFAULT_MAX_XML_BYTES, escape_html},
+    zip::{MAX_TOTAL_BYTES, is_zip_bytes},
 };
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -96,7 +96,7 @@ fn run_audit(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
         }
     }
     let path = input.ok_or("missing input file path")?;
-    let bytes = fs::read(path).map_err(|e| format!("failed to read '{path}': {e}"))?;
+    let bytes = read_document_input(path)?;
     let report = if is_zip_bytes(&bytes) {
         crate::audit_zip_security(&bytes)
     } else {
@@ -329,6 +329,19 @@ fn read_signature_input(path: &str) -> Result<Vec<u8>, String> {
     read_limited(reader, path, limit)
 }
 
+fn read_document_input(path: &str) -> Result<Vec<u8>, String> {
+    let mut reader = BufReader::new(open_input(path)?);
+    let head = reader
+        .fill_buf()
+        .map_err(|err| format!("failed to read '{path}': {err}"))?;
+    let limit = if is_signature_zip(head) {
+        MAX_TOTAL_BYTES
+    } else {
+        DEFAULT_MAX_XML_BYTES
+    };
+    read_limited(reader, path, limit)
+}
+
 fn open_input(path: &str) -> Result<fs::File, String> {
     fs::File::open(path).map_err(|err| format!("failed to open '{path}': {err}"))
 }
@@ -492,7 +505,7 @@ fn run_inspect(args: &[String]) -> Result<(), String> {
         i += 1;
     }
     let path = input.ok_or("missing input file path")?;
-    let bytes = fs::read(path).map_err(|e| format!("failed to read '{path}': {e}"))?;
+    let bytes = read_document_input(path)?;
     let doc = if view_files.is_empty() && views_dirs.is_empty() {
         FormatRegistry::default_builtin()
             .inspect(&bytes)
@@ -549,7 +562,7 @@ fn run_render(args: &[String]) -> Result<(), String> {
     }
 
     let path = input.ok_or("missing input file path")?;
-    let bytes = fs::read(path).map_err(|e| format!("failed to read '{path}': {e}"))?;
+    let bytes = read_document_input(path)?;
     let custom_reg = if view_files.is_empty() && views_dirs.is_empty() {
         None
     } else {
@@ -563,7 +576,7 @@ fn run_render(args: &[String]) -> Result<(), String> {
     let sandbox_opts = SandboxOptions::default();
 
     if let Some(xsl) = xsl_path {
-        let xsl_bytes = fs::read(xsl).map_err(|e| format!("failed to read '{xsl}': {e}"))?;
+        let xsl_bytes = read_limited(open_input(xsl)?, xsl, DEFAULT_MAX_XML_BYTES)?;
         let rendered = render_xml_with_xsl_with_registry(
             &bytes,
             &xsl_bytes,

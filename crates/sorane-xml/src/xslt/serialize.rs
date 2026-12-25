@@ -60,6 +60,40 @@ pub fn serialize_nodes(
     serialize_nodes_with_doctype(nodes, method, None, None, max_output_bytes)
 }
 
+fn is_valid_xml_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    let first_ok = first.is_ascii_alphabetic()
+        || first == '_'
+        || (!first.is_ascii() && !first.is_control() && !first.is_whitespace());
+    if !first_ok {
+        return false;
+    }
+    chars.all(|c| {
+        c.is_ascii_alphanumeric()
+            || matches!(c, '-' | '_' | '.' | ':')
+            || (!c.is_ascii() && !c.is_control() && !c.is_whitespace())
+    })
+}
+
+fn is_safe_doctype_literal(s: &str) -> bool {
+    !s.chars()
+        .any(|c| matches!(c, '"' | '\'' | '<' | '>' | '[' | ']') || c.is_control())
+}
+
+fn sanitize_comment_body(body: &str) -> String {
+    let mut s = body.to_owned();
+    while s.contains("--") {
+        s = s.replace("--", "- -");
+    }
+    if s.ends_with('-') {
+        s.push(' ');
+    }
+    s
+}
+
 /// Serialize a result tree with an optional explicit `<!DOCTYPE ...>` declaration from `xsl:output`.
 ///
 /// When both `doctype_public` and `doctype_system` are `None`, no DOCTYPE is emitted so legacy
@@ -79,6 +113,25 @@ pub fn serialize_nodes_with_doctype(
             _ => None,
         })
     {
+        if !is_valid_xml_name(root_tag) {
+            return Err(GovXmlError::Xslt(format!(
+                "invalid XML element name in DOCTYPE: '{root_tag}'"
+            )));
+        }
+        if let Some(pub_id) = doctype_public
+            && !is_safe_doctype_literal(pub_id)
+        {
+            return Err(GovXmlError::Xslt(
+                "invalid characters in xsl:output doctype-public".into(),
+            ));
+        }
+        if let Some(sys_id) = doctype_system
+            && !is_safe_doctype_literal(sys_id)
+        {
+            return Err(GovXmlError::Xslt(
+                "invalid characters in xsl:output doctype-system".into(),
+            ));
+        }
         let decl = match (doctype_public, doctype_system) {
             (Some(pub_id), Some(sys_id)) => {
                 format!("<!DOCTYPE {root_tag} PUBLIC \"{pub_id}\" \"{sys_id}\">\n")
@@ -151,7 +204,7 @@ fn write_html(
         }
         OutNode::Comment(body) => {
             push_checked(out, "<!--", limit)?;
-            push_checked(out, body, limit)?;
+            push_checked(out, &sanitize_comment_body(body), limit)?;
             push_checked(out, "-->", limit)?;
         }
         OutNode::Element {
@@ -159,10 +212,20 @@ fn write_html(
             attrs,
             children,
         } => {
+            if !is_valid_xml_name(tag) {
+                return Err(GovXmlError::Xslt(format!(
+                    "invalid XSLT output element name: '{tag}'"
+                )));
+            }
             let lower = tag.to_ascii_lowercase();
             push_checked(out, "<", limit)?;
             push_checked(out, tag, limit)?;
             for (k, v) in attrs {
+                if !is_valid_xml_name(k) {
+                    return Err(GovXmlError::Xslt(format!(
+                        "invalid XSLT output attribute name: '{k}'"
+                    )));
+                }
                 push_checked(out, " ", limit)?;
                 push_checked(out, k, limit)?;
                 push_checked(out, "=\"", limit)?;
@@ -200,7 +263,7 @@ fn write_xml(node: &OutNode, out: &mut String, limit: usize) -> Result<(), GovXm
         }
         OutNode::Comment(body) => {
             push_checked(out, "<!--", limit)?;
-            push_checked(out, body, limit)?;
+            push_checked(out, &sanitize_comment_body(body), limit)?;
             push_checked(out, "-->", limit)?;
         }
         OutNode::Element {
@@ -208,9 +271,19 @@ fn write_xml(node: &OutNode, out: &mut String, limit: usize) -> Result<(), GovXm
             attrs,
             children,
         } => {
+            if !is_valid_xml_name(tag) {
+                return Err(GovXmlError::Xslt(format!(
+                    "invalid XSLT output element name: '{tag}'"
+                )));
+            }
             push_checked(out, "<", limit)?;
             push_checked(out, tag, limit)?;
             for (k, v) in attrs {
+                if !is_valid_xml_name(k) {
+                    return Err(GovXmlError::Xslt(format!(
+                        "invalid XSLT output attribute name: '{k}'"
+                    )));
+                }
                 push_checked(out, " ", limit)?;
                 push_checked(out, k, limit)?;
                 push_checked(out, "=\"", limit)?;

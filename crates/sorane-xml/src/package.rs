@@ -79,6 +79,18 @@ pub fn render_xml_with_xsl_with_registry(
     sandbox_opts: &SandboxOptions,
     registry: &crate::registry::FormatRegistry,
 ) -> Result<RenderedFormDocument, GovXmlError> {
+    if xml_bytes.len() > crate::xml_util::DEFAULT_MAX_XML_BYTES {
+        return Err(GovXmlError::SizeLimit(format!(
+            "XML exceeds {} bytes",
+            crate::xml_util::DEFAULT_MAX_XML_BYTES
+        )));
+    }
+    if xsl_bytes.len() > crate::xml_util::DEFAULT_MAX_XML_BYTES {
+        return Err(GovXmlError::SizeLimit(format!(
+            "XSL stylesheet exceeds {} bytes",
+            crate::xml_util::DEFAULT_MAX_XML_BYTES
+        )));
+    }
     let xml_text = decode_xml_bytes(xml_bytes);
     let xsl_text = decode_xml_bytes(xsl_bytes);
     let summary = registry.inspect(xml_bytes)?;

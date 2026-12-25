@@ -53,6 +53,12 @@ pub(super) fn build_keys<'a, 'i>(
     let mut loaded_docs = BTreeMap::new();
     for key_def in &sheet.keys {
         for node in doc.descendants() {
+            steps += 1;
+            if steps > max_steps {
+                return Err(GovXmlError::Xslt(format!(
+                    "XSLT step limit exceeded ({max_steps})"
+                )));
+            }
             let xn = XNode::Node(node);
             let mut ctx = EvalContext {
                 doc,
@@ -72,6 +78,7 @@ pub(super) fn build_keys<'a, 'i>(
                 space_rules: &sheet.space_rules,
                 steps: &mut steps,
                 max_steps,
+                max_string_bytes: crate::xml_util::DEFAULT_MAX_XML_BYTES,
             };
             let matched = key_def
                 .match_branches
@@ -142,6 +149,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
             space_rules: &self.sheet.space_rules,
             steps: &mut self.steps,
             max_steps: self.options.max_steps,
+            max_string_bytes: self.options.max_output_bytes,
         };
         eval_expr(expr, &mut ctx)
     }
@@ -200,8 +208,8 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
     ) -> Result<String, GovXmlError> {
         let mut out = String::new();
         for part in &avt.parts {
-            match part {
-                AvtPart::Lit(s) => out.push_str(s),
+            let piece: std::borrow::Cow<'_, str> = match part {
+                AvtPart::Lit(s) => std::borrow::Cow::Borrowed(s.as_str()),
                 AvtPart::Expr(expr) => {
                     let v = self.eval_xpath(
                         expr,
@@ -212,9 +220,16 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                         vars,
                         &avt.namespaces,
                     )?;
-                    out.push_str(&v.to_xpath_string());
+                    std::borrow::Cow::Owned(v.to_xpath_string())
                 }
+            };
+            if out.len().saturating_add(piece.len()) > self.options.max_output_bytes {
+                return Err(GovXmlError::SizeLimit(format!(
+                    "XSLT attribute value exceeds {} bytes",
+                    self.options.max_output_bytes
+                )));
             }
+            out.push_str(&piece);
         }
         Ok(out)
     }
@@ -270,6 +285,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                     space_rules: &self.sheet.space_rules,
                     steps: &mut self.steps,
                     max_steps: self.options.max_steps,
+                    max_string_bytes: self.options.max_output_bytes,
                 };
                 if matches_pattern_branch(node.clone(), branch, &mut ctx)? {
                     let prio = tpl.explicit_priority.unwrap_or(branch.priority);
@@ -1203,6 +1219,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
             space_rules: &self.sheet.space_rules,
             steps: &mut self.steps,
             max_steps: self.options.max_steps,
+            max_string_bytes: self.options.max_output_bytes,
         };
         branches
             .iter()

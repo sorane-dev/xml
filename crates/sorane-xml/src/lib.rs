@@ -190,8 +190,9 @@ pub use trust_anchors::{
     jp_public_document_intermediates, jpki_signing_anchors, moj_commercial_registration_anchors,
 };
 pub use xml_util::{
-    DoctypePolicy, ParsedXml, PreparedXml, XmlParseOptions, canonical_element_path, looks_like_xml,
-    parse_xml_with_options, sniff_head,
+    DEFAULT_MAX_XML_DEPTH, DoctypePolicy, ParsedXml, PreparedXml, XmlParseOptions,
+    canonical_element_path, decode_xml_bytes_strict, looks_like_xml, parse_xml_with_options,
+    sniff_head,
 };
 #[cfg(feature = "xslt")]
 pub use xslt::{

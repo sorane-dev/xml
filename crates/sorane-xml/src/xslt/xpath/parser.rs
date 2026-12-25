@@ -4,12 +4,29 @@ use super::lexer::{Tok, tokenize};
 use super::{Axis, BinOp, Expr, NodeTest, PatternBranch, Step};
 use crate::error::GovXmlError;
 
+const MAX_XPATH_DEPTH: usize = 64;
+
 struct Parser {
     toks: Vec<Tok>,
     pos: usize,
+    depth: usize,
 }
 
 impl Parser {
+    fn enter(&mut self) -> Result<(), GovXmlError> {
+        self.depth += 1;
+        if self.depth > MAX_XPATH_DEPTH {
+            return Err(GovXmlError::Xslt(format!(
+                "XPath nesting depth exceeded ({MAX_XPATH_DEPTH})"
+            )));
+        }
+        Ok(())
+    }
+
+    fn leave(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
     fn peek(&self) -> Option<&Tok> {
         self.toks.get(self.pos)
     }
@@ -47,17 +64,22 @@ impl Parser {
     }
 
     fn parse_or(&mut self) -> Result<Expr, GovXmlError> {
-        let mut left = self.parse_and()?;
-        while matches!(self.peek(), Some(Tok::Name(n)) if n == "or") {
-            self.pos += 1;
-            let right = self.parse_and()?;
-            left = Expr::Binary {
-                op: BinOp::Or,
-                left: Box::new(left),
-                right: Box::new(right),
-            };
-        }
-        Ok(left)
+        self.enter()?;
+        let res = (|| {
+            let mut left = self.parse_and()?;
+            while matches!(self.peek(), Some(Tok::Name(n)) if n == "or") {
+                self.pos += 1;
+                let right = self.parse_and()?;
+                left = Expr::Binary {
+                    op: BinOp::Or,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                };
+            }
+            Ok(left)
+        })();
+        self.leave();
+        res
     }
 
     fn parse_and(&mut self) -> Result<Expr, GovXmlError> {
@@ -155,7 +177,10 @@ impl Parser {
 
     fn parse_unary(&mut self) -> Result<Expr, GovXmlError> {
         if self.eat(&Tok::Minus) {
-            return Ok(Expr::Neg(Box::new(self.parse_unary()?)));
+            self.enter()?;
+            let inner = self.parse_unary();
+            self.leave();
+            return Ok(Expr::Neg(Box::new(inner?)));
         }
         self.parse_union()
     }
@@ -427,7 +452,11 @@ pub fn parse_expr(input: &str) -> Result<Expr, GovXmlError> {
     if toks.is_empty() {
         return Err(GovXmlError::Xslt("empty XPath expression".into()));
     }
-    let mut parser = Parser { toks, pos: 0 };
+    let mut parser = Parser {
+        toks,
+        pos: 0,
+        depth: 0,
+    };
     let expr = parser.parse_or()?;
     if parser.pos < parser.toks.len() {
         return Err(GovXmlError::Xslt(format!(

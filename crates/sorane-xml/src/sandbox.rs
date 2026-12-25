@@ -86,6 +86,14 @@ const DROPPED_BLOCK_TAGS: &[&str] = &[
     "template",
     "foreignobject",
     "math",
+    "svg",
+    "frame",
+    "frameset",
+    "portal",
+    "animate",
+    "set",
+    "handler",
+    "listener",
     "noframes",
     "noembed",
     "xmp",
@@ -114,11 +122,15 @@ pub fn sanitize_form_html(raw_html: &str, options: &SandboxOptions) -> Sanitized
         out.push_str(&raw_html[i..lt]);
 
         if bytes[lt..].starts_with(b"<!--") {
-            let end = bytes[lt + 4..]
-                .windows(3)
-                .position(|w| w == b"-->")
-                .map_or(bytes.len(), |p| lt + 4 + p + 3);
-            out.push_str(&raw_html[lt..end]);
+            // Handle HTML5 abrupt comment closing (`<!-->` / `<!--->`) as well as `--!>` and `-->`,
+            // and strip comments so parser differentials cannot hide active markup.
+            let end = if bytes[lt..].starts_with(b"<!-->") {
+                lt + 5
+            } else if bytes[lt..].starts_with(b"<!--->") {
+                lt + 6
+            } else {
+                find_html_comment_end(bytes, lt + 4)
+            };
             i = end;
             continue;
         }
@@ -142,7 +154,7 @@ pub fn sanitize_form_html(raw_html: &str, options: &SandboxOptions) -> Sanitized
         }
 
         let Some(gt) = find_tag_end(bytes, lt + 1) else {
-            out.push_str(&raw_html[lt..]);
+            stripped_elements += 1;
             break;
         };
         let raw_tag = &raw_html[lt + 1..gt];
@@ -214,10 +226,13 @@ pub fn sanitize_form_html(raw_html: &str, options: &SandboxOptions) -> Sanitized
 
         if lower == "meta" {
             let parsed = parse_attrs(attr_str);
-            let is_refresh = parsed.iter().any(|(k, v)| {
-                k.eq_ignore_ascii_case("http-equiv") && v.eq_ignore_ascii_case("refresh")
-            });
-            if is_refresh {
+            let http_equiv_val = parsed
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("http-equiv"))
+                .map(|(_, v)| decode_html_entities(v).trim().to_ascii_lowercase());
+            if let Some(ref eq) = http_equiv_val
+                && eq != "content-type"
+            {
                 stripped_elements += 1;
                 i = gt + 1;
                 continue;
@@ -225,9 +240,7 @@ pub fn sanitize_form_html(raw_html: &str, options: &SandboxOptions) -> Sanitized
             let declares_charset = parsed
                 .iter()
                 .any(|(k, _)| k.eq_ignore_ascii_case("charset"))
-                || parsed.iter().any(|(k, v)| {
-                    k.eq_ignore_ascii_case("http-equiv") && v.eq_ignore_ascii_case("content-type")
-                });
+                || http_equiv_val.as_deref() == Some("content-type");
             if declares_charset {
                 if options.inject_utf8_meta {
                     // Replace legacy Shift_JIS content-type meta with a single UTF-8 meta tag.
@@ -366,14 +379,59 @@ pub fn build_sandboxed_iframe_tag(sanitized: &SanitizedHtml, title: &str) -> Str
     )
 }
 
+fn find_html_comment_end(bytes: &[u8], start: usize) -> usize {
+    let mut i = start;
+    while i + 2 < bytes.len() {
+        if bytes[i] == b'-' && bytes[i + 1] == b'-' {
+            if bytes[i + 2] == b'>' {
+                return i + 3;
+            }
+            if i + 3 < bytes.len() && bytes[i + 2] == b'!' && bytes[i + 3] == b'>' {
+                return i + 4;
+            }
+        }
+        i += 1;
+    }
+    bytes.len()
+}
+
+fn is_valid_html_attr_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let Some(&first) = bytes.first() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
+}
+
 fn find_tag_end(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut quote: Option<u8> = None;
+    enum State {
+        Tag,
+        AfterEq,
+        Quote(u8),
+    }
+    let mut state = State::Tag;
     for (idx, &b) in bytes[start..].iter().enumerate() {
-        match quote {
-            Some(q) if b == q => quote = None,
-            Some(_) => {}
-            None => match b {
-                b'"' | b'\'' => quote = Some(b),
+        match state {
+            State::Quote(q) => {
+                if b == q {
+                    state = State::Tag;
+                }
+            }
+            State::AfterEq => {
+                if b.is_ascii_whitespace() {
+                    continue;
+                }
+                match b {
+                    b'"' | b'\'' => state = State::Quote(b),
+                    b'>' => return Some(start + idx),
+                    _ => state = State::Tag,
+                }
+            }
+            State::Tag => match b {
+                b'=' => state = State::AfterEq,
                 b'>' => return Some(start + idx),
                 _ => {}
             },
@@ -494,6 +552,10 @@ fn sanitize_attrs(
         });
     let mut out = String::new();
     for (name, val) in parsed {
+        if !is_valid_html_attr_name(&name) {
+            *stripped_attrs += 1;
+            continue;
+        }
         let lower_name = name.to_ascii_lowercase();
         if lower_name.starts_with("on") || lower_name == "srcdoc" {
             *stripped_attrs += 1;
@@ -1001,16 +1063,21 @@ fn sanitize_inline_css_clean(css: &str, options: &SandboxOptions) -> String {
         .chars()
         .filter(|c| !c.is_whitespace() && !c.is_control())
         .collect();
+    let has_external_or_unsafe_css_ref = compact.contains("http://")
+        || compact.contains("https://")
+        || compact.contains("file://")
+        || compact.contains("data:")
+        || compact.contains("//");
     if contains_css_func_call(&lower, "expression")
         || compact.contains("behavior:")
         || compact.contains("-moz-binding:")
         || compact.contains("javascript:")
         || compact.contains("vbscript:")
-        || (contains_css_func_call(&lower, "image-set")
-            && (compact.contains("http://")
-                || compact.contains("https://")
-                || compact.contains("file://")
-                || compact.contains("//")))
+        || ((contains_css_func_call(&lower, "image-set")
+            || contains_css_func_call(&lower, "-webkit-image-set")
+            || contains_css_func_call(&lower, "cross-fade")
+            || contains_css_func_call(&lower, "src"))
+            && has_external_or_unsafe_css_ref)
     {
         return String::new();
     }

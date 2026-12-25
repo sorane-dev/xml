@@ -16,6 +16,8 @@ use crate::{
 pub const DEFAULT_MAX_XML_BYTES: usize = 16 * 1024 * 1024;
 /// Default maximum XML node count passed to `roxmltree`.
 pub const DEFAULT_MAX_XML_NODES: u32 = 65_536;
+/// Default maximum XML element nesting depth enforced after parsing.
+pub const DEFAULT_MAX_XML_DEPTH: usize = 128;
 /// Default maximum flattened leaf fields collected into a [`crate::GovDocument`].
 pub const DEFAULT_MAX_FIELDS: usize = 500;
 
@@ -86,10 +88,7 @@ fn decode_with_declared_encoding(data: &[u8], declared: &str, prefix_safe: bool)
 /// `UTF-16LE`, `UTF-16BE`). Falls back to ISO-2022-JP escape detection, UTF-8, or Shift_JIS.
 pub fn decode_xml_bytes(data: &[u8]) -> String {
     if let Some(rest) = data.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        if let Ok(s) = std::str::from_utf8(rest) {
-            return s.to_owned();
-        }
-        return SHIFT_JIS.decode(rest).0.into_owned();
+        return String::from_utf8_lossy(rest).into_owned();
     }
     if let Some((endian, rest)) = detect_utf16(data) {
         return match endian {
@@ -98,10 +97,13 @@ pub fn decode_xml_bytes(data: &[u8]) -> String {
         };
     }
 
-    if let Some(declared) = sniff_xml_declared_encoding(data)
-        && let Some(decoded) = decode_with_declared_encoding(data, &declared, false)
-    {
-        return decoded;
+    if let Some(declared) = sniff_xml_declared_encoding(data) {
+        if let Some(decoded) = decode_with_declared_encoding(data, &declared, false) {
+            return decoded;
+        }
+        if declared.eq_ignore_ascii_case("utf-8") || declared.eq_ignore_ascii_case("utf8") {
+            return String::from_utf8_lossy(data).into_owned();
+        }
     }
 
     if has_iso_2022_jp_escape(data) {
@@ -111,6 +113,83 @@ pub fn decode_xml_bytes(data: &[u8]) -> String {
         return s.to_owned();
     }
     SHIFT_JIS.decode(data).0.into_owned()
+}
+
+/// Strictly decode raw XML bytes without lossy character replacement or encoding-confusion fallbacks.
+///
+/// Rejects conflicting BOM and `<?xml ... encoding="..."?>` declarations, malformed byte sequences,
+/// and unsafe encodings such as UTF-7.
+pub fn decode_xml_bytes_strict(data: &[u8]) -> Result<String, GovXmlError> {
+    use encoding_rs::UTF_8;
+
+    if data.starts_with(b"+/v8")
+        || data.starts_with(b"+/v9")
+        || data.starts_with(b"+/v+")
+        || data.starts_with(b"+/v/")
+        || data
+            .get(..data.len().min(64))
+            .is_some_and(|head| head.trim_ascii_start().starts_with(b"+ADw-"))
+    {
+        return Err(GovXmlError::Encoding(
+            "unsafe UTF-7 XML encoding rejected".into(),
+        ));
+    }
+
+    let (encoding, slice, detected) = if let Some(rest) = data.strip_prefix(b"\xEF\xBB\xBF") {
+        (UTF_8, rest, true)
+    } else if let Some((endian, rest)) = detect_utf16(data) {
+        let enc = match endian {
+            Utf16Endian::Le => UTF_16LE,
+            Utf16Endian::Be => UTF_16BE,
+        };
+        (enc, rest, true)
+    } else {
+        let enc = sniff_xml_declared_encoding(data)
+            .map(|label| strict_xml_encoding(&label))
+            .transpose()?
+            .unwrap_or(UTF_8);
+        if enc == UTF_16LE || enc == UTF_16BE {
+            return Err(GovXmlError::Encoding("expected UTF-16 XML bytes".into()));
+        }
+        (enc, data, false)
+    };
+
+    let text = encoding
+        .decode_without_bom_handling_and_without_replacement(slice)
+        .ok_or_else(|| GovXmlError::Encoding(format!("malformed {} XML bytes", encoding.name())))?;
+
+    if let Some(label) = xml_declared_encoding(text.as_bytes()) {
+        if label.eq_ignore_ascii_case("us-ascii") && !text.is_ascii() {
+            return Err(GovXmlError::Encoding(
+                "non-ASCII text in US-ASCII XML".into(),
+            ));
+        }
+        if detected
+            && !(label.eq_ignore_ascii_case("utf-16")
+                && (encoding == UTF_16LE || encoding == UTF_16BE))
+            && strict_xml_encoding(&label)? != encoding
+        {
+            return Err(GovXmlError::Encoding(
+                "XML declaration conflicts with the detected BOM encoding".into(),
+            ));
+        }
+    }
+    Ok(text.into_owned())
+}
+
+fn strict_xml_encoding(label: &str) -> Result<&'static encoding_rs::Encoding, GovXmlError> {
+    let lower = label.to_ascii_lowercase();
+    match lower.as_str() {
+        "utf-8" | "utf8" | "us-ascii" => Ok(encoding_rs::UTF_8),
+        "utf-16" | "utf-16le" => Ok(UTF_16LE),
+        "utf-16be" => Ok(UTF_16BE),
+        "shift_jis" | "shift-jis" | "sjis" | "cp932" | "ms932" | "windows-31j" => Ok(SHIFT_JIS),
+        "euc-jp" | "euc_jp" => Ok(EUC_JP),
+        "iso-2022-jp" => Ok(ISO_2022_JP),
+        _ => Err(GovXmlError::Encoding(format!(
+            "unsupported or unsafe XML encoding '{label}'"
+        ))),
+    }
 }
 
 #[cfg(feature = "signature-verification")]
@@ -425,7 +504,8 @@ pub(crate) fn parse_pseudo_attr(pi_body: &str, name: &str) -> Option<String> {
 }
 
 /// Strip an external-only `<!DOCTYPE ...>` declaration while leaving any declaration
-/// containing an internal DTD subset (`[`) intact so `roxmltree` rejects it.
+/// containing an internal DTD subset (`[`) or illegal control characters intact so
+/// `roxmltree` rejects it.
 pub fn strip_external_doctype(xml: &str) -> Cow<'_, str> {
     let Some(rel) = find_doctype_start(xml) else {
         return Cow::Borrowed(xml);
@@ -434,6 +514,9 @@ pub fn strip_external_doctype(xml: &str) -> Cow<'_, str> {
     let mut in_quote: Option<u8> = None;
     let bytes = rest.as_bytes();
     for (idx, &b) in bytes.iter().enumerate() {
+        if b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r') {
+            return Cow::Borrowed(xml);
+        }
         match in_quote {
             Some(q) if b == q => in_quote = None,
             Some(_) => {}
@@ -442,6 +525,10 @@ pub fn strip_external_doctype(xml: &str) -> Cow<'_, str> {
                 b'[' => return Cow::Borrowed(xml),
                 b'>' => {
                     let end = rel + idx + 1;
+                    // Never strip if a second <!DOCTYPE appears in the prolog; leave intact for rejection.
+                    if find_doctype_start(&xml[end..]).is_some() {
+                        return Cow::Borrowed(xml);
+                    }
                     let mut out = String::with_capacity(xml.len() - (end - rel));
                     out.push_str(&xml[..rel]);
                     out.push_str(&xml[end..]);
@@ -508,8 +595,13 @@ pub struct XmlParseOptions {
     pub max_bytes: usize,
     /// Maximum XML node count passed to `roxmltree`.
     pub max_nodes: u32,
+    /// Maximum XML element nesting depth enforced after parsing.
+    pub max_depth: usize,
     /// Handling policy for `<!DOCTYPE ...>` declarations.
     pub doctype_policy: DoctypePolicy,
+    /// Reject conflicting BOM/declared encodings, UTF-7, and malformed byte sequences instead of
+    /// lossy fallback decoding.
+    pub strict_encoding: bool,
 }
 
 impl Default for XmlParseOptions {
@@ -517,7 +609,9 @@ impl Default for XmlParseOptions {
         Self {
             max_bytes: DEFAULT_MAX_XML_BYTES,
             max_nodes: DEFAULT_MAX_XML_NODES,
+            max_depth: DEFAULT_MAX_XML_DEPTH,
             doctype_policy: DoctypePolicy::StripExternal,
+            strict_encoding: false,
         }
     }
 }
@@ -529,7 +623,21 @@ impl XmlParseOptions {
         Self {
             max_bytes,
             max_nodes,
+            max_depth: DEFAULT_MAX_XML_DEPTH,
             doctype_policy: DoctypePolicy::StripExternal,
+            strict_encoding: false,
+        }
+    }
+
+    /// Strict zero-trust parse options: [`DoctypePolicy::RejectAll`], strict encoding validation,
+    /// and default byte/node/depth budgets.
+    pub const fn strict() -> Self {
+        Self {
+            max_bytes: DEFAULT_MAX_XML_BYTES,
+            max_nodes: DEFAULT_MAX_XML_NODES,
+            max_depth: DEFAULT_MAX_XML_DEPTH,
+            doctype_policy: DoctypePolicy::RejectAll,
+            strict_encoding: true,
         }
     }
 
@@ -545,9 +653,22 @@ impl XmlParseOptions {
         self
     }
 
+    /// Override the maximum XML element nesting depth.
+    pub const fn with_max_depth(mut self, max_depth: usize) -> Self {
+        self.max_depth = max_depth;
+        self
+    }
+
     /// Override the `<!DOCTYPE ...>` handling policy.
     pub const fn with_doctype_policy(mut self, doctype_policy: DoctypePolicy) -> Self {
         self.doctype_policy = doctype_policy;
+        self
+    }
+
+    /// Enable or disable strict encoding validation (rejecting BOM/declaration conflicts and
+    /// malformed byte sequences).
+    pub const fn with_strict_encoding(mut self, strict_encoding: bool) -> Self {
+        self.strict_encoding = strict_encoding;
         self
     }
 }
@@ -579,13 +700,19 @@ pub fn parse_xml_with_options(
         )));
     }
     match options.doctype_policy {
-        DoctypePolicy::RejectAll => {
-            parse_xml_stripped_with_limits(xml, options.max_bytes, options.max_nodes)
-        }
+        DoctypePolicy::RejectAll => parse_xml_stripped_with_limits(
+            xml,
+            options.max_bytes,
+            options.max_nodes,
+            options.max_depth,
+        ),
         DoctypePolicy::StripExternal => match strip_external_doctype(xml) {
-            Cow::Borrowed(s) => {
-                parse_xml_stripped_with_limits(s, options.max_bytes, options.max_nodes)
-            }
+            Cow::Borrowed(s) => parse_xml_stripped_with_limits(
+                s,
+                options.max_bytes,
+                options.max_nodes,
+                options.max_depth,
+            ),
             Cow::Owned(_) => Err(GovXmlError::XmlParse(
                 "caller must call strip_external_doctype before parse_xml_safe when an external DOCTYPE is present".into(),
             )),
@@ -593,23 +720,42 @@ pub fn parse_xml_with_options(
     }
 }
 
-/// Parse XML strictly from an already-stripped `&str` with DTDs disabled and a node budget.
+/// Parse XML strictly from an already-stripped `&str` with DTDs disabled and node/depth budgets.
 #[cfg_attr(not(feature = "xslt"), allow(dead_code))]
 pub(crate) fn parse_xml_stripped(xml: &str, max_nodes: u32) -> Result<Document<'_>, GovXmlError> {
-    parse_xml_stripped_with_limits(xml, DEFAULT_MAX_XML_BYTES, max_nodes)
+    parse_xml_stripped_with_limits(xml, DEFAULT_MAX_XML_BYTES, max_nodes, DEFAULT_MAX_XML_DEPTH)
+}
+
+fn check_max_xml_depth(doc: &Document<'_>, max_depth: usize) -> Result<(), GovXmlError> {
+    let mut stack: Vec<(Node<'_, '_>, usize)> = vec![(doc.root(), 0)];
+    while let Some((node, depth)) = stack.pop() {
+        if depth > max_depth {
+            return Err(GovXmlError::SizeLimit(format!(
+                "XML nesting depth exceeds limit ({max_depth})"
+            )));
+        }
+        let next_depth = depth + 1;
+        for child in node.children() {
+            if child.is_element() {
+                stack.push((child, next_depth));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn parse_xml_stripped_with_limits(
     xml: &str,
     max_bytes: usize,
     max_nodes: u32,
+    max_depth: usize,
 ) -> Result<Document<'_>, GovXmlError> {
     if xml.len() > max_bytes {
         return Err(GovXmlError::SizeLimit(format!(
             "XML exceeds {max_bytes} bytes"
         )));
     }
-    Document::parse_with_options(
+    let doc = Document::parse_with_options(
         xml,
         ParsingOptions {
             allow_dtd: false,
@@ -617,7 +763,9 @@ fn parse_xml_stripped_with_limits(
             ..ParsingOptions::default()
         },
     )
-    .map_err(|e| GovXmlError::XmlParse(e.to_string()))
+    .map_err(|e| GovXmlError::XmlParse(e.to_string()))?;
+    check_max_xml_depth(&doc, max_depth)?;
+    Ok(doc)
 }
 
 /// Extract the `href` target of the first non-alternate XSL `<?xml-stylesheet ...?>`
@@ -978,7 +1126,11 @@ impl PreparedXml {
                 options.max_bytes
             )));
         }
-        let text = decode_xml_bytes(bytes);
+        let text = if options.strict_encoding {
+            decode_xml_bytes_strict(bytes)?
+        } else {
+            decode_xml_bytes(bytes)
+        };
         let stylesheet_href = extract_stylesheet_href(&text);
         let clean = match options.doctype_policy {
             DoctypePolicy::StripExternal => strip_external_doctype(&text).into_owned(),
@@ -1000,7 +1152,7 @@ impl PreparedXml {
     }
 
     /// Parse the prepared XML into a borrowed [`ParsedXml`] DOM context using caller-specified
-    /// byte/node limits and [`DoctypePolicy`].
+    /// byte/node/depth limits and [`DoctypePolicy`].
     ///
     /// When [`DoctypePolicy::RejectAll`] is selected, parsing runs against [`Self::text`] so
     /// any `<!DOCTYPE ...>` declaration (even if previously stripped from [`Self::clean`]) is
@@ -1014,7 +1166,12 @@ impl PreparedXml {
             DoctypePolicy::StripExternal => &self.clean,
             DoctypePolicy::RejectAll => &self.text,
         };
-        let doc = parse_xml_stripped_with_limits(src, options.max_bytes, options.max_nodes)?;
+        let doc = parse_xml_stripped_with_limits(
+            src,
+            options.max_bytes,
+            options.max_nodes,
+            options.max_depth,
+        )?;
         Ok(ParsedXml {
             bytes,
             text: &self.text,
@@ -1238,6 +1395,7 @@ fn collect_leaf_fields_impl(
             max_fields,
             format_dates,
             include_source_path,
+            0,
             &mut out,
         );
         if out.len() >= max_fields {
@@ -1253,9 +1411,10 @@ fn collect_leaf_fields_inner(
     max_fields: usize,
     format_dates: bool,
     include_source_path: bool,
+    depth: usize,
     out: &mut Vec<FieldEntry>,
 ) {
-    if out.len() >= max_fields {
+    if out.len() >= max_fields || depth > DEFAULT_MAX_XML_DEPTH {
         return;
     }
     let name = node.tag_name().name();
@@ -1285,6 +1444,7 @@ fn collect_leaf_fields_inner(
             max_fields,
             format_dates,
             include_source_path,
+            depth + 1,
             out,
         );
         if out.len() >= max_fields {
@@ -1345,7 +1505,7 @@ pub fn extract_repeating_table(
 
     for node in nodes.into_iter().take(max_rows) {
         let mut row_map = BTreeMap::new();
-        collect_row_kv(node, "", &mut row_map);
+        collect_row_kv(node, "", 0, &mut row_map);
         if row_map.is_empty() {
             continue;
         }
@@ -1378,7 +1538,15 @@ pub fn extract_repeating_table(
     })
 }
 
-fn collect_row_kv(node: Node<'_, '_>, prefix: &str, out: &mut BTreeMap<String, String>) {
+fn collect_row_kv(
+    node: Node<'_, '_>,
+    prefix: &str,
+    depth: usize,
+    out: &mut BTreeMap<String, String>,
+) {
+    if depth > DEFAULT_MAX_XML_DEPTH {
+        return;
+    }
     for child in node.children().filter(Node::is_element) {
         let name = child.tag_name().name();
         if name == "Signature" {
@@ -1394,7 +1562,7 @@ fn collect_row_kv(node: Node<'_, '_>, prefix: &str, out: &mut BTreeMap<String, S
             continue;
         }
         if child.children().any(|n| n.is_element()) {
-            collect_row_kv(child, &key, out);
+            collect_row_kv(child, &key, depth + 1, out);
         } else if let Some(val) = child.text().map(str::trim).filter(|s| !s.is_empty()) {
             out.entry(key).or_insert_with(|| val.to_owned());
         }

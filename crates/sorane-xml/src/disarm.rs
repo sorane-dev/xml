@@ -22,8 +22,8 @@ use crate::{
         audit_xml_security_with_options,
     },
     xml_util::{
-        DoctypePolicy, PreparedXml, XMLDSIG_NS, XmlParseOptions, escape_xml,
-        extract_stylesheet_href, strip_external_doctype,
+        PreparedXml, XMLDSIG_NS, XmlParseOptions, escape_xml, extract_stylesheet_href,
+        strip_external_doctype,
     },
 };
 
@@ -38,9 +38,15 @@ const DANGEROUS_XSLT_NS_PREFIXES: &[&str] = &[
     "urn:schemas-microsoft-com:xslt",
     "http://xml.apache.org/xalan/java",
     "http://xml.apache.org/xalan/redirect",
-    "http://saxon.sf.net/",
+    "http://saxon.sf.net",
+    "http://icl.com/saxon",
     "http://php.net/xsl",
     "http://exslt.org/common",
+    "http://exslt.org/dynamic",
+    "http://exslt.org/functions",
+    "http://xmlsoft.org/xslt",
+    "http://www.jclark.com/xt",
+    "java:",
 ];
 
 const ALLOWED_SVG_ELEMENTS: &[&str] = &[
@@ -88,10 +94,131 @@ const ALLOWED_SVG_ELEMENTS: &[&str] = &[
     "style",
 ];
 
+const ALLOWED_SVG_ATTRS: &[&str] = &[
+    "id",
+    "class",
+    "lang",
+    "role",
+    "tabindex",
+    "viewbox",
+    "preserveaspectratio",
+    "width",
+    "height",
+    "x",
+    "y",
+    "x1",
+    "y1",
+    "x2",
+    "y2",
+    "cx",
+    "cy",
+    "r",
+    "rx",
+    "ry",
+    "dx",
+    "dy",
+    "d",
+    "points",
+    "transform",
+    "transform-origin",
+    "fill",
+    "fill-opacity",
+    "fill-rule",
+    "stroke",
+    "stroke-width",
+    "stroke-opacity",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "stroke-dasharray",
+    "stroke-dashoffset",
+    "stroke-miterlimit",
+    "opacity",
+    "color",
+    "display",
+    "visibility",
+    "overflow",
+    "font-family",
+    "font-size",
+    "font-weight",
+    "font-style",
+    "font-variant",
+    "letter-spacing",
+    "word-spacing",
+    "text-anchor",
+    "text-decoration",
+    "dominant-baseline",
+    "alignment-baseline",
+    "baseline-shift",
+    "direction",
+    "writing-mode",
+    "textlength",
+    "lengthadjust",
+    "startoffset",
+    "method",
+    "spacing",
+    "offset",
+    "stop-color",
+    "stop-opacity",
+    "gradientunits",
+    "gradienttransform",
+    "spreadmethod",
+    "fx",
+    "fy",
+    "fr",
+    "clip-path",
+    "clip-rule",
+    "clippathunits",
+    "mask",
+    "maskunits",
+    "maskcontentunits",
+    "patternunits",
+    "patterncontentunits",
+    "patterntransform",
+    "markerwidth",
+    "markerheight",
+    "markerunits",
+    "refx",
+    "refy",
+    "orient",
+    "marker-start",
+    "marker-mid",
+    "marker-end",
+    "filter",
+    "filterunits",
+    "primitiveunits",
+    "stddeviation",
+    "in",
+    "in2",
+    "result",
+    "mode",
+    "type",
+    "values",
+    "operator",
+    "k1",
+    "k2",
+    "k3",
+    "k4",
+    "flood-color",
+    "flood-opacity",
+    "color-interpolation-filters",
+    "shape-rendering",
+    "text-rendering",
+    "image-rendering",
+    "vector-effect",
+    "paint-order",
+    "version",
+];
+
 #[cfg(feature = "zip")]
 const DEFAULT_ALLOWED_ZIP_EXTENSIONS: &[&str] = &[
     "xml", "xsl", "xslt", "xsd", "gml", "kml", "gpx", "landxml", "xtx", "xbrl", "svg", "html",
     "htm", "xhtml", "css", "txt", "csv", "json", "pdf", "png", "jpg", "jpeg", "gif", "webp",
+];
+
+#[cfg(feature = "zip")]
+const STRICT_ALLOWED_ZIP_EXTENSIONS: &[&str] = &[
+    "xml", "xsl", "xslt", "xsd", "gml", "kml", "gpx", "landxml", "xtx", "xbrl", "svg", "html",
+    "htm", "xhtml", "css", "txt", "csv", "json", "png", "jpg", "jpeg", "gif", "webp",
 ];
 
 /// Predefined CDR policy profiles tuned for common deployment environments.
@@ -178,7 +305,7 @@ impl DisarmOptions {
             strip_external_xml_base: true,
             #[cfg(feature = "zip")]
             allowed_zip_extensions: Some(
-                DEFAULT_ALLOWED_ZIP_EXTENSIONS
+                STRICT_ALLOWED_ZIP_EXTENSIONS
                     .iter()
                     .map(|s| (*s).to_owned())
                     .collect(),
@@ -533,11 +660,9 @@ fn disarm_xml_inner(
         ));
     }
 
-    // Parse with external-only DOCTYPE stripping (internal DTD subsets / entities are always rejected
-    // by `roxmltree` with `allow_dtd = false`).
-    let parse_opts = options
-        .xml_options
-        .with_doctype_policy(DoctypePolicy::StripExternal);
+    // Respect caller's XmlParseOptions (defaults to StripExternal for e-Gov compatibility;
+    // internal DTD subsets / entities are always rejected by `roxmltree` with `allow_dtd = false`).
+    let parse_opts = options.xml_options;
     let prepared = PreparedXml::from_bytes_with_options(data, parse_opts)?;
     let parsed = prepared.parse_with_options(data, parse_opts)?;
 
@@ -558,6 +683,9 @@ fn disarm_xml_inner(
     let is_svg = force_svg
         || root.tag_name().name().eq_ignore_ascii_case("svg")
         || root.tag_name().namespace() == Some(SVG_NS);
+    let is_xslt = root.tag_name().namespace() == Some(XSLT_NS)
+        || (matches!(root.tag_name().name(), "stylesheet" | "transform")
+            && root.namespaces().any(|ns| ns.uri() == XSLT_NS));
     if force_svg && !root.tag_name().name().eq_ignore_ascii_case("svg") {
         return Err(GovXmlError::XmlParse(
             "expected <svg> root element for disarm_svg".into(),
@@ -600,9 +728,9 @@ fn disarm_xml_inner(
         match child.node_type() {
             NodeType::Element => {
                 if is_svg {
-                    reconstruct_svg_node(child, &mut out, options, &mut actions);
+                    reconstruct_svg_node(child, &mut out, options, &mut actions, 0);
                 } else {
-                    reconstruct_xml_node(child, &mut out, options, &mut actions);
+                    reconstruct_xml_node(child, &mut out, options, &mut actions, is_xslt, 0);
                 }
             }
             NodeType::Comment => {
@@ -614,7 +742,7 @@ fn disarm_xml_inner(
                         detail: "stripped top-level XML comment".into(),
                     });
                 } else if let Some(text) = child.text() {
-                    let _ = writeln!(out, "<!--{}-->", text.replace("--", "- -"));
+                    let _ = writeln!(out, "<!--{}-->", sanitize_xml_comment(text));
                 }
             }
             NodeType::PI => {
@@ -690,8 +818,19 @@ fn disarm_xml_inner(
     })
 }
 
+fn sanitize_xml_comment(text: &str) -> String {
+    let mut s = text.to_owned();
+    while s.contains("--") {
+        s = s.replace("--", "- -");
+    }
+    if s.ends_with('-') {
+        s.push(' ');
+    }
+    s
+}
+
 fn is_dangerous_xslt_ns(ns: &str) -> bool {
-    let lower = ns.to_ascii_lowercase();
+    let lower = ns.trim().to_ascii_lowercase();
     DANGEROUS_XSLT_NS_PREFIXES
         .iter()
         .any(|prefix| lower.starts_with(prefix))
@@ -762,8 +901,10 @@ fn contains_external_uri(value: &str) -> bool {
         || lower.contains("https://")
         || lower.contains("file://")
         || lower.contains("ftp://")
-        || lower.contains("gopher://")
-        || lower.contains("php://")
+        || lower.contains("gopher:")
+        || lower.contains("php:")
+        || lower.contains("jar:")
+        || lower.contains("expect:")
         || lower.trim_start().starts_with("//")
 }
 
@@ -773,7 +914,7 @@ fn is_unsafe_xslt_element(node: Node<'_, '_>) -> bool {
     if is_dangerous_xslt_ns(ns) {
         return true;
     }
-    if ns == XSLT_NS && matches!(local, "script") {
+    if ns == XSLT_NS && matches!(local, "script" | "result-document" | "evaluate") {
         return true;
     }
     if ns == XSLT_NS
@@ -792,13 +933,47 @@ fn is_unsafe_xslt_element(node: Node<'_, '_>) -> bool {
 }
 
 fn has_unsafe_xslt_document_call(value: &str) -> bool {
+    const FUNCS: &[&str] = &["document", "doc", "unparsed-text", "collection"];
     let lower = value.to_ascii_lowercase();
-    let compact: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
-    compact.contains("document(")
-        && (compact.contains("http://")
-            || compact.contains("https://")
-            || compact.contains("file://")
-            || compact.contains(".."))
+    for &func in FUNCS {
+        let mut rest = value;
+        let mut lower_rest = lower.as_str();
+        while let Some(pos) = lower_rest.find(func) {
+            let prev_ok = pos == 0
+                || !matches!(
+                    lower_rest.as_bytes()[pos - 1],
+                    b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b':'
+                );
+            let after = &rest[pos + func.len()..];
+            let trimmed = after.trim_start();
+            if prev_ok && let Some(inner) = trimmed.strip_prefix('(') {
+                let arg = inner.trim_start();
+                if let Some(q @ ('\'' | '"')) = arg.chars().next() {
+                    let val_start = &arg[1..];
+                    if let Some(end_q) = val_start.find(q) {
+                        let uri = val_start[..end_q].trim();
+                        if contains_external_uri(uri)
+                            || uri.starts_with('/')
+                            || uri.starts_with('\\')
+                            || uri.to_ascii_lowercase().starts_with("data:")
+                            || uri.to_ascii_lowercase().starts_with("javascript:")
+                            || uri.split(['/', '\\']).any(|seg| seg == "..")
+                        {
+                            return true;
+                        }
+                    } else {
+                        return true;
+                    }
+                } else if !arg.starts_with(')') {
+                    // Dynamic/non-literal argument (e.g. variable or concat(...)).
+                    return true;
+                }
+            }
+            rest = after;
+            lower_rest = &lower_rest[pos + func.len()..];
+        }
+    }
+    false
 }
 
 fn reconstruct_xml_node(
@@ -806,7 +981,12 @@ fn reconstruct_xml_node(
     out: &mut String,
     options: &DisarmOptions,
     actions: &mut Vec<DisarmAction>,
+    is_xslt: bool,
+    depth: usize,
 ) {
+    if depth > options.xml_options.max_depth {
+        return;
+    }
     match node.node_type() {
         NodeType::Element => {
             let ns = node.tag_name().namespace().unwrap_or("");
@@ -867,7 +1047,12 @@ fn reconstruct_xml_node(
                     });
                     continue;
                 }
-                if ns == XSLT_NS && has_unsafe_xslt_document_call(attr_val) {
+                let check_doc_call = if ns == XSLT_NS {
+                    true
+                } else {
+                    is_xslt && attr_val.contains('{')
+                };
+                if check_doc_call && has_unsafe_xslt_document_call(attr_val) {
                     actions.push(DisarmAction {
                         kind: DisarmActionKind::Stripped,
                         rule_id: "CDR-XSLT-DOCUMENT-CALL".into(),
@@ -896,7 +1081,7 @@ fn reconstruct_xml_node(
             }
             out.push('>');
             for child in node.children() {
-                reconstruct_xml_node(child, out, options, actions);
+                reconstruct_xml_node(child, out, options, actions, is_xslt, depth + 1);
             }
             let _ = write!(out, "</{qname}>");
         }
@@ -916,7 +1101,7 @@ fn reconstruct_xml_node(
                     detail: "stripped XML comment".into(),
                 });
             } else if let Some(text) = node.text() {
-                let _ = write!(out, "<!--{}-->", text.replace("--", "- -"));
+                let _ = write!(out, "<!--{}-->", sanitize_xml_comment(text));
             }
         }
         NodeType::PI => {
@@ -965,9 +1150,71 @@ fn is_safe_svg_uri(tag_lower: &str, raw: &str) -> bool {
     false
 }
 
+/// Strip CSS `/* ... */` comments and decode CSS backslash escapes (`\HHHHHH` or `\x`)
+/// before inspecting CSS for active/external payloads.
+fn normalize_css_for_inspection(css: &str) -> String {
+    let mut no_comments = String::with_capacity(css.len());
+    let bytes = css.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+        } else {
+            let ch = css[i..].chars().next().unwrap();
+            no_comments.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+
+    let mut decoded = String::with_capacity(no_comments.len());
+    let mut chars = no_comments.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let mut hex = String::new();
+            while hex.len() < 6 && chars.peek().is_some_and(|ch| ch.is_ascii_hexdigit()) {
+                hex.push(chars.next().unwrap());
+            }
+            if !hex.is_empty() {
+                if chars.peek().is_some_and(|ch| ch.is_whitespace()) {
+                    let _ = chars.next();
+                }
+                if let Ok(code) = u32::from_str_radix(&hex, 16)
+                    && let Some(ch) = char::from_u32(code)
+                    && ch != '\0'
+                {
+                    decoded.push(ch);
+                }
+            } else if let Some(escaped) = chars.next() {
+                decoded.push(escaped);
+            }
+        } else {
+            decoded.push(c);
+        }
+    }
+    decoded
+}
+
+fn has_non_fragment_css_url(compact_lower: &str) -> bool {
+    let mut rest = compact_lower;
+    while let Some(pos) = rest.find("url(") {
+        let after = &rest[pos + 4..];
+        let trimmed = after.trim_start_matches(['\'', '"']);
+        if !trimmed.starts_with('#') {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
 fn sanitize_svg_css(css: &str) -> String {
-    let lower = css.to_ascii_lowercase();
-    let compact: String = lower
+    let normalized = normalize_css_for_inspection(css);
+    let compact: String = normalized
+        .to_ascii_lowercase()
         .chars()
         .filter(|c| !c.is_whitespace() && !c.is_control())
         .collect();
@@ -975,14 +1222,45 @@ fn sanitize_svg_css(css: &str) -> String {
         || compact.contains("javascript:")
         || compact.contains("vbscript:")
         || compact.contains("expression(")
+        || compact.contains("behavior:")
+        || compact.contains("-moz-binding:")
+        || compact.contains("image-set(")
+        || compact.contains("-webkit-image-set(")
+        || compact.contains("cross-fade(")
+        || compact.contains("src(")
+        || compact.contains("data:")
         || compact.contains("http://")
         || compact.contains("https://")
         || compact.contains("file://")
+        || compact.contains("ftp://")
         || compact.contains("url(//")
+        || has_non_fragment_css_url(&compact)
     {
         return String::new();
     }
     css.to_owned()
+}
+
+fn is_safe_svg_paint_attr_value(val: &str) -> bool {
+    let normalized = normalize_css_for_inspection(val);
+    let compact: String = normalized
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect();
+    if contains_external_uri(&compact)
+        || compact.contains("javascript:")
+        || compact.contains("data:")
+    {
+        return false;
+    }
+    !has_non_fragment_css_url(&compact)
+}
+
+fn is_allowed_svg_attr(alower: &str) -> bool {
+    ALLOWED_SVG_ATTRS.contains(&alower)
+        || alower.starts_with("aria-")
+        || alower.starts_with("data-")
 }
 
 fn reconstruct_svg_node(
@@ -990,7 +1268,11 @@ fn reconstruct_svg_node(
     out: &mut String,
     options: &DisarmOptions,
     actions: &mut Vec<DisarmAction>,
+    depth: usize,
 ) {
+    if depth > options.xml_options.max_depth {
+        return;
+    }
     match node.node_type() {
         NodeType::Element => {
             let local = node.tag_name().name();
@@ -1011,6 +1293,7 @@ fn reconstruct_svg_node(
                 out.push_str(r#" xmlns="http://www.w3.org/2000/svg""#);
             }
 
+            let mut emitted_href = false;
             for attr in node.attributes() {
                 let aname = attr.name();
                 let alower = aname.to_ascii_lowercase();
@@ -1021,6 +1304,15 @@ fn reconstruct_svg_node(
                         rule_id: "CDR-SVG-EVENT".into(),
                         location: Some(local.to_owned()),
                         detail: format!("stripped SVG event attribute @{aname}"),
+                    });
+                    continue;
+                }
+                if attr.namespace() == Some(XML_NS) && alower == "base" {
+                    actions.push(DisarmAction {
+                        kind: DisarmActionKind::Stripped,
+                        rule_id: "CDR-SVG-ATTR".into(),
+                        location: Some(local.to_owned()),
+                        detail: "stripped xml:base attribute from SVG".into(),
                     });
                     continue;
                 }
@@ -1036,7 +1328,10 @@ fn reconstruct_svg_node(
                         });
                         continue;
                     }
-                    let _ = write!(out, r#" href="{}""#, escape_xml(aval));
+                    if !emitted_href {
+                        let _ = write!(out, r#" href="{}""#, escape_xml(aval));
+                        emitted_href = true;
+                    }
                     continue;
                 }
                 if alower == "style" {
@@ -1053,6 +1348,15 @@ fn reconstruct_svg_node(
                     let _ = write!(out, r#" style="{}""#, escape_xml(&safe));
                     continue;
                 }
+                if !is_allowed_svg_attr(&alower) {
+                    actions.push(DisarmAction {
+                        kind: DisarmActionKind::Stripped,
+                        rule_id: "CDR-SVG-ATTR".into(),
+                        location: Some(local.to_owned()),
+                        detail: format!("stripped non-allowlisted SVG attribute @{aname}"),
+                    });
+                    continue;
+                }
                 if matches!(
                     alower.as_str(),
                     "fill"
@@ -1063,7 +1367,7 @@ fn reconstruct_svg_node(
                         | "marker-start"
                         | "marker-mid"
                         | "marker-end"
-                ) && contains_external_uri(aval)
+                ) && !is_safe_svg_paint_attr_value(aval)
                 {
                     actions.push(DisarmAction {
                         kind: DisarmActionKind::Stripped,
@@ -1097,7 +1401,7 @@ fn reconstruct_svg_node(
             }
             out.push('>');
             for child in node.children() {
-                reconstruct_svg_node(child, out, options, actions);
+                reconstruct_svg_node(child, out, options, actions, depth + 1);
             }
             let _ = write!(out, "</{local}>");
         }
@@ -1129,7 +1433,25 @@ fn reconstruct_svg_node(
 /// comments or extra fields.
 #[cfg(feature = "zip")]
 pub fn disarm_zip(zip_bytes: &[u8], options: &DisarmOptions) -> Result<DisarmedZip, GovXmlError> {
-    disarm_zip_inner(zip_bytes, options, 0)
+    let mut remaining_budget = crate::zip::MAX_TOTAL_BYTES;
+    disarm_zip_inner(zip_bytes, options, 0, &mut remaining_budget)
+}
+
+#[cfg(feature = "zip")]
+fn sniff_svg_entry(bytes: &[u8]) -> bool {
+    let head = crate::xml_util::sniff_head(bytes, 4096);
+    crate::xml_util::sniff_root_tag_and_ns(&head)
+        .is_some_and(|(tag, ns)| tag.eq_ignore_ascii_case("svg") || ns.as_deref() == Some(SVG_NS))
+}
+
+#[cfg(feature = "zip")]
+fn looks_like_html_entry(bytes: &[u8]) -> bool {
+    let head = crate::xml_util::sniff_head(bytes, 4096);
+    let trimmed = head.trim_start().to_ascii_lowercase();
+    trimmed.starts_with("<!doctype html")
+        || trimmed.starts_with("<html")
+        || trimmed.starts_with("<script")
+        || trimmed.starts_with("<iframe")
 }
 
 #[cfg(feature = "zip")]
@@ -1137,6 +1459,7 @@ fn disarm_zip_inner(
     zip_bytes: &[u8],
     options: &DisarmOptions,
     depth: usize,
+    remaining_budget: &mut usize,
 ) -> Result<DisarmedZip, GovXmlError> {
     let input_sha256 = sha256_hex(zip_bytes);
     let audit_opts = XmlSecurityAuditOptions {
@@ -1185,10 +1508,10 @@ fn disarm_zip_inner(
                 });
                 continue;
             }
-            let Some(nested_raw) = archive.read_entry(&name)? else {
+            let Some(nested_raw) = archive.read_entry_with_budget(&name, remaining_budget)? else {
                 continue;
             };
-            let nested = disarm_zip_inner(&nested_raw, options, depth + 1)?;
+            let nested = disarm_zip_inner(&nested_raw, options, depth + 1, remaining_budget)?;
             signature_present |= nested.report.signature_present;
             for act in nested.report.actions {
                 actions.push(DisarmAction {
@@ -1216,30 +1539,96 @@ fn disarm_zip_inner(
             continue;
         }
 
-        let Some(raw) = archive.read_entry(&name)? else {
+        let Some(raw) = archive.read_entry_with_budget(&name, remaining_budget)? else {
             continue;
         };
 
-        if matches!(
+        // Content-sniff disguised archives, PDFs, SVG, HTML, and XML regardless of extension.
+        if crate::zip::is_zip_bytes(&raw) {
+            blocked_entries.push(name.clone());
+            actions.push(DisarmAction {
+                kind: DisarmActionKind::Blocked,
+                rule_id: "CDR-ZIP-HIDDEN-ARCHIVE".into(),
+                location: Some(name),
+                detail: "blocked disguised ZIP archive entry".into(),
+            });
+            continue;
+        }
+        if options.profile == DisarmProfile::Strict && raw.starts_with(b"%PDF-") {
+            blocked_entries.push(name.clone());
+            actions.push(DisarmAction {
+                kind: DisarmActionKind::Blocked,
+                rule_id: "CDR-ZIP-DISALLOWED-PDF".into(),
+                location: Some(name),
+                detail: "blocked active PDF entry under strict CDR profile".into(),
+            });
+            continue;
+        }
+
+        let is_svg_content = ext == "svg" || sniff_svg_entry(&raw);
+        let is_html_content =
+            matches!(ext.as_str(), "html" | "htm" | "xhtml") || looks_like_html_entry(&raw);
+        let is_xml_ext = matches!(
             ext.as_str(),
-            "xml"
-                | "xsl"
-                | "xslt"
-                | "xsd"
-                | "gml"
-                | "kml"
-                | "gpx"
-                | "landxml"
-                | "xtx"
-                | "xbrl"
-                | "svg"
-        ) {
-            let disarmed = if ext == "svg" {
-                disarm_svg(&raw, options)
-            } else {
-                disarm_xml(&raw, options)
-            };
-            match disarmed {
+            "xml" | "xsl" | "xslt" | "xsd" | "gml" | "kml" | "gpx" | "landxml" | "xtx" | "xbrl"
+        );
+
+        if is_svg_content {
+            match disarm_svg(&raw, options) {
+                Ok(d) => {
+                    signature_present |= d.report.signature_present;
+                    for act in d.report.actions {
+                        actions.push(DisarmAction {
+                            location: Some(match act.location {
+                                Some(loc) => format!("{name}:{loc}"),
+                                None => name.clone(),
+                            }),
+                            ..act
+                        });
+                    }
+                    clean_entries.push((name, d.xml.into_bytes()));
+                }
+                Err(err) => {
+                    blocked_entries.push(name.clone());
+                    actions.push(DisarmAction {
+                        kind: DisarmActionKind::Blocked,
+                        rule_id: "CDR-ZIP-UNSAFE-XML".into(),
+                        location: Some(name),
+                        detail: format!("blocked unsafe SVG entry: {err}"),
+                    });
+                }
+            }
+        } else if is_html_content {
+            #[cfg(feature = "xslt")]
+            {
+                let decoded = crate::xml_util::decode_xml_bytes(&raw);
+                let sanitized =
+                    crate::sandbox::sanitize_form_html(&decoded, &crate::SandboxOptions::strict());
+                if sanitized.stripped_elements > 0 || sanitized.stripped_attributes > 0 {
+                    actions.push(DisarmAction {
+                        kind: DisarmActionKind::Stripped,
+                        rule_id: "CDR-ZIP-HTML-SANITIZE".into(),
+                        location: Some(name.clone()),
+                        detail: format!(
+                            "sanitized HTML entry (stripped {} elements, {} attributes)",
+                            sanitized.stripped_elements, sanitized.stripped_attributes
+                        ),
+                    });
+                }
+                clean_entries.push((name, sanitized.html.into_bytes()));
+            }
+            #[cfg(not(feature = "xslt"))]
+            {
+                blocked_entries.push(name.clone());
+                actions.push(DisarmAction {
+                    kind: DisarmActionKind::Blocked,
+                    rule_id: "CDR-ZIP-UNSANITIZED-HTML".into(),
+                    location: Some(name),
+                    detail: "blocked HTML entry because HTML sandbox feature is disabled".into(),
+                });
+            }
+        } else if is_xml_ext || crate::xml_util::looks_like_xml(&raw) {
+            match disarm_xml(&raw, options) {
                 Ok(d) => {
                     signature_present |= d.report.signature_present;
                     for act in d.report.actions {
@@ -1263,29 +1652,18 @@ fn disarm_zip_inner(
                     });
                 }
             }
-        } else if matches!(ext.as_str(), "html" | "htm" | "xhtml") {
-            #[cfg(feature = "xslt")]
-            {
-                let decoded = crate::xml_util::decode_xml_bytes(&raw);
-                let sanitized =
-                    crate::sandbox::sanitize_form_html(&decoded, &crate::SandboxOptions::strict());
-                if sanitized.stripped_elements > 0 || sanitized.stripped_attributes > 0 {
-                    actions.push(DisarmAction {
-                        kind: DisarmActionKind::Stripped,
-                        rule_id: "CDR-ZIP-HTML-SANITIZE".into(),
-                        location: Some(name.clone()),
-                        detail: format!(
-                            "sanitized HTML entry (stripped {} elements, {} attributes)",
-                            sanitized.stripped_elements, sanitized.stripped_attributes
-                        ),
-                    });
-                }
-                clean_entries.push((name, sanitized.html.into_bytes()));
+        } else if ext == "css" {
+            let decoded = crate::xml_util::decode_xml_bytes(&raw);
+            let safe = sanitize_svg_css(&decoded);
+            if safe.is_empty() && !decoded.trim().is_empty() {
+                actions.push(DisarmAction {
+                    kind: DisarmActionKind::Stripped,
+                    rule_id: "CDR-ZIP-CSS".into(),
+                    location: Some(name.clone()),
+                    detail: "stripped unsafe CSS entry".into(),
+                });
             }
-            #[cfg(not(feature = "xslt"))]
-            {
-                clean_entries.push((name, raw));
-            }
+            clean_entries.push((name, safe.into_bytes()));
         } else {
             clean_entries.push((name, raw));
         }
@@ -1332,19 +1710,6 @@ fn disarm_zip_inner(
 }
 
 #[cfg(feature = "zip")]
-fn crc32_ieee(data: &[u8]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &byte in data {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc
-}
-
-#[cfg(feature = "zip")]
 fn build_clean_zip(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, GovXmlError> {
     if entries.len() > u16::MAX as usize {
         return Err(GovXmlError::SizeLimit(
@@ -1363,7 +1728,7 @@ fn build_clean_zip(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, GovXmlError
         }
         let offset = u32::try_from(out.len())
             .map_err(|_| GovXmlError::SizeLimit("ZIP archive offset overflow".into()))?;
-        let crc = crc32_ieee(body);
+        let crc = crate::zip::crc32_ieee(body);
         let compressed = miniz_oxide::deflate::compress_to_vec(body, 6);
         let (method, payload): (u16, &[u8]) = if compressed.len() < body.len() {
             (8, &compressed)

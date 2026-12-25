@@ -136,10 +136,10 @@ impl ProcessDocumentOptions {
     fn xml_parse_options(&self) -> XmlParseOptions {
         let mut opts = XmlParseOptions::default();
         if let Some(max_bytes) = self.max_bytes {
-            opts.max_bytes = max_bytes;
+            opts.max_bytes = max_bytes.min(crate::xml_util::DEFAULT_MAX_XML_BYTES);
         }
         if let Some(max_nodes) = self.max_nodes {
-            opts.max_nodes = max_nodes;
+            opts.max_nodes = max_nodes.min(crate::xml_util::DEFAULT_MAX_XML_NODES);
         }
         opts
     }
@@ -147,10 +147,10 @@ impl ProcessDocumentOptions {
     fn audit_options(&self) -> XmlSecurityAuditOptions {
         let mut opts = XmlSecurityAuditOptions::default();
         if let Some(max_bytes) = self.max_bytes {
-            opts.max_bytes = max_bytes;
+            opts.max_bytes = max_bytes.min(crate::xml_util::DEFAULT_MAX_XML_BYTES);
         }
         if let Some(max_nodes) = self.max_nodes {
-            opts.max_nodes = max_nodes;
+            opts.max_nodes = max_nodes.min(crate::xml_util::DEFAULT_MAX_XML_NODES);
         }
         opts
     }
@@ -172,10 +172,10 @@ pub struct DisarmRequestOptions {
     /// Include a SARIF 2.1.0 JSON string in the response (default: `true`).
     #[serde(default = "default_true")]
     pub include_sarif: bool,
-    /// Optional byte limit override.
+    /// Optional byte limit override (clamped to [`crate::xml_util::DEFAULT_MAX_XML_BYTES`]).
     #[serde(default)]
     pub max_bytes: Option<usize>,
-    /// Optional node limit override.
+    /// Optional node limit override (clamped to [`crate::xml_util::DEFAULT_MAX_XML_NODES`]).
     #[serde(default)]
     pub max_nodes: Option<u32>,
     /// Optional override for preserving safe local `<?xml-stylesheet?>` PIs.
@@ -204,10 +204,10 @@ impl DisarmRequestOptions {
     fn to_disarm_options(&self) -> DisarmOptions {
         let mut xml_opts = XmlParseOptions::default();
         if let Some(max_bytes) = self.max_bytes {
-            xml_opts.max_bytes = max_bytes;
+            xml_opts.max_bytes = max_bytes.min(crate::xml_util::DEFAULT_MAX_XML_BYTES);
         }
         if let Some(max_nodes) = self.max_nodes {
-            xml_opts.max_nodes = max_nodes;
+            xml_opts.max_nodes = max_nodes.min(crate::xml_util::DEFAULT_MAX_XML_NODES);
         }
         let mut opts = DisarmOptions::for_profile(self.profile).with_xml_options(xml_opts);
         if let Some(allow_pi) = self.allow_safe_local_stylesheet_pi {
@@ -280,9 +280,12 @@ pub struct ProcessedDocument {
 }
 
 fn looks_like_svg_bytes(bytes: &[u8]) -> bool {
-    let head = sniff_head(bytes, 1024);
-    let lower = head.to_ascii_lowercase();
-    lower.contains("<svg") || lower.contains("http://www.w3.org/2000/svg")
+    let head = sniff_head(bytes, 4096);
+    if let Some((local, ns)) = crate::xml_util::sniff_root_tag_and_ns(&head) {
+        return local.eq_ignore_ascii_case("svg")
+            || ns.as_deref() == Some("http://www.w3.org/2000/svg");
+    }
+    false
 }
 
 fn detect_payload_kind(bytes: &[u8]) -> &'static str {

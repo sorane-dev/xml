@@ -33,6 +33,7 @@ pub struct ZipEntryInfo {
     pub compressed_size: usize,
     /// Uncompressed byte length declared in the Central Directory.
     pub uncompressed_size: usize,
+    crc32: u32,
     local_header_offset: usize,
     #[cfg(feature = "signature-verification")]
     flags: u16,
@@ -59,7 +60,15 @@ impl<'a> ZipArchive<'a> {
         if eocd_pos + 22 > data.len() {
             return Err(GovXmlError::Zip("truncated EOCD record".into()));
         }
+        let disk_number = read_u16(data, eocd_pos + 4);
+        let cd_disk = read_u16(data, eocd_pos + 6);
+        let disk_entries = read_u16(data, eocd_pos + 8) as usize;
         let total_entries = read_u16(data, eocd_pos + 10) as usize;
+        if disk_number != 0 || cd_disk != 0 || disk_entries != total_entries {
+            return Err(GovXmlError::Zip(
+                "multi-disk or inconsistent ZIP EOCD rejected".into(),
+            ));
+        }
         if total_entries > MAX_ZIP_ENTRIES {
             return Err(GovXmlError::SizeLimit(format!(
                 "ZIP contains {total_entries} entries (limit {MAX_ZIP_ENTRIES})"
@@ -75,6 +84,7 @@ impl<'a> ZipArchive<'a> {
         }
 
         let mut entries = Vec::with_capacity(total_entries);
+        let mut lfh_spans: Vec<(usize, usize)> = Vec::with_capacity(total_entries);
         let mut pos = cd_offset;
         let mut total_uncompressed: usize = 0;
 
@@ -88,7 +98,13 @@ impl<'a> ZipArchive<'a> {
                 ));
             }
             let flags = read_u16(data, pos + 8);
+            if (flags & 1) != 0 {
+                return Err(GovXmlError::Unsupported(
+                    "encrypted ZIP entries are not supported".into(),
+                ));
+            }
             let method = read_u16(data, pos + 10);
+            let crc32 = read_u32(data, pos + 16);
             let compressed_size = read_u32(data, pos + 20) as usize;
             let uncompressed_size = read_u32(data, pos + 24) as usize;
             let name_len = read_u16(data, pos + 28) as usize;
@@ -127,6 +143,14 @@ impl<'a> ZipArchive<'a> {
                         "ZIP total uncompressed size exceeds {MAX_TOTAL_BYTES} bytes"
                     )));
                 }
+                // Validate Local File Header span to defeat overlapping-LFH ZIP bombs.
+                let span_end = lfh_data_span(data, local_header_offset, compressed_size, &name)?.1;
+                if span_end > cd_offset {
+                    return Err(GovXmlError::Zip(format!(
+                        "ZIP entry '{name}' overlaps central directory"
+                    )));
+                }
+                lfh_spans.push((local_header_offset, span_end));
             }
 
             entries.push(ZipEntryInfo {
@@ -134,6 +158,7 @@ impl<'a> ZipArchive<'a> {
                 method,
                 compressed_size,
                 uncompressed_size,
+                crc32,
                 local_header_offset,
                 #[cfg(feature = "signature-verification")]
                 flags,
@@ -142,6 +167,15 @@ impl<'a> ZipArchive<'a> {
                 is_dir,
             });
             pos = next_pos;
+        }
+
+        lfh_spans.sort_unstable();
+        for pair in lfh_spans.windows(2) {
+            if pair[0].1 > pair[1].0 {
+                return Err(GovXmlError::SizeLimit(
+                    "overlapping ZIP entry payloads detected (ZIP bomb risk)".into(),
+                ));
+            }
         }
 
         Ok(Self { data, entries })
@@ -161,58 +195,62 @@ impl<'a> ZipArchive<'a> {
 
     /// Extract and decompress a single entry by its normalized path.
     pub fn read_entry(&self, name: &str) -> Result<Option<Vec<u8>>, GovXmlError> {
+        let mut budget = MAX_ENTRY_BYTES;
+        self.read_entry_with_budget(name, &mut budget)
+    }
+
+    /// Extract and decompress a single entry while enforcing a caller-tracked cumulative byte budget,
+    /// verifying declared uncompressed size and IEEE CRC-32.
+    pub(crate) fn read_entry_with_budget(
+        &self,
+        name: &str,
+        remaining_budget: &mut usize,
+    ) -> Result<Option<Vec<u8>>, GovXmlError> {
         let Some(entry) = self.entries.iter().find(|e| !e.is_dir && e.name == name) else {
             return Ok(None);
         };
-        let lfh = entry.local_header_offset;
-        if lfh + 30 > self.data.len() {
-            return Err(GovXmlError::Zip(format!(
-                "local file header out of bounds for '{name}'"
-            )));
-        }
-        if self.data[lfh..lfh + 4] != LFH_SIG {
-            return Err(GovXmlError::Zip(format!(
-                "invalid local file header signature for '{name}'"
-            )));
-        }
-        let name_len = read_u16(self.data, lfh + 26) as usize;
-        let extra_len = read_u16(self.data, lfh + 28) as usize;
-        let data_start = lfh
-            .checked_add(30)
-            .and_then(|v| v.checked_add(name_len))
-            .and_then(|v| v.checked_add(extra_len))
-            .ok_or_else(|| GovXmlError::Zip("local file data offset overflow".into()))?;
-        let data_end = data_start
-            .checked_add(entry.compressed_size)
-            .ok_or_else(|| GovXmlError::Zip("compressed data end overflow".into()))?;
-        if data_end > self.data.len() {
-            return Err(GovXmlError::Zip(format!(
-                "compressed payload out of bounds for '{name}'"
-            )));
-        }
+        let (data_start, data_end) = lfh_data_span(
+            self.data,
+            entry.local_header_offset,
+            entry.compressed_size,
+            name,
+        )?;
         let compressed = &self.data[data_start..data_end];
-        match entry.method {
+        let limit = MAX_ENTRY_BYTES.min(*remaining_budget);
+        let bytes = match entry.method {
             0 => {
-                if compressed.len() > MAX_ENTRY_BYTES {
+                if compressed.len() > limit {
                     return Err(GovXmlError::SizeLimit(format!(
-                        "ZIP entry '{name}' exceeds {MAX_ENTRY_BYTES} bytes"
+                        "ZIP entry '{name}' exceeds remaining byte budget ({limit} bytes)"
                     )));
                 }
-                Ok(Some(compressed.to_vec()))
+                compressed.to_vec()
             }
-            8 => {
-                let bytes =
-                    decompress_to_vec_with_limit(compressed, MAX_ENTRY_BYTES).map_err(|err| {
-                        GovXmlError::SizeLimit(format!(
-                            "deflate decompression failed or exceeded limit for '{name}': {err:?}"
-                        ))
-                    })?;
-                Ok(Some(bytes))
+            8 => decompress_to_vec_with_limit(compressed, limit).map_err(|err| {
+                GovXmlError::SizeLimit(format!(
+                    "deflate decompression failed or exceeded limit for '{name}': {err:?}"
+                ))
+            })?,
+            other => {
+                return Err(GovXmlError::Unsupported(format!(
+                    "unsupported ZIP compression method {other} for '{name}'"
+                )));
             }
-            other => Err(GovXmlError::Unsupported(format!(
-                "unsupported ZIP compression method {other} for '{name}'"
-            ))),
+        };
+        if bytes.len() != entry.uncompressed_size {
+            return Err(GovXmlError::SizeLimit(format!(
+                "ZIP entry '{name}' decompressed size ({}) does not match declared size ({})",
+                bytes.len(),
+                entry.uncompressed_size
+            )));
         }
+        if crc32_ieee(&bytes) != entry.crc32 {
+            return Err(GovXmlError::Zip(format!(
+                "ZIP entry '{name}' CRC-32 checksum mismatch"
+            )));
+        }
+        *remaining_budget = remaining_budget.saturating_sub(bytes.len());
+        Ok(Some(bytes))
     }
 
     /// Read an entry for signature verification, requiring consistent ZIP headers.
@@ -253,9 +291,15 @@ impl<'a> ZipArchive<'a> {
         max_depth: usize,
     ) -> Result<BTreeMap<String, Vec<u8>>, GovXmlError> {
         let mut out = BTreeMap::new();
-        let mut total_bytes: usize = 0;
+        let mut remaining_budget: usize = MAX_TOTAL_BYTES;
         let mut file_count: usize = 0;
-        self.expand_into("", max_depth, &mut out, &mut total_bytes, &mut file_count)?;
+        self.expand_into(
+            "",
+            max_depth,
+            &mut out,
+            &mut remaining_budget,
+            &mut file_count,
+        )?;
         Ok(out)
     }
 
@@ -264,12 +308,12 @@ impl<'a> ZipArchive<'a> {
         prefix: &str,
         remaining_depth: usize,
         out: &mut BTreeMap<String, Vec<u8>>,
-        total_bytes: &mut usize,
+        remaining_budget: &mut usize,
         file_count: &mut usize,
     ) -> Result<(), GovXmlError> {
         for entry in self.entries() {
             let bytes = self
-                .read_entry(&entry.name)?
+                .read_entry_with_budget(&entry.name, remaining_budget)?
                 .ok_or_else(|| GovXmlError::Zip(format!("missing entry '{}'", entry.name)))?;
             let virtual_path = if prefix.is_empty() {
                 entry.name.clone()
@@ -282,7 +326,7 @@ impl<'a> ZipArchive<'a> {
                 && let Some(stem) = nested_zip_stem(&virtual_path)
             {
                 let inner = ZipArchive::open(&bytes)?;
-                inner.expand_into(stem, remaining_depth - 1, out, total_bytes, file_count)?;
+                inner.expand_into(stem, remaining_depth - 1, out, remaining_budget, file_count)?;
                 continue;
             }
 
@@ -290,14 +334,6 @@ impl<'a> ZipArchive<'a> {
             if *file_count > MAX_ZIP_ENTRIES {
                 return Err(GovXmlError::SizeLimit(format!(
                     "expanded archive exceeds {MAX_ZIP_ENTRIES} files"
-                )));
-            }
-            *total_bytes = total_bytes
-                .checked_add(bytes.len())
-                .ok_or_else(|| GovXmlError::SizeLimit("expanded archive size overflow".into()))?;
-            if *total_bytes > MAX_TOTAL_BYTES {
-                return Err(GovXmlError::SizeLimit(format!(
-                    "expanded archive exceeds {MAX_TOTAL_BYTES} bytes"
                 )));
             }
             out.insert(virtual_path, bytes);
@@ -314,6 +350,53 @@ pub fn is_zip_bytes(data: &[u8]) -> bool {
 pub(crate) fn nested_zip_stem(path: &str) -> Option<&str> {
     let (stem, extension) = path.rsplit_once('.')?;
     extension.eq_ignore_ascii_case("zip").then_some(stem)
+}
+
+fn lfh_data_span(
+    data: &[u8],
+    lfh_offset: usize,
+    compressed_size: usize,
+    name: &str,
+) -> Result<(usize, usize), GovXmlError> {
+    let header_end = lfh_offset
+        .checked_add(30)
+        .ok_or_else(|| GovXmlError::Zip(format!("ZIP local header overflow for '{name}'")))?;
+    if header_end > data.len() || data[lfh_offset..lfh_offset + 4] != LFH_SIG {
+        return Err(GovXmlError::Zip(format!(
+            "invalid local file header for '{name}'"
+        )));
+    }
+    let flags = read_u16(data, lfh_offset + 6);
+    if (flags & 1) != 0 {
+        return Err(GovXmlError::Unsupported(format!(
+            "encrypted ZIP entry '{name}' is not supported"
+        )));
+    }
+    let name_len = read_u16(data, lfh_offset + 26) as usize;
+    let extra_len = read_u16(data, lfh_offset + 28) as usize;
+    let data_start = header_end
+        .checked_add(name_len)
+        .and_then(|v| v.checked_add(extra_len))
+        .ok_or_else(|| GovXmlError::Zip(format!("ZIP data offset overflow for '{name}'")))?;
+    let data_end = data_start
+        .checked_add(compressed_size)
+        .ok_or_else(|| GovXmlError::Zip(format!("ZIP data length overflow for '{name}'")))?;
+    if data_end > data.len() {
+        return Err(GovXmlError::Zip(format!("truncated ZIP entry '{name}'")));
+    }
+    Ok((data_start, data_end))
+}
+
+pub(crate) fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &b in data {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
 }
 
 fn find_eocd(data: &[u8]) -> Option<usize> {
@@ -406,15 +489,7 @@ mod tests {
     use super::*;
 
     fn crc32(data: &[u8]) -> u32 {
-        let mut crc: u32 = 0xFFFF_FFFF;
-        for &b in data {
-            crc ^= u32::from(b);
-            for _ in 0..8 {
-                let mask = (crc & 1).wrapping_neg();
-                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-            }
-        }
-        !crc
+        crc32_ieee(data)
     }
 
     fn build_zip(entries: &[(&[u8], bool, &[u8])]) -> Vec<u8> {

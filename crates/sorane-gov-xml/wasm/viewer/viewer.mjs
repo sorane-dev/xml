@@ -245,13 +245,13 @@ const detailsStates = {
   },
   warn: {
     label: "問題点の表示",
-    title: "署名検証に確認が必要な項目があります",
-    ariaLabel: "問題点の表示（署名検証に確認が必要）",
+    title: "署名検証またはセキュリティ監査に確認が必要な項目があります",
+    ariaLabel: "問題点の表示（確認が必要）",
   },
   bad: {
     label: "問題点の表示",
-    title: "署名検証で問題が検出されました",
-    ariaLabel: "問題点の表示（署名検証に失敗）",
+    title: "電子署名の検証に失敗しました（改ざんまたは無効な証明書の可能性があります）",
+    ariaLabel: "問題点の表示（真正性の検証に失敗）",
   },
 };
 
@@ -317,17 +317,17 @@ function pdfSignatureStatus(signature) {
 
 function securityAuditStatus(audit) {
   if (!audit || audit.safe) return "";
-  const severe = (audit.findings ?? []).some((f) => f.severity === "critical" || f.severity === "high");
-  return severe ? "bad" : "warn";
+  // Security audit findings are surfaced as caution ("warn", yellow); red ("bad") is reserved
+  // strictly for authenticity / tampering / signature verification failures.
+  return "warn";
 }
 
 function securityAuditCard(audit) {
   const view = card("セキュリティ監査（XXE / XInclude / XSLT / ZIP）");
   const findings = audit.findings ?? [];
-  const state = audit.safe ? ["安全（リスク未検出）", "ok"] : [
-    securityAuditStatus(audit) === "bad" ? "危険な構文を検出" : "確認が必要",
-    securityAuditStatus(audit) === "bad" ? "bad" : "unknown",
-  ];
+  const state = audit.safe
+    ? (findings.length ? ["注意（参考情報あり）", "unknown"] : ["安全（リスク未検出）", "ok"])
+    : ["注意（確認が必要）", "unknown"];
   row(view.table, "静的監査", pill(state), audit.detected_encoding ? `文字コード: ${audit.detected_encoding}` : undefined);
   row(view.table, "検出件数", `${fmt.format(findings.length)} 件`);
   if (findings.length) {

@@ -82,7 +82,14 @@ pub(super) fn eval_func<'a, 'i, 'e>(
         "concat" => {
             let mut out = String::new();
             for a in args {
-                out.push_str(&eval_expr(a, ctx)?.to_xpath_string());
+                let piece = eval_expr(a, ctx)?.to_xpath_string();
+                if out.len().saturating_add(piece.len()) > ctx.max_string_bytes {
+                    return Err(GovXmlError::SizeLimit(format!(
+                        "XPath concat() string exceeds {} bytes",
+                        ctx.max_string_bytes
+                    )));
+                }
+                out.push_str(&piece);
             }
             Ok(XVal::String(out))
         }
@@ -678,7 +685,12 @@ pub fn format_number(num: f64, pattern: &str, fmt: &DecimalFormat) -> String {
         None => (core, None),
     };
 
-    let min_int = int_pat.chars().filter(|&c| c == fmt.zero_digit).count();
+    const MAX_FORMAT_DIGITS: usize = 64;
+    let min_int = int_pat
+        .chars()
+        .filter(|&c| c == fmt.zero_digit)
+        .count()
+        .min(MAX_FORMAT_DIGITS);
     let group_size = int_pat
         .rfind(fmt.grouping_separator)
         .map(|idx| {
@@ -690,11 +702,16 @@ pub fn format_number(num: f64, pattern: &str, fmt: &DecimalFormat) -> String {
 
     let (min_frac, max_frac) = match frac_pat {
         Some(fp) => {
-            let min_f = fp.chars().filter(|&c| c == fmt.zero_digit).count();
+            let min_f = fp
+                .chars()
+                .filter(|&c| c == fmt.zero_digit)
+                .count()
+                .min(MAX_FORMAT_DIGITS);
             let max_f = fp
                 .chars()
                 .filter(|&c| c == fmt.zero_digit || c == fmt.digit)
-                .count();
+                .count()
+                .min(MAX_FORMAT_DIGITS);
             (min_f, max_f)
         }
         None => (0, 0),
@@ -711,8 +728,14 @@ pub fn format_number(num: f64, pattern: &str, fmt: &DecimalFormat) -> String {
     } else {
         raw_int.to_owned()
     };
-    while int_str.len() < min_int {
-        int_str.insert(0, '0');
+    if int_str.len() < min_int {
+        let pad = min_int - int_str.len();
+        let mut padded = String::with_capacity(min_int);
+        for _ in 0..pad {
+            padded.push('0');
+        }
+        padded.push_str(&int_str);
+        int_str = padded;
     }
     if let Some(g) = group_size
         && int_str.len() > g

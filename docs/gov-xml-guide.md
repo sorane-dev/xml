@@ -333,7 +333,7 @@ rustup run 1.96.0 bash crates/sorane-gov-xml/wasm/viewer/build.sh
 
 Open `target/viewer.html` in a browser. The 公文書ビューア is also available at [sorane.dev/viewer.html](https://sorane.dev/viewer.html), as a GitHub Release download, and in the `@sorane/gov-xml` npm package. The HTML embeds its WebAssembly engine and runs completely offline inside a dedicated Web Worker (with a 60-second execution timeout guard). Choose or drop an XML, XTX, e-Gov application or issued-document ZIP, or PDF file.
 
-Open **詳細** (highlighted in green when signatures validate, or **問題点の表示** in yellow/red when verification or static security auditing detects issues) to view:
+Open **詳細** (highlighted in green when signatures validate, **問題点の表示** in yellow when verification needs attention or static security auditing reports findings, or red only when authenticity/tampering or signature verification fails) to view:
 
 - **Signature Verification & Trust Settings**: Distinguishes digest and signature matches from signer trust, timestamps, and signed coverage. The default preset (`jp-public-documents`) bundles GPKI and LGPKI anchors/intermediates, alongside opt-in MOJ Commercial Registration CA and JPKI presets. [GPKI fingerprints](https://www.gpki.go.jp/selfcert/finger_print.html) · [LGPKI certificates](https://www.lgpki.go.jp/CAInfo/install.htm) · [MOJ Commercial Registration CA](https://crca1.moj.go.jp/toukikan.html) · [JPKI signing CA](https://www.jpki.go.jp/ca/ca_rules3.html)
 - **Static Security Audit Card**: Runs `audit_xml_security_json` on every opened XML/ZIP file, displaying any XXE, XInclude, XSLT, encoding, XSW, or ZIP findings and including `security_audit` and `sha256` in **JSONを保存**.

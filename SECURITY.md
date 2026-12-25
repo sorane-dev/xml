@@ -2,18 +2,18 @@
 
 ## Supported Versions
 
-Security fixes are maintained on the latest minor release series of the `sorane-mark` workspace crates (`sorane-mark`, `sorane-typeset`, `sorane-xml`, `sorane-gov-xml`) and their corresponding npm / WebAssembly packages (`@sorane/mark`, `@sorane/typeset`, `@sorane/xml`, `@sorane/gov-xml`) and standalone / strict-CSP公文書ビューア distributions.
+Security fixes are maintained on the latest minor release series of the `sorane-dev/xml` workspace crates (`sorane-xml`, `sorane-gov-xml`), their corresponding npm / WebAssembly packages (`@sorane/xml`, `@sorane/gov-xml`), and standalone / strict-CSP 公文書ビューア distributions.
 
 | Release Series | Supported |
 | --- | --- |
-| Latest `v0.14.x` / `xml-v0.12.x` / `gov-xml-v0.12.x` | Yes |
+| Latest `v0.12.x` / `xml-v0.12.x` / `gov-xml-v0.12.x` | Yes |
 | Older minor releases | Best-effort advisories; upgrade to latest |
 
 ## Reporting a Vulnerability
 
 Please **do not** report security vulnerabilities through public GitHub issues or pull requests.
 
-1. Use GitHub Private Vulnerability Reporting (Security Advisories) on [`sorane-dev/mark`](https://github.com/sorane-dev/mark/security/advisories/new).
+1. Use GitHub Private Vulnerability Reporting (Security Advisories) on [`sorane-dev/xml`](https://github.com/sorane-dev/xml/security/advisories/new).
 2. Include, where possible:
    - Affected crate, binary, npm package, or viewer distribution (`viewer.html` vs `--strict-csp`)
    - Minimal reproduction input (e.g., XML, XSLT, ZIP, PDF, or Markdown sample) and expected vs actual behavior

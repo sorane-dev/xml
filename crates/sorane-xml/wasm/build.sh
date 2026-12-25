@@ -38,7 +38,7 @@ cat > "$scratch/package.json" <<EOF
   "homepage": "https://sorane.dev",
   "repository": {
     "type": "git",
-    "url": "https://github.com/sorane-dev/mark.git"
+    "url": "https://github.com/sorane-dev/xml.git"
   },
   "keywords": [
     "xml",

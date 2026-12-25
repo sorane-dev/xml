@@ -57,4 +57,4 @@ See [wasm/README.md](wasm/README.md) for usage.
 
 ## License
 
-Licensed under either the [MIT license](https://github.com/sorane-dev/mark/blob/main/LICENSE-MIT) or the [Apache License, Version 2.0](https://github.com/sorane-dev/mark/blob/main/LICENSE-APACHE), at your option.
+Licensed under either the [MIT license](https://github.com/sorane-dev/xml/blob/main/LICENSE-MIT) or the [Apache License, Version 2.0](https://github.com/sorane-dev/xml/blob/main/LICENSE-APACHE), at your option.

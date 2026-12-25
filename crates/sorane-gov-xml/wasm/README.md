@@ -4,7 +4,7 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`) Japanese official XML read
 
 ## Standalone public document viewer
 
-Open the bundled `viewer.html` (公文書ビューア) in a browser to preview XML, GML, LandXML, KML, XTX, XBRL/iXBRL, e-Gov ZIP, and PDF files, audit security risks, run client-side Content Disarm & Reconstruction (CDR), export AI-readable Markdown, and inspect signatures. The viewer also registers 7 WebMCP browser-agent tools (`document.modelContext ?? navigator.modelContext` plus `globalThis.soraneViewerTools`). All document processing runs in the browser (XML previews support up to 16 MiB; XML signature verification runs up to 4 MiB). The same file is available from [GitHub Releases](https://github.com/sorane-dev/mark/releases) and [sorane.dev](https://sorane.dev/viewer.html). Use the `@sorane/gov-xml/viewer.html` export to copy it into a static site.
+Open the bundled `viewer.html` (公文書ビューア) in a browser to preview XML, GML, LandXML, KML, XTX, XBRL/iXBRL, e-Gov ZIP, and PDF files, audit security risks, run client-side Content Disarm & Reconstruction (CDR), export AI-readable Markdown, and inspect signatures. The viewer also registers 7 WebMCP browser-agent tools (`document.modelContext ?? navigator.modelContext` plus `globalThis.soraneViewerTools`). All document processing runs in the browser (XML previews and signature verification support up to 16 MiB). The same file is available from [GitHub Releases](https://github.com/sorane-dev/xml/releases) and [sorane.dev](https://sorane.dev/viewer.html). Use the `@sorane/gov-xml/viewer.html` export to copy it into a static site.
 
 ## Variants
 

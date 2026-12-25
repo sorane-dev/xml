@@ -6,7 +6,7 @@
 //   node scripts/generate-sbom.mjs [options] [output-path]
 //
 // Options:
-//   --package <name>        Scope SBOM to a single workspace package (default: sorane-mark)
+//   --package <name>        Scope SBOM to a single workspace package (default: sorane-gov-xml)
 //   --workspace             Emit all packages resolved in the workspace (legacy wide mode)
 //   --features <list>       Comma-separated Cargo features to enable for --package
 //   --no-default-features   Disable default features for --package
@@ -22,7 +22,7 @@ const repoRoot = resolve(new URL("..", import.meta.url).pathname);
 
 function parseArgs(argv) {
   const opts = {
-    packageName: "sorane-mark",
+    packageName: "sorane-gov-xml",
     workspaceMode: false,
     features: "",
     noDefaultFeatures: false,

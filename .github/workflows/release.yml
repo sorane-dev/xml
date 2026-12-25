@@ -1,0 +1,381 @@
+name: Release soraneXML
+
+on:
+  push:
+    tags: ["v*", "xml-v*", "gov-xml-v*"]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing tag to publish from main, e.g. v0.12.1, xml-v0.12.1, or gov-xml-v0.12.1 (leave blank for a build check)
+        type: string
+        required: false
+      npm_only:
+        description: Skip binary builds and GitHub Release upload; only build Wasm and publish npm packages for release_tag
+        type: boolean
+        default: false
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify release tag and main CI
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      xml_version: ${{ steps.meta.outputs.xml_version }}
+      gov_xml_version: ${{ steps.meta.outputs.gov_xml_version }}
+      release_scope: ${{ steps.meta.outputs.release_scope }}
+      commit: ${{ steps.meta.outputs.commit }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
+      - name: Install Rust
+        run: rustup toolchain install 1.96.0 --profile minimal && rustup override set 1.96.0
+      - name: Read crate version and verify tag
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.release_tag }}
+        run: |
+          metadata=$(cargo metadata --locked --no-deps --format-version 1)
+          xml_version=$(echo "$metadata" | jq -er '.packages[] | select(.name == "sorane-xml") | .version')
+          gov_xml_version=$(echo "$metadata" | jq -er '.packages[] | select(.name == "sorane-gov-xml") | .version')
+          echo "xml_version=$xml_version" >> "$GITHUB_OUTPUT"
+          echo "gov_xml_version=$gov_xml_version" >> "$GITHUB_OUTPUT"
+          commit=$(git rev-parse HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          tag="$REQUESTED_TAG"
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            tag="$GITHUB_REF_NAME"
+          elif [[ -n "$tag" && "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Rebuilding release assets for a tag must run from main"
+            exit 1
+          fi
+          if [[ "$tag" == gov-xml-v* ]]; then
+            release_scope="gov-xml"
+            version="$gov_xml_version"
+            expected_tag="gov-xml-v$gov_xml_version"
+          elif [[ "$tag" == xml-v* ]]; then
+            release_scope="xml"
+            version="$xml_version"
+            expected_tag="xml-v$xml_version"
+          else
+            release_scope="all"
+            version="$xml_version"
+            expected_tag="v$xml_version"
+          fi
+          echo "release_scope=$release_scope" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ -n "$tag" ]]; then
+            if [[ "$GITHUB_REPOSITORY" != "sorane-dev/xml" ]]; then
+              echo "::error::Tag releases must run in sorane-dev/xml"
+              exit 1
+            fi
+            if [[ "$tag" != "$expected_tag" ]]; then
+              echo "::error::Release tag must match Cargo.toml (expected $expected_tag, got $tag)"
+              exit 1
+            fi
+            tested_commit=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
+              --event push --branch main --commit "$commit" --status success --limit 1 \
+              --json headSha --jq '.[0].headSha // empty')
+            if [[ "$tested_commit" != "$commit" ]]; then
+              echo "::error::The tagged commit requires a successful CI run on main"
+              exit 1
+            fi
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-binaries:
+    name: Build ${{ matrix.target }}
+    needs: verify
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.npm_only) }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            ext: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            ext: tar.gz
+          - target: aarch64-apple-darwin
+            os: macos-15-intel
+            ext: tar.gz
+          - target: x86_64-apple-darwin
+            os: macos-15-intel
+            ext: tar.gz
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            ext: zip
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify.outputs.commit }}
+      - name: Install Rust target
+        shell: bash
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --target "${{ matrix.target }}"
+          rustup override set 1.96.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: "release-${{ matrix.target }}"
+          cache-on-failure: false
+      - name: Build CLI binaries
+        shell: bash
+        run: |
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+          repo_dir="$(pwd)"
+          if [[ "${{ matrix.target }}" == *windows* ]]; then
+            home_win="${USERPROFILE:-$(cygpath -w "$HOME")}"
+            cargo_win="$(cygpath -w "$cargo_home")"
+            rustup_win="$(cygpath -w "$rustup_home")"
+            repo_win="$(cygpath -w "$repo_dir")"
+            remap="--remap-path-prefix=${home_win}=HOME --remap-path-prefix=${cargo_win}\\registry\\src=crates.io --remap-path-prefix=${cargo_win}\\git\\checkouts=git --remap-path-prefix=${rustup_win}=rustup --remap-path-prefix=${repo_win}=."
+          else
+            remap="--remap-path-prefix=${HOME}=HOME --remap-path-prefix=${cargo_home}/registry/src=crates.io --remap-path-prefix=${cargo_home}/git/checkouts=git --remap-path-prefix=${rustup_home}=rustup --remap-path-prefix=${repo_dir}=."
+          fi
+          export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }${remap}"
+          scope="${{ needs.verify.outputs.release_scope }}"
+          if [[ "$scope" == "gov-xml" ]]; then
+            cargo build --locked --release --target "${{ matrix.target }}" -p sorane-gov-xml --features cli --bin sorane-gov-xml
+          elif [[ "$scope" == "xml" ]]; then
+            cargo build --locked --release --target "${{ matrix.target }}" -p sorane-xml --features cli --bin sorane-xml
+          else
+            cargo build --locked --release --target "${{ matrix.target }}" -p sorane-xml --features cli --bin sorane-xml
+            cargo build --locked --release --target "${{ matrix.target }}" -p sorane-gov-xml --features cli --bin sorane-gov-xml
+          fi
+      - name: Check release binaries for leaked host paths
+        shell: bash
+        run: |
+          target="${{ matrix.target }}"
+          scope="${{ needs.verify.outputs.release_scope }}"
+          exe=""
+          if [[ "$target" == *windows* ]]; then
+            exe=".exe"
+          fi
+          scripts/check-binary-paths.sh --self-test
+          if [[ "$scope" == "gov-xml" ]]; then
+            scripts/check-binary-paths.sh "target/${target}/release/sorane-gov-xml${exe}"
+          elif [[ "$scope" == "xml" ]]; then
+            scripts/check-binary-paths.sh "target/${target}/release/sorane-xml${exe}"
+          else
+            scripts/check-binary-paths.sh \
+              "target/${target}/release/sorane-xml${exe}" \
+              "target/${target}/release/sorane-gov-xml${exe}"
+          fi
+      - name: Package release archive
+        shell: bash
+        run: |
+          xml_version="${{ needs.verify.outputs.xml_version }}"
+          gov_xml_version="${{ needs.verify.outputs.gov_xml_version }}"
+          target="${{ matrix.target }}"
+          scope="${{ needs.verify.outputs.release_scope }}"
+          exe=""
+          if [[ "$target" == *windows* ]]; then
+            exe=".exe"
+          fi
+          mkdir -p "$RUNNER_TEMP/artifacts"
+          package_one() {
+            local dir_name="$1"
+            local bin_name="$2"
+            local readme="$3"
+            local stage="$RUNNER_TEMP/stage/$dir_name"
+            mkdir -p "$stage"
+            cp "target/${target}/release/${bin_name}${exe}" "$stage/"
+            cp "$readme" "$stage/README.md"
+            cp LICENSE-MIT LICENSE-APACHE "$stage/"
+            local archive="$RUNNER_TEMP/artifacts/${dir_name}.${{ matrix.ext }}"
+            if [[ "${{ matrix.ext }}" == "tar.gz" ]]; then
+              tar -C "$RUNNER_TEMP/stage" -czf "$archive" "$dir_name"
+            else
+              (cd "$RUNNER_TEMP/stage" && 7z a -tzip "$archive" "$dir_name")
+            fi
+          }
+          if [[ "$scope" == "gov-xml" ]]; then
+            package_one "sorane-gov-xml-${gov_xml_version}-${target}" "sorane-gov-xml" "crates/sorane-gov-xml/README.md"
+          elif [[ "$scope" == "xml" ]]; then
+            package_one "sorane-xml-${xml_version}-${target}" "sorane-xml" "crates/sorane-xml/README.md"
+          else
+            package_one "sorane-xml-${xml_version}-${target}" "sorane-xml" "crates/sorane-xml/README.md"
+            package_one "sorane-gov-xml-${gov_xml_version}-${target}" "sorane-gov-xml" "crates/sorane-gov-xml/README.md"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: binaries-${{ matrix.target }}
+          path: ${{ runner.temp }}/artifacts/sorane-*
+
+  build-wasm:
+    name: Build @sorane/xml, @sorane/gov-xml Wasm packages, viewer, and SBOMs
+    needs: verify
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify.outputs.commit }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - name: Install Rust and Wasm target
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.96.0
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: "release-wasm"
+          cache-on-failure: false
+      - name: Cache wasm-bindgen-cli
+        id: cache-wasm-bindgen
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-0.2.128-${{ runner.os }}-1.96.0
+      - name: Install wasm-bindgen-cli
+        if: steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
+        run: cargo install --locked wasm-bindgen-cli --version 0.2.128
+      - name: Build Wasm packages, viewers, and package-scoped SBOMs
+        run: |
+          cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+          rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
+          repo_dir="$(pwd)"
+          remap="--remap-path-prefix=${HOME}=HOME --remap-path-prefix=${cargo_home}/registry/src=crates.io --remap-path-prefix=${cargo_home}/git/checkouts=git --remap-path-prefix=${rustup_home}=rustup --remap-path-prefix=${repo_dir}=."
+          export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }${remap}"
+          scope="${{ needs.verify.outputs.release_scope }}"
+          xml_version="${{ needs.verify.outputs.xml_version }}"
+          gov_xml_version="${{ needs.verify.outputs.gov_xml_version }}"
+          node scripts/test-viewer-assemble.mjs
+          node scripts/test-generate-sbom.mjs
+          mkdir -p "$RUNNER_TEMP/wasm-pack"
+          scripts/check-binary-paths.sh --self-test
+          if [[ "$scope" == "gov-xml" ]]; then
+            crates/sorane-gov-xml/wasm/build.sh "$RUNNER_TEMP/sorane-gov-xml-wasm"
+            crates/sorane-gov-xml/wasm/viewer/build.sh --strict-csp "$RUNNER_TEMP/sorane-gov-xml-viewer-strict-${gov_xml_version}"
+            scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-gov-xml-wasm" "$RUNNER_TEMP/sorane-gov-xml-viewer-strict-${gov_xml_version}"
+            cp "$RUNNER_TEMP/sorane-gov-xml-wasm/viewer.html" "$RUNNER_TEMP/wasm-pack/"
+            (cd "$RUNNER_TEMP/sorane-gov-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
+            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}-wasm.tar.gz" sorane-gov-xml-wasm
+            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-viewer-strict-${gov_xml_version}.tar.gz" "sorane-gov-xml-viewer-strict-${gov_xml_version}"
+            node scripts/generate-sbom.mjs --package sorane-gov-xml --features local-viewer,cli "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}.cdx.json"
+          elif [[ "$scope" == "xml" ]]; then
+            crates/sorane-xml/wasm/build.sh "$RUNNER_TEMP/sorane-xml-wasm"
+            scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-xml-wasm"
+            (cd "$RUNNER_TEMP/sorane-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
+            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}-wasm.tar.gz" sorane-xml-wasm
+            node scripts/generate-sbom.mjs --package sorane-xml --features cli,wasm "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}.cdx.json"
+          else
+            crates/sorane-xml/wasm/build.sh "$RUNNER_TEMP/sorane-xml-wasm"
+            crates/sorane-gov-xml/wasm/build.sh "$RUNNER_TEMP/sorane-gov-xml-wasm"
+            crates/sorane-gov-xml/wasm/viewer/build.sh --strict-csp "$RUNNER_TEMP/sorane-gov-xml-viewer-strict-${gov_xml_version}"
+            scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-xml-wasm" "$RUNNER_TEMP/sorane-gov-xml-wasm" "$RUNNER_TEMP/sorane-gov-xml-viewer-strict-${gov_xml_version}"
+            cp "$RUNNER_TEMP/sorane-gov-xml-wasm/viewer.html" "$RUNNER_TEMP/wasm-pack/"
+            (cd "$RUNNER_TEMP/sorane-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
+            (cd "$RUNNER_TEMP/sorane-gov-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
+            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}-wasm.tar.gz" sorane-xml-wasm
+            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}-wasm.tar.gz" sorane-gov-xml-wasm
+            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-viewer-strict-${gov_xml_version}.tar.gz" "sorane-gov-xml-viewer-strict-${gov_xml_version}"
+            node scripts/generate-sbom.mjs --package sorane-xml --features cli,wasm "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}.cdx.json"
+            node scripts/generate-sbom.mjs --package sorane-gov-xml --features local-viewer,cli "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}.cdx.json"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wasm-package
+          path: |
+            ${{ runner.temp }}/wasm-pack/viewer.html
+            ${{ runner.temp }}/wasm-pack/*.tgz
+            ${{ runner.temp }}/wasm-pack/sorane-*-wasm.tar.gz
+            ${{ runner.temp }}/wasm-pack/sorane-gov-xml-viewer-strict-*.tar.gz
+            ${{ runner.temp }}/wasm-pack/sorane-*.cdx.json
+
+  release:
+    name: Publish GitHub Release assets
+    needs: [verify, build-binaries, build-wasm]
+    if: >-
+      needs.verify.outputs.tag != '' &&
+      github.repository == 'sorane-dev/xml' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.npm_only)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.verify.outputs.commit }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate checksums and upload release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          cd dist
+          shopt -s nullglob
+          files=(sorane-xml-* sorane-gov-xml-*)
+          if [[ -f viewer.html ]]; then
+            files+=(viewer.html)
+          fi
+          if [[ ${#files[@]} -eq 0 ]]; then
+            echo "::error::No release assets found in dist"
+            exit 1
+          fi
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}" SHA256SUMS.txt
+          else
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${files[@]}" SHA256SUMS.txt
+          fi
+
+  publish-npm:
+    name: Publish npm packages
+    needs: [release, build-wasm, verify]
+    if: >-
+      always() &&
+      needs.verify.result == 'success' &&
+      needs.build-wasm.result == 'success' &&
+      (needs.release.result == 'success' ||
+        (github.event_name == 'workflow_dispatch' && inputs.npm_only && needs.release.result == 'skipped')) &&
+      needs.verify.outputs.tag != '' &&
+      github.repository == 'sorane-dev/xml' &&
+      vars.ENABLE_NPM_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          registry-url: "https://registry.npmjs.org"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm-package
+          path: dist
+      - name: Publish packages with provenance
+        run: |
+          for pkg in "$PWD"/dist/*.tgz; do
+            pkg_name=$(tar -xOf "$pkg" package/package.json | jq -r '.name')
+            pkg_version=$(tar -xOf "$pkg" package/package.json | jq -r '.version')
+            if npm view "${pkg_name}@${pkg_version}" version >/dev/null 2>&1; then
+              echo "::notice::${pkg_name}@${pkg_version} is already published on npm; skipping"
+              continue
+            fi
+            npm publish --provenance --access public "$pkg"
+          done

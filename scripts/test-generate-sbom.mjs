@@ -26,9 +26,9 @@ function assertGraphConsistent(sbom) {
   }
 }
 
-const workDir = await mkdtemp(join(tmpdir(), "sorane-sbom-test-"));
+const workDir = await mkdtemp(join(tmpdir(), "sorane-xml-sbom-test-"));
 try {
-  // 1. sorane-gov-xml local-viewer Wasm SBOM must exclude unrelated sorane-mark/typeset crates.
+  // 1. sorane-gov-xml local-viewer Wasm SBOM must exclude optional sorane-mark adapter crates.
   const govOut = join(workDir, "sorane-gov-xml.cdx.json");
   execFileSync(
     process.execPath,
@@ -54,7 +54,7 @@ try {
     assert.ok(!govNames.has(forbidden), `sorane-gov-xml SBOM must not include unrelated crate ${forbidden}`);
   }
 
-  // 2. sorane-xml CLI SBOM must be rooted at sorane-xml and exclude sorane-mark/sorane-gov-xml.
+  // 2. sorane-xml CLI SBOM must be rooted at sorane-xml and exclude sorane-gov-xml & sorane-mark.
   const xmlOut = join(workDir, "sorane-xml.cdx.json");
   execFileSync(
     process.execPath,
@@ -68,15 +68,12 @@ try {
   assert.ok(!xmlNames.has("sorane-mark"), "sorane-xml CLI SBOM must not include sorane-mark");
   assert.ok(!xmlNames.has("sorane-gov-xml"), "sorane-xml CLI SBOM must not include sorane-gov-xml");
 
-  // 3. Default invocation stays backward-compatible (rooted at sorane-mark) and excludes XML crates.
-  const markOut = join(workDir, "sorane-mark.cdx.json");
-  execFileSync(process.execPath, [sbomScript, markOut], { stdio: "pipe" });
-  const markSbom = JSON.parse(await readFile(markOut, "utf8"));
-  assertGraphConsistent(markSbom);
-  assert.equal(markSbom.metadata.component.name, "sorane-mark");
-  const markNames = new Set(markSbom.components.map((c) => c.name));
-  assert.ok(markNames.has("pulldown-cmark"), "sorane-mark SBOM must include pulldown-cmark");
-  assert.ok(!markNames.has("sorane-gov-xml"), "sorane-mark SBOM must not include sorane-gov-xml");
+  // 3. Default invocation defaults to sorane-gov-xml in sorane-dev/xml.
+  const defaultOut = join(workDir, "default.cdx.json");
+  execFileSync(process.execPath, [sbomScript, defaultOut], { stdio: "pipe" });
+  const defaultSbom = JSON.parse(await readFile(defaultOut, "utf8"));
+  assertGraphConsistent(defaultSbom);
+  assert.equal(defaultSbom.metadata.component.name, "sorane-gov-xml");
 
   // 4. Reject unknown package names cleanly.
   assert.throws(() => {
@@ -86,7 +83,7 @@ try {
   });
 
   console.log(
-    `SBOM self-test passed (gov-xml=${govSbom.components.length + 1}, xml=${xmlSbom.components.length + 1}, mark=${markSbom.components.length + 1} components).`,
+    `SBOM self-test passed (gov-xml-wasm=${govSbom.components.length + 1}, xml-cli=${xmlSbom.components.length + 1}, default=${defaultSbom.components.length + 1} components).`,
   );
 } finally {
   await rm(workDir, { recursive: true, force: true });

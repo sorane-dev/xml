@@ -39,7 +39,7 @@
     <a id="pdf-open" class="button" target="_blank" rel="noopener noreferrer" hidden>PDFを別タブで開く</a>
     <button id="print-document" class="button" type="button" title="表示中の文書を印刷またはPDFとして保存（元の電子署名は引き継がれません）" hidden>印刷 / PDF</button>
     <a id="save-pdf" class="button" hidden>PDFを保存</a>
-    <button id="toggle-details" class="button" type="button" aria-expanded="false" aria-controls="details-panel">署名・詳細</button>
+    <button id="toggle-details" class="button details-toggle" type="button" aria-expanded="false" aria-controls="details-panel"><span id="toggle-details-icon" class="status-icon" aria-hidden="true" hidden></span><span id="toggle-details-label">詳細</span></button>
   </header>
   <main id="workspace" class="workspace">
     <section id="drop-zone" class="stage" aria-label="文書">
@@ -69,7 +69,7 @@
     </section>
     <aside id="details-panel" class="details-panel" aria-labelledby="report-heading" hidden>
       <header class="panel-header">
-        <h2 id="report-heading">署名・詳細</h2>
+        <h2 id="report-heading">詳細</h2>
         <a id="export-report" class="button" download="verification.json" hidden>JSONを保存</a>
         <button id="close-details" class="button close" type="button" aria-label="詳細を閉じる">×</button>
       </header>

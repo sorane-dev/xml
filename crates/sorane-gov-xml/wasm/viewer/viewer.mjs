@@ -213,7 +213,152 @@ function pdfSignature(report) {
   return view.result;
 }
 
+const severityOrder = { "": 0, ok: 1, warn: 2, bad: 3 };
+const detailsStates = {
+  "": { label: "詳細" },
+  ok: {
+    label: "詳細",
+    title: "電子署名の検証に成功しました（詳細を表示）",
+    ariaLabel: "詳細（署名検証済み）",
+  },
+  warn: {
+    label: "問題点の表示",
+    title: "署名検証に確認が必要な項目があります",
+    ariaLabel: "問題点の表示（署名検証に確認が必要）",
+  },
+  bad: {
+    label: "問題点の表示",
+    title: "署名検証で問題が検出されました",
+    ariaLabel: "問題点の表示（署名検証に失敗）",
+  },
+};
+
+function worseStatus(a, b) {
+  return severityOrder[b] > severityOrder[a] ? b : a;
+}
+
+function checkStatus(check) {
+  if (check?.status === "match") return "ok";
+  if (check?.status === "mismatch") return "bad";
+  return "warn";
+}
+
+function timestampStatus(stamp, standalone) {
+  if (stamp.check?.status === "mismatch") return "bad";
+  if (stamp.certificate_path?.status === "rejected" || stamp.certificate_path?.revocation === "revoked") {
+    return "bad";
+  }
+  if (stamp.check?.status !== "match") return "warn";
+  if (standalone) {
+    return stamp.certificate_path?.status === "validated" && stamp.certificate_path?.revocation === "good"
+      ? "ok"
+      : "warn";
+  }
+  return "ok";
+}
+
+function signerStatus(signature) {
+  if (signature.signer_trust === "rejected" || signature.certificate_path?.revocation === "revoked") {
+    return "bad";
+  }
+  return signature.signer_trust === "path_validated" ? "ok" : "warn";
+}
+
+function xmlSignatureStatus(signature) {
+  let status = checkStatus(signature.signature_value);
+  if (!signature.references?.length) {
+    status = worseStatus(status, "warn");
+  } else {
+    for (const ref of signature.references) status = worseStatus(status, checkStatus(ref.digest));
+  }
+  if (signature.xades_signer_certificate) {
+    status = worseStatus(status, checkStatus(signature.xades_signer_certificate));
+  }
+  status = worseStatus(status, signerStatus(signature));
+  for (const stamp of signature.timestamps ?? []) {
+    status = worseStatus(status, timestampStatus(stamp, false));
+  }
+  return status;
+}
+
+function pdfSignatureStatus(signature) {
+  let status = checkStatus(signature.check);
+  if (signature.coverage !== "current_revision") status = worseStatus(status, "warn");
+  if (signature.document_timestamp) {
+    status = worseStatus(status, signature.timestamp ? timestampStatus(signature.timestamp, true) : "warn");
+  } else {
+    status = worseStatus(status, signerStatus(signature));
+    if (signature.timestamp) status = worseStatus(status, timestampStatus(signature.timestamp, false));
+  }
+  return status;
+}
+
+function verificationStatus(result) {
+  if (result.verificationError) return "bad";
+  if (result.verificationSkipped) return "warn";
+  const signatures = result.kind === "zip"
+    ? (result.report?.sources ?? []).flatMap((source) => source.signatures ?? [])
+    : (result.report ?? []);
+  if (!signatures.length) return "";
+  let status = "ok";
+  for (const signature of signatures) {
+    status = worseStatus(status, result.kind === "pdf" ? pdfSignatureStatus(signature) : xmlSignatureStatus(signature));
+  }
+  return status;
+}
+
+function svgNode(tag, attrs) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  return node;
+}
+
+function statusIconSvg(status) {
+  const svg = svgNode("svg", { viewBox: "0 0 16 16", width: "16", height: "16", "aria-hidden": "true" });
+  if (status === "ok") {
+    svg.append(
+      svgNode("circle", { cx: "8", cy: "8", r: "6.5", fill: "none", stroke: "currentColor", "stroke-width": "1.6" }),
+      svgNode("path", { d: "M5 8.2l2 2 4-4.2", fill: "none", stroke: "currentColor", "stroke-width": "1.7", "stroke-linecap": "round", "stroke-linejoin": "round" }),
+    );
+  } else if (status === "warn") {
+    svg.append(
+      svgNode("path", { d: "M8 2L14.5 13.5H1.5Z", fill: "none", stroke: "currentColor", "stroke-width": "1.5", "stroke-linejoin": "round" }),
+      svgNode("path", { d: "M8 6.1v3.4", stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round" }),
+      svgNode("circle", { cx: "8", cy: "11.6", r: "0.9", fill: "currentColor" }),
+    );
+  } else if (status === "bad") {
+    svg.append(
+      svgNode("circle", { cx: "8", cy: "8", r: "6.5", fill: "none", stroke: "currentColor", "stroke-width": "1.6" }),
+      svgNode("path", { d: "M8 4.6v4.1", stroke: "currentColor", "stroke-width": "1.7", "stroke-linecap": "round" }),
+      svgNode("circle", { cx: "8", cy: "11.4", r: "1", fill: "currentColor" }),
+    );
+  }
+  return svg;
+}
+
+function setDetailsStatus(status) {
+  const button = $("toggle-details");
+  const icon = $("toggle-details-icon");
+  const label = $("toggle-details-label");
+  const config = detailsStates[status] ?? detailsStates[""];
+  if (status) {
+    button.dataset.status = status;
+    button.title = config.title;
+    button.setAttribute("aria-label", config.ariaLabel);
+    icon.replaceChildren(statusIconSvg(status));
+    icon.hidden = false;
+  } else {
+    delete button.dataset.status;
+    button.removeAttribute("title");
+    button.removeAttribute("aria-label");
+    icon.replaceChildren();
+    icon.hidden = true;
+  }
+  label.textContent = config.label;
+}
+
 function showReport(result) {
+  setDetailsStatus(verificationStatus(result));
   const body = $("report");
   if (result.verificationSkipped) {
     body.append(element("p", "署名検証を省略しました。", "info-note"),
@@ -358,6 +503,7 @@ function showMetadata(result) {
 }
 
 function clearReport() {
+  setDetailsStatus("");
   if (reportUrl) URL.revokeObjectURL(reportUrl);
   reportUrl = undefined;
   $("export-report").removeAttribute("href");

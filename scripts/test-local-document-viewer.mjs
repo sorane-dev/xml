@@ -81,7 +81,26 @@ try {
   assert.equal(dadsTheme.openBg, "rgb(0, 23, 193)", `expected DADS primary solid-fill open button, got ${dadsTheme.openBg}`);
   await expect(page.locator("#print-document")).toBeHidden();
   await expect(page.locator("#save-pdf")).toBeHidden();
-  const initialDetailsBox = await page.locator("#toggle-details").boundingBox();
+  const detailsBtn = page.locator("#toggle-details");
+  const detailsLabel = page.locator("#toggle-details-label");
+  const detailsIcon = page.locator("#toggle-details-icon");
+  const assertDetailsState = async (status, label, expectedBg) => {
+    if (status) {
+      await expect(detailsBtn).toHaveAttribute("data-status", status);
+      await expect(detailsIcon).toBeVisible();
+    } else {
+      await expect(detailsBtn).not.toHaveAttribute("data-status", /.+/);
+      await expect(detailsIcon).toBeHidden();
+    }
+    await expect(detailsLabel).toHaveText(label);
+    if (expectedBg) {
+      await expect(detailsBtn).toHaveCSS("background-color", expectedBg);
+    }
+  };
+  await assertDetailsState("", "詳細");
+  await expect(page.locator("#report-heading")).toHaveText("詳細");
+  const initialDetailsBox = await detailsBtn.boundingBox();
+  const initialRightEdge = initialDetailsBox.x + initialDetailsBox.width;
   const input = page.locator("#document-file");
   const report = page.locator("#report");
   const document = page.frameLocator("#preview-frame").locator("body");
@@ -89,12 +108,16 @@ try {
 
   await input.setInputFiles(fixture("timestamp/signed.xml"));
   await done();
+  await assertDetailsState("warn", "問題点の表示", "rgb(255, 212, 61)");
   await expect(page.locator("#print-document")).toBeVisible();
   await expect(page.locator("#save-pdf")).toBeHidden();
-  const detailsBtnBox = await page.locator("#toggle-details").boundingBox();
+  const detailsBtnBox = await detailsBtn.boundingBox();
   const printBtnBox = await page.locator("#print-document").boundingBox();
-  assert.ok(printBtnBox.x + printBtnBox.width <= detailsBtnBox.x, "expected print button to the left of 署名・詳細");
-  assert.ok(Math.abs(detailsBtnBox.x - initialDetailsBox.x) <= 1, `expected 署名・詳細 not to shift horizontally: initial=${initialDetailsBox.x} after=${detailsBtnBox.x}`);
+  assert.ok(printBtnBox.x + printBtnBox.width <= detailsBtnBox.x, "expected print button to the left of 詳細");
+  assert.ok(
+    Math.abs((detailsBtnBox.x + detailsBtnBox.width) - initialRightEdge) <= 1,
+    `expected 詳細 right edge not to shift: initial=${initialRightEdge} after=${detailsBtnBox.x + detailsBtnBox.width}`,
+  );
   const printedXml = await page.evaluate(() => {
     const frame = globalThis.document.getElementById("preview-frame");
     let called = false;
@@ -154,23 +177,42 @@ try {
   await page.locator("#use-public-trust").uncheck();
   await done();
   await expect(report).toContainText("未評価");
+  await assertDetailsState("warn", "問題点の表示");
   const cert = await readFile(fixture("timestamp/root.der"));
   const root = {
     name: "root.pem",
     mimeType: "application/x-pem-file",
     buffer: Buffer.from(`-----BEGIN CERTIFICATE-----\n${cert.toString("base64")}\n-----END CERTIFICATE-----\n`),
   };
-  for (const section of ["signer-inputs", "tsa-inputs"]) {
-    const inputs = page.locator(`#${section} input[type=file]`);
-    await inputs.nth(0).setInputFiles(root);
-    await inputs.nth(2).setInputFiles(fixture("timestamp/root.crl"));
-  }
   const time = Number((await readFile(fixture("timestamp/timestamp-time.txt"), "utf8")).trim());
+  const signerInputs = page.locator("#signer-inputs input[type=file]");
+  await signerInputs.nth(0).setInputFiles(root);
+  await signerInputs.nth(2).setInputFiles(fixture("timestamp/root.crl"));
+
+  // Within signer certificate validity, unconfigured TSA keeps an otherwise valid signature green (ok).
+  await page.locator("#verification-time").fill(new Date((time - 36 * 3600) * 1000).toISOString().slice(0, 19));
+  await page.locator("#verify").click();
+  await done();
+  await expect(report).toContainText("パス検証済み");
+  await expect(report).toContainText("信頼未確定");
+  await assertDetailsState("ok", "詳細", "rgb(17, 90, 54)");
+
+  // After signer certificate expiry without trusted TSA, signature validation turns red (bad).
   await page.locator("#verification-time").fill(new Date(time * 1000).toISOString().slice(0, 19));
+  await page.locator("#verify").click();
+  await done();
+  await expect(report).toContainText("信頼できず");
+  await assertDetailsState("bad", "問題点の表示");
+
+  // Supplying the TSA anchor & CRL restores historical validation and turns the button green (ok).
+  const tsaInputs = page.locator("#tsa-inputs input[type=file]");
+  await tsaInputs.nth(0).setInputFiles(root);
+  await tsaInputs.nth(2).setInputFiles(fixture("timestamp/root.crl"));
   await page.locator("#verify").click();
   await done();
   await expect(report).toContainText("時刻を確認済み");
   await expect(report).toContainText("パス検証済み");
+  await assertDetailsState("ok", "詳細", "rgb(17, 90, 54)");
 
   const downloadPromise = page.waitForEvent("download");
   await page.locator("#export-report").click();
@@ -185,16 +227,20 @@ try {
   await done();
   await expect(report).toContainText("現在のPDF改訂");
   await expect(report).toContainText("パス検証済み");
+  await assertDetailsState("ok", "詳細");
   await expect(page.locator("#pdf-open")).toHaveAttribute("href", /^blob:/);
   await expect(page.locator("#pdf-open")).toHaveAttribute("target", "_blank");
   await expect(page.locator("#pdf-open")).toHaveAttribute("rel", /\bnoopener\b/);
   await expect(page.locator("#print-document")).toBeHidden();
   await expect(page.locator("#save-pdf")).toBeVisible();
   await expect(page.locator("#save-pdf")).toHaveAttribute("download", "signed.pdf");
-  const pdfDetailsBox = await page.locator("#toggle-details").boundingBox();
+  const pdfDetailsBox = await detailsBtn.boundingBox();
   const savePdfBox = await page.locator("#save-pdf").boundingBox();
-  assert.ok(savePdfBox.x + savePdfBox.width <= pdfDetailsBox.x, "expected PDF save button to the left of 署名・詳細");
-  assert.ok(Math.abs(pdfDetailsBox.x - initialDetailsBox.x) <= 1, `expected 署名・詳細 not to shift horizontally on PDF: initial=${initialDetailsBox.x} after=${pdfDetailsBox.x}`);
+  assert.ok(savePdfBox.x + savePdfBox.width <= pdfDetailsBox.x, "expected PDF save button to the left of 詳細");
+  assert.ok(
+    Math.abs((pdfDetailsBox.x + pdfDetailsBox.width) - initialRightEdge) <= 1,
+    `expected 詳細 right edge not to shift on PDF: initial=${initialRightEdge} after=${pdfDetailsBox.x + pdfDetailsBox.width}`,
+  );
   const pdfDownloadPromise = page.waitForEvent("download");
   await page.locator("#save-pdf").click();
   const pdfDownload = await pdfDownloadPromise;
@@ -212,6 +258,7 @@ try {
   await done();
   await expect(report).toContainText("過去の改訂");
   await expect(report).toContainText("文書タイムスタンプ");
+  await assertDetailsState("warn", "問題点の表示");
 
   for (const input of await page.locator(".trust-grid input[type=file]").all()) {
     await input.setInputFiles([]);
@@ -227,6 +274,7 @@ try {
     ]),
   });
   await done();
+  await assertDetailsState("warn", "問題点の表示");
   await expect(report).toContainText("署名との照合が一致したファイル（2）");
   await expect(report).toContainText("添付.txt");
   await page.locator("#preview-select").selectOption({ label: "kousei.xml" });
@@ -244,6 +292,10 @@ try {
     ]),
   });
   await done();
+  await assertDetailsState("bad", "問題点の表示");
+  await page.locator("#close-details").click();
+  await assertDetailsState("bad", "問題点の表示", "rgb(236, 0, 0)");
+  await page.locator("#toggle-details").click();
   await expect(report).toContainText("delivery/documents/cover.xml · 鑑XMLの署名");
   await expect(report).toContainText("不一致");
   await expect(report).toContainText("署名との照合が一致したファイル（0）");
@@ -256,6 +308,7 @@ try {
     buffer: Buffer.from(xml.replace("Synthetic timestamped document", "Changed document")),
   });
   await done();
+  await assertDetailsState("bad", "問題点の表示");
   await expect(report).toContainText("不一致");
   await expect(document).toContainText("Changed document");
 
@@ -264,16 +317,19 @@ try {
 
   await input.setInputFiles(realworldPath("gsi_fgd_buildings.gml"));
   await done();
+  await assertDetailsState("", "詳細");
   await expect(document).toContainText("基盤地図情報");
   await expect(document.locator("svg").first()).toBeVisible();
 
   await input.setInputFiles(realworldPath("jlandxml_road.landxml"));
   await done();
+  await assertDetailsState("", "詳細");
   await expect(document).toContainText("国道サンプルバイパスICT土工");
   await expect(document.locator("svg").first()).toBeVisible();
 
   await input.setInputFiles(realworldPath("kml_shelter.kml"));
   await done();
+  await assertDetailsState("", "詳細");
   await expect(document).toContainText("防災避難所");
   await expect(document.locator("svg").first()).toBeVisible();
 
@@ -285,6 +341,7 @@ try {
     buffer: Buffer.from(largeFgd),
   });
   await expect(page.locator("#status")).toHaveText("署名検証を省略し、プレビューを表示しました。");
+  await assertDetailsState("warn", "問題点の表示");
   await expect(report).toContainText("署名検証を省略しました。");
   await expect(report).toContainText("4 MiB を超える XML のため署名検証を省略しました");
   await expect(document.locator("svg").first()).toBeVisible();
@@ -304,6 +361,7 @@ try {
     ]),
   });
   await done();
+  await assertDetailsState("", "詳細");
   await expect(document).toContainText("様式フォント検証");
   let srcdoc = await page.locator("#preview-frame").getAttribute("srcdoc");
   assert.ok(!srcdoc?.includes("BIZ UDPGothic"), "expected original XSLT font by default");

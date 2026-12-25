@@ -313,7 +313,7 @@ Open `target/viewer.html` in a browser. The 公文書ビューア is also availa
 WebAssembly engine. You can move it to another directory and use it there
 without a server. Choose or drop an XML, XTX, e-Gov application or
 issued-document ZIP, or PDF file. The document occupies the viewer surface.
-Open **署名・詳細** to see verification results, file metadata, export the
+Open **詳細** (highlighted in green when signatures validate, or **問題点の表示** in yellow/red when verification needs attention or fails) to see verification results, file metadata, export the
 report, or change trust settings. PDFs render in place in browsers with a
 built-in PDF viewer. **PDFを別タブで開く** opens the original PDF bytes.
 

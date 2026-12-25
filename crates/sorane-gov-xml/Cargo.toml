@@ -1,6 +1,6 @@
 [package]
 name = "sorane-gov-xml"
-version = "0.11.1"
+version = "0.12.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
@@ -35,7 +35,7 @@ pdf-signature-verification = ["signature-verification", "sorane-xml/pdf-signatur
 signature-verification = ["sorane-xml/signature-verification", "dep:js-sys"]
 
 [dependencies]
-sorane-xml = { version = "0.11.1", path = "../sorane-xml", default-features = false, features = ["jp-gov", "jp-trust-anchors"] }
+sorane-xml = { version = "0.12.0", path = "../sorane-xml", default-features = false, features = ["jp-gov", "jp-trust-anchors"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { version = "=0.3.105", optional = true }

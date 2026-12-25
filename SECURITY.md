@@ -6,7 +6,7 @@ Security fixes are maintained on the latest minor release series of the `sorane-
 
 | Release Series | Supported |
 | --- | --- |
-| Latest `v0.11.x` / `xml-v0.11.x` / `gov-xml-v0.11.x` | Yes |
+| Latest `v0.14.x` / `xml-v0.12.x` / `gov-xml-v0.12.x` | Yes |
 | Older minor releases | Best-effort advisories; upgrade to latest |
 
 ## Reporting a Vulnerability

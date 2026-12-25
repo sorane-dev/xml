@@ -22,8 +22,9 @@ use crate::GovXmlError;
 
 /// Maximum PDF input size for signature verification.
 pub const MAX_PDF_SIGNATURE_INPUT_BYTES: usize = 32 * 1024 * 1024;
-const MAX_PDF_STREAM_BYTES: usize = 4 * 1024 * 1024;
+const MAX_PDF_STREAM_BYTES: usize = 16 * 1024 * 1024;
 const MAX_FIELDS: usize = 4096;
+const MAX_PAGES: usize = 4096;
 const MAX_SIGNATURES: usize = 16;
 const MAX_DSS_VRI_ENTRIES: usize = 64;
 const DATA: der::asn1::ObjectIdentifier = oid("1.2.840.113549.1.7.1");
@@ -93,10 +94,11 @@ pub struct PdfSignatureVerification {
     pub pades_ltv: Option<PdfLtvInfo>,
 }
 
-/// Check signatures reachable through the current AcroForm, using original PDF bytes.
+/// Check signatures reachable through AcroForm fields, page widget annotations,
+/// and catalog `/Perms`, using original PDF bytes.
 ///
-/// The supported profile uses an unencrypted PDF with indirect signature dictionaries,
-/// direct ByteRange arrays and hexadecimal Contents strings.
+/// Supports unencrypted PDFs as well as permission-protected PDFs encrypted with an
+/// empty user password, while rejecting damaged/recovered cross-reference tables.
 pub fn verify_pdf_signatures(
     bytes: &[u8],
     policy: SignatureValidation<'_>,
@@ -106,8 +108,7 @@ pub fn verify_pdf_signatures(
             "PDF signature input limit exceeded".into(),
         ));
     }
-    let doc =
-        load_pdf(bytes).ok_or_else(|| pdf_error("could not read a strict, unencrypted PDF"))?;
+    let doc = load_pdf(bytes).map_err(|reason| pdf_error(&reason))?;
     let dss = extract_pdf_dss(&doc);
     let signer_override = (!dss.is_empty())
         .then(|| {
@@ -135,7 +136,7 @@ pub fn verify_pdf_signatures(
                 .get(&id)
                 .and_then(|value| value.as_dict().ok())
                 .ok_or_else(|| pdf_error("signature field does not identify a dictionary"))?;
-            Ok(verify_signature(bytes, id, dict, effective_policy))
+            Ok(verify_signature(&doc, bytes, id, dict, effective_policy))
         })
         .collect::<Result<Vec<_>, GovXmlError>>()?;
 
@@ -176,42 +177,69 @@ pub fn verify_pdf_signatures(
     Ok(reports)
 }
 
-fn load_pdf(bytes: &[u8]) -> Option<Document> {
-    let xref_offset = footer_xref(bytes)?;
-    let doc = Document::load_mem_with_options(
-        bytes,
-        LoadOptions {
-            strict: true,
-            max_decompressed_size: Some(MAX_PDF_STREAM_BYTES),
-            ..LoadOptions::default()
-        },
-    )
-    .ok()?;
-    (doc.xref_start == xref_offset
-        && doc.xref_recovery.is_none()
-        && !doc.is_encrypted()
-        && doc.encryption_state.is_none())
-    .then_some(doc)
+fn load_pdf(bytes: &[u8]) -> Result<Document, String> {
+    let header_window = &bytes[..bytes.len().min(1024)];
+    let header_offset = header_window
+        .windows(5)
+        .position(|w| w == b"%PDF-")
+        .ok_or_else(|| "missing %PDF- header".to_owned())?;
+    let xref_offset = footer_xref(bytes)
+        .ok_or_else(|| "missing or malformed PDF startxref/%%EOF footer".to_owned())?;
+
+    let load = |strict| {
+        Document::load_mem_with_options(
+            bytes,
+            LoadOptions {
+                strict,
+                max_decompressed_size: Some(MAX_PDF_STREAM_BYTES),
+                ..LoadOptions::default()
+            },
+        )
+    };
+    let doc = load(true)
+        .or_else(|_| load(false))
+        .map_err(|err| format!("could not parse PDF: {err}"))?;
+
+    if doc.is_encrypted() {
+        return Err("PDF is password-protected".to_owned());
+    }
+    if doc.xref_recovery.is_some() {
+        return Err("PDF cross-reference table required recovery".to_owned());
+    }
+    if doc.xref_start.saturating_add(header_offset) != xref_offset {
+        return Err("PDF startxref offset does not match parsed cross-reference table".to_owned());
+    }
+    Ok(doc)
 }
 
 fn footer_xref(bytes: &[u8]) -> Option<usize> {
-    let tail = bytes
-        .get(bytes.len().saturating_sub(1024)..)?
-        .trim_ascii_end();
-    let before_eof = tail.strip_suffix(b"%%EOF")?;
-    if !before_eof.ends_with(b"\n") && !before_eof.ends_with(b"\r") {
-        return None;
-    }
-    let before_eof = before_eof.trim_ascii_end();
-    let separator = before_eof
+    let tail_start = bytes.len().saturating_sub(1024);
+    let tail = &bytes[tail_start..];
+    let eof_pos = tail.windows(5).rposition(|w| w == b"%%EOF")?;
+    let after_eof = &tail[eof_pos + 5..];
+    if after_eof
         .iter()
-        .rposition(|byte| matches!(*byte, b'\r' | b'\n'))?;
-    let (start, offset) = before_eof.split_at(separator);
-    let keyword = start.trim_ascii_end().strip_suffix(b"startxref")?;
-    if !keyword.ends_with(b"\n") && !keyword.ends_with(b"\r") {
+        .any(|&b| !pdf_whitespace(b) && b != b'%' && b != b'\x00')
+    {
         return None;
     }
-    let offset = offset.trim_ascii();
+    let before_eof = &tail[..eof_pos];
+    let before_eof_trimmed = trim_pdf_whitespace_end(before_eof);
+    if !before_eof[before_eof_trimmed.len()..]
+        .iter()
+        .any(|&b| matches!(b, b'\r' | b'\n'))
+    {
+        return None;
+    }
+    let separator = before_eof_trimmed
+        .iter()
+        .rposition(|&b| pdf_whitespace(b))?;
+    let (start, offset) = before_eof_trimmed.split_at(separator);
+    let before_keyword = trim_pdf_whitespace_end(start).strip_suffix(b"startxref")?;
+    if !before_keyword.is_empty() && !before_keyword.last().is_some_and(|&b| pdf_whitespace(b)) {
+        return None;
+    }
+    let offset = trim_pdf_whitespace(offset);
     if offset.is_empty() || !offset.iter().all(u8::is_ascii_digit) {
         return None;
     }
@@ -219,86 +247,189 @@ fn footer_xref(bytes: &[u8]) -> Option<usize> {
     (offset < bytes.len()).then_some(offset)
 }
 
+fn trim_pdf_whitespace_end(mut bytes: &[u8]) -> &[u8] {
+    while let Some((&last, rest)) = bytes.split_last() {
+        if pdf_whitespace(last) {
+            bytes = rest;
+        } else {
+            break;
+        }
+    }
+    bytes
+}
+
+fn trim_pdf_whitespace(mut bytes: &[u8]) -> &[u8] {
+    while let Some((&first, rest)) = bytes.split_first() {
+        if pdf_whitespace(first) {
+            bytes = rest;
+        } else {
+            break;
+        }
+    }
+    trim_pdf_whitespace_end(bytes)
+}
+
+fn record_signature_value(
+    value: &Object,
+    signatures: &mut BTreeSet<ObjectId>,
+) -> Result<(), GovXmlError> {
+    if matches!(value, Object::Null) {
+        return Ok(());
+    }
+    if let Ok(id) = value.as_reference() {
+        signatures.insert(id);
+        if signatures.len() > MAX_SIGNATURES {
+            return Err(GovXmlError::SizeLimit(
+                "PDF signature count limit exceeded".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn signature_ids(doc: &Document) -> Result<BTreeSet<ObjectId>, GovXmlError> {
     let catalog = doc.catalog().map_err(|_| pdf_error("missing catalog"))?;
-    if !catalog.has(b"AcroForm") {
-        return Ok(BTreeSet::new());
-    }
-    let form = catalog
-        .get_deref(b"AcroForm", doc)
-        .and_then(Object::as_dict)
-        .map_err(|_| pdf_error("invalid AcroForm"))?;
-    let fields = form
-        .get_deref(b"Fields", doc)
-        .and_then(Object::as_array)
-        .map_err(|_| pdf_error("invalid AcroForm fields"))?;
-    if fields.len() > MAX_FIELDS {
-        return Err(GovXmlError::SizeLimit(
-            "PDF form field limit exceeded".into(),
-        ));
-    }
-    let mut pending: Vec<_> = fields.iter().map(|field| (field, false)).collect();
     let mut visited = BTreeSet::new();
     let mut signatures = BTreeSet::new();
-    let mut count = 0;
-    while let Some((object, inherits_sig)) = pending.pop() {
-        count += 1;
-        if pending.len() + count > MAX_FIELDS {
+    let mut count = 0usize;
+
+    // 1. Standard /AcroForm /Fields tree.
+    if catalog.has(b"AcroForm")
+        && let Ok(form) = catalog
+            .get_deref(b"AcroForm", doc)
+            .and_then(Object::as_dict)
+        && let Ok(fields) = form.get_deref(b"Fields", doc).and_then(Object::as_array)
+    {
+        if fields.len() > MAX_FIELDS {
             return Err(GovXmlError::SizeLimit(
                 "PDF form field limit exceeded".into(),
             ));
         }
-        let (id, resolved) = doc
-            .dereference(object)
-            .map_err(|_| pdf_error("invalid PDF form field reference"))?;
-        if id.is_some_and(|id| !visited.insert(id)) {
-            return Err(pdf_error("repeated or cyclic PDF form field"));
-        }
-        let field = resolved
-            .as_dict()
-            .map_err(|_| pdf_error("invalid PDF form field"))?;
-        let is_sig = field
-            .get(b"FT")
-            .ok()
-            .map_or(inherits_sig, |kind| kind.as_name().ok() == Some(b"Sig"));
-        if is_sig
-            && let Ok(value) = field.get(b"V")
-            && !matches!(value, Object::Null)
-        {
-            let id = value
-                .as_reference()
-                .map_err(|_| pdf_error("signature dictionary must be indirect"))?;
-            signatures.insert(id);
-            if signatures.len() > MAX_SIGNATURES {
-                return Err(GovXmlError::SizeLimit(
-                    "PDF signature count limit exceeded".into(),
-                ));
-            }
-        }
-        if field.has(b"Kids") {
-            let kids = field
-                .get_deref(b"Kids", doc)
-                .and_then(Object::as_array)
-                .map_err(|_| pdf_error("invalid PDF form field children"))?;
-            if pending.len() + count + kids.len() > MAX_FIELDS {
+        let mut pending: Vec<_> = fields.iter().map(|field| (field, false)).collect();
+        while let Some((object, inherits_sig)) = pending.pop() {
+            count += 1;
+            if pending.len() + count > MAX_FIELDS {
                 return Err(GovXmlError::SizeLimit(
                     "PDF form field limit exceeded".into(),
                 ));
             }
-            pending.extend(kids.iter().map(|child| (child, is_sig)));
+            let Ok((id, resolved)) = doc.dereference(object) else {
+                continue;
+            };
+            if id.is_some_and(|id| !visited.insert(id)) {
+                continue;
+            }
+            let Ok(field) = resolved.as_dict() else {
+                continue;
+            };
+            let is_sig = field
+                .get(b"FT")
+                .ok()
+                .map_or(inherits_sig, |kind| kind.as_name().ok() == Some(b"Sig"));
+            if is_sig && let Ok(value) = field.get(b"V") {
+                record_signature_value(value, &mut signatures)?;
+            }
+            if field.has(b"Kids")
+                && let Ok(kids) = field.get_deref(b"Kids", doc).and_then(Object::as_array)
+            {
+                if pending.len() + count + kids.len() > MAX_FIELDS {
+                    return Err(GovXmlError::SizeLimit(
+                        "PDF form field limit exceeded".into(),
+                    ));
+                }
+                pending.extend(kids.iter().map(|child| (child, is_sig)));
+            }
         }
     }
+
+    // 2. Fallback: signature widget annotations attached to page /Annots
+    //    (covers PDFs where signing tools omit a field from /AcroForm/Fields).
+    if let Ok(pages_root) = catalog.get(b"Pages") {
+        let mut page_stack = vec![pages_root];
+        let mut visited_pages = BTreeSet::new();
+        let mut page_count = 0usize;
+        while let Some(node_ref) = page_stack.pop() {
+            page_count += 1;
+            if page_count > MAX_PAGES {
+                break;
+            }
+            let Ok((node_id, node_obj)) = doc.dereference(node_ref) else {
+                continue;
+            };
+            if node_id.is_some_and(|id| !visited_pages.insert(id)) {
+                continue;
+            }
+            let Ok(node_dict) = node_obj.as_dict() else {
+                continue;
+            };
+            if let Ok(kids) = node_dict.get_deref(b"Kids", doc).and_then(Object::as_array) {
+                for child in kids.iter().take(MAX_PAGES) {
+                    page_stack.push(child);
+                }
+            }
+            if let Ok(annots) = node_dict
+                .get_deref(b"Annots", doc)
+                .and_then(Object::as_array)
+            {
+                for annot_ref in annots.iter().take(MAX_FIELDS) {
+                    count += 1;
+                    if count > MAX_FIELDS * 2 {
+                        break;
+                    }
+                    let Ok((annot_id, annot_obj)) = doc.dereference(annot_ref) else {
+                        continue;
+                    };
+                    if annot_id.is_some_and(|id| !visited.insert(id)) {
+                        continue;
+                    }
+                    let Ok(annot) = annot_obj.as_dict() else {
+                        continue;
+                    };
+                    let is_sig = annot.get(b"FT").ok().and_then(|v| v.as_name().ok())
+                        == Some(b"Sig")
+                        || annot
+                            .get_deref(b"Parent", doc)
+                            .ok()
+                            .and_then(|p| p.as_dict().ok())
+                            .and_then(|p| p.get(b"FT").ok())
+                            .and_then(|v| v.as_name().ok())
+                            == Some(b"Sig");
+                    if is_sig {
+                        if let Ok(value) = annot.get(b"V") {
+                            record_signature_value(value, &mut signatures)?;
+                        } else if let Ok(parent) =
+                            annot.get_deref(b"Parent", doc).and_then(Object::as_dict)
+                            && let Ok(value) = parent.get(b"V")
+                        {
+                            record_signature_value(value, &mut signatures)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Catalog /Perms (/DocMDP, /UR3) indirect signature dictionaries.
+    if let Ok(perms) = catalog.get_deref(b"Perms", doc).and_then(Object::as_dict) {
+        for key in [b"DocMDP".as_slice(), b"UR3".as_slice()] {
+            if let Ok(value) = perms.get(key) {
+                record_signature_value(value, &mut signatures)?;
+            }
+        }
+    }
+
     Ok(signatures)
 }
 
 fn verify_signature(
+    doc: &Document,
     bytes: &[u8],
     id: ObjectId,
     dict: &Dictionary,
     policy: SignatureValidation<'_>,
 ) -> PdfSignatureVerification {
     let sub_filter = dict
-        .get(b"SubFilter")
+        .get_deref(b"SubFilter", doc)
         .and_then(Object::as_name)
         .unwrap_or_default();
     let document_timestamp = sub_filter == b"ETSI.RFC3161";
@@ -318,19 +449,19 @@ fn verify_signature(
         timestamp: None,
         pades_ltv: None,
     };
-    let Some([0, gap_start, gap_end, tail]) = byte_range(dict) else {
+    let Some([0, gap_start, gap_end, tail]) = byte_range(doc, dict) else {
         return report;
     };
     report.byte_range = Some([0, gap_start, gap_end, tail]);
     let Some(end) = gap_end.checked_add(tail).filter(|&end| end <= bytes.len()) else {
         return report;
     };
-    let Ok(Object::String(contents, StringFormat::Hexadecimal)) = dict.get(b"Contents") else {
+    let Ok(Object::String(contents, format)) = dict.get_deref(b"Contents", doc) else {
         return report;
     };
     if gap_start >= gap_end
         || tail == 0
-        || !bind_contents(&bytes[..end], id, dict, gap_start, gap_end, contents)
+        || !bind_contents(bytes, end, id, dict, gap_start, gap_end, contents, *format)
     {
         return report;
     }
@@ -342,7 +473,7 @@ fn verify_signature(
     };
 
     let signed = [&bytes[..gap_start], &bytes[gap_end..end]];
-    let kind = match dict.get(b"Type").map(Object::as_name) {
+    let kind = match dict.get_deref(b"Type", doc).map(Object::as_name) {
         Ok(Ok(kind)) => Some(kind),
         Err(_) => None,
         Ok(Err(_)) => {
@@ -366,12 +497,15 @@ fn verify_signature(
     report
 }
 
-fn byte_range(dict: &Dictionary) -> Option<[usize; 4]> {
-    let range = dict.get(b"ByteRange").ok()?.as_array().ok()?;
+fn byte_range(doc: &Document, dict: &Dictionary) -> Option<[usize; 4]> {
+    let range = dict.get_deref(b"ByteRange", doc).ok()?.as_array().ok()?;
     let [start, first, second, last] = range.as_slice() else {
         return None;
     };
-    let number = |value: &Object| usize::try_from(value.as_i64().ok()?).ok();
+    let number = |value: &Object| {
+        let resolved = doc.dereference(value).ok()?.1;
+        usize::try_from(resolved.as_i64().ok()?).ok()
+    };
     Some([
         number(start)?,
         number(first)?,
@@ -380,13 +514,16 @@ fn byte_range(dict: &Dictionary) -> Option<[usize; 4]> {
     ])
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bind_contents(
-    revision: &[u8],
+    full_bytes: &[u8],
+    revision_end: usize,
     id: ObjectId,
     dict: &Dictionary,
     gap_start: usize,
     gap_end: usize,
     contents: &[u8],
+    format: StringFormat,
 ) -> bool {
     if contents.is_empty()
         || contents.len() > MAX_CMS_BYTES
@@ -394,53 +531,218 @@ fn bind_contents(
     {
         return false;
     }
+    let revision = &full_bytes[..revision_end];
     let gap = &revision[gap_start..gap_end];
-    let Some(hex) = gap
-        .strip_prefix(b"<")
-        .and_then(|bytes| bytes.strip_suffix(b">"))
-    else {
-        return false;
-    };
-    let mut digits = hex
-        .iter()
-        .copied()
-        .enumerate()
-        .filter(|(_, byte)| !pdf_whitespace(*byte));
-    let Some((first_index, first)) = digits.next() else {
-        return false;
-    };
-    let filtered: Vec<_> = std::iter::once(first)
-        .chain(digits.map(|(_, digit)| digit))
-        .collect();
-    if hex::decode(filtered).ok().as_deref() != Some(contents) {
-        return false;
-    }
 
-    // Prove that this exact hex token is the selected dictionary's Contents.
-    // Changing a single hex digit preserves PDF lengths, offsets and grammar.
-    // In the parse of the shortened revision, only Contents may differ.
-    let mut probed = revision.to_owned();
-    let new_digit = if first == b'0' { b'1' } else { b'0' };
-    probed[gap_start + 1 + first_index] = new_digit;
-    let mut changed = contents.to_owned();
-    changed[0] = (changed[0] & 0x0f) | ((new_digit - b'0') << 4);
-    let Some(parsed) = load_pdf(&probed) else {
-        return false;
+    let (probe_pos, probe_byte, changed) = match format {
+        StringFormat::Hexadecimal => {
+            let (hex_slice, hex_offset) = if let Some(inner) = gap
+                .strip_prefix(b"<")
+                .and_then(|bytes| bytes.strip_suffix(b">"))
+            {
+                (inner, gap_start + 1)
+            } else if gap_start > 0
+                && full_bytes[gap_start - 1] == b'<'
+                && full_bytes.get(gap_end) == Some(&b'>')
+            {
+                (gap, gap_start)
+            } else {
+                return false;
+            };
+            let mut digits = hex_slice
+                .iter()
+                .copied()
+                .enumerate()
+                .filter(|(_, byte)| !pdf_whitespace(*byte));
+            let Some((first_index, first)) = digits.next() else {
+                return false;
+            };
+            let mut filtered: Vec<_> = std::iter::once(first)
+                .chain(digits.map(|(_, digit)| digit))
+                .collect();
+            if filtered.len() % 2 == 1 {
+                filtered.push(b'0');
+            }
+            if hex::decode(&filtered).ok().as_deref() != Some(contents) {
+                return false;
+            }
+            let new_digit = if first == b'0' { b'1' } else { b'0' };
+            let mut changed = contents.to_owned();
+            changed[0] = (changed[0] & 0x0f) | ((new_digit - b'0') << 4);
+            (hex_offset + first_index, new_digit, changed)
+        }
+        StringFormat::Literal => {
+            let Some(inner) = gap
+                .strip_prefix(b"(")
+                .and_then(|bytes| bytes.strip_suffix(b")"))
+            else {
+                return false;
+            };
+            let Some(decoded) = decode_pdf_literal_string(inner) else {
+                return false;
+            };
+            if decoded != contents {
+                return false;
+            }
+            // Pick an unescaped, non-delimiter ASCII byte inside the literal string to mutate
+            // in-place without changing PDF token boundaries or length.
+            let Some((raw_idx, decoded_idx, replacement)) =
+                find_mutable_literal_byte(inner, &decoded)
+            else {
+                return false;
+            };
+            let mut changed = contents.to_owned();
+            changed[decoded_idx] = replacement;
+            (gap_start + 1 + raw_idx, replacement, changed)
+        }
     };
-    if !signature_ids(&parsed).is_ok_and(|ids| ids.contains(&id)) {
-        return false;
-    }
-    let Some(projected) = parsed.objects.get(&id).and_then(|obj| obj.as_dict().ok()) else {
-        return false;
+
+    // Prove that this exact token in the ByteRange gap is the selected dictionary's Contents.
+    // Changing a single byte preserves PDF lengths, offsets and grammar.
+    // In the re-parsed PDF, only Contents may differ.
+    let verify_probed = |source: &[u8]| -> bool {
+        let mut probed = source.to_owned();
+        probed[probe_pos] = probe_byte;
+        let Ok(parsed) = load_pdf(&probed) else {
+            return false;
+        };
+        if !signature_ids(&parsed).is_ok_and(|ids| ids.contains(&id)) {
+            return false;
+        }
+        let Some(projected) = parsed.objects.get(&id).and_then(|obj| obj.as_dict().ok()) else {
+            return false;
+        };
+        match projected.get_deref(b"Contents", &parsed) {
+            Ok(Object::String(actual, actual_fmt))
+                if actual == &changed && *actual_fmt == format => {}
+            _ => return false,
+        }
+        dict.len() == projected.len()
+            && dict
+                .iter()
+                .all(|(key, value)| key == b"Contents" || projected.get(key).ok() == Some(value))
     };
-    match projected.get(b"Contents") {
-        Ok(Object::String(actual, StringFormat::Hexadecimal)) if actual == &changed => {}
-        _ => return false,
+
+    if verify_probed(revision) {
+        return true;
     }
-    dict.len() == projected.len()
-        && dict
-            .iter()
-            .all(|(key, value)| key == b"Contents" || projected.get(key).ok() == Some(value))
+    // For earlier revisions whose ByteRange ends just before %%EOF (common in some LTV PDFs),
+    // verify the Contents binding against the full document while keeping EarlierRevision coverage.
+    revision_end < full_bytes.len() && verify_probed(full_bytes)
+}
+
+fn decode_pdf_literal_string(input: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < input.len() {
+        let b = input[i];
+        if b != b'\\' {
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        i += 1;
+        let &esc = input.get(i)?;
+        match esc {
+            b'n' => {
+                out.push(b'\n');
+                i += 1;
+            }
+            b'r' => {
+                out.push(b'\r');
+                i += 1;
+            }
+            b't' => {
+                out.push(b'\t');
+                i += 1;
+            }
+            b'b' => {
+                out.push(0x08);
+                i += 1;
+            }
+            b'f' => {
+                out.push(0x0c);
+                i += 1;
+            }
+            b'(' | b')' | b'\\' => {
+                out.push(esc);
+                i += 1;
+            }
+            b'\r' => {
+                i += 1;
+                if input.get(i) == Some(&b'\n') {
+                    i += 1;
+                }
+            }
+            b'\n' => {
+                i += 1;
+            }
+            b'0'..=b'7' => {
+                let mut val = (esc - b'0') as u16;
+                i += 1;
+                for _ in 0..2 {
+                    if let Some(&d @ b'0'..=b'7') = input.get(i) {
+                        val = (val << 3) | ((d - b'0') as u16);
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                out.push((val & 0xff) as u8);
+            }
+            _ => {
+                out.push(esc);
+                i += 1;
+            }
+        }
+    }
+    Some(out)
+}
+
+fn find_mutable_literal_byte(raw: &[u8], decoded: &[u8]) -> Option<(usize, usize, u8)> {
+    let mut i = 0usize;
+    let mut d = 0usize;
+    while i < raw.len() {
+        let b = raw[i];
+        if b == b'\\' {
+            i += 1;
+            let &esc = raw.get(i)?;
+            match esc {
+                b'\r' => {
+                    i += 1;
+                    if raw.get(i) == Some(&b'\n') {
+                        i += 1;
+                    }
+                }
+                b'\n' => {
+                    i += 1;
+                }
+                b'0'..=b'7' => {
+                    i += 1;
+                    for _ in 0..2 {
+                        if matches!(raw.get(i), Some(b'0'..=b'7')) {
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    d += 1;
+                }
+                _ => {
+                    i += 1;
+                    d += 1;
+                }
+            }
+            continue;
+        }
+        if !matches!(b, b'(' | b')' | b'\\' | b'\r' | b'\n') && d < decoded.len() {
+            let replacement = if b == b'A' { b'B' } else { b'A' };
+            return Some((i, d, replacement));
+        }
+        i += 1;
+        d += 1;
+    }
+    None
 }
 
 fn pdf_whitespace(byte: u8) -> bool {
@@ -475,20 +777,29 @@ fn check_detached(
     }
     report.matching_certificate_sha256 = Some(hex::encode(Sha256::digest(&verified.certificate)));
     if let Some(attrs) = &signer.unsigned_attrs {
-        report.timestamp = match cms::attribute(attrs, SIGNATURE_TIMESTAMP) {
-            Ok(Some(token)) => {
-                use der::Encode;
-                let encoded = token.to_der().map_err(|_| malformed())?;
-                Some(inspect_token(
-                    &encoded,
-                    &[signer.signature.as_bytes()],
-                    false,
-                    policy.tsa,
-                ))
+        let tokens = cms::attribute_values(attrs, SIGNATURE_TIMESTAMP);
+        let mut best: Option<TimestampEvidence> = None;
+        for token in tokens {
+            use der::Encode;
+            let evidence = match token.to_der() {
+                Ok(encoded) => {
+                    inspect_token(&encoded, &[signer.signature.as_bytes()], false, policy.tsa)
+                }
+                Err(_) => TimestampEvidence::failed(malformed()),
+            };
+            let better = match &best {
+                None => true,
+                Some(current) => {
+                    (evidence.trusted_interval().is_some() && current.trusted_interval().is_none())
+                        || (evidence.check == SignatureCheck::Match
+                            && current.check != SignatureCheck::Match)
+                }
+            };
+            if better {
+                best = Some(evidence);
             }
-            Ok(None) => None,
-            Err(check) => Some(TimestampEvidence::failed(check)),
-        };
+        }
+        report.timestamp = best;
     }
     if let Some(validator) = policy.signer {
         let interval = report

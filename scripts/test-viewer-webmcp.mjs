@@ -8,6 +8,7 @@ import { readFile } from "node:fs/promises";
 import { Script, createContext } from "node:vm";
 import { bundleViewerScript } from "../crates/sorane-gov-xml/wasm/viewer/assemble.mjs";
 import { verificationStatus as directVerificationStatus } from "../crates/sorane-gov-xml/wasm/viewer/modules/status.mjs";
+import { kindOf as directKindOf } from "../crates/sorane-gov-xml/wasm/viewer/modules/trust.mjs";
 import {
   buildStoredZip,
   crc32Bytes,
@@ -527,6 +528,10 @@ function testViewerPureModules() {
     }),
     "warn",
   );
+  assert.equal(directKindOf(new TextEncoder().encode("%PDF-1.7\n")), "pdf");
+  assert.equal(directKindOf(new Uint8Array([0xef, 0xbb, 0xbf, 0x20, 0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])), "pdf");
+  assert.equal(directKindOf(new TextEncoder().encode("<?xml version=\"1.0\"?><Doc>%PDF-1.7</Doc>")), "xml");
+  assert.equal(directKindOf(zip), "zip");
 }
 
 testViewerPureModules();

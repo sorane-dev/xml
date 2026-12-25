@@ -10,7 +10,14 @@ export const TRUST_INPUT_SIZES = [64 * 1024, 64 * 1024, 16 * VIEWER_MIB, 16 * VI
 export function kindOf(bytes) {
   if (bytes[0] === 0x50 && bytes[1] === 0x4b
       && ((bytes[2] === 3 && bytes[3] === 4) || (bytes[2] === 5 && bytes[3] === 6))) return "zip";
-  if (bytes.length === 5 && new TextDecoder().decode(bytes) === "%PDF-") return "pdf";
+  const limit = Math.min(bytes.length, 1024);
+  for (let i = 0; i + 5 <= limit; i++) {
+    if (bytes[i] === 0x3c) break;
+    if (bytes[i] === 0x25 && bytes[i + 1] === 0x50 && bytes[i + 2] === 0x44
+        && bytes[i + 3] === 0x46 && bytes[i + 4] === 0x2d) {
+      return "pdf";
+    }
+  }
   return "xml";
 }
 

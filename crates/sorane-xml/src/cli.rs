@@ -226,7 +226,7 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
         signer: validator.as_ref(),
         tsa: tsa.as_ref(),
     };
-    if bytes.starts_with(b"%PDF-") {
+    if is_signature_pdf(&bytes) {
         let reports = verify_pdf_signatures(&bytes, policy).map_err(|err| err.to_string())?;
         let json = serde_json::to_string_pretty(&reports).map_err(|err| err.to_string())?;
         println!("{json}");
@@ -314,6 +314,19 @@ fn is_signature_zip(bytes: &[u8]) -> bool {
     is_zip_bytes(bytes) || bytes.starts_with(b"PK\x05\x06")
 }
 
+fn is_signature_pdf(bytes: &[u8]) -> bool {
+    let window = &bytes[..bytes.len().min(1024)];
+    for i in 0..window.len() {
+        if window[i] == b'<' {
+            return false;
+        }
+        if window[i..].starts_with(b"%PDF-") {
+            return true;
+        }
+    }
+    false
+}
+
 fn read_signature_input(path: &str) -> Result<Vec<u8>, String> {
     let mut reader = BufReader::new(open_input(path)?);
     let head = reader
@@ -321,7 +334,7 @@ fn read_signature_input(path: &str) -> Result<Vec<u8>, String> {
         .map_err(|err| format!("failed to read '{path}': {err}"))?;
     let limit = if is_signature_zip(head) {
         MAX_EGOV_ZIP_INPUT_BYTES
-    } else if head.starts_with(b"%PDF-") {
+    } else if is_signature_pdf(head) {
         MAX_PDF_SIGNATURE_INPUT_BYTES
     } else {
         MAX_XML_SIGNATURE_INPUT_BYTES

@@ -8,6 +8,9 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 use crate::{xml_util::escape_html, xslt::normalize_rel_path};
 
+/// Default strict Content-Security-Policy injected when [`SandboxOptions::inject_csp_meta`] is enabled.
+pub const STRICT_SANDBOX_CSP: &str = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+
 /// Policy options for sanitizing XSLT-generated HTML forms.
 #[derive(Debug, Clone)]
 pub struct SandboxOptions {
@@ -15,6 +18,8 @@ pub struct SandboxOptions {
     pub preserve_quirks_mode: bool,
     /// Ensure `<meta charset="UTF-8">` is present near the top of the document.
     pub inject_utf8_meta: bool,
+    /// Inject a restrictive `<meta http-equiv="Content-Security-Policy">` tag for defense-in-depth.
+    pub inject_csp_meta: bool,
     /// Allow inline raster `data:image/png|jpeg|gif|webp` URIs inside `<img>` / CSS `url()`.
     pub allow_data_uri_images: bool,
     /// Normalized in-package relative paths whose `<a href="...">` links are rewritten for host routing.
@@ -28,10 +33,31 @@ impl Default for SandboxOptions {
         Self {
             preserve_quirks_mode: true,
             inject_utf8_meta: true,
+            inject_csp_meta: false,
             allow_data_uri_images: true,
             rewrite_package_links: BTreeSet::new(),
             base_dir: String::new(),
         }
+    }
+}
+
+impl SandboxOptions {
+    /// Construct a strict CDR-grade sandbox policy with CSP meta injection enabled.
+    pub fn strict() -> Self {
+        Self {
+            preserve_quirks_mode: false,
+            inject_utf8_meta: true,
+            inject_csp_meta: true,
+            allow_data_uri_images: true,
+            rewrite_package_links: BTreeSet::new(),
+            base_dir: String::new(),
+        }
+    }
+
+    /// Enable or disable restrictive `<meta http-equiv="Content-Security-Policy">` injection.
+    pub fn with_inject_csp_meta(mut self, inject_csp_meta: bool) -> Self {
+        self.inject_csp_meta = inject_csp_meta;
+        self
     }
 }
 
@@ -50,7 +76,21 @@ pub struct SanitizedHtml {
     pub quirks_mode: bool,
 }
 
-const DROPPED_BLOCK_TAGS: &[&str] = &["script", "iframe", "object", "applet"];
+/// Active content and mXSS parser-switching container tags dropped with their inner content.
+const DROPPED_BLOCK_TAGS: &[&str] = &[
+    "script",
+    "iframe",
+    "object",
+    "applet",
+    "noscript",
+    "template",
+    "foreignobject",
+    "math",
+    "noframes",
+    "noembed",
+    "xmp",
+    "plaintext",
+];
 const DROPPED_EMPTY_TAGS: &[&str] = &["embed", "base"];
 
 /// Sanitize HTML produced by an XSLT stylesheet for safe isolated display.
@@ -274,6 +314,26 @@ pub fn sanitize_form_html(raw_html: &str, options: &SandboxOptions) -> Sanitized
         }
     }
 
+    if options.inject_csp_meta {
+        let csp_tag = format!(
+            r#"<meta http-equiv="Content-Security-Policy" content="{}">"#,
+            STRICT_SANDBOX_CSP
+        );
+        if has_doctype
+            && out.len() >= 9
+            && out[..9].eq_ignore_ascii_case("<!doctype")
+            && let Some(gt) = find_tag_end(out.as_bytes(), 9)
+        {
+            let mut insert_at = gt + 1;
+            if out.as_bytes().get(insert_at) == Some(&b'\n') {
+                insert_at += 1;
+            }
+            out.insert_str(insert_at, &csp_tag);
+        } else {
+            out.insert_str(0, &csp_tag);
+        }
+    }
+
     let quirks_mode = if !options.preserve_quirks_mode && !has_doctype {
         out.insert_str(0, "<!doctype html>\n");
         false
@@ -467,9 +527,14 @@ fn sanitize_attrs(
                 continue;
             }
 
-            if matches!(lower_name.as_str(), "src" | "background" | "poster") {
+            if matches!(
+                lower_name.as_str(),
+                "src" | "background" | "poster" | "action" | "formaction"
+            ) {
                 if is_external_url(&compact)
-                    || (compact.starts_with("data:") && !is_allowed_data_image(&compact, options))
+                    || (compact.starts_with("data:")
+                        && (matches!(lower_name.as_str(), "action" | "formaction")
+                            || !is_allowed_data_image(&compact, options)))
                 {
                     *stripped_attrs += 1;
                     continue;
@@ -660,8 +725,46 @@ fn strip_css_at_imports(css: &str) -> String {
     out
 }
 
+fn decode_css_escapes(css: &str) -> String {
+    if !css.contains('\\') {
+        return css.to_owned();
+    }
+    let mut out = String::with_capacity(css.len());
+    let mut chars = css.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        let mut hex = String::new();
+        while hex.len() < 6 && chars.peek().is_some_and(|c| c.is_ascii_hexdigit()) {
+            hex.push(chars.next().expect("peeked"));
+        }
+        if !hex.is_empty() {
+            // CSS consumes a single optional whitespace after a hex escape.
+            if chars
+                .peek()
+                .is_some_and(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0C'))
+            {
+                chars.next();
+            }
+            if let Ok(code) = u32::from_str_radix(&hex, 16)
+                && code != 0
+                && let Some(decoded) = char::from_u32(code)
+            {
+                out.push(decoded);
+            }
+        } else if let Some(next) = chars.next()
+            && !matches!(next, '\n' | '\r' | '\x0C')
+        {
+            out.push(next);
+        }
+    }
+    out
+}
+
 fn sanitize_style_block(css: &str, options: &SandboxOptions) -> String {
-    let decoded = decode_html_entities(css);
+    let decoded = decode_css_escapes(&decode_html_entities(css));
     let no_comments = strip_css_comments(&decoded);
     let no_imports = strip_css_at_imports(&no_comments);
     let mut cleaned = String::with_capacity(no_imports.len());
@@ -671,7 +774,10 @@ fn sanitize_style_block(css: &str, options: &SandboxOptions) -> String {
             continue;
         }
         let body = trimmed.strip_prefix("<!--").unwrap_or(line);
-        cleaned.push_str(&sanitize_inline_css_clean(body, options));
+        let safe_line = sanitize_inline_css_clean(body, options);
+        // Prevent raw `</style` breakout inside `<style>` elements.
+        let safe_line = safe_line.replace("</", "<\\/");
+        cleaned.push_str(&safe_line);
         cleaned.push('\n');
     }
     normalize_pre_wrapping_css(&cleaned)
@@ -884,7 +990,7 @@ fn contains_css_func_call(lower: &str, name: &str) -> bool {
 }
 
 fn sanitize_inline_css(css: &str, options: &SandboxOptions) -> String {
-    let decoded = decode_html_entities(css);
+    let decoded = decode_css_escapes(&decode_html_entities(css));
     let no_comments = strip_css_comments(&decoded);
     sanitize_inline_css_clean(&no_comments, options)
 }
@@ -900,6 +1006,11 @@ fn sanitize_inline_css_clean(css: &str, options: &SandboxOptions) -> String {
         || compact.contains("-moz-binding:")
         || compact.contains("javascript:")
         || compact.contains("vbscript:")
+        || (contains_css_func_call(&lower, "image-set")
+            && (compact.contains("http://")
+                || compact.contains("https://")
+                || compact.contains("file://")
+                || compact.contains("//")))
     {
         return String::new();
     }

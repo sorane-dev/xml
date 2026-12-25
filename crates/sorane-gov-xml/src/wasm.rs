@@ -170,9 +170,35 @@ pub fn verify_local_document_json(
     )
 }
 
+/// Disarm and reconstruct raw XML, SVG, or ZIP bytes using CDR and return a JSON manifest.
+#[wasm_bindgen]
+pub fn disarm_document_json(bytes: &[u8], options_json: Option<String>) -> Result<String, JsValue> {
+    sorane_xml::wasm_api::disarm_document_json(bytes, options_json)
+}
+
+/// Run the one-shot security audit, structured IR/Markdown extraction, and CDR pipeline.
+#[wasm_bindgen]
+pub fn process_document_json(
+    bytes: &[u8],
+    options_json: Option<String>,
+) -> Result<String, JsValue> {
+    sorane_xml::wasm_api::process_document_json(bytes, options_json)
+}
+
 /// Render document content for the standalone offline viewer.
 #[cfg(feature = "local-viewer")]
 #[wasm_bindgen]
 pub fn preview_local_document_json(bytes: &[u8], kind: &str) -> Result<String, JsValue> {
     sorane_xml::wasm_api::preview_local_document_json(bytes, kind)
+}
+
+/// Disarm and reconstruct a document for the standalone offline viewer.
+#[cfg(feature = "local-viewer")]
+#[wasm_bindgen]
+pub fn disarm_local_document_json(
+    bytes: &[u8],
+    kind: &str,
+    profile: &str,
+) -> Result<String, JsValue> {
+    sorane_xml::wasm_api::disarm_local_document_json(bytes, kind, profile)
 }

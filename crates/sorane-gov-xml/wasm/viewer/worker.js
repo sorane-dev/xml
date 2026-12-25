@@ -15,11 +15,48 @@ function preview(bytes, kind) {
   return JSON.parse(wasm_bindgen.preview_local_document_json(bytes, kind));
 }
 
+function auditSecurity(bytes, kind) {
+  if (kind === "pdf" || typeof wasm_bindgen.audit_xml_security_json !== "function") return null;
+  return JSON.parse(wasm_bindgen.audit_xml_security_json(bytes));
+}
+
 self.onmessage = async ({ data }) => {
-  const { bytes, kind, signer, tsa, time, requireRevocation, trustError, usesPublicTrust, activePresets, previewNeeded } = data;
+  const {
+    mode,
+    bytes,
+    kind,
+    profile,
+    signer,
+    tsa,
+    time,
+    requireRevocation,
+    trustError,
+    usesPublicTrust,
+    activePresets,
+    previewNeeded,
+  } = data;
   try {
     await wasm_bindgen({ module_or_path: fromBase64(embeddedWasm) });
+    if (mode === "disarm") {
+      try {
+        if (typeof wasm_bindgen.disarm_local_document_json !== "function") {
+          throw new Error("このビルドには無害化（CDR）エンジンが含まれていません。");
+        }
+        const disarm = JSON.parse(
+          wasm_bindgen.disarm_local_document_json(bytes, kind, profile || "gov_document"),
+        );
+        self.postMessage({ mode: "disarm", disarm });
+      } catch (error) {
+        self.postMessage({ mode: "disarm", disarmError: errorText(error) });
+      }
+      return;
+    }
     const result = { kind, usesPublicTrust, activePresets };
+    try {
+      result.securityAudit = auditSecurity(bytes, kind);
+    } catch (error) {
+      result.auditError = errorText(error);
+    }
     try {
       if (trustError) throw new Error(trustError);
       if (kind === "xml" && bytes.length > 4 * 1024 * 1024) {
@@ -39,6 +76,6 @@ self.onmessage = async ({ data }) => {
     }
     self.postMessage(result);
   } catch (error) {
-    self.postMessage({ fatalError: errorText(error) });
+    self.postMessage({ mode, fatalError: errorText(error) });
   }
 };

@@ -748,6 +748,29 @@ select:hover {
   font-weight: 700;
 }
 
+.cdr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cdr-result {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.cdr-result:empty { display: none; }
+.audit-snippet {
+  display: block;
+  margin-top: 4px;
+  padding: 4px 6px;
+  border-radius: var(--border-radius-4);
+  background: var(--color-neutral-solid-gray-50);
+  border: 1px solid var(--line);
+  font-family: var(--font-family-mono);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 740px) {
   .workspace[data-details] { grid-template-columns: minmax(0, 1fr); }
   .details-panel {

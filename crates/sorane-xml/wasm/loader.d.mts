@@ -18,6 +18,48 @@ export function auditXmlSecurityJson(
   options?: InitXmlOptions,
 ): Promise<string>;
 
+export type DisarmProfile = "strict" | "gov_document" | "ai_ingest";
+
+export interface DisarmRequestOptions {
+  profile?: DisarmProfile;
+  include_output_base64?: boolean;
+  include_sarif?: boolean;
+  max_bytes?: number;
+  max_nodes?: number;
+  allow_safe_local_stylesheet_pi?: boolean;
+  allow_nested_zip?: boolean;
+}
+
+export interface DisarmDocumentOptions extends InitXmlOptions {
+  disarm?: DisarmRequestOptions | string;
+}
+
+export function disarmDocumentJson(
+  input: XmlInput,
+  options?: DisarmDocumentOptions,
+): Promise<string>;
+
+export interface ProcessDocumentPipelineOptions {
+  profile?: DisarmProfile;
+  include_document?: boolean;
+  include_markdown?: boolean;
+  include_html?: boolean;
+  include_disarm?: boolean;
+  include_disarm_output_base64?: boolean;
+  include_sarif?: boolean;
+  max_bytes?: number;
+  max_nodes?: number;
+}
+
+export interface ProcessDocumentOptions extends InitXmlOptions {
+  pipeline?: ProcessDocumentPipelineOptions | string;
+}
+
+export function processDocumentJson(
+  input: XmlInput,
+  options?: ProcessDocumentOptions,
+): Promise<string>;
+
 export function inspectXmlJson(
   input: XmlInput,
   options?: InitXmlOptions,

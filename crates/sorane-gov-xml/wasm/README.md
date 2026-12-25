@@ -4,20 +4,22 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`) Japanese official XML read
 
 ## Standalone public document viewer
 
-Open the bundled `viewer.html` (公文書ビューア) in a browser to preview XML, GML, LandXML, KML, XTX, XBRL/iXBRL, e-Gov ZIP, and PDF files and inspect signatures. All document processing runs in the browser (XML previews support up to 16 MiB; XML signature verification runs up to 4 MiB). The same file is available from [GitHub Releases](https://github.com/sorane-dev/mark/releases) and [sorane.dev](https://sorane.dev/viewer.html). Use the `@sorane/gov-xml/viewer.html` export to copy it into a static site.
+Open the bundled `viewer.html` (公文書ビューア) in a browser to preview XML, GML, LandXML, KML, XTX, XBRL/iXBRL, e-Gov ZIP, and PDF files, audit security risks, run client-side Content Disarm & Reconstruction (CDR), export AI-readable Markdown, and inspect signatures. The viewer also registers 7 WebMCP browser-agent tools (`document.modelContext ?? navigator.modelContext` plus `globalThis.soraneViewerTools`). All document processing runs in the browser (XML previews support up to 16 MiB; XML signature verification runs up to 4 MiB). The same file is available from [GitHub Releases](https://github.com/sorane-dev/mark/releases) and [sorane.dev](https://sorane.dev/viewer.html). Use the `@sorane/gov-xml/viewer.html` export to copy it into a static site.
 
 ## Variants
 
 | Variant | Exports | Included Features |
 | --- | --- | --- |
-| `full` (default) | Compact exports plus `verifyXmlSignaturesJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson` | XMLDSig verification, pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader |
-| `compact` | `auditXmlSecurityJson`, `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson` | XML security audit (XXE/XInclude/XSLT/XSW) and XML inspection (incl. custom `xml_view` v1/v2 JSON views, format listing, validation, and multi-match inspection) only (smaller bundle without XSLT or ZIP) |
+| `full` (default) | Compact exports plus `verifyXmlSignaturesJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson` | XMLDSig verification, pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader, and ZIP CDR |
+| `compact` | `auditXmlSecurityJson`, `disarmDocumentJson`, `processDocumentJson`, `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson` | XML security audit (XXE/XInclude/XSLT/XSW), XML/SVG CDR, one-shot pipeline, and XML inspection (incl. custom `xml_view` v1/v2 JSON views, format listing, validation, and multi-match inspection) only (smaller bundle without XSLT or ZIP) |
 
 ## Usage
 
 ```js
 import {
   auditXmlSecurityJson,
+  disarmDocumentJson,
+  processDocumentJson,
   inspectXmlJson,
   inspectXmlMarkdown,
   inspectXmlHtml,
@@ -39,6 +41,14 @@ import {
 
 // Statically audit untrusted XML, XSL, SVG, or ZIP bytes for XXE/XInclude/XSLT/XSW risks
 const auditReport = JSON.parse(await auditXmlSecurityJson(xmlBytes));
+
+// Disarm & reconstruct XML, SVG, or ZIP (CDR) with before/after SHA-256 and SARIF 2.1.0
+const disarmed = JSON.parse(await disarmDocumentJson(xmlBytes, { disarm: { profile: "strict" } }));
+
+// One-shot security audit + structured IR/Markdown + CDR pipeline
+const processed = JSON.parse(await processDocumentJson(xmlBytes, {
+  pipeline: { profile: "ai_ingest", include_markdown: true, include_disarm_output_base64: true },
+}));
 
 // Inspect e-Gov, e-Tax, MynaPortal, PMDA, JP PINT/UBL, JMA/Atom/CAP, JPO, CALS, MOJ/Map,
 // EDINET XBRL/iXBRL, Law, FHIR, ISO 20022 (incl. pacs.008), J-LandXML, Borehole Log, GSI/KSJ GML, PLATEAU CityGML, or KML/GPX

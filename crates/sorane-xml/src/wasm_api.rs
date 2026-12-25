@@ -427,40 +427,36 @@ pub fn verify_local_document_json(
     report.map_err(|e| js_error(Box::new(e)))
 }
 
+/// Disarm and reconstruct raw XML, SVG, or ZIP bytes using Content Disarm & Reconstruction (CDR),
+/// returning a JSON object with `kind`, `mime_type`, `extension`, `report`, optional `output_base64`,
+/// and optional `sarif_json`.
+pub fn disarm_document_json(bytes: &[u8], options_json: Option<String>) -> Result<String, JsValue> {
+    crate::pipeline::disarm_document_json_string(bytes, options_json.as_deref())
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Run the unified one-shot security audit, inspection/Markdown extraction, and CDR pipeline
+/// over raw XML, SVG, or ZIP bytes, returning a JSON-serialized [`crate::ProcessedDocument`].
+pub fn process_document_json(
+    bytes: &[u8],
+    options_json: Option<String>,
+) -> Result<String, JsValue> {
+    crate::pipeline::process_document_json_string(bytes, options_json.as_deref())
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
 #[cfg(feature = "local-viewer")]
 pub fn preview_local_document_json(bytes: &[u8], kind: &str) -> Result<String, JsValue> {
-    let js_error = |e: String| JsValue::from_str(&e);
-    let report = match kind {
-        "xml" => {
-            let document = crate::inspect(bytes).map_err(|e| js_error(e.to_string()))?;
-            serde_json::json!({
-                "documents": [{"html": document.printable_html(false), "structured": true}],
-            })
-        }
-        "zip" => {
-            let package = crate::render_official_package(
-                bytes,
-                &crate::PureRustXslt1Engine::new(),
-                &crate::XsltOptions::default(),
-                &crate::SandboxOptions::default(),
-            )
-            .map_err(|e| js_error(e.to_string()))?;
-            let documents = package
-                .documents
-                .into_iter()
-                .map(|document| {
-                    let structured = !document.rendered_via_xslt;
-                    let html = if structured {
-                        document.summary.printable_html(false)
-                    } else {
-                        document.sanitized_html.html
-                    };
-                    serde_json::json!({"path": document.path, "html": html, "structured": structured})
-                })
-                .collect::<Vec<_>>();
-            serde_json::json!({"documents": documents, "diagnostics": package.diagnostics})
-        }
-        _ => return Err(JsValue::from_str("unsupported local viewer preview format")),
-    };
-    serde_json::to_string(&report).map_err(|e| js_error(e.to_string()))
+    crate::pipeline::preview_local_document_json_string(bytes, kind)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[cfg(feature = "local-viewer")]
+pub fn disarm_local_document_json(
+    bytes: &[u8],
+    kind: &str,
+    profile: &str,
+) -> Result<String, JsValue> {
+    crate::pipeline::disarm_local_document_json_string(bytes, kind, profile)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
 }

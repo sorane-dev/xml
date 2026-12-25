@@ -94,6 +94,28 @@
           <summary>文書情報</summary>
           <dl id="metadata" class="result-rows"></dl>
         </details>
+        <details id="cdr-ai-tools" class="settings" hidden>
+          <summary>無害化（CDR）・AI連携</summary>
+          <p class="setting-note">元のXML・SVG・ZIPから危険な構文（DTD/XXE・XInclude・外部参照・スクリプト等）を除去して安全に再構築します。電子署名は再構築により無効化されるため、署名検証は元のファイルで行ってください。</p>
+          <form id="cdr-disarm-form" class="setting-actions" toolname="disarm_current_document_form" tooldescription="Disarm and reconstruct the currently loaded XML, SVG, or ZIP document using Content Disarm and Reconstruction (CDR)." toolautosubmit>
+            <label>無害化プロファイル
+              <select id="disarm-profile" name="profile">
+                <option value="gov_document" selected>公文書向け（安全なローカルXSLT参照を保持）</option>
+                <option value="strict">厳格（LGWAN・外部システム連携向け）</option>
+                <option value="ai_ingest">AI・WebMCP取り込み向け（コメント・PI除去）</option>
+              </select>
+            </label>
+            <div class="cdr-actions">
+              <button id="run-disarm" type="submit" class="button primary" disabled>無害化を実行</button>
+              <a id="download-disarmed" class="button" hidden>無害化ファイルを保存</a>
+              <a id="download-disarm-json" class="button" download="disarm-report.json" hidden>CDRレポート (JSON)</a>
+              <a id="download-disarm-sarif" class="button" download="disarm-report.sarif.json" hidden>SARIFを保存</a>
+              <a id="download-markdown" class="button" hidden>AI向けMarkdownを保存</a>
+            </div>
+          </form>
+          <div id="disarm-result" class="cdr-result" aria-live="polite"></div>
+          <p id="webmcp-status" class="setting-note" hidden></p>
+        </details>
         <details id="trust-settings" class="settings">
           <summary>証明書の信頼設定 <span id="trust-summary"></span></summary>
           <p class="setting-note">公文書向けの信頼アンカーを同梱しています。失効確認に使うCRLやOCSP応答と、タイムスタンプ局の信頼設定は手元のファイルで指定できます。</p>

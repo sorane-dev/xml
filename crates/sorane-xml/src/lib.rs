@@ -52,6 +52,7 @@
 
 #[cfg(feature = "cli")]
 pub mod cli;
+pub mod disarm;
 pub mod error;
 pub mod formats;
 pub mod geo_ir;
@@ -60,6 +61,7 @@ pub mod ir;
 pub mod mark_adapter;
 #[cfg(feature = "xslt")]
 pub mod package;
+pub mod pipeline;
 pub mod registry;
 pub mod render;
 #[cfg(feature = "xslt")]
@@ -79,7 +81,20 @@ pub mod xslt;
 #[cfg(feature = "zip")]
 pub mod zip;
 
+pub use disarm::{
+    DisarmAction, DisarmActionKind, DisarmOptions, DisarmProfile, DisarmReport, DisarmedXml,
+    disarm_svg, disarm_xml, sha256_hex,
+};
+#[cfg(feature = "zip")]
+pub use disarm::{DisarmedZip, disarm_zip};
 pub use error::GovXmlError;
+#[cfg(all(feature = "xslt", feature = "zip"))]
+pub use pipeline::preview_local_document_json_string;
+pub use pipeline::{
+    DisarmRequestOptions, DisarmedDocumentOutput, ProcessDocumentOptions, ProcessedDocument,
+    disarm_document, disarm_document_json_string, disarm_local_document_json_string,
+    process_document, process_document_json_string,
+};
 /// Idiomatic general-purpose alias for [`GovXmlError`].
 pub type XmlError = GovXmlError;
 #[cfg(feature = "zip")]
@@ -155,7 +170,10 @@ pub use package::{
 pub use registry::{FormatRegistry, XmlFormatHandler};
 pub use render::DEFAULT_PRINT_CSS;
 #[cfg(feature = "xslt")]
-pub use sandbox::{SandboxOptions, SanitizedHtml, build_sandboxed_iframe_tag, sanitize_form_html};
+pub use sandbox::{
+    STRICT_SANDBOX_CSP, SandboxOptions, SanitizedHtml, build_sandboxed_iframe_tag,
+    sanitize_form_html,
+};
 pub use security_audit::{
     SecurityFinding, SecurityFindingCode, SecuritySeverity, XmlSecurityAuditOptions,
     XmlSecurityAuditReport, audit_xml_security, audit_xml_security_with_options,

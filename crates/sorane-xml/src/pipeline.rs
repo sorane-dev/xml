@@ -1,0 +1,652 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+
+//! Unified one-shot document processing and CDR orchestration pipeline.
+//!
+//! Designed for client-side WebAssembly workers and zero-trust backend ingestion services:
+//! a single call performs static security auditing, structured IR/Markdown extraction,
+//! optional sanitized HTML rendering, and Content Disarm & Reconstruction (CDR) with
+//! before/after SHA-256 hashes and optional SARIF 2.1.0 output.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    disarm::{DisarmOptions, DisarmProfile, DisarmReport, disarm_svg, disarm_xml, sha256_hex},
+    error::GovXmlError,
+    formats::{InspectOptions, inspect_with_inspect_options},
+    ir::GovDocument,
+    security_audit::{
+        XmlSecurityAuditOptions, XmlSecurityAuditReport, audit_xml_security_with_options,
+    },
+    xml_util::{XmlParseOptions, sniff_head},
+};
+
+#[cfg(feature = "zip")]
+use crate::{disarm::disarm_zip, security_audit::audit_zip_security_with_options};
+
+/// Pure-Rust standard Base64 encoder (RFC 4648) with zero optional crate dependencies.
+pub(crate) fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Options controlling [`process_document`] and its JSON / WebAssembly wrappers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessDocumentOptions {
+    /// CDR policy profile (`"strict"`, `"gov_document"`, or `"ai_ingest"`).
+    #[serde(default)]
+    pub profile: DisarmProfile,
+    /// Include the structured [`GovDocument`] IR in the response.
+    #[serde(default = "default_true")]
+    pub include_document: bool,
+    /// Include AI-readable Markdown rendered from the structured IR.
+    #[serde(default = "default_true")]
+    pub include_markdown: bool,
+    /// Include sanitized HTML summary markup rendered from the structured IR.
+    #[serde(default)]
+    pub include_html: bool,
+    /// Execute CDR disarming and include [`DisarmReport`].
+    #[serde(default = "default_true")]
+    pub include_disarm: bool,
+    /// Include Base64-encoded reconstructed output bytes alongside [`DisarmReport`].
+    #[serde(default)]
+    pub include_disarm_output_base64: bool,
+    /// Include a SARIF 2.1.0 JSON log string for the CDR run.
+    #[serde(default)]
+    pub include_sarif: bool,
+    /// Optional byte-size cap applied to audit, inspection, and CDR steps.
+    #[serde(default)]
+    pub max_bytes: Option<usize>,
+    /// Optional XML node count cap applied to audit, inspection, and CDR steps.
+    #[serde(default)]
+    pub max_nodes: Option<u32>,
+}
+
+impl Default for ProcessDocumentOptions {
+    fn default() -> Self {
+        Self {
+            profile: DisarmProfile::GovDocument,
+            include_document: true,
+            include_markdown: true,
+            include_html: false,
+            include_disarm: true,
+            include_disarm_output_base64: false,
+            include_sarif: false,
+            max_bytes: None,
+            max_nodes: None,
+        }
+    }
+}
+
+impl ProcessDocumentOptions {
+    /// Preset tuned for AI / WebMCP ingestion: `AiIngest` profile, structured IR + Markdown,
+    /// and CDR audit report without Base64 output bytes.
+    pub fn ai_ingest() -> Self {
+        Self {
+            profile: DisarmProfile::AiIngest,
+            include_document: true,
+            include_markdown: true,
+            include_html: false,
+            include_disarm: true,
+            include_disarm_output_base64: false,
+            include_sarif: false,
+            max_bytes: None,
+            max_nodes: None,
+        }
+    }
+
+    /// Preset tuned for zero-trust client-to-backend submission: `Strict` profile with
+    /// Base64-encoded disarmed output bytes and SARIF log.
+    pub fn strict_cdr() -> Self {
+        Self {
+            profile: DisarmProfile::Strict,
+            include_document: true,
+            include_markdown: true,
+            include_html: false,
+            include_disarm: true,
+            include_disarm_output_base64: true,
+            include_sarif: true,
+            max_bytes: None,
+            max_nodes: None,
+        }
+    }
+
+    fn xml_parse_options(&self) -> XmlParseOptions {
+        let mut opts = XmlParseOptions::default();
+        if let Some(max_bytes) = self.max_bytes {
+            opts.max_bytes = max_bytes;
+        }
+        if let Some(max_nodes) = self.max_nodes {
+            opts.max_nodes = max_nodes;
+        }
+        opts
+    }
+
+    fn audit_options(&self) -> XmlSecurityAuditOptions {
+        let mut opts = XmlSecurityAuditOptions::default();
+        if let Some(max_bytes) = self.max_bytes {
+            opts.max_bytes = max_bytes;
+        }
+        if let Some(max_nodes) = self.max_nodes {
+            opts.max_nodes = max_nodes;
+        }
+        opts
+    }
+
+    fn disarm_options(&self) -> DisarmOptions {
+        DisarmOptions::for_profile(self.profile).with_xml_options(self.xml_parse_options())
+    }
+}
+
+/// JSON options accepted by [`disarm_document_json_string`] and WASM `disarm_document_json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisarmRequestOptions {
+    /// CDR policy profile (`"strict"`, `"gov_document"`, or `"ai_ingest"`).
+    #[serde(default)]
+    pub profile: DisarmProfile,
+    /// Include Base64-encoded reconstructed bytes in the JSON response (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_output_base64: bool,
+    /// Include a SARIF 2.1.0 JSON string in the response (default: `true`).
+    #[serde(default = "default_true")]
+    pub include_sarif: bool,
+    /// Optional byte limit override.
+    #[serde(default)]
+    pub max_bytes: Option<usize>,
+    /// Optional node limit override.
+    #[serde(default)]
+    pub max_nodes: Option<u32>,
+    /// Optional override for preserving safe local `<?xml-stylesheet?>` PIs.
+    #[serde(default)]
+    pub allow_safe_local_stylesheet_pi: Option<bool>,
+    /// Optional override for 1-level nested ZIP disarming.
+    #[serde(default)]
+    pub allow_nested_zip: Option<bool>,
+}
+
+impl Default for DisarmRequestOptions {
+    fn default() -> Self {
+        Self {
+            profile: DisarmProfile::GovDocument,
+            include_output_base64: true,
+            include_sarif: true,
+            max_bytes: None,
+            max_nodes: None,
+            allow_safe_local_stylesheet_pi: None,
+            allow_nested_zip: None,
+        }
+    }
+}
+
+impl DisarmRequestOptions {
+    fn to_disarm_options(&self) -> DisarmOptions {
+        let mut xml_opts = XmlParseOptions::default();
+        if let Some(max_bytes) = self.max_bytes {
+            xml_opts.max_bytes = max_bytes;
+        }
+        if let Some(max_nodes) = self.max_nodes {
+            xml_opts.max_nodes = max_nodes;
+        }
+        let mut opts = DisarmOptions::for_profile(self.profile).with_xml_options(xml_opts);
+        if let Some(allow_pi) = self.allow_safe_local_stylesheet_pi {
+            opts.allow_safe_local_stylesheet_pi = allow_pi;
+        }
+        if let Some(allow_nested) = self.allow_nested_zip {
+            opts.allow_nested_zip = allow_nested;
+        }
+        opts
+    }
+}
+
+/// Unified output of [`disarm_document`] across XML, SVG, and ZIP payloads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DisarmedDocumentOutput {
+    /// Detected payload kind: `"xml"`, `"svg"`, or `"zip"`.
+    pub kind: &'static str,
+    /// Recommended MIME type for reconstructed output bytes.
+    pub mime_type: &'static str,
+    /// Recommended file extension (without leading dot).
+    pub extension: &'static str,
+    /// Clean reconstructed output bytes.
+    pub bytes: Vec<u8>,
+    /// Cryptographic CDR audit manifest.
+    pub report: DisarmReport,
+}
+
+/// Unified one-shot response returned by [`process_document`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessedDocument {
+    /// Lowercase hex SHA-256 digest of the original input bytes.
+    pub sha256: String,
+    /// Detected payload kind: `"xml"`, `"svg"`, or `"zip"`.
+    pub kind: String,
+    /// Static security audit result over the original input bytes.
+    pub security_audit: XmlSecurityAuditReport,
+    /// Structured intermediate representation (`GovDocument`), when requested and parseable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document: Option<GovDocument>,
+    /// AI-readable Markdown rendered from the structured IR, when requested and parseable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<String>,
+    /// Sanitized HTML summary markup, when requested and parseable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sanitized_html: Option<String>,
+    /// CDR manifest produced by disarming the input, when requested and successful.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disarm_report: Option<DisarmReport>,
+    /// Error message when CDR disarming rejected the input (e.g. internal DTD or UTF-7).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disarm_error: Option<String>,
+    /// Base64-encoded reconstructed bytes, when `include_disarm_output_base64` is enabled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disarm_output_base64: Option<String>,
+    /// MIME type of reconstructed output bytes (`application/xml`, `image/svg+xml`, `application/zip`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disarm_output_mime: Option<String>,
+    /// Recommended file extension of reconstructed output bytes (`xml`, `svg`, `zip`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disarm_output_extension: Option<String>,
+    /// SARIF 2.1.0 JSON log string for the CDR run, when `include_sarif` is enabled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sarif_json: Option<String>,
+    /// Error message if structured IR inspection failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inspect_error: Option<String>,
+    /// Non-fatal pipeline diagnostics.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<String>,
+}
+
+fn looks_like_svg_bytes(bytes: &[u8]) -> bool {
+    let head = sniff_head(bytes, 1024);
+    let lower = head.to_ascii_lowercase();
+    lower.contains("<svg") || lower.contains("http://www.w3.org/2000/svg")
+}
+
+fn detect_payload_kind(bytes: &[u8]) -> &'static str {
+    #[cfg(feature = "zip")]
+    if crate::zip::is_zip_bytes(bytes) {
+        return "zip";
+    }
+    if looks_like_svg_bytes(bytes) {
+        return "svg";
+    }
+    "xml"
+}
+
+/// Auto-detect XML, SVG, or ZIP input and run Content Disarm & Reconstruction (CDR).
+pub fn disarm_document(
+    bytes: &[u8],
+    options: &DisarmOptions,
+) -> Result<DisarmedDocumentOutput, GovXmlError> {
+    let kind = detect_payload_kind(bytes);
+    match kind {
+        #[cfg(feature = "zip")]
+        "zip" => {
+            let disarmed = disarm_zip(bytes, options)?;
+            Ok(DisarmedDocumentOutput {
+                kind: "zip",
+                mime_type: "application/zip",
+                extension: "zip",
+                bytes: disarmed.bytes,
+                report: disarmed.report,
+            })
+        }
+        "svg" => {
+            let disarmed = disarm_svg(bytes, options)?;
+            Ok(DisarmedDocumentOutput {
+                kind: "svg",
+                mime_type: "image/svg+xml",
+                extension: "svg",
+                bytes: disarmed.xml.into_bytes(),
+                report: disarmed.report,
+            })
+        }
+        _ => {
+            let disarmed = disarm_xml(bytes, options)?;
+            Ok(DisarmedDocumentOutput {
+                kind: "xml",
+                mime_type: "application/xml",
+                extension: "xml",
+                bytes: disarmed.xml.into_bytes(),
+                report: disarmed.report,
+            })
+        }
+    }
+}
+
+/// Run the unified one-shot security audit, inspection/Markdown extraction, and CDR pipeline.
+///
+/// Errors during inspection or CDR disarming are captured in `inspect_error` / `disarm_error`
+/// so callers always receive the input `sha256` and `security_audit` report even for hostile
+/// inputs (such as XXE / Billion Laughs / UTF-7 payloads).
+pub fn process_document(bytes: &[u8], options: &ProcessDocumentOptions) -> ProcessedDocument {
+    let sha256 = sha256_hex(bytes);
+    let kind = detect_payload_kind(bytes);
+    let audit_opts = options.audit_options();
+
+    #[cfg(feature = "zip")]
+    let security_audit = if kind == "zip" {
+        audit_zip_security_with_options(bytes, &audit_opts)
+    } else {
+        audit_xml_security_with_options(bytes, &audit_opts)
+    };
+    #[cfg(not(feature = "zip"))]
+    let security_audit = audit_xml_security_with_options(bytes, &audit_opts);
+
+    let mut document = None;
+    let mut markdown = None;
+    let mut sanitized_html = None;
+    let mut inspect_error = None;
+    let mut diagnostics = Vec::new();
+
+    if options.include_document || options.include_markdown || options.include_html {
+        let inspect_opts = InspectOptions::with_parse(options.xml_parse_options());
+        match inspect_with_inspect_options(bytes, &inspect_opts) {
+            Ok(doc) => {
+                if options.include_markdown {
+                    markdown = Some(doc.to_markdown());
+                }
+                if options.include_html {
+                    sanitized_html = Some(doc.to_html());
+                }
+                if options.include_document {
+                    document = Some(doc);
+                }
+            }
+            Err(err) => {
+                inspect_error = Some(err.to_string());
+            }
+        }
+    }
+
+    let mut disarm_report = None;
+    let mut disarm_error = None;
+    let mut disarm_output_base64 = None;
+    let mut disarm_output_mime = None;
+    let mut disarm_output_extension = None;
+    let mut sarif_json = None;
+
+    if options.include_disarm {
+        let disarm_opts = options.disarm_options();
+        match disarm_document(bytes, &disarm_opts) {
+            Ok(disarmed) => {
+                if disarmed.report.signature_invalidated {
+                    diagnostics.push(
+                        "original XMLDSig signature was invalidated by CDR reconstruction; verify original bytes before disarming".into(),
+                    );
+                }
+                if options.include_sarif {
+                    sarif_json = Some(disarmed.report.to_sarif_json());
+                }
+                if options.include_disarm_output_base64 {
+                    disarm_output_base64 = Some(base64_encode(&disarmed.bytes));
+                }
+                disarm_output_mime = Some(disarmed.mime_type.to_owned());
+                disarm_output_extension = Some(disarmed.extension.to_owned());
+                disarm_report = Some(disarmed.report);
+            }
+            Err(err) => {
+                disarm_error = Some(err.to_string());
+            }
+        }
+    }
+
+    ProcessedDocument {
+        sha256,
+        kind: kind.to_owned(),
+        security_audit,
+        document,
+        markdown,
+        sanitized_html,
+        disarm_report,
+        disarm_error,
+        disarm_output_base64,
+        disarm_output_mime,
+        disarm_output_extension,
+        sarif_json,
+        inspect_error,
+        diagnostics,
+    }
+}
+
+/// JSON helper shared by native callers and WASM `disarm_document_json`.
+pub fn disarm_document_json_string(
+    bytes: &[u8],
+    options_json: Option<&str>,
+) -> Result<String, GovXmlError> {
+    let req: DisarmRequestOptions = match options_json {
+        Some(raw) if !raw.trim().is_empty() => serde_json::from_str(raw).map_err(|e| {
+            GovXmlError::InvalidDefinition(format!("invalid disarm options JSON: {e}"))
+        })?,
+        _ => DisarmRequestOptions::default(),
+    };
+    let disarmed = disarm_document(bytes, &req.to_disarm_options())?;
+    let mut payload = serde_json::json!({
+        "kind": disarmed.kind,
+        "mime_type": disarmed.mime_type,
+        "extension": disarmed.extension,
+        "report": disarmed.report,
+    });
+    if req.include_output_base64 {
+        payload["output_base64"] = serde_json::Value::String(base64_encode(&disarmed.bytes));
+    }
+    if req.include_sarif {
+        payload["sarif_json"] = serde_json::Value::String(disarmed.report.to_sarif_json());
+    }
+    serde_json::to_string(&payload).map_err(|e| {
+        GovXmlError::InvalidDefinition(format!("failed to serialize disarm result: {e}"))
+    })
+}
+
+/// JSON helper shared by native callers and WASM `process_document_json`.
+pub fn process_document_json_string(
+    bytes: &[u8],
+    options_json: Option<&str>,
+) -> Result<String, GovXmlError> {
+    let opts: ProcessDocumentOptions = match options_json {
+        Some(raw) if !raw.trim().is_empty() => serde_json::from_str(raw).map_err(|e| {
+            GovXmlError::InvalidDefinition(format!("invalid process options JSON: {e}"))
+        })?,
+        _ => ProcessDocumentOptions::default(),
+    };
+    let processed = process_document(bytes, &opts);
+    serde_json::to_string(&processed).map_err(|e| {
+        GovXmlError::InvalidDefinition(format!("failed to serialize processed document: {e}"))
+    })
+}
+
+/// JSON helper shared by native tests and WASM `disarm_local_document_json`.
+pub fn disarm_local_document_json_string(
+    bytes: &[u8],
+    kind: &str,
+    profile: &str,
+) -> Result<String, GovXmlError> {
+    let parsed_profile = DisarmProfile::parse(profile).unwrap_or(DisarmProfile::GovDocument);
+    let opts = DisarmOptions::for_profile(parsed_profile);
+    let disarmed = match kind {
+        #[cfg(feature = "zip")]
+        "zip" => {
+            let out = disarm_zip(bytes, &opts)?;
+            DisarmedDocumentOutput {
+                kind: "zip",
+                mime_type: "application/zip",
+                extension: "zip",
+                bytes: out.bytes,
+                report: out.report,
+            }
+        }
+        "svg" => {
+            let out = disarm_svg(bytes, &opts)?;
+            DisarmedDocumentOutput {
+                kind: "svg",
+                mime_type: "image/svg+xml",
+                extension: "svg",
+                bytes: out.xml.into_bytes(),
+                report: out.report,
+            }
+        }
+        "xml" => {
+            let detected = detect_payload_kind(bytes);
+            if detected == "svg" {
+                let out = disarm_svg(bytes, &opts)?;
+                DisarmedDocumentOutput {
+                    kind: "svg",
+                    mime_type: "image/svg+xml",
+                    extension: "svg",
+                    bytes: out.xml.into_bytes(),
+                    report: out.report,
+                }
+            } else {
+                let out = disarm_xml(bytes, &opts)?;
+                DisarmedDocumentOutput {
+                    kind: "xml",
+                    mime_type: "application/xml",
+                    extension: "xml",
+                    bytes: out.xml.into_bytes(),
+                    report: out.report,
+                }
+            }
+        }
+        _ => {
+            return Err(GovXmlError::Unsupported(format!(
+                "unsupported local viewer disarm format: {kind}"
+            )));
+        }
+    };
+    let sarif_json = disarmed.report.to_sarif_json();
+    let payload = serde_json::json!({
+        "kind": disarmed.kind,
+        "mime_type": disarmed.mime_type,
+        "extension": disarmed.extension,
+        "report": disarmed.report,
+        "sarif_json": sarif_json,
+        "output_base64": base64_encode(&disarmed.bytes),
+    });
+    serde_json::to_string(&payload).map_err(|e| {
+        GovXmlError::InvalidDefinition(format!("failed to serialize disarm result: {e}"))
+    })
+}
+
+#[cfg(all(feature = "xslt", feature = "zip"))]
+fn compact_summary(doc: &GovDocument) -> GovDocument {
+    let mut copy = doc.clone();
+    // Avoid duplicating large inline SVG maps in the WebMCP/IR summary payload;
+    // the visual preview HTML already carries the rendered SVG.
+    copy.preview_svg = None;
+    copy
+}
+
+/// JSON helper shared by native tests and WASM `preview_local_document_json`.
+///
+/// Preserves existing keys (`documents[].path`, `documents[].html`, `documents[].structured`,
+/// `diagnostics`) while enriching the response with `sha256`, `security_audit`, per-document
+/// AI-readable `markdown`, and structured `summary` IR for WebMCP tools.
+#[cfg(all(feature = "xslt", feature = "zip"))]
+pub fn preview_local_document_json_string(bytes: &[u8], kind: &str) -> Result<String, GovXmlError> {
+    let sha256 = sha256_hex(bytes);
+    let report = match kind {
+        "xml" => {
+            let security_audit = crate::audit_xml_security(bytes);
+            let document = crate::inspect(bytes)?;
+            let markdown = document.to_markdown();
+            let summary = compact_summary(&document);
+            serde_json::json!({
+                "sha256": sha256,
+                "security_audit": security_audit,
+                "documents": [{
+                    "title": document.title,
+                    "doc_kind": document.kind.as_str(),
+                    "html": document.printable_html(false),
+                    "structured": true,
+                    "markdown": markdown,
+                    "summary": summary,
+                }],
+            })
+        }
+        "zip" => {
+            let security_audit = crate::audit_zip_security(bytes);
+            let package = crate::render_official_package(
+                bytes,
+                &crate::PureRustXslt1Engine::new(),
+                &crate::XsltOptions::default(),
+                &crate::SandboxOptions::default(),
+            )?;
+            let documents = package
+                .documents
+                .into_iter()
+                .map(|document| {
+                    let structured = !document.rendered_via_xslt;
+                    let html = if structured {
+                        document.summary.printable_html(false)
+                    } else {
+                        document.sanitized_html.html
+                    };
+                    let markdown = document.summary.to_markdown();
+                    let summary = compact_summary(&document.summary);
+                    serde_json::json!({
+                        "path": document.path,
+                        "title": document.title,
+                        "doc_kind": document.doc_kind.as_str(),
+                        "html": html,
+                        "structured": structured,
+                        "markdown": markdown,
+                        "summary": summary,
+                    })
+                })
+                .collect::<Vec<_>>();
+            serde_json::json!({
+                "sha256": sha256,
+                "security_audit": security_audit,
+                "documents": documents,
+                "diagnostics": package.diagnostics,
+            })
+        }
+        _ => {
+            return Err(GovXmlError::Unsupported(
+                "unsupported local viewer preview format".into(),
+            ));
+        }
+    };
+    serde_json::to_string(&report).map_err(|e| {
+        GovXmlError::InvalidDefinition(format!("failed to serialize preview result: {e}"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_encode_matches_rfc4648_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foob"), "Zm9vYg==");
+        assert_eq!(base64_encode(b"fooba"), "Zm9vYmE=");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+    }
+}

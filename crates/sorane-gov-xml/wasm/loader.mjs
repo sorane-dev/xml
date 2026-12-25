@@ -72,6 +72,27 @@ export async function auditXmlSecurityJson(input, options = {}) {
   return mod.audit_xml_security_json(toBytes(input));
 }
 
+function serializeOptionalJson(value) {
+  if (value === undefined || value === null) return undefined;
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/**
+ * Disarm and reconstruct raw XML, SVG, or ZIP bytes using Content Disarm & Reconstruction (CDR).
+ */
+export async function disarmDocumentJson(input, options = {}) {
+  const mod = await initGovXml(options);
+  return mod.disarm_document_json(toBytes(input), serializeOptionalJson(options.disarm));
+}
+
+/**
+ * Run the unified one-shot security audit, structured IR/Markdown extraction, and CDR pipeline.
+ */
+export async function processDocumentJson(input, options = {}) {
+  const mod = await initGovXml(options);
+  return mod.process_document_json(toBytes(input), serializeOptionalJson(options.pipeline));
+}
+
 /**
  * Inspect raw XML or ZIP bytes and return a JSON-serialized `GovDocument`.
  */

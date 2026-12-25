@@ -8,20 +8,24 @@ This bundle does **not** include Japanese agency format handlers or bundled Japa
 
 | Variant | Exports | Included Features |
 | --- | --- | --- |
-| `full` (default) | Compact exports plus `verifyXmlSignaturesJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson` | XMLDSig verification, pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader |
-| `compact` | `auditXmlSecurityJson`, `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson` | XML security audit (XXE/XInclude/XSLT/XSW) and XML inspection (incl. custom `xml_view` v1/v2 JSON views) |
+| `full` (default) | Compact exports plus `verifyXmlSignaturesJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson` | XMLDSig verification, pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader, and ZIP CDR |
+| `compact` | `auditXmlSecurityJson`, `disarmDocumentJson`, `processDocumentJson`, `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson` | XML security audit (XXE/XInclude/XSLT/XSW), XML/SVG CDR, one-shot pipeline, and XML inspection (incl. custom `xml_view` v1/v2 JSON views) |
 
 ## Usage
 
 ```js
 import {
   auditXmlSecurityJson,
+  disarmDocumentJson,
+  processDocumentJson,
   inspectXmlJson,
   verifyXmlSignaturesJson,
   renderXmlWithXslJson,
 } from "@sorane/xml";
 
 const audit = JSON.parse(await auditXmlSecurityJson(xmlBytes));
+const disarmed = JSON.parse(await disarmDocumentJson(xmlBytes, { disarm: { profile: "strict" } }));
+const processed = JSON.parse(await processDocumentJson(xmlBytes, { pipeline: { profile: "ai_ingest" } }));
 const doc = JSON.parse(await inspectXmlJson(xmlBytes));
 const sigs = JSON.parse(await verifyXmlSignaturesJson(xmlBytes));
 const rendered = JSON.parse(await renderXmlWithXslJson(xmlBytes, xslBytes));

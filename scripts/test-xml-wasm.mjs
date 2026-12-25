@@ -51,6 +51,8 @@ for (const forbidden of [
 
 const {
   auditXmlSecurityJson,
+  disarmDocumentJson,
+  processDocumentJson,
   inspectXmlJson,
   verifyXmlSignaturesJson,
   inspectXmlMarkdown,
@@ -91,6 +93,20 @@ const safeXml = Buffer.from(
   "utf8",
 );
 assert.equal(JSON.parse(await auditXmlSecurityJson(safeXml, { variant })).safe, true);
+
+const disarmed = JSON.parse(await disarmDocumentJson(safeXml, { variant, disarm: { profile: "strict" } }));
+assert.equal(disarmed.kind, "xml");
+assert.equal(disarmed.report.output_safe, true);
+assert.ok(typeof disarmed.output_base64 === "string" && disarmed.output_base64.length > 0);
+
+const processed = JSON.parse(await processDocumentJson(safeXml, {
+  variant,
+  pipeline: { profile: "ai_ingest", include_markdown: true },
+}));
+assert.equal(processed.kind, "xml");
+assert.equal(processed.security_audit.safe, true);
+assert.ok(processed.markdown.includes("MSG-001"));
+assert.equal(processed.disarm_report.output_safe, true);
 
 const doc = JSON.parse(await inspectXmlJson(safeXml, { variant }));
 assert.equal(doc.kind, "iso20022");

@@ -299,7 +299,29 @@ cargo run --locked -p sorane-gov-xml --features cli -- validate-view views/
 cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json --views-dir views/
 ```
 
-## Standalone Local Document Viewer
+## Content Disarm & Reconstruction (CDR) and Sandbox Hardening
+
+To support zero-trust document sanitization (e.g., LGWAN gateways, public submission portals, and AI ingestion pipelines), `sorane-xml` and `sorane-gov-xml` provide pure-Rust Content Disarm & Reconstruction (`disarm_xml`, `disarm_svg`, `disarm_zip`, `disarm_document`):
+
+- **Allowlist Structural Reconstruction**: Rebuilds canonical UTF-8 XML and SVG from parsed `roxmltree` trees (`allow_dtd = false`). Hostile constructs such as internal DTD subsets / XXE / Billion Laughs and obfuscated UTF-7 payloads are rejected outright; external-only `<!DOCTYPE>`, `<xi:include>`, dangerous XSLT extensions (`msxsl:script`, Xalan Java/Redirect, Saxon, PHP, external `document()`), external `xsi:schemaLocation` / `xml:base`, comments, and disallowed processing instructions are stripped.
+- **SVG Strict Allowlist**: `disarm_svg` (and `disarm_xml` when root is `<svg>`) enforces an element/attribute allowlist, stripping `<script>`, `<foreignObject>`, `on*` event handlers, `javascript:` / external URIs, and external CSS `@import` / `url(...)`.
+- **ZIP Archive Reconstruction (`zip` feature)**: `disarm_zip` drops duplicate paths and disallowed extensions, recursively disarms XML/SVG (and sanitizes HTML when `xslt` is enabled), optionally disarms 1-level nested ZIPs, and repacks clean entries via pure-Rust deflate without archive comments or extra fields.
+- **Profiles & Cryptographic Audit Trail**: Choose `DisarmProfile::GovDocument` (default; preserves safe local relative `<?xml-stylesheet?>` and 1-level nested ZIPs), `DisarmProfile::Strict` (zero-trust; strips all PIs and blocks nested ZIPs), or `DisarmProfile::AiIngest`. Every run returns a `DisarmReport` containing `input_sha256`, `output_sha256`, re-audited `output_safe`, `signature_invalidated` (when `<ds:Signature>` is present), itemized `actions`, and `to_sarif_json()` (SARIF 2.1.0).
+- **Hardened HTML Sandbox (`xslt` feature)**: `sanitize_form_html` strips mXSS parser-switching blocks (`<noscript>`, `<template>`, `<foreignObject>`, `<math>`), decodes CSS backslash/hex escapes before URL/import filtering, blocks external form `action`/`formaction`, neutralizes `</style>` breakouts, and supports strict CSP `<meta>` injection via `SandboxOptions::strict()` (`STRICT_SANDBOX_CSP`).
+
+```rust
+use sorane_gov_xml::{DisarmOptions, ProcessDocumentOptions, disarm_xml, process_document};
+
+let disarmed = disarm_xml(untrusted_xml, &DisarmOptions::strict())?;
+assert!(disarmed.report.output_safe);
+let sarif = disarmed.report.to_sarif_json();
+
+// One-shot audit + structured IR/Markdown + CDR for WASM/backend pipelines:
+let processed = process_document(untrusted_xml, &ProcessDocumentOptions::strict_cdr());
+assert!(processed.security_audit.safe || processed.disarm_report.as_ref().is_some_and(|r| r.output_safe));
+```
+
+## Standalone Local Document Viewer & WebMCP Integration
 
 Build a single HTML file with Rust 1.96, Node.js, and `wasm-bindgen` 0.2.128.
 The build also uses `wasm-opt` when it is available.
@@ -309,40 +331,38 @@ rustup target add --toolchain 1.96.0 wasm32-unknown-unknown
 rustup run 1.96.0 bash crates/sorane-gov-xml/wasm/viewer/build.sh
 ```
 
-Open `target/viewer.html` in a browser. The 公文書ビューア is also available at [sorane.dev/viewer.html](https://sorane.dev/viewer.html), as a GitHub Release download, and in the `@sorane/gov-xml` npm package. The HTML embeds its
-WebAssembly engine. You can move it to another directory and use it there
-without a server. Choose or drop an XML, XTX, e-Gov application or
-issued-document ZIP, or PDF file. The document occupies the viewer surface.
-Open **詳細** (highlighted in green when signatures validate, or **問題点の表示** in yellow/red when verification needs attention or fails) to see verification results, file metadata, export the
-report, or change trust settings. PDFs render in place in browsers with a
-built-in PDF viewer. **PDFを別タブで開く** opens the original PDF bytes.
+Open `target/viewer.html` in a browser. The 公文書ビューア is also available at [sorane.dev/viewer.html](https://sorane.dev/viewer.html), as a GitHub Release download, and in the `@sorane/gov-xml` npm package. The HTML embeds its WebAssembly engine and runs completely offline inside a dedicated Web Worker (with a 60-second execution timeout guard). Choose or drop an XML, XTX, e-Gov application or issued-document ZIP, or PDF file.
 
-The results distinguish digest and signature matches from signer trust,
-timestamps, and the portion of the file that was signed. The default preset (`jp-public-documents`) contains the 2023 Japanese Government Root CA (GPKI JGCA), the 2019 and 2024 GPKI Official Status CA certificates, and both LGPKI Organization CA R2 certificates as trust anchors, plus the GPKI JGCA OfficialStatus Sub CA (2023) and Organization Sub CA (2024) as intermediate certificates. Two opt-in presets (disabled by default) provide the MOJ Commercial Registration CA registrar certificates (2022/2025/2026) and the JPKI My Number Card signing CA certificates (2019/2023). The viewer bundles the official DER files and checks their published SHA-256 fingerprints at build time. Presets only configure the document signer. The output records the selected presets and their fingerprints. [GPKI fingerprints](https://www.gpki.go.jp/selfcert/finger_print.html) ·
-[LGPKI certificates and fingerprints](https://www.lgpki.go.jp/CAInfo/install.htm) ·
-[MOJ Commercial Registration CA repository](https://crca1.moj.go.jp/toukikan.html) ·
-[JPKI signing CA rules and certificates](https://www.jpki.go.jp/ca/ca_rules3.html)
+Open **詳細** (highlighted in green when signatures validate, or **問題点の表示** in yellow/red when verification or static security auditing detects issues) to view:
 
-Expand a certificate entry to inspect the subject, issuer, validity,
-key usage, policy OIDs, key identifiers and fingerprint. Certificates whose
-keys match the signature are marked separately from other certificates
-included in the document. These attributes are available when a signer
-certificate path could not be established.
+- **Signature Verification & Trust Settings**: Distinguishes digest and signature matches from signer trust, timestamps, and signed coverage. The default preset (`jp-public-documents`) bundles GPKI and LGPKI anchors/intermediates, alongside opt-in MOJ Commercial Registration CA and JPKI presets. [GPKI fingerprints](https://www.gpki.go.jp/selfcert/finger_print.html) · [LGPKI certificates](https://www.lgpki.go.jp/CAInfo/install.htm) · [MOJ Commercial Registration CA](https://crca1.moj.go.jp/toukikan.html) · [JPKI signing CA](https://www.jpki.go.jp/ca/ca_rules3.html)
+- **Static Security Audit Card**: Runs `audit_xml_security_json` on every opened XML/ZIP file, displaying any XXE, XInclude, XSLT, encoding, XSW, or ZIP findings and including `security_audit` and `sha256` in **JSONを保存**.
+- **CDR & AI Export (`無害化（CDR）・AI連携`)**: Runs client-side CDR inside a Web Worker across `gov_document`, `strict`, or `ai_ingest` profiles, exporting the reconstructed file, CDR JSON manifest, SARIF 2.1.0 report, and AI-readable Markdown (`.md`).
 
-Expand the trust settings to disable the preset or add local DER or PEM
-anchors, intermediate certificates, CRLs, and OCSP responses. Configure
-timestamp authorities separately. The optional verification date uses the
-browser’s local timezone. Preset selection alone evaluates path validity
-without online revocation checks. Use **JSONを保存** to export the report.
+### WebMCP Browser Agent Tools
 
+The standalone viewer registers 7 structured tools via the W3C WebMCP API (`document.modelContext ?? navigator.modelContext`, plus declarative `toolname` attributes on the CDR form) and exposes an inspectable bridge at `globalThis.soraneViewerTools` without loading any external network script:
+
+| Tool name | Mode | Purpose |
+| --- | --- | --- |
+| `get_document_overview` | Read-only | File metadata, SHA-256, document list, verification & security audit summary. |
+| `get_document_markdown` | Read-only | AI-readable Markdown with `max_chars` truncation and `trusted_metadata` / `untrusted_content` separation. |
+| `query_document_fields` | Read-only | Filtered search over metadata, leaf fields (with canonical `source_path`), and table sections. |
+| `get_security_audit` | Read-only | Full static XXE / XInclude / XSLT / ZIP / XSW audit report. |
+| `get_signature_verification` | Read-only | XMLDSig / e-Gov ZIP / PDF cryptographic signature report and active trust presets. |
+| `select_package_document` | Action | Switch active previewed document in a multi-document ZIP package by index or path. |
+| `disarm_current_document` | Action | Execute CDR in the isolated Web Worker and return the before/after SHA-256 manifest. |
+
+Content-returning tools (`get_document_markdown`, `query_document_fields`) wrap extracted document data with `trust_boundary: "UNTRUSTED_DOCUMENT_CONTENT"` so AI agents keep trusted cryptographic metadata separated from untrusted document prose (Indirect Prompt Injection defense).
 
 ```sh
 npm ci --ignore-scripts
 npx playwright install chromium
 node scripts/test-local-document-viewer.mjs
+node scripts/test-viewer-webmcp.mjs
 ```
 
-## WebAssembly Reference (`@sorane/gov-xml`)
+## WebAssembly Reference (`@sorane/gov-xml`) & Client-to-Backend Pattern
 
 Build both WebAssembly variants using the build script.
 
@@ -352,7 +372,14 @@ crates/sorane-gov-xml/wasm/build.sh target/gov-xml-wasm
 
 | Variant | Exports | Included capabilities |
 | --- | --- | --- |
-| `full` (default) | Compact exports plus `verifyXmlSignaturesJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson` | XMLDSig verification, pure-Rust XSLT 1.0 engine, HTML sanitizer, and ZIP package reader. |
-| `compact` | `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson` | Smaller inspection-only bundle without XSLT or ZIP dependencies. |
+| `full` (default) | Compact exports plus `verifyXmlSignaturesJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson` | XMLDSig verification, pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader, and ZIP CDR. |
+| `compact` | `auditXmlSecurityJson`, `disarmDocumentJson`, `processDocumentJson`, `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson` | Smaller inspection, static auditing, and XML/SVG CDR bundle without XSLT or ZIP dependencies. |
+
+### Recommended Client-Side Offloading Architecture
+
+To eliminate server-side XXE/XSLT attack surfaces while keeping backend ingestion simple:
+
+1. **Client (Browser Web Worker + WASM)**: Run `verifyXmlSignaturesJson` on the original bytes first (if signed), then call `processDocumentJson(bytes, { pipeline: { profile: "strict", include_disarm_output_base64: true, include_sarif: true } })` to preview sanitized HTML locally and generate the disarmed payload + structured IR + Markdown + SHA-256 manifest.
+2. **Backend (Zero-Trust Verification)**: Never trust client assertions alone — run `sorane_xml::audit_xml_security` / `disarm_xml` (or `disarm_zip`) in Rust on the received payload with strict byte/node limits, verify the SHA-256 hash matches the manifest, and store only the reconstructed clean bytes or structured JSON IR.
 
 See [crates/sorane-gov-xml/wasm/README.md](../crates/sorane-gov-xml/wasm/README.md) for complete TypeScript/ES module usage examples.

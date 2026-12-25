@@ -68,35 +68,219 @@ pub fn is_egov_xml(data: &[u8]) -> bool {
             || head.contains("機構"))
 }
 
-/// Return true if bytes are an e-Gov official document ZIP (`XML + XSL` or containing e-Gov XML).
+/// Return true if bytes appear to be an e-Gov issued cover XML document (`<DOC>`).
+pub fn is_egov_issued_xml(data: &[u8]) -> bool {
+    if !looks_like_xml(data) {
+        return false;
+    }
+    let head = sniff_head(data, 8192);
+    head.match_indices("<DOC").any(|(i, _)| {
+        head.as_bytes()
+            .get(i + 4)
+            .is_some_and(|byte| byte.is_ascii_whitespace() || matches!(byte, b'>' | b'/'))
+    })
+}
+
+/// Return true if a filename or path matches an e-Gov application configuration XML
+/// (`kousei.xml` or `kouseiYYYYMMDDHHMMSSmmm.xml`).
+pub fn is_configuration_xml(name: &str) -> bool {
+    let basename = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let lower = basename.to_ascii_lowercase();
+    lower
+        .strip_prefix("kousei")
+        .and_then(|suffix| suffix.strip_suffix(".xml"))
+        .is_some_and(|stamp| {
+            stamp.is_empty() || (stamp.len() == 17 && stamp.bytes().all(|b| b.is_ascii_digit()))
+        })
+}
+
+/// Classification of a ZIP archive for official document / XML package detection.
 #[cfg(feature = "zip")]
-pub fn is_egov_zip(data: &[u8]) -> bool {
-    let Ok(archive) = ZipArchive::open(data) else {
-        return false;
-    };
-    let Ok(expanded) = archive.expand_nested_zips(1) else {
-        return false;
-    };
-    let mut has_xml = false;
-    let mut has_xsl = false;
-    for (name, bytes) in &expanded {
-        let lower = name.to_ascii_lowercase();
-        if lower.ends_with(".xml") {
-            has_xml = true;
-            #[cfg(feature = "jp-gov")]
-            let is_known_jp_xml = is_egov_xml(bytes)
-                || crate::formats::moj_touki::is_moj_touki_xml(bytes)
-                || crate::formats::deduction_cert::is_deduction_cert_xml(bytes);
-            #[cfg(not(feature = "jp-gov"))]
-            let is_known_jp_xml = is_egov_xml(bytes);
-            if is_known_jp_xml {
-                return true;
-            }
-        } else if lower.ends_with(".xsl") || lower.ends_with(".xslt") {
-            has_xsl = true;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ZipPackageKind {
+    /// Known non-official container (OOXML/XPS/VSDX/MDBX, ODF/EPUB/HWPX/IDML,
+    /// OFD, EDINET XBRL, or broken OOXML missing `[Content_Types].xml`).
+    ExcludedContainer,
+    /// Recognized e-Gov / Japanese official document XML package (`XML + XSL`,
+    /// `kousei*.xml` configuration XML, `<DOC>` issued cover XML, or known
+    /// `jp-gov` XML/XTX payload).
+    EgovOfficial,
+    /// Non-excluded ZIP containing at least one inspectable XML payload
+    /// (`.xml`, `.xtx`, `.xbrl`, `.gml`, `.landxml`, `.kml`, or iXBRL
+    /// `.xhtml`/`.htm`/`.html`) that did not match [`Self::EgovOfficial`].
+    GenericXmlPackage,
+    /// Valid non-excluded ZIP containing no inspectable XML entries.
+    NonXmlZip,
+}
+
+#[cfg(feature = "zip")]
+impl ZipPackageKind {
+    /// Return `true` if the archive was classified as an e-Gov / official XML package.
+    pub fn is_egov_official(self) -> bool {
+        matches!(self, Self::EgovOfficial)
+    }
+
+    /// Return `true` if the archive is a non-excluded ZIP carrying inspectable XML.
+    pub fn is_xml_package(self) -> bool {
+        matches!(self, Self::EgovOfficial | Self::GenericXmlPackage)
+    }
+
+    /// Return `true` if the archive was excluded as a known non-official container format.
+    pub fn is_excluded_container(self) -> bool {
+        matches!(self, Self::ExcludedContainer)
+    }
+}
+
+/// Return `true` if a ZIP entry path identifies a known non-official container
+/// (OOXML/XPS/VSDX/MDBX, ODF/EPUB/HWPX/IDML, OFD, EDINET XBRL, or broken OOXML
+/// missing `[Content_Types].xml`).
+#[cfg(feature = "zip")]
+pub fn is_excluded_container_entry(path: &str) -> bool {
+    let lower = path.replace('\\', "/").to_ascii_lowercase();
+    let mut trimmed = lower.as_str();
+    loop {
+        if let Some(rest) = trimmed.strip_prefix('/') {
+            trimmed = rest;
+        } else if let Some(rest) = trimmed.strip_prefix("./") {
+            trimmed = rest;
+        } else {
+            break;
         }
     }
-    has_xml && has_xsl
+    matches!(
+        trimmed,
+        "[content_types].xml"
+            | "mimetype"
+            | "ofd.xml"
+            | "meta-inf/container.xml"
+            | "_rels/.rels"
+            | "word/document.xml"
+            | "xl/workbook.xml"
+            | "ppt/presentation.xml"
+            | "xbrl/publicdoc/manifest_publicdoc.xml"
+    )
+}
+
+#[cfg(feature = "zip")]
+fn is_egov_package_xml(bytes: &[u8]) -> bool {
+    let base = is_egov_xml(bytes) || is_egov_issued_xml(bytes);
+    #[cfg(feature = "jp-gov")]
+    {
+        base || crate::formats::moj_touki::is_moj_touki_xml(bytes)
+            || crate::formats::deduction_cert::is_deduction_cert_xml(bytes)
+            || crate::formats::etax::is_etax_xml(bytes)
+            || crate::formats::etax::is_eltax_xml(bytes)
+            || crate::formats::myna::is_medical_expense_xml(bytes)
+            || crate::formats::jpo::is_jpo_xml(bytes)
+            || crate::formats::pmda_packins::is_pmda_packins_xml(bytes)
+            || crate::formats::egov_law::is_egov_law_xml(bytes)
+            || crate::formats::cals::is_cals_xml(bytes)
+            || crate::formats::boring_xml::is_boring_log_xml(bytes)
+            || crate::formats::jma::is_jma_xml(bytes)
+            || crate::formats::jma::is_l_alert_xml(bytes)
+    }
+    #[cfg(not(feature = "jp-gov"))]
+    {
+        base
+    }
+}
+
+/// Classify a ZIP archive for official document / XML package routing while preserving
+/// bounded-ZIP limit and unsupported-feature errors for non-excluded archives.
+///
+/// Known non-official containers (such as OOXML, ODF, EPUB, OFD, and EDINET XBRL
+/// archives) return `Ok(ZipPackageKind::ExcludedContainer)` even when their entry count,
+/// entry size, or archive size exceeds `sorane-xml`'s ZIP bounds.
+#[cfg(feature = "zip")]
+pub fn classify_zip_package(data: &[u8]) -> Result<ZipPackageKind, GovXmlError> {
+    if data.len() > crate::zip::MAX_TOTAL_BYTES {
+        if crate::zip::cd_has_entry(data, is_excluded_container_entry) {
+            return Ok(ZipPackageKind::ExcludedContainer);
+        }
+        if crate::zip::is_zip_bytes(data) {
+            return Err(GovXmlError::SizeLimit(format!(
+                "ZIP archive exceeds {} bytes",
+                crate::zip::MAX_TOTAL_BYTES
+            )));
+        }
+        return Err(GovXmlError::Zip("missing ZIP magic bytes".into()));
+    }
+
+    let archive = match ZipArchive::open(data) {
+        Ok(archive) => archive,
+        Err(err) => {
+            if matches!(err, GovXmlError::SizeLimit(_) | GovXmlError::Unsupported(_))
+                && crate::zip::cd_has_entry(data, is_excluded_container_entry)
+            {
+                return Ok(ZipPackageKind::ExcludedContainer);
+            }
+            return Err(err);
+        }
+    };
+
+    if archive
+        .entries()
+        .any(|entry| is_excluded_container_entry(&entry.name))
+    {
+        return Ok(ZipPackageKind::ExcludedContainer);
+    }
+
+    let expanded = archive.expand_nested_zips(1)?;
+    let mut has_xml = false;
+    let mut has_xsl = false;
+    let mut has_inspectable_xml = false;
+
+    for (path, bytes) in &expanded {
+        let lower = path.to_ascii_lowercase();
+        if lower.ends_with(".xsl") || lower.ends_with(".xslt") {
+            has_xsl = true;
+            continue;
+        }
+
+        let basename = path.rsplit('/').next().unwrap_or(path.as_str());
+        if is_configuration_xml(basename) && looks_like_xml(bytes) {
+            return Ok(ZipPackageKind::EgovOfficial);
+        }
+
+        if (lower.ends_with(".xml") || lower.ends_with(".xtx")) && looks_like_xml(bytes) {
+            has_xml = true;
+            has_inspectable_xml = true;
+            if is_egov_package_xml(bytes) {
+                return Ok(ZipPackageKind::EgovOfficial);
+            }
+            continue;
+        }
+
+        if is_inspectable_xml_entry(&lower, bytes) && looks_like_xml(bytes) {
+            has_inspectable_xml = true;
+        }
+    }
+
+    if has_xml && has_xsl {
+        Ok(ZipPackageKind::EgovOfficial)
+    } else if has_inspectable_xml {
+        Ok(ZipPackageKind::GenericXmlPackage)
+    } else {
+        Ok(ZipPackageKind::NonXmlZip)
+    }
+}
+
+/// Return true if bytes are an e-Gov official document ZIP (`XML + XSL`, `kousei*.xml`,
+/// `<DOC>` issued cover XML, or a non-excluded ZIP containing known official XML/XTX),
+/// expanding up to 1 level of nested ZIPs.
+///
+/// Use [`classify_zip_package`] to distinguish non-matching archives from ZIP size-limit
+/// or unsupported-encryption errors.
+#[cfg(feature = "zip")]
+pub fn is_egov_zip(data: &[u8]) -> bool {
+    classify_zip_package(data).is_ok_and(ZipPackageKind::is_egov_official)
+}
+
+/// Return true if bytes are a non-excluded ZIP archive containing at least one inspectable
+/// XML payload (matching [`inspect_zip`] and `render_official_package` scope).
+#[cfg(feature = "zip")]
+pub fn is_official_xml_package_zip(data: &[u8]) -> bool {
+    classify_zip_package(data).is_ok_and(ZipPackageKind::is_xml_package)
 }
 
 /// Inspect a standalone e-Gov XML document into a [`GovDocument`].

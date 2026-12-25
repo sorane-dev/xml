@@ -111,10 +111,11 @@ pub use sorane_xml::{
 };
 #[cfg(feature = "zip")]
 pub use sorane_xml::{
-    DisarmedZip, audit_zip_security, audit_zip_security_with_options, disarm_zip, inspect_zip,
-    inspect_zip_with_inspect_options, inspect_zip_with_registry,
-    inspect_zip_with_registry_and_options, merge_dem_zip, parse_edinet_zip, parse_fgd_zip,
-    parse_fgd_zip_with_options,
+    DisarmedZip, ZipPackageKind, audit_zip_security, audit_zip_security_with_options,
+    classify_zip_package, disarm_zip, inspect_zip, inspect_zip_with_inspect_options,
+    inspect_zip_with_registry, inspect_zip_with_registry_and_options, is_egov_zip,
+    is_excluded_container_entry, is_official_xml_package_zip, merge_dem_zip, parse_edinet_zip,
+    parse_fgd_zip, parse_fgd_zip_with_options,
 };
 #[cfg(feature = "sorane-mark")]
 pub use sorane_xml::{GovXmlFenceRenderer, SUPPORTED_FENCE_LANGUAGES, XmlFenceRenderer};

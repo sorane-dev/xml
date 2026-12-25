@@ -58,3 +58,15 @@ fn facade_reexports_signature_verification() {
     let err = sorane_gov_xml::verify_xml_signatures(br#"<!DOCTYPE x [<!ENTITY a "b">]><x/>"#);
     assert!(err.is_err());
 }
+
+#[cfg(feature = "zip")]
+#[test]
+fn facade_reexports_zip_package_classification() {
+    assert!(sorane_gov_xml::is_excluded_container_entry(
+        "[Content_Types].xml"
+    ));
+    assert!(!sorane_gov_xml::is_egov_zip(b"not a zip"));
+    assert!(!sorane_gov_xml::is_official_xml_package_zip(b"not a zip"));
+    assert!(sorane_gov_xml::classify_zip_package(b"not a zip").is_err());
+    assert!(sorane_gov_xml::ZipPackageKind::EgovOfficial.is_egov_official());
+}

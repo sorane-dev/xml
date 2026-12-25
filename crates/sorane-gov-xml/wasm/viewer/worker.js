@@ -20,6 +20,22 @@ function auditSecurity(bytes, kind) {
   return JSON.parse(wasm_bindgen.audit_xml_security_json(bytes));
 }
 
+let engineReady;
+function ensureEngine() {
+  if (!engineReady) {
+    if (typeof wasm_bindgen !== "function") {
+      importScripts("./sorane_gov_xml.js");
+    }
+    const source = typeof embeddedWasm === "string"
+      ? fromBase64(embeddedWasm)
+      : "./sorane_gov_xml_bg.wasm";
+    engineReady = wasm_bindgen({ module_or_path: source });
+  }
+  return engineReady;
+}
+
+const MAX_XML_SIGNATURE_BYTES = 16 * 1024 * 1024;
+
 self.onmessage = async ({ data }) => {
   const {
     mode,
@@ -36,7 +52,7 @@ self.onmessage = async ({ data }) => {
     previewNeeded,
   } = data;
   try {
-    await wasm_bindgen({ module_or_path: fromBase64(embeddedWasm) });
+    await ensureEngine();
     if (mode === "disarm") {
       try {
         if (typeof wasm_bindgen.disarm_local_document_json !== "function") {
@@ -59,8 +75,8 @@ self.onmessage = async ({ data }) => {
     }
     try {
       if (trustError) throw new Error(trustError);
-      if (kind === "xml" && bytes.length > 4 * 1024 * 1024) {
-        result.verificationSkipped = "4 MiB を超える XML のため署名検証を省略しました（プレビューのみ表示）。";
+      if (kind === "xml" && bytes.length > MAX_XML_SIGNATURE_BYTES) {
+        result.verificationSkipped = "16 MiB を超える XML のため署名検証を省略しました（プレビューのみ表示）。";
       } else {
         result.report = JSON.parse(wasm_bindgen.verify_local_document_json(
           bytes, kind, signer, tsa, BigInt(time), requireRevocation,

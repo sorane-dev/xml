@@ -39,14 +39,15 @@ use crate::{
 };
 
 mod xades;
+pub use xades::XadesLtvInfo;
 
 const RSA_SHA256: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
 const SHA256: &str = "http://www.w3.org/2001/04/xmlenc#sha256";
 const EXCLUSIVE_NS: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
 const ENVELOPED: &str = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
 /// Maximum size of the original XML input, before decoding.
-pub const MAX_XML_SIGNATURE_INPUT_BYTES: usize = 4 * 1024 * 1024;
-const MAX_C14N_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_XML_SIGNATURE_INPUT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_C14N_BYTES: usize = 32 * 1024 * 1024;
 const MAX_SIGNATURES: usize = 16;
 const MAX_REFERENCES: usize = 64;
 const MAX_CERTIFICATES: usize = 8;
@@ -119,6 +120,9 @@ pub struct XmlSignatureVerification {
     /// Certificate assessment at TSA-authenticated time, when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub historical_certificate_path: Option<CertificatePathReport>,
+    /// Detected XAdES long-term validation profile and embedded validation artifact counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub xades_ltv: Option<XadesLtvInfo>,
 }
 
 impl XmlSignatureVerification {
@@ -361,6 +365,7 @@ fn verify_signature(
     policy: SignatureValidation<'_>,
     package_digest: &mut Option<&mut PackageDigest<'_>>,
 ) -> Result<XmlSignatureVerification, GovXmlError> {
+    let (xades_ltv, ltv_evidence) = xades::extract_ltv(doc, signature);
     let mut result = XmlSignatureVerification {
         id: attr(doc, signature, "Id").map(str::to_owned),
         signature_value: unavailable("expected one SignedInfo element"),
@@ -373,6 +378,7 @@ fn verify_signature(
         certificate_path: None,
         timestamps: Vec::new(),
         historical_certificate_path: None,
+        xades_ltv,
     };
     let Ok(signed_info) = required_child(doc, signature, "SignedInfo") else {
         return Ok(result);
@@ -407,7 +413,32 @@ fn verify_signature(
             result.signature_value = SignatureCheck::Match;
             result.embedded_certificates =
                 EmbeddedCertificate::for_signers(&certificates.matching, &certificates.other);
-            result.timestamps = xades::timestamps(doc, signature, policy.tsa);
+            let tsa_override = (!ltv_evidence.is_empty())
+                .then(|| {
+                    policy.tsa.map(|v| {
+                        v.with_embedded_ltv(
+                            &ltv_evidence.certificates,
+                            &ltv_evidence.crls,
+                            &ltv_evidence.ocsp_responses,
+                        )
+                    })
+                })
+                .flatten();
+            let signer_override = (!ltv_evidence.is_empty())
+                .then(|| {
+                    policy.signer.map(|v| {
+                        v.with_embedded_ltv(
+                            &ltv_evidence.certificates,
+                            &ltv_evidence.crls,
+                            &ltv_evidence.ocsp_responses,
+                        )
+                    })
+                })
+                .flatten();
+            let effective_tsa = tsa_override.as_ref().or(policy.tsa);
+            let effective_signer = signer_override.as_ref().or(policy.signer);
+
+            result.timestamps = xades::timestamps(doc, signature, effective_tsa);
             let key_match = match certificates.matching.as_slice() {
                 [der] => Some(hex::encode(Sha256::digest(der))),
                 _ => None,
@@ -422,7 +453,7 @@ fn verify_signature(
                 && *check != SignatureCheck::Match
             {
                 result.matching_certificate_sha256 = key_match;
-                if let Some(validator) = policy.signer {
+                if let Some(validator) = effective_signer {
                     result.certificate_path = Some(validator.indeterminate(
                         "XAdES signer certificate binding could not be established",
                     ));
@@ -440,7 +471,7 @@ fn verify_signature(
             };
             result.matching_certificate_sha256 =
                 unique_signer.map(|der| hex::encode(Sha256::digest(der)));
-            if let Some(validator) = policy.signer {
+            if let Some(validator) = effective_signer {
                 let interval = (result.integrity_matches()
                     && result.xades_signer_certificate == Some(SignatureCheck::Match))
                 .then(|| {

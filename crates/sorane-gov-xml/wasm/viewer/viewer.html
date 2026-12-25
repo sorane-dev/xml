@@ -11,6 +11,7 @@
   <style><!-- @STYLE@ --></style>
 </head>
 <body>
+  <a class="skip-link" href="#drop-zone">本文へスキップ</a>
   <h1 class="visually-hidden">公文書ビューア</h1>
   <header class="toolbar">
     <span class="brand">
@@ -25,9 +26,13 @@
       </svg>
       <span>公文書ビューア</span>
     </span>
-    <label class="button primary file-button">
+    <label class="button primary file-button" title="文書を開く（XMLとXSLを複数選択して同時に開くこともできます）">
       開く
-      <input id="document-file" type="file" aria-label="文書を開く" accept=".xml,.gml,.landxml,.kml,.xtx,.xbrl,.xhtml,.htm,.zip,.pdf,application/xml,text/xml,application/xhtml+xml,application/zip,application/pdf">
+      <input id="document-file" type="file" multiple aria-label="文書を開く" accept=".xml,.xsl,.xslt,.gml,.landxml,.kml,.xtx,.xbrl,.xhtml,.htm,.zip,.pdf,application/xml,text/xml,application/xhtml+xml,application/zip,application/pdf">
+    </label>
+    <label class="button folder-button" title="解凍済みの公文書フォルダを選択">
+      フォルダ
+      <input id="document-folder" type="file" webkitdirectory directory multiple aria-label="フォルダを開く">
     </label>
     <div class="toolbar-document">
       <strong id="file-name" hidden></strong>
@@ -42,7 +47,7 @@
     <button id="toggle-details" class="button details-toggle" type="button" aria-expanded="false" aria-controls="details-panel"><span id="toggle-details-icon" class="status-icon" aria-hidden="true" hidden></span><span id="toggle-details-label">詳細</span></button>
   </header>
   <main id="workspace" class="workspace">
-    <section id="drop-zone" class="stage" aria-label="文書">
+    <section id="drop-zone" class="stage" tabindex="-1" aria-label="文書">
       <div id="empty-state" class="empty-state">
         <div class="empty-card">
           <svg class="empty-icon" viewBox="0 0 32 32" width="44" height="44" aria-hidden="true">
@@ -54,8 +59,8 @@
             <circle cx="22.5" cy="22.5" r="5.5" fill="#259d63" stroke="#ffffff" stroke-width="1.8"/>
             <path d="M20.1 22.5l1.7 1.7 3.2-3.4" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
-          <strong>ここに文書をドロップ</strong>
-          <span class="empty-formats">XML / GML / XTX / XBRL / ZIP / PDF</span>
+          <strong>ここに文書・フォルダをドロップ</strong>
+          <span class="empty-formats">XML (+XSL複数選択) / フォルダ / GML / XTX / XBRL / ZIP / PDF</span>
           <span class="empty-note">ファイルはブラウザ内のみで処理され、外部に送信されません</span>
         </div>
       </div>
@@ -86,6 +91,14 @@
                 <option value="115">115%</option>
                 <option value="130">130%</option>
                 <option value="150">150%</option>
+              </select>
+            </label>
+            <label>印刷レイアウト
+              <select id="print-layout">
+                <option value="auto-a4" selected>A4 自動調整（幅に合わせて縮小）</option>
+                <option value="a4-portrait">A4 縦に収める</option>
+                <option value="a4-landscape">A4 横に収める</option>
+                <option value="original">原寸（自動調整なし）</option>
               </select>
             </label>
           </div>
@@ -144,6 +157,10 @@
           <div class="setting-actions">
             <label>検証日時（省略時は現在）<input id="verification-time" type="datetime-local" step="1"></label>
             <label class="checkbox"><input id="require-revocation" type="checkbox">文書署名者の失効確認を必須にする</label>
+            <div id="revocation-proxy-box" class="proxy-box" hidden>
+              <button id="fetch-revocation-proxy" type="button" class="button" disabled>ポータル経由で最新の失効情報（CRL/OCSP）を取得</button>
+              <p id="revocation-proxy-status" class="setting-note" aria-live="polite" hidden></p>
+            </div>
             <button id="verify" type="button" class="button primary" disabled>この設定で再検証</button>
           </div>
         </details>

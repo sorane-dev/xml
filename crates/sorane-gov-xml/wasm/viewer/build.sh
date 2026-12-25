@@ -4,7 +4,30 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../../../.." && pwd)
 viewer="$repo/crates/sorane-gov-xml/wasm/viewer"
-output=${1:-"$repo/target/viewer.html"}
+assemble_flags=()
+strict_csp=false
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --strict-csp)
+      strict_csp=true
+      assemble_flags+=("--strict-csp")
+      shift
+      ;;
+    --revocation-proxy)
+      assemble_flags+=("--revocation-proxy" "$2")
+      shift 2
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+if [[ "$strict_csp" == true ]]; then
+  output=${1:-"$repo/target/viewer-strict"}
+else
+  output=${1:-"$repo/target/viewer.html"}
+fi
 target=${2:-${CARGO_TARGET_DIR:-"$repo/target"}}
 scratch=$(mktemp -d)
 trap 'rm -r "$scratch"' EXIT
@@ -19,4 +42,4 @@ if command -v wasm-opt >/dev/null 2>&1; then
     --enable-nontrapping-float-to-int "$scratch/sorane_gov_xml_bg.wasm" \
     -o "$scratch/sorane_gov_xml_bg.wasm"
 fi
-node "$viewer/assemble.mjs" "$scratch" "$output"
+node "$viewer/assemble.mjs" "${assemble_flags[@]}" "$scratch" "$output"

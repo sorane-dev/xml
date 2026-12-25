@@ -12,7 +12,10 @@ use super::{
     SignatureCheck, SignatureValidation, SignerTrust,
     certificate::EmbeddedCertificate,
     cms::{self, MAX_CMS_BYTES, malformed, oid, unavailable, unsupported},
-    pki::CertificatePathReport,
+    pki::{
+        CertificatePathReport, MAX_CERTIFICATE_BYTES, MAX_REVOCATION_EVIDENCE_BYTES,
+        MAX_TOTAL_TRUST_INPUT_BYTES, MAX_TRUST_INPUTS_PER_TYPE,
+    },
     timestamp::{TimestampEvidence, inspect_token, signer_paths},
 };
 use crate::GovXmlError;
@@ -22,6 +25,7 @@ pub const MAX_PDF_SIGNATURE_INPUT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PDF_STREAM_BYTES: usize = 4 * 1024 * 1024;
 const MAX_FIELDS: usize = 4096;
 const MAX_SIGNATURES: usize = 16;
+const MAX_DSS_VRI_ENTRIES: usize = 64;
 const DATA: der::asn1::ObjectIdentifier = oid("1.2.840.113549.1.7.1");
 const SIGNATURE_TIMESTAMP: der::asn1::ObjectIdentifier = oid("1.2.840.113549.1.9.16.2.14");
 
@@ -35,6 +39,23 @@ pub enum PdfCoverage {
     EarlierRevision,
     /// The signature covers the supplied PDF through its final byte.
     CurrentRevision,
+}
+
+/// PAdES / PDF Document Security Store (`/DSS`) long-term validation metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PdfLtvInfo {
+    /// Detected PAdES conformance level (`PAdES-B`, `PAdES-T`, `PAdES-LT`, `PAdES-LTA`).
+    pub profile: String,
+    /// Number of certificates recorded in `/DSS` (`/Certs` and `/VRI/*/Cert`).
+    pub dss_certs_count: usize,
+    /// Number of CRLs recorded in `/DSS` (`/CRLs` and `/VRI/*/CRL`).
+    pub dss_crls_count: usize,
+    /// Number of OCSP responses recorded in `/DSS` (`/OCSPs` and `/VRI/*/OCSP`).
+    pub dss_ocsps_count: usize,
+    /// Number of signature entries in `/DSS/VRI`.
+    pub dss_vri_count: usize,
+    /// Whether a verified PDF document timestamp (`ETSI.RFC3161`) covers this revision or later.
+    pub has_document_timestamp: bool,
 }
 
 /// Result for a signature dictionary reached through the PDF's form fields.
@@ -67,6 +88,9 @@ pub struct PdfSignatureVerification {
     pub historical_certificate_path: Option<CertificatePathReport>,
     /// A CMS signature-value timestamp or PDF document timestamp, if present.
     pub timestamp: Option<TimestampEvidence>,
+    /// Detected PAdES long-term validation profile and `/DSS` artifact counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pades_ltv: Option<PdfLtvInfo>,
 }
 
 /// Check signatures reachable through the current AcroForm, using original PDF bytes.
@@ -84,7 +108,26 @@ pub fn verify_pdf_signatures(
     }
     let doc =
         load_pdf(bytes).ok_or_else(|| pdf_error("could not read a strict, unencrypted PDF"))?;
-    signature_ids(&doc)?
+    let dss = extract_pdf_dss(&doc);
+    let signer_override = (!dss.is_empty())
+        .then(|| {
+            policy
+                .signer
+                .map(|v| v.with_embedded_ltv(&dss.certs, &dss.crls, &dss.ocsps))
+        })
+        .flatten();
+    let tsa_override = (!dss.is_empty())
+        .then(|| {
+            policy
+                .tsa
+                .map(|v| v.with_embedded_ltv(&dss.certs, &dss.crls, &dss.ocsps))
+        })
+        .flatten();
+    let effective_policy = SignatureValidation {
+        signer: signer_override.as_ref().or(policy.signer),
+        tsa: tsa_override.as_ref().or(policy.tsa),
+    };
+    let mut reports: Vec<PdfSignatureVerification> = signature_ids(&doc)?
         .into_iter()
         .map(|id| {
             let dict = doc
@@ -92,9 +135,45 @@ pub fn verify_pdf_signatures(
                 .get(&id)
                 .and_then(|value| value.as_dict().ok())
                 .ok_or_else(|| pdf_error("signature field does not identify a dictionary"))?;
-            Ok(verify_signature(bytes, id, dict, policy))
+            Ok(verify_signature(bytes, id, dict, effective_policy))
         })
-        .collect()
+        .collect::<Result<Vec<_>, GovXmlError>>()?;
+
+    let doc_ts_ends: Vec<usize> = reports
+        .iter()
+        .filter(|r| r.document_timestamp && r.check == SignatureCheck::Match)
+        .filter_map(|r| r.signed_revision_end)
+        .collect();
+    let has_dss_data = dss.certs_count > 0 || dss.crls_count > 0 || dss.ocsps_count > 0;
+    for report in &mut reports {
+        let covered_by_doc_ts = (report.document_timestamp
+            && report.check == SignatureCheck::Match)
+            || report
+                .signed_revision_end
+                .is_some_and(|sig_end| doc_ts_ends.iter().any(|&ts_end| ts_end >= sig_end));
+        let profile = if has_dss_data && covered_by_doc_ts {
+            Some("PAdES-LTA")
+        } else if has_dss_data {
+            Some("PAdES-LT")
+        } else if report.timestamp.is_some() || covered_by_doc_ts {
+            Some("PAdES-T")
+        } else if report.sub_filter == "ETSI.CAdES.detached" {
+            Some("PAdES-B")
+        } else {
+            None
+        };
+        if let Some(profile) = profile {
+            report.pades_ltv = Some(PdfLtvInfo {
+                profile: profile.to_owned(),
+                dss_certs_count: dss.certs_count,
+                dss_crls_count: dss.crls_count,
+                dss_ocsps_count: dss.ocsps_count,
+                dss_vri_count: dss.vri_count,
+                has_document_timestamp: covered_by_doc_ts,
+            });
+        }
+    }
+    Ok(reports)
 }
 
 fn load_pdf(bytes: &[u8]) -> Option<Document> {
@@ -237,6 +316,7 @@ fn verify_signature(
         certificate_path: None,
         historical_certificate_path: None,
         timestamp: None,
+        pades_ltv: None,
     };
     let Some([0, gap_start, gap_end, tail]) = byte_range(dict) else {
         return report;
@@ -427,6 +507,141 @@ fn check_detached(
         report.historical_certificate_path = historical;
     }
     Ok(SignatureCheck::Match)
+}
+
+#[derive(Default)]
+struct PdfDssEvidence {
+    certs: Vec<Vec<u8>>,
+    crls: Vec<Vec<u8>>,
+    ocsps: Vec<Vec<u8>>,
+    certs_count: usize,
+    crls_count: usize,
+    ocsps_count: usize,
+    vri_count: usize,
+}
+
+impl PdfDssEvidence {
+    fn is_empty(&self) -> bool {
+        self.certs.is_empty() && self.crls.is_empty() && self.ocsps.is_empty()
+    }
+}
+
+fn read_dss_stream(doc: &Document, item: &Object, max_len: usize) -> Option<Vec<u8>> {
+    let (_, resolved) = doc.dereference(item).ok()?;
+    let Object::Stream(stream) = resolved else {
+        return None;
+    };
+    let bytes = if stream.is_compressed() {
+        stream.decompressed_content().ok()?
+    } else {
+        stream.content.clone()
+    };
+    (!bytes.is_empty() && bytes.len() <= max_len).then_some(bytes)
+}
+
+fn collect_dss_array(
+    doc: &Document,
+    dict: &Dictionary,
+    key: &[u8],
+    max_item_len: usize,
+    target: &mut Vec<Vec<u8>>,
+    count: &mut usize,
+    total_bytes: &mut usize,
+) {
+    let Ok(items) = dict.get_deref(key, doc).and_then(Object::as_array) else {
+        return;
+    };
+    for item in items.iter().take(MAX_TRUST_INPUTS_PER_TYPE * 2) {
+        let Some(bytes) = read_dss_stream(doc, item, max_item_len) else {
+            continue;
+        };
+        if target.iter().any(|existing| existing == &bytes) {
+            continue;
+        }
+        *count += 1;
+        if target.len() >= MAX_TRUST_INPUTS_PER_TYPE
+            || total_bytes.saturating_add(bytes.len()) > MAX_TOTAL_TRUST_INPUT_BYTES
+        {
+            continue;
+        }
+        *total_bytes = total_bytes.saturating_add(bytes.len());
+        target.push(bytes);
+    }
+}
+
+fn extract_pdf_dss(doc: &Document) -> PdfDssEvidence {
+    let mut out = PdfDssEvidence::default();
+    let Ok(catalog) = doc.catalog() else {
+        return out;
+    };
+    let Ok(dss) = catalog.get_deref(b"DSS", doc).and_then(Object::as_dict) else {
+        return out;
+    };
+    let mut total_bytes = 0usize;
+    collect_dss_array(
+        doc,
+        dss,
+        b"Certs",
+        MAX_CERTIFICATE_BYTES,
+        &mut out.certs,
+        &mut out.certs_count,
+        &mut total_bytes,
+    );
+    collect_dss_array(
+        doc,
+        dss,
+        b"CRLs",
+        MAX_REVOCATION_EVIDENCE_BYTES,
+        &mut out.crls,
+        &mut out.crls_count,
+        &mut total_bytes,
+    );
+    collect_dss_array(
+        doc,
+        dss,
+        b"OCSPs",
+        MAX_REVOCATION_EVIDENCE_BYTES,
+        &mut out.ocsps,
+        &mut out.ocsps_count,
+        &mut total_bytes,
+    );
+    if let Ok(vri) = dss.get_deref(b"VRI", doc).and_then(Object::as_dict) {
+        for (_, entry_obj) in vri.iter().take(MAX_DSS_VRI_ENTRIES) {
+            if let Ok((_, resolved)) = doc.dereference(entry_obj)
+                && let Ok(entry_dict) = resolved.as_dict()
+            {
+                out.vri_count += 1;
+                collect_dss_array(
+                    doc,
+                    entry_dict,
+                    b"Cert",
+                    MAX_CERTIFICATE_BYTES,
+                    &mut out.certs,
+                    &mut out.certs_count,
+                    &mut total_bytes,
+                );
+                collect_dss_array(
+                    doc,
+                    entry_dict,
+                    b"CRL",
+                    MAX_REVOCATION_EVIDENCE_BYTES,
+                    &mut out.crls,
+                    &mut out.crls_count,
+                    &mut total_bytes,
+                );
+                collect_dss_array(
+                    doc,
+                    entry_dict,
+                    b"OCSP",
+                    MAX_REVOCATION_EVIDENCE_BYTES,
+                    &mut out.ocsps,
+                    &mut out.ocsps_count,
+                    &mut total_bytes,
+                );
+            }
+        }
+    }
+    out
 }
 
 fn pdf_error(reason: &str) -> GovXmlError {

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 const $ = (id) => document.getElementById(id);
-const publicTrust = JSON.parse($("public-trust").textContent);
+const isStrictCspMode = document.documentElement?.dataset?.viewerMode === "strict-csp";
+const inlineTrustText = $("public-trust")?.textContent?.trim();
+let publicTrust = inlineTrustText
+  ? JSON.parse(inlineTrustText)
+  : { id: "jp-public-documents", label: "", anchors: [], intermediates: [], optional_presets: [] };
 const fmt = new Intl.NumberFormat("ja-JP");
 const when = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium", timeStyle: "long" });
 const types = { xml: "XML", zip: "ZIP", pdf: "PDF" };
@@ -52,6 +56,7 @@ let disarmJsonUrl;
 let disarmSarifUrl;
 let markdownUrl;
 let dragDepth = 0;
+let proxyRevocationEvidence = { crls: [], ocsp: [] };
 
 const WORKER_TIMEOUT_MS = 60_000;
 const securitySeverity = {
@@ -204,6 +209,16 @@ function xmlSignature(report, title) {
   if (report.xades_signer_certificate) {
     checkRow(view.table, "XAdES証明書の結合", report.xades_signer_certificate);
   }
+  if (report.xades_ltv) {
+    const ltv = report.xades_ltv;
+    const isLtv = ltv.profile === "XAdES-A" || ltv.profile === "XAdES-XL";
+    const summaryParts = [];
+    if (ltv.certificate_values_count) summaryParts.push(`証明書値 ${fmt.format(ltv.certificate_values_count)}`);
+    if (ltv.crl_values_count) summaryParts.push(`CRL ${fmt.format(ltv.crl_values_count)}`);
+    if (ltv.ocsp_values_count) summaryParts.push(`OCSP ${fmt.format(ltv.ocsp_values_count)}`);
+    if (ltv.archive_timestamps_count) summaryParts.push(`保管タイムスタンプ ${fmt.format(ltv.archive_timestamps_count)}`);
+    row(view.table, "XAdESプロファイル", pill([ltv.profile, isLtv ? "ok" : ""]), summaryParts.join("・") || undefined);
+  }
   signerRows(view, report);
   for (const stamp of report.timestamps ?? []) timestampRow(view, stamp);
   listDetails(view.result, "参照先とダイジェスト", report.references, (li, ref) => {
@@ -230,6 +245,17 @@ function pdfSignature(report) {
   }
   if (report.byte_range) row(view.table, "ByteRange", element("code", report.byte_range.join(" ")));
   if (report.sub_filter) row(view.table, "署名形式", report.sub_filter);
+  if (report.pades_ltv) {
+    const ltv = report.pades_ltv;
+    const isLtv = ltv.profile === "PAdES-LTA" || ltv.profile === "PAdES-LT";
+    const summaryParts = [];
+    if (ltv.dss_certs_count) summaryParts.push(`証明書 ${fmt.format(ltv.dss_certs_count)}`);
+    if (ltv.dss_crls_count) summaryParts.push(`CRL ${fmt.format(ltv.dss_crls_count)}`);
+    if (ltv.dss_ocsps_count) summaryParts.push(`OCSP ${fmt.format(ltv.dss_ocsps_count)}`);
+    if (ltv.dss_vri_count) summaryParts.push(`VRI ${fmt.format(ltv.dss_vri_count)}`);
+    const note = summaryParts.length ? `/DSS ${summaryParts.join("・")}` : undefined;
+    row(view.table, "PAdESプロファイル", pill([ltv.profile, isLtv ? "ok" : ""]), note);
+  }
   if (!report.document_timestamp) signerRows(view, report);
   if (report.timestamp) timestampRow(view, report.timestamp);
   return view.result;
@@ -683,13 +709,16 @@ function kindOf(bytes) {
   return "xml";
 }
 
-async function readTrust(groups, budget, anchors = [], intermediates = []) {
-  if (anchors.length === 0 && intermediates.length === 0 && groups.every((files) => files.length === 0)) return undefined;
+async function readTrust(groups, budget, anchors = [], intermediates = [], extraCrls = [], extraOcsp = []) {
+  const hasExtra = extraCrls.length > 0 || extraOcsp.length > 0;
+  if (anchors.length === 0 && intermediates.length === 0 && !hasExtra && groups.every((files) => files.length === 0)) return undefined;
   if (anchors.length + groups[0].length === 0) throw new Error("信頼設定には信頼アンカーが必要です。");
   const result = [];
   for (const [index, files] of groups.entries()) {
     const presetItems = index === 0 ? anchors : index === 1 ? intermediates : [];
     const group = presetItems.map((entry) => fromBase64(entry.der));
+    const extraRaw = index === 2 ? extraCrls : index === 3 ? extraOcsp : [];
+    for (const raw of extraRaw) group.push(raw.slice());
     if (files.length + group.length > 32) throw new Error("信頼設定のファイルは各項目32件までです。");
     for (const der of group) budget.remaining -= der.length;
     for (const file of files) {
@@ -725,6 +754,9 @@ function fromBase64(text) {
 }
 
 function createEngineWorker() {
+  if (isStrictCspMode) {
+    return { worker: new Worker("./worker.js"), url: undefined };
+  }
   const workerCode = [
     $("engine").textContent, '\nconst embeddedWasm = "',
     $("engine-bytes").textContent.trim(), '";\n', $("engine-worker").textContent,
@@ -771,6 +803,7 @@ function activeTrustPresets() {
 }
 
 async function verificationInput(file, time) {
+  await trustReady;
   const signerFiles = trustFiles("signer-inputs");
   const tsaFiles = trustFiles("tsa-inputs");
   const requireRevocation = $("require-revocation").checked;
@@ -798,7 +831,14 @@ async function verificationInput(file, time) {
   };
   try {
     const budget = { remaining: 32 * MiB };
-    const signer = await readTrust(signerFiles, budget, presetAnchors, presetIntermediates);
+    const signer = await readTrust(
+      signerFiles,
+      budget,
+      presetAnchors,
+      presetIntermediates,
+      proxyRevocationEvidence.crls,
+      proxyRevocationEvidence.ocsp,
+    );
     const tsa = await readTrust(tsaFiles, budget);
     if (requireRevocation && !signer) {
       throw new Error("失効確認には文書署名者の信頼アンカーが必要です。");
@@ -979,15 +1019,326 @@ async function disarmCurrentDocument(profile = $("disarm-profile")?.value || "go
   });
 }
 
+const MAX_VIRTUAL_ZIP_FILES = 512;
+const MAX_VIRTUAL_ZIP_BYTES = 64 * MiB;
+const MAX_DROP_DEPTH = 8;
+
+let crcTable;
+function getCrcTable() {
+  if (!crcTable) {
+    crcTable = new Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      crcTable[i] = c >>> 0;
+    }
+  }
+  return crcTable;
+}
+
+function crc32Bytes(bytes) {
+  const table = getCrcTable();
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = table[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function normalizeVirtualPath(raw) {
+  const parts = String(raw || "")
+    .replaceAll("\\", "/")
+    .split("/")
+    .filter((seg) => seg && seg !== "." && seg !== "..");
+  return parts.join("/");
+}
+
+function buildStoredZip(entries) {
+  const encoder = new TextEncoder();
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  for (const { path, bytes } of entries) {
+    const name = encoder.encode(path);
+    const checksum = crc32Bytes(bytes);
+    const local = new Uint8Array(30);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint32(14, checksum, true);
+    lv.setUint32(18, bytes.length, true);
+    lv.setUint32(22, bytes.length, true);
+    lv.setUint16(26, name.length, true);
+
+    const central = new Uint8Array(46);
+    const cv = new DataView(central.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    central.set(local.subarray(4, 30), 6);
+    cv.setUint32(42, offset, true);
+
+    offset += local.length + name.length + bytes.length;
+    localParts.push(local, name, bytes);
+    centralParts.push(central, name);
+  }
+  let centralSize = 0;
+  for (const part of centralParts) centralSize += part.length;
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+
+  const out = new Uint8Array(offset + centralSize + eocd.length);
+  let pos = 0;
+  for (const part of [...localParts, ...centralParts, eocd]) {
+    out.set(part, pos);
+    pos += part.length;
+  }
+  return out;
+}
+
+async function openFileEntries(entries, fallbackLabel) {
+  const filtered = entries.filter(({ path }) => {
+    const base = path.split("/").pop() || "";
+    return base && base !== ".DS_Store" && base !== "Thumbs.db";
+  });
+  if (!filtered.length) {
+    setStatus("開けるファイルが見つかりませんでした。");
+    return;
+  }
+  if (filtered.length === 1 && !filtered[0].fromFolder) {
+    openFile(filtered[0].file);
+    return;
+  }
+  if (filtered.length === 1) {
+    openFile(filtered[0].file);
+    return;
+  }
+  if (filtered.length > MAX_VIRTUAL_ZIP_FILES) {
+    setStatus(`一度に開けるファイルは最大 ${MAX_VIRTUAL_ZIP_FILES} 件までです。`);
+    return;
+  }
+  const normalized = filtered.map((entry) => ({
+    ...entry,
+    normPath: normalizeVirtualPath(entry.path || entry.file.name),
+  })).filter((entry) => entry.normPath);
+  if (!normalized.length) {
+    setStatus("有効なファイルパスが見つかりませんでした。");
+    return;
+  }
+
+  let archiveStem = fallbackLabel || "";
+  const firstSegments = new Set(normalized.map((e) => (e.normPath.includes("/") ? e.normPath.split("/")[0] : "")));
+  if (firstSegments.size === 1) {
+    const [commonRoot] = firstSegments;
+    if (commonRoot) {
+      archiveStem = commonRoot;
+      for (const entry of normalized) {
+        entry.normPath = entry.normPath.slice(commonRoot.length + 1);
+      }
+    }
+  }
+  if (!archiveStem) {
+    const xmlEntry = normalized.find((e) => /\.xml$/i.test(e.normPath)) || normalized[0];
+    const base = xmlEntry.normPath.split("/").pop() || "documents";
+    archiveStem = `${base.replace(/\.[^.]+$/, "") || "documents"}-bundle`;
+  }
+
+  const seenPaths = new Set();
+  const zipEntries = [];
+  let totalBytes = 0;
+  for (const entry of normalized) {
+    if (!entry.normPath || seenPaths.has(entry.normPath)) continue;
+    totalBytes += entry.file.size;
+    if (totalBytes > MAX_VIRTUAL_ZIP_BYTES) {
+      setStatus(`選択したファイルの合計サイズは ${MAX_VIRTUAL_ZIP_BYTES / MiB} MiB 以内にしてください。`);
+      return;
+    }
+    seenPaths.add(entry.normPath);
+    zipEntries.push({
+      path: entry.normPath,
+      bytes: new Uint8Array(await entry.file.arrayBuffer()),
+    });
+  }
+  const zipBytes = buildStoredZip(zipEntries);
+  const virtualFile = new File([zipBytes], `${archiveStem}.zip`, { type: "application/zip" });
+  openFile(virtualFile);
+}
+
+function readDirectoryEntries(reader) {
+  return new Promise((resolve, reject) => {
+    const all = [];
+    const next = () => {
+      reader.readEntries((batch) => {
+        if (!batch.length) resolve(all);
+        else {
+          all.push(...batch);
+          next();
+        }
+      }, reject);
+    };
+    next();
+  });
+}
+
+async function traverseEntry(entry, prefix, depth, out) {
+  if (!entry || depth > MAX_DROP_DEPTH || out.length >= MAX_VIRTUAL_ZIP_FILES) return;
+  if (entry.isFile) {
+    const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+    out.push({ path: prefix ? `${prefix}/${entry.name}` : entry.name, file, fromFolder: Boolean(prefix) });
+  } else if (entry.isDirectory) {
+    const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const children = await readDirectoryEntries(entry.createReader());
+    for (const child of children) {
+      if (out.length >= MAX_VIRTUAL_ZIP_FILES) break;
+      await traverseEntry(child, nextPrefix, depth + 1, out);
+    }
+  }
+}
+
+async function collectDroppedEntries(dataTransfer) {
+  const items = Array.from(dataTransfer.items ?? []);
+  const webkitEntries = items
+    .map((item) => (typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null))
+    .filter(Boolean);
+  if (webkitEntries.length) {
+    const collected = [];
+    for (const entry of webkitEntries) {
+      await traverseEntry(entry, "", 0, collected);
+    }
+    return collected;
+  }
+  return Array.from(dataTransfer.files ?? []).map((file) => ({
+    path: file.webkitRelativePath || file.name,
+    file,
+    fromFolder: Boolean(file.webkitRelativePath),
+  }));
+}
+
 function openFile(file) {
   if (!file) return;
   clearPreview();
+  proxyRevocationEvidence = { crls: [], ocsp: [] };
+  const proxyStatus = $("revocation-proxy-status");
+  if (proxyStatus) {
+    proxyStatus.textContent = "";
+    proxyStatus.hidden = true;
+  }
   currentFile = file;
   $("file-name").textContent = file.name;
   $("file-name").title = file.name;
   $("file-name").hidden = false;
   $("empty-state").hidden = true;
+  const proxyBtn = $("fetch-revocation-proxy");
+  if (proxyBtn) proxyBtn.disabled = false;
   verify();
+}
+
+function applyPrintFit(frame) {
+  const doc = frame?.contentDocument;
+  if (!doc) return;
+  const mode = $("print-layout")?.value || "auto-a4";
+  let styleEl = doc.getElementById("sorane-print-fit");
+  if (mode === "original") {
+    styleEl?.remove();
+    frame.dataset.printOrientation = "original";
+    frame.dataset.printScale = "1";
+    return;
+  }
+  const A4_PORTRAIT_PX = 718;
+  const A4_LANDSCAPE_PX = 1047;
+  let contentWidth = Math.max(
+    doc.documentElement?.scrollWidth ?? 0,
+    doc.body?.scrollWidth ?? 0,
+  );
+  for (const table of doc.querySelectorAll?.("table") ?? []) {
+    const rect = table.getBoundingClientRect?.();
+    if (rect?.width > contentWidth) contentWidth = Math.ceil(rect.width);
+  }
+  const orientation = mode === "a4-landscape"
+    ? "landscape"
+    : mode === "a4-portrait"
+      ? "portrait"
+      : (contentWidth > 760 ? "landscape" : "portrait");
+  const targetWidth = orientation === "landscape" ? A4_LANDSCAPE_PX : A4_PORTRAIT_PX;
+  const scale = contentWidth > targetWidth
+    ? Math.max(0.45, Math.min(1, targetWidth / contentWidth))
+    : 1;
+  if (!styleEl) {
+    styleEl = doc.createElement("style");
+    styleEl.id = "sorane-print-fit";
+    (doc.head || doc.documentElement).append(styleEl);
+  }
+  const scaleRule = scale < 0.999 ? `html { zoom: ${scale.toFixed(4)}; }` : "";
+  styleEl.textContent = `@media print { @page { size: A4 ${orientation}; margin: 10mm; } ${scaleRule} body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }`;
+  frame.dataset.printOrientation = orientation;
+  frame.dataset.printScale = scale.toFixed(3);
+}
+
+function setupRevocationProxy() {
+  const rawEndpoint = document.documentElement?.dataset?.revocationProxy?.trim();
+  const box = $("revocation-proxy-box");
+  const button = $("fetch-revocation-proxy");
+  const statusEl = $("revocation-proxy-status");
+  if (!rawEndpoint || !box || !button || !isStrictCspMode || typeof window === "undefined") return;
+  let endpointUrl;
+  try {
+    endpointUrl = new URL(rawEndpoint, window.location.href);
+  } catch {
+    return;
+  }
+  // Enforce strict same-origin policy: never send document metadata to a third-party origin.
+  if (endpointUrl.origin !== window.location.origin || !/^https?:$/.test(endpointUrl.protocol)) {
+    return;
+  }
+  box.hidden = false;
+  button.addEventListener("click", async () => {
+    if (!currentFile) return;
+    const signatures = lastResult?.kind === "zip"
+      ? (lastResult.report?.sources ?? []).flatMap((s) => s.signatures ?? [])
+      : (Array.isArray(lastResult?.report) ? lastResult.report : []);
+    const certHashes = Array.from(new Set(
+      signatures.flatMap((sig) => (sig.embedded_certificates ?? []).map((c) => c.sha256)).filter(Boolean),
+    ));
+    button.disabled = true;
+    if (statusEl) {
+      statusEl.textContent = "ポータルから失効情報（CRL/OCSP）を取得しています…";
+      statusEl.hidden = false;
+    }
+    try {
+      const response = await fetch(endpointUrl.href, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ certificates_sha256: certHashes }),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const payload = await response.json();
+      const decodeList = (items) => (Array.isArray(items) ? items.slice(0, 32) : [])
+        .filter((item) => typeof item === "string" && item.length > 0)
+        .map((item) => fromBase64(item));
+      const crls = decodeList(payload.crls);
+      const ocsp = decodeList(payload.ocsp_responses);
+      proxyRevocationEvidence = { crls, ocsp };
+      if (statusEl) {
+        statusEl.textContent = `失効情報を取得しました（CRL ${crls.length} 件・OCSP ${ocsp.length} 件）。再検証します。`;
+        statusEl.hidden = false;
+      }
+      verify();
+    } catch (error) {
+      if (statusEl) {
+        statusEl.textContent = `失効情報の取得に失敗しました: ${error instanceof Error ? error.message : String(error)}`;
+        statusEl.hidden = false;
+      }
+    } finally {
+      button.disabled = !currentFile;
+    }
+  });
 }
 
 function appendPresetCertItem(anchor, suffix = "") {
@@ -1008,25 +1359,48 @@ function updateTrustSummary() {
   $("trust-summary").textContent = active.length ? active.map((p) => p.label).join("・") : "手動入力";
 }
 
-for (const anchor of publicTrust.anchors) appendPresetCertItem(anchor);
-for (const intermediate of publicTrust.intermediates ?? []) appendPresetCertItem(intermediate, "（中間CA）");
+function renderTrustPresets() {
+  $("preset-anchors")?.replaceChildren();
+  $("optional-preset-toggles")?.replaceChildren();
+  for (const anchor of publicTrust.anchors ?? []) appendPresetCertItem(anchor);
+  for (const intermediate of publicTrust.intermediates ?? []) appendPresetCertItem(intermediate, "（中間CA）");
 
-for (const preset of publicTrust.optional_presets ?? []) {
-  const toggle = element("label", null, "preset-toggle");
-  const checkbox = element("input");
-  checkbox.id = `use-preset-${preset.id}`;
-  checkbox.type = "checkbox";
-  checkbox.checked = false;
-  checkbox.addEventListener("change", () => {
-    updateTrustSummary();
-    if (currentFile) verify();
-  });
-  toggle.append(checkbox, `${preset.label}を使用`);
-  $("optional-preset-toggles").append(toggle);
-  for (const anchor of preset.anchors ?? []) appendPresetCertItem(anchor, `（${preset.label}）`);
-  for (const intermediate of preset.intermediates ?? []) appendPresetCertItem(intermediate, `（${preset.label}・中間CA）`);
+  for (const preset of publicTrust.optional_presets ?? []) {
+    const toggle = element("label", null, "preset-toggle");
+    const checkbox = element("input");
+    checkbox.id = `use-preset-${preset.id}`;
+    checkbox.type = "checkbox";
+    checkbox.checked = false;
+    checkbox.addEventListener("change", () => {
+      updateTrustSummary();
+      if (currentFile) verify();
+    });
+    toggle.append(checkbox, `${preset.label}を使用`);
+    $("optional-preset-toggles").append(toggle);
+    for (const anchor of preset.anchors ?? []) appendPresetCertItem(anchor, `（${preset.label}）`);
+    for (const intermediate of preset.intermediates ?? []) appendPresetCertItem(intermediate, `（${preset.label}・中間CA）`);
+  }
+  updateTrustSummary();
 }
-updateTrustSummary();
+
+let trustReady = Promise.resolve();
+if (inlineTrustText) {
+  renderTrustPresets();
+} else if (typeof fetch === "function") {
+  trustReady = fetch("./public-trust.json", { credentials: "same-origin" })
+    .then((response) => {
+      if (!response.ok) throw new Error(`信頼アンカーの読み込みに失敗しました (HTTP ${response.status})`);
+      return response.json();
+    })
+    .then((loaded) => {
+      publicTrust = loaded;
+      renderTrustPresets();
+    })
+    .catch((error) => {
+      setStatus(error instanceof Error ? error.message : String(error));
+    });
+}
+setupRevocationProxy();
 $("use-public-trust").addEventListener("change", () => {
   updateTrustSummary();
   if (currentFile) verify();
@@ -1044,9 +1418,21 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-$("document-file").addEventListener("change", ({ target }) => {
-  openFile(target.files[0]);
+$("document-file").addEventListener("change", async ({ target }) => {
+  const files = Array.from(target.files ?? []);
   target.value = "";
+  if (!files.length) return;
+  await openFileEntries(files.map((file) => ({ path: file.name, file, fromFolder: false })));
+});
+$("document-folder")?.addEventListener("change", async ({ target }) => {
+  const files = Array.from(target.files ?? []);
+  target.value = "";
+  if (!files.length) return;
+  await openFileEntries(files.map((file) => ({
+    path: file.webkitRelativePath || file.name,
+    file,
+    fromFolder: true,
+  })));
 });
 $("verify").addEventListener("click", verify);
 $("cancel").addEventListener("click", () => {
@@ -1056,9 +1442,14 @@ $("cancel").addEventListener("click", () => {
 $("preview-select").addEventListener("change", showSelectedPreview);
 $("override-xslt-fonts").addEventListener("change", () => { if (documents.length) showSelectedPreview(); });
 $("preview-zoom").addEventListener("change", () => { if (documents.length) showSelectedPreview(); });
+$("print-layout")?.addEventListener("change", () => {
+  const frame = $("preview-frame");
+  if (frame && !frame.hidden) applyPrintFit(frame);
+});
 
 $("preview-frame").addEventListener("load", () => {
-  const doc = $("preview-frame").contentDocument;
+  const frame = $("preview-frame");
+  const doc = frame.contentDocument;
   if (!doc) return;
   if (!doc.title?.trim()) doc.title = currentDocumentTitle();
   for (const link of doc.querySelectorAll("a[href]")) {
@@ -1083,11 +1474,13 @@ $("preview-frame").addEventListener("load", () => {
       setStatus(`ZIP内の「${targetPath}」はプレビューに表示できません。`);
     }
   });
+  applyPrintFit(frame);
 });
 
 $("print-document").addEventListener("click", () => {
   const frame = $("preview-frame");
   if (frame.hidden || !frame.contentWindow) return;
+  applyPrintFit(frame);
   const previousTitle = document.title;
   try {
     document.title = frame.contentDocument?.title?.trim() || currentDocumentTitle();
@@ -1109,15 +1502,16 @@ drop.addEventListener("dragleave", () => {
 document.addEventListener("dragover", (event) => {
   if (event.dataTransfer.types.includes("Files")) event.preventDefault();
 });
-document.addEventListener("drop", (event) => {
-  if (!event.dataTransfer.files.length) return;
+document.addEventListener("drop", async (event) => {
+  if (!event.dataTransfer?.files?.length && !event.dataTransfer?.items?.length) return;
   event.preventDefault();
   dragDepth = 0;
   delete drop.dataset.drag;
-  if (event.dataTransfer.files.length === 1) {
-    openFile(event.dataTransfer.files[0]);
-  } else {
-    setStatus("一度に開ける文書は1件です。");
+  try {
+    const entries = await collectDroppedEntries(event.dataTransfer);
+    await openFileEntries(entries);
+  } catch (error) {
+    setStatus(`ファイルの読み込みに失敗しました: ${error instanceof Error ? error.message : String(error)}`);
   }
 });
 

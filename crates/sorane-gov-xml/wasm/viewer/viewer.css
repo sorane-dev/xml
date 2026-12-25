@@ -103,9 +103,29 @@ p { margin: 0; }
   white-space: nowrap;
 }
 
+.skip-link {
+  position: fixed;
+  top: -120px;
+  left: 12px;
+  z-index: 20;
+  padding: 8px 14px;
+  border: 2px solid var(--accent);
+  border-radius: var(--border-radius-6);
+  background: var(--paper);
+  color: var(--accent);
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: var(--elevation-2);
+}
+.skip-link:focus,
+.skip-link:focus-visible {
+  top: 8px;
+}
+
 /* DADS Official High-Contrast Focus Ring (Yellow + Black) */
 :focus-visible,
-.file-button:focus-within {
+.file-button:focus-within,
+.folder-button:focus-within {
   outline: 4px solid var(--color-neutral-black);
   outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--color-primitive-yellow-300);
@@ -330,8 +350,10 @@ p { margin: 0; }
   box-shadow: 0 0 0 2px var(--color-primitive-yellow-300);
 }
 
-.file-button { position: relative; }
-.file-button input {
+.file-button,
+.folder-button { position: relative; }
+.file-button input,
+.folder-button input {
   position: absolute;
   opacity: 0;
   width: 100%;
@@ -771,6 +793,12 @@ select:hover {
   overflow-wrap: anywhere;
 }
 
+.proxy-box {
+  display: grid;
+  gap: 6px;
+}
+.proxy-box .setting-note { margin: 0; }
+
 @media (max-width: 740px) {
   .workspace[data-details] { grid-template-columns: minmax(0, 1fr); }
   .details-panel {
@@ -787,7 +815,30 @@ select:hover {
   .empty-card { padding: 28px 20px; }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.001ms !important;
+    animation-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 @media (forced-colors: active) {
+  :focus-visible,
+  .file-button:focus-within,
+  .folder-button:focus-within {
+    outline: 3px solid Highlight;
+    box-shadow: none;
+  }
+  .button,
+  .details-toggle,
+  .skip-link,
+  .empty-card,
+  .alert,
+  .info-note,
+  .cert-hint {
+    border: 1px solid ButtonText;
+  }
   .button:disabled,
   .button.primary:disabled {
     border-color: GrayText;

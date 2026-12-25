@@ -340,11 +340,29 @@ try {
     mimeType: "application/xml",
     buffer: Buffer.from(largeFgd),
   });
-  await expect(page.locator("#status")).toHaveText("署名検証を省略し、プレビューを表示しました。");
-  await assertDetailsState("warn", "問題点の表示");
-  await expect(report).toContainText("署名検証を省略しました。");
-  await expect(report).toContainText("4 MiB を超える XML のため署名検証を省略しました");
+  await done();
+  await assertDetailsState("", "詳細");
   await expect(document.locator("svg").first()).toBeVisible();
+
+  // Multi-file selection (XML + XSL together, matching e-Gov official viewer workflow without server upload).
+  await input.setInputFiles([
+    {
+      name: "multi-form.xml",
+      mimeType: "application/xml",
+      buffer: Buffer.from('<?xml version="1.0" encoding="UTF-8"?><?xml-stylesheet type="text/xsl" href="multi-form.xsl"?><Doc><Title>複数ファイル同時選択テスト</Title></Doc>'),
+    },
+    {
+      name: "multi-form.xsl",
+      mimeType: "application/xml",
+      buffer: Buffer.from('<?xml version="1.0" encoding="UTF-8"?><xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"><xsl:output method="html"/><xsl:template match="/"><html><body><table style="width:1200px"><tr><td><xsl:value-of select="/Doc/Title"/></td></tr></table></body></html></xsl:template></xsl:stylesheet>'),
+    },
+  ]);
+  await done();
+  await expect(document).toContainText("複数ファイル同時選択テスト");
+  await expect(page.locator("a.skip-link")).toHaveAttribute("href", "#drop-zone");
+  await expect(page.locator("#preview-frame")).toHaveAttribute("data-print-orientation", "landscape");
+  const autoScale = Number(await page.locator("#preview-frame").getAttribute("data-print-scale"));
+  assert.ok(autoScale > 0 && autoScale < 1, `expected landscape auto-fit scale < 1 for 1200px table, got ${autoScale}`);
 
   await input.setInputFiles({
     name: "xslt-font-check.zip",
@@ -378,6 +396,11 @@ try {
   await page.locator("#preview-zoom").selectOption("130");
   srcdoc = await page.locator("#preview-frame").getAttribute("srcdoc");
   assert.ok(srcdoc?.includes("zoom: 1.3"), "expected zoom: 1.3 in preview srcdoc");
+  await page.locator("#print-layout").selectOption("a4-portrait");
+  await expect(page.locator("#preview-frame")).toHaveAttribute("data-print-orientation", "portrait");
+  await page.locator("#print-layout").selectOption("original");
+  await expect(page.locator("#preview-frame")).toHaveAttribute("data-print-orientation", "original");
+  await page.locator("#print-layout").selectOption("auto-a4");
 
   await page.locator("#preview-zoom").selectOption("100");
   await input.setInputFiles({
@@ -427,7 +450,7 @@ try {
 
   assert.deepEqual(requests.filter((url) => /^https?:/.test(url)), []);
   assert.deepEqual(errors, []);
-  console.log("Offline file viewer: XML, ZIP, PDF, GML/LandXML/KML, >4 MiB preview, TSA trust, coverage, and export passed.");
+  console.log("Offline file viewer: XML, ZIP, PDF, GML/LandXML/KML, >4 MiB verification, multi-file XML+XSL, A4 print fit, TSA trust, coverage, and export passed.");
 } finally {
   await browser.close();
 }

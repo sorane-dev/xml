@@ -23,7 +23,7 @@ use crate::{
 
 /// Upper bound on the compressed ZIP input.
 pub const MAX_EGOV_ZIP_INPUT_BYTES: usize = MAX_TOTAL_BYTES;
-const MAX_METADATA_BYTES: usize = 16 * 1024 * 1024;
+const MAX_METADATA_BYTES: usize = 32 * 1024 * 1024;
 
 /// Signature checks from one e-Gov configuration XML file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -153,9 +153,11 @@ pub struct CertificateValidator {
     settings: CertificationPathSettings,
     anchors: Vec<(Certificate, PDVTrustAnchorChoice)>,
     intermediates: Vec<PDVCertificate>,
+    raw_crls: Vec<Vec<u8>>,
     ocsp_responses: Vec<(Vec<certval::ocsp::CertId>, Vec<u8>)>,
     has_crls: bool,
     check_revocation: bool,
+    has_embedded_revocation: bool,
     purpose: SigningPurpose,
 }
 
@@ -255,13 +257,108 @@ impl CertificateValidator {
             settings,
             anchors,
             intermediates,
+            raw_crls: options.crls.clone(),
             ocsp_responses,
             purpose,
             has_crls: !options.crls.is_empty(),
             check_revocation: options.require_revocation
                 || !options.crls.is_empty()
                 || !options.ocsp_responses.is_empty(),
+            has_embedded_revocation: false,
         })
+    }
+
+    /// Clone this validator and extend its untrusted intermediate, CRL, and OCSP pools
+    /// with bounded, cryptographically verified offline LTV artifacts embedded in a document
+    /// (for example, XAdES `<CertificateValues>` / `<RevocationValues>` or PDF `/DSS`).
+    ///
+    /// Malformed or oversized embedded entries are ignored so corrupted unsigned properties
+    /// cannot abort validation; any parsed CRL or OCSP response is still cryptographically
+    /// authenticated against the trusted chain by `certval`.
+    pub(super) fn with_embedded_ltv(
+        &self,
+        extra_certs: &[Vec<u8>],
+        extra_crls: &[Vec<u8>],
+        extra_ocsp: &[Vec<u8>],
+    ) -> Self {
+        let mut intermediates = self.intermediates.clone();
+        let mut total_added_bytes: usize = 0;
+        let mut added_certs = 0usize;
+        for der in extra_certs {
+            if added_certs >= MAX_TRUST_INPUTS_PER_TYPE
+                || der.len() > MAX_CERTIFICATE_BYTES
+                || total_added_bytes.saturating_add(der.len()) > MAX_TOTAL_TRUST_INPUT_BYTES
+            {
+                break;
+            }
+            if let Ok(cert) = PDVCertificate::try_from(der.as_slice())
+                && !intermediates
+                    .iter()
+                    .any(|existing| existing.as_bytes() == cert.as_bytes())
+            {
+                intermediates.push(cert);
+                total_added_bytes = total_added_bytes.saturating_add(der.len());
+                added_certs += 1;
+            }
+        }
+
+        let mut env = PkiEnvironment::new();
+        env.populate_5280_pki_environment();
+        let crl_source = MemoryCrlSource::new();
+        let mut raw_crls = Vec::with_capacity(self.raw_crls.len() + extra_crls.len());
+        for bytes in &self.raw_crls {
+            if crl_source.add(bytes) {
+                raw_crls.push(bytes.clone());
+            }
+        }
+        let mut added_crls = 0usize;
+        for bytes in extra_crls {
+            if added_crls >= MAX_TRUST_INPUTS_PER_TYPE
+                || bytes.len() > MAX_REVOCATION_EVIDENCE_BYTES
+                || total_added_bytes.saturating_add(bytes.len()) > MAX_TOTAL_TRUST_INPUT_BYTES
+            {
+                break;
+            }
+            if !raw_crls.iter().any(|existing| existing == bytes) && crl_source.add(bytes) {
+                raw_crls.push(bytes.clone());
+                total_added_bytes = total_added_bytes.saturating_add(bytes.len());
+                added_crls += 1;
+            }
+        }
+        env.add_crl_source(Box::new(crl_source));
+
+        let mut ocsp_responses = self.ocsp_responses.clone();
+        let mut added_ocsp = 0usize;
+        for bytes in extra_ocsp {
+            if added_ocsp >= MAX_TRUST_INPUTS_PER_TYPE
+                || bytes.len() > MAX_REVOCATION_EVIDENCE_BYTES
+                || total_added_bytes.saturating_add(bytes.len()) > MAX_TOTAL_TRUST_INPUT_BYTES
+            {
+                break;
+            }
+            if !ocsp_responses.iter().any(|(_, existing)| existing == bytes)
+                && let Ok(ids) = cert_ids_from_response(bytes)
+            {
+                ocsp_responses.push((ids, bytes.clone()));
+                total_added_bytes = total_added_bytes.saturating_add(bytes.len());
+                added_ocsp += 1;
+            }
+        }
+
+        Self {
+            env,
+            settings: self.settings.clone(),
+            anchors: self.anchors.clone(),
+            intermediates,
+            raw_crls,
+            ocsp_responses,
+            has_crls: self.has_crls || added_crls > 0,
+            check_revocation: self.check_revocation,
+            has_embedded_revocation: self.has_embedded_revocation
+                || added_crls > 0
+                || added_ocsp > 0,
+            purpose: self.purpose,
+        }
     }
 
     /// Assess the single certificate that supplied the matching signature key.
@@ -271,12 +368,35 @@ impl CertificateValidator {
         leaf_der: &[u8],
         embedded_intermediates: &[Vec<u8>],
     ) -> CertificatePathReport {
-        self.validate_at(
+        if self.check_revocation || !self.has_embedded_revocation {
+            return self.validate_at(
+                leaf_der,
+                embedded_intermediates,
+                self.settings.get_time_of_interest(),
+                self.check_revocation,
+            );
+        }
+        // When revocation was not explicitly required by the caller, still apply
+        // document-embedded LTV revocation evidence: surface definitive Good or
+        // Revoked results, while falling back to NotChecked if historical embedded
+        // evidence has aged out relative to the current evaluation clock.
+        let report = self.validate_at(
             leaf_der,
             embedded_intermediates,
             self.settings.get_time_of_interest(),
-            self.check_revocation,
-        )
+            true,
+        );
+        if report.status == CertificatePathStatus::Validated
+            && report.revocation == RevocationStatus::Unknown
+        {
+            CertificatePathReport {
+                revocation: RevocationStatus::NotChecked,
+                reason: None,
+                ..report
+            }
+        } else {
+            report
+        }
     }
 
     pub(super) fn verification_time(&self) -> u64 {
@@ -522,6 +642,18 @@ impl TimestampValidator {
     /// The verification time bounds how far into the future a token may claim to be issued.
     pub fn new(options: &CertificateValidationOptions) -> Result<Self, GovXmlError> {
         CertificateValidator::for_purpose(options, SigningPurpose::Timestamp).map(Self)
+    }
+
+    pub(super) fn with_embedded_ltv(
+        &self,
+        extra_certs: &[Vec<u8>],
+        extra_crls: &[Vec<u8>],
+        extra_ocsp: &[Vec<u8>],
+    ) -> Self {
+        Self(
+            self.0
+                .with_embedded_ltv(extra_certs, extra_crls, extra_ocsp),
+        )
     }
 }
 

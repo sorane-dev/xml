@@ -8,13 +8,17 @@ use super::{
 };
 use crate::signature::{
     cms::MAX_CMS_BYTES,
-    pki::TimestampValidator,
+    pki::{
+        MAX_CERTIFICATE_BYTES, MAX_REVOCATION_EVIDENCE_BYTES, MAX_TOTAL_TRUST_INPUT_BYTES,
+        MAX_TRUST_INPUTS_PER_TYPE, TimestampValidator,
+    },
     timestamp::{TimestampEvidence, verify_timestamp_token},
 };
 use crate::xml_util::XMLDSIG_NS;
 use bergshamra_c14n::{C14nMode, C14nSink, canonicalize_doc_to};
 use bergshamra_xml::{Document, NodeId};
 use percent_encoding::percent_decode_str;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, Sha384, Sha512};
 
 const SIGNED_PROPERTIES_TYPE: &str = "http://uri.etsi.org/01903#SignedProperties";
@@ -24,6 +28,34 @@ const XADES_NAMESPACES: &[&str] = &[
     "http://uri.etsi.org/01903/v1.3.2#",
     "http://uri.etsi.org/01903/v1.4.1#",
 ];
+
+/// XAdES long-term validation (LTV) profile and embedded validation material summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XadesLtvInfo {
+    /// Detected XAdES profile (`XAdES-B`, `XAdES-T`, `XAdES-C`, `XAdES-XL`, `XAdES-A`).
+    pub profile: String,
+    /// Number of `<EncapsulatedX509Certificate>` entries found in `<CertificateValues>`.
+    pub certificate_values_count: usize,
+    /// Number of `<EncapsulatedCRLValue>` entries found in `<RevocationValues>/<CRLValues>`.
+    pub crl_values_count: usize,
+    /// Number of `<EncapsulatedOCSPValue>` entries found in `<RevocationValues>/<OCSPValues>`.
+    pub ocsp_values_count: usize,
+    /// Number of `<ArchiveTimeStamp>` elements found (XAdES 1.3.2 or 1.4.1).
+    pub archive_timestamps_count: usize,
+}
+
+#[derive(Default)]
+pub(super) struct EmbeddedLtvEvidence {
+    pub(super) certificates: Vec<Vec<u8>>,
+    pub(super) crls: Vec<Vec<u8>>,
+    pub(super) ocsp_responses: Vec<Vec<u8>>,
+}
+
+impl EmbeddedLtvEvidence {
+    pub(super) fn is_empty(&self) -> bool {
+        self.certificates.is_empty() && self.crls.is_empty() && self.ocsp_responses.is_empty()
+    }
+}
 
 struct BindingProperty<'a> {
     qualifying: NodeId,
@@ -273,4 +305,221 @@ impl C14nSink for SignatureValueSink {
             self.bytes.extend_from_slice(bytes);
         }
     }
+}
+
+fn is_xades_element(doc: &Document<'_>, node: NodeId, local_name: &str) -> bool {
+    let Some(elem) = doc.element(node) else {
+        return false;
+    };
+    elem.name
+        .namespace_uri
+        .as_deref()
+        .is_some_and(|ns| XADES_NAMESPACES.contains(&ns) && elem.matches_name_ns(ns, local_name))
+}
+
+fn collect_certificate_values(
+    doc: &Document<'_>,
+    container: NodeId,
+    evidence: &mut EmbeddedLtvEvidence,
+    total_bytes: &mut usize,
+    count: &mut usize,
+) {
+    for node in child_elements(doc, container) {
+        if !is_xades_element(doc, node, "EncapsulatedX509Certificate") {
+            continue;
+        }
+        *count += 1;
+        if evidence.certificates.len() >= MAX_TRUST_INPUTS_PER_TYPE {
+            continue;
+        }
+        if let Ok(der) = decode_base64(doc, node, MAX_CERTIFICATE_BYTES.saturating_mul(2))
+            && der.len() <= MAX_CERTIFICATE_BYTES
+            && total_bytes.saturating_add(der.len()) <= MAX_TOTAL_TRUST_INPUT_BYTES
+            && !evidence
+                .certificates
+                .iter()
+                .any(|existing| existing == &der)
+        {
+            *total_bytes = total_bytes.saturating_add(der.len());
+            evidence.certificates.push(der);
+        }
+    }
+}
+
+fn collect_revocation_values(
+    doc: &Document<'_>,
+    container: NodeId,
+    evidence: &mut EmbeddedLtvEvidence,
+    total_bytes: &mut usize,
+    crl_count: &mut usize,
+    ocsp_count: &mut usize,
+) {
+    let max_b64 = MAX_REVOCATION_EVIDENCE_BYTES.saturating_mul(2);
+    for section in child_elements(doc, container) {
+        if is_xades_element(doc, section, "CRLValues") {
+            for item in child_elements(doc, section) {
+                if !is_xades_element(doc, item, "EncapsulatedCRLValue") {
+                    continue;
+                }
+                *crl_count += 1;
+                if evidence.crls.len() >= MAX_TRUST_INPUTS_PER_TYPE {
+                    continue;
+                }
+                if let Ok(der) = decode_base64(doc, item, max_b64)
+                    && der.len() <= MAX_REVOCATION_EVIDENCE_BYTES
+                    && total_bytes.saturating_add(der.len()) <= MAX_TOTAL_TRUST_INPUT_BYTES
+                    && !evidence.crls.iter().any(|existing| existing == &der)
+                {
+                    *total_bytes = total_bytes.saturating_add(der.len());
+                    evidence.crls.push(der);
+                }
+            }
+        } else if is_xades_element(doc, section, "OCSPValues") {
+            for item in child_elements(doc, section) {
+                if !is_xades_element(doc, item, "EncapsulatedOCSPValue") {
+                    continue;
+                }
+                *ocsp_count += 1;
+                if evidence.ocsp_responses.len() >= MAX_TRUST_INPUTS_PER_TYPE {
+                    continue;
+                }
+                if let Ok(der) = decode_base64(doc, item, max_b64)
+                    && der.len() <= MAX_REVOCATION_EVIDENCE_BYTES
+                    && total_bytes.saturating_add(der.len()) <= MAX_TOTAL_TRUST_INPUT_BYTES
+                    && !evidence
+                        .ocsp_responses
+                        .iter()
+                        .any(|existing| existing == &der)
+                {
+                    *total_bytes = total_bytes.saturating_add(der.len());
+                    evidence.ocsp_responses.push(der);
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn extract_ltv(
+    doc: &Document<'_>,
+    signature: NodeId,
+) -> (Option<XadesLtvInfo>, EmbeddedLtvEvidence) {
+    let mut evidence = EmbeddedLtvEvidence::default();
+    let mut total_bytes = 0usize;
+    let mut has_qualifying = false;
+    let mut has_signed_properties = false;
+    let mut has_signature_timestamp = false;
+    let mut has_complete_refs = false;
+    let mut certificate_values_count = 0usize;
+    let mut crl_values_count = 0usize;
+    let mut ocsp_values_count = 0usize;
+    let mut archive_timestamps_count = 0usize;
+
+    let signature_id = attr(doc, signature, "Id");
+
+    for (qualifying, ns) in qualifying_properties(doc, signature) {
+        if let Some(target_attr) = attr(doc, qualifying, "Target") {
+            let target = target_attr
+                .strip_prefix('#')
+                .and_then(|fragment| percent_decode_str(fragment).decode_utf8().ok());
+            if signature_id.is_some() && target.as_deref() != signature_id {
+                continue;
+            }
+        }
+        has_qualifying = true;
+        if !doc
+            .child_elements_by_name_ns(qualifying, ns, "SignedProperties")
+            .is_empty()
+        {
+            has_signed_properties = true;
+        }
+        for unsigned in doc.child_elements_by_name_ns(qualifying, ns, "UnsignedProperties") {
+            for props in doc.child_elements_by_name_ns(unsigned, ns, "UnsignedSignatureProperties")
+            {
+                for child in child_elements(doc, props) {
+                    if is_xades_element(doc, child, "SignatureTimeStamp") {
+                        has_signature_timestamp = true;
+                    } else if is_xades_element(doc, child, "CompleteCertificateRefs")
+                        || is_xades_element(doc, child, "CompleteCertificateRefsV2")
+                        || is_xades_element(doc, child, "CompleteRevocationRefs")
+                        || is_xades_element(doc, child, "CompleteRevocationRefsV2")
+                    {
+                        has_complete_refs = true;
+                    } else if is_xades_element(doc, child, "CertificateValues")
+                        || is_xades_element(doc, child, "AttrAuthoritiesCertValues")
+                    {
+                        collect_certificate_values(
+                            doc,
+                            child,
+                            &mut evidence,
+                            &mut total_bytes,
+                            &mut certificate_values_count,
+                        );
+                    } else if is_xades_element(doc, child, "RevocationValues")
+                        || is_xades_element(doc, child, "AttributeRevocationValues")
+                    {
+                        collect_revocation_values(
+                            doc,
+                            child,
+                            &mut evidence,
+                            &mut total_bytes,
+                            &mut crl_values_count,
+                            &mut ocsp_values_count,
+                        );
+                    } else if is_xades_element(doc, child, "TimeStampValidationData") {
+                        for nested in child_elements(doc, child) {
+                            if is_xades_element(doc, nested, "CertificateValues") {
+                                collect_certificate_values(
+                                    doc,
+                                    nested,
+                                    &mut evidence,
+                                    &mut total_bytes,
+                                    &mut certificate_values_count,
+                                );
+                            } else if is_xades_element(doc, nested, "RevocationValues") {
+                                collect_revocation_values(
+                                    doc,
+                                    nested,
+                                    &mut evidence,
+                                    &mut total_bytes,
+                                    &mut crl_values_count,
+                                    &mut ocsp_values_count,
+                                );
+                            }
+                        }
+                    } else if is_xades_element(doc, child, "ArchiveTimeStamp") {
+                        archive_timestamps_count += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    if !has_qualifying {
+        return (None, evidence);
+    }
+
+    let profile = if archive_timestamps_count > 0 {
+        "XAdES-A"
+    } else if certificate_values_count > 0 || crl_values_count > 0 || ocsp_values_count > 0 {
+        "XAdES-XL"
+    } else if has_complete_refs {
+        "XAdES-C"
+    } else if has_signature_timestamp {
+        "XAdES-T"
+    } else if has_signed_properties {
+        "XAdES-B"
+    } else {
+        return (None, evidence);
+    };
+
+    (
+        Some(XadesLtvInfo {
+            profile: profile.to_owned(),
+            certificate_values_count,
+            crl_values_count,
+            ocsp_values_count,
+            archive_timestamps_count,
+        }),
+        evidence,
+    )
 }

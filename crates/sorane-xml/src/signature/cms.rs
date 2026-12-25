@@ -2,6 +2,8 @@
 
 //! CMS signed attributes and certificate selection shared by RFC 3161 and PDF.
 
+use std::ops::Deref;
+
 use certval::{PkiEnvironment, util::verify_signature_message_rust_crypto};
 use cms::{
     cert::CertificateChoices,
@@ -27,6 +29,8 @@ use super::{
 };
 
 pub(super) const MAX_CMS_BYTES: usize = 1024 * 1024;
+const MAX_ASN1_DEPTH: usize = 32;
+const MAX_ASN1_NODES: usize = 16_384;
 const SIGNED_DATA: ObjectIdentifier = oid("1.2.840.113549.1.7.2");
 const CONTENT_TYPE: ObjectIdentifier = oid("1.2.840.113549.1.9.3");
 const MESSAGE_DIGEST: ObjectIdentifier = oid("1.2.840.113549.1.9.4");
@@ -37,9 +41,11 @@ const SHA256: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.1");
 const SHA384: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.2");
 const SHA512: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.3");
 const RSA: ObjectIdentifier = oid("1.2.840.113549.1.1.1");
+const RSASSA_PSS: ObjectIdentifier = oid("1.2.840.113549.1.1.10");
 const RSA_SHA256: ObjectIdentifier = oid("1.2.840.113549.1.1.11");
 const RSA_SHA384: ObjectIdentifier = oid("1.2.840.113549.1.1.12");
 const RSA_SHA512: ObjectIdentifier = oid("1.2.840.113549.1.1.13");
+const EC_PUBLIC_KEY: ObjectIdentifier = oid("1.2.840.10045.2.1");
 const ECDSA_SHA256: ObjectIdentifier = oid("1.2.840.10045.4.3.2");
 const ECDSA_SHA384: ObjectIdentifier = oid("1.2.840.10045.4.3.3");
 const ECDSA_SHA512: ObjectIdentifier = oid("1.2.840.10045.4.3.4");
@@ -48,25 +54,84 @@ pub(super) const fn oid(s: &str) -> ObjectIdentifier {
     ObjectIdentifier::new_unwrap(s)
 }
 
-pub(super) fn decode_signed_data(bytes: &[u8], padded: bool) -> Result<SignedData, SignatureCheck> {
+/// Decoded CMS `SignedData` plus any preserved raw `signedAttrs` encodings (with the
+/// outer `[0]` IMPLICIT tag replaced by `SET OF` `0x31`) needed when the signer signed
+/// non-canonically ordered attributes.
+pub(super) struct DecodedSignedData {
+    pub data: SignedData,
+    raw_signed_attrs: Vec<Vec<u8>>,
+}
+
+impl Deref for DecodedSignedData {
+    type Target = SignedData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
+}
+
+pub(super) fn decode_signed_data(
+    bytes: &[u8],
+    padded: bool,
+) -> Result<DecodedSignedData, SignatureCheck> {
     if bytes.len() > MAX_CMS_BYTES {
         return Err(unsupported("CMS input exceeds the size limit"));
     }
-    let mut reader = SliceReader::new(bytes).map_err(|_| malformed())?;
-    let info = ContentInfo::decode(&mut reader).map_err(|_| malformed())?;
-    let padding = reader
-        .read_slice(reader.remaining_len())
-        .map_err(|_| malformed())?;
+
+    // Fast path: strict DER ContentInfo.
+    if let Some((info, used)) = try_decode_strict_content_info(bytes) {
+        let padding = &bytes[used..];
+        if (!padded && !padding.is_empty()) || padding.iter().any(|&byte| byte != 0) {
+            return Err(malformed());
+        }
+        if info.content_type != SIGNED_DATA {
+            return Err(unsupported("expected CMS SignedData"));
+        }
+        if let Ok(data) = info.content.decode_as::<SignedData>() {
+            check_cert_count(&data)?;
+            let raw_signed_attrs = extract_raw_signed_attrs(&bytes[..used]);
+            return Ok(DecodedSignedData {
+                data,
+                raw_signed_attrs,
+            });
+        }
+    }
+
+    // Fallback path: bounded BER-to-DER normalization (converts indefinite-length
+    // encodings and constructed OCTET STRINGs to definite-length DER while keeping
+    // primitive/certificate payloads intact).
+    let (der_bytes, consumed) = normalize_ber_content_info(bytes)?;
+    let padding = &bytes[consumed..];
     if (!padded && !padding.is_empty()) || padding.iter().any(|&byte| byte != 0) {
+        return Err(malformed());
+    }
+    let mut reader = SliceReader::new(&der_bytes).map_err(|_| malformed())?;
+    let info = ContentInfo::decode(&mut reader).map_err(|_| malformed())?;
+    if !reader.is_finished() {
         return Err(malformed());
     }
     if info.content_type != SIGNED_DATA {
         return Err(unsupported("expected CMS SignedData"));
     }
     let data: SignedData = info.content.decode_as().map_err(|_| malformed())?;
-    if data.to_der().map_err(|_| malformed())? != info.content.to_der().map_err(|_| malformed())? {
-        return Err(malformed());
-    }
+    check_cert_count(&data)?;
+    let raw_signed_attrs = extract_raw_signed_attrs(&der_bytes);
+    Ok(DecodedSignedData {
+        data,
+        raw_signed_attrs,
+    })
+}
+
+fn try_decode_strict_content_info(bytes: &[u8]) -> Option<(ContentInfo, usize)> {
+    let mut reader = SliceReader::new(bytes).ok()?;
+    let info = ContentInfo::decode(&mut reader).ok()?;
+    let used = bytes
+        .len()
+        .checked_sub(reader.remaining_len().try_into().ok()?)?;
+    Some((info, used))
+}
+
+fn check_cert_count(data: &SignedData) -> Result<(), SignatureCheck> {
     if data
         .certificates
         .as_ref()
@@ -74,7 +139,270 @@ pub(super) fn decode_signed_data(bytes: &[u8], padded: bool) -> Result<SignedDat
     {
         return Err(unsupported("too many embedded CMS certificates"));
     }
-    Ok(data)
+    Ok(())
+}
+
+struct BerBudget {
+    nodes: usize,
+}
+
+impl BerBudget {
+    fn step(&mut self) -> Result<(), SignatureCheck> {
+        self.nodes += 1;
+        if self.nodes > MAX_ASN1_NODES {
+            return Err(unsupported("CMS ASN.1 structure exceeds node limit"));
+        }
+        Ok(())
+    }
+}
+
+fn parse_ber_tag(input: &[u8]) -> Result<(&[u8], bool, usize), SignatureCheck> {
+    let &first = input.first().ok_or_else(malformed)?;
+    let constructed = (first & 0x20) != 0;
+    if (first & 0x1f) != 0x1f {
+        return Ok((&input[..1], constructed, 1));
+    }
+    let mut idx = 1usize;
+    while idx < input.len() && idx < 5 {
+        let byte = input[idx];
+        idx += 1;
+        if (byte & 0x80) == 0 {
+            return Ok((&input[..idx], constructed, idx));
+        }
+    }
+    Err(malformed())
+}
+
+fn encode_der_length(len: usize, out: &mut Vec<u8>) {
+    if len < 0x80 {
+        out.push(len as u8);
+    } else if len <= 0xff {
+        out.push(0x81);
+        out.push(len as u8);
+    } else if len <= 0xffff {
+        out.push(0x82);
+        out.extend_from_slice(&(len as u16).to_be_bytes());
+    } else if len <= 0xff_ffff {
+        out.push(0x83);
+        let bytes = (len as u32).to_be_bytes();
+        out.extend_from_slice(&bytes[1..]);
+    } else {
+        out.push(0x84);
+        out.extend_from_slice(&(len as u32).to_be_bytes());
+    }
+}
+
+fn encode_der_tlv(tag: &[u8], body: &[u8]) -> Result<Vec<u8>, SignatureCheck> {
+    if tag.len().saturating_add(5).saturating_add(body.len()) > MAX_CMS_BYTES {
+        return Err(unsupported("CMS input exceeds the size limit"));
+    }
+    let mut out = Vec::with_capacity(tag.len() + 5 + body.len());
+    out.extend_from_slice(tag);
+    encode_der_length(body.len(), &mut out);
+    out.extend_from_slice(body);
+    Ok(out)
+}
+
+fn normalize_ber_content_info(input: &[u8]) -> Result<(Vec<u8>, usize), SignatureCheck> {
+    let mut budget = BerBudget { nodes: 0 };
+    normalize_ber_tlv(input, 0, &mut budget)
+}
+
+fn normalize_ber_tlv(
+    input: &[u8],
+    depth: usize,
+    budget: &mut BerBudget,
+) -> Result<(Vec<u8>, usize), SignatureCheck> {
+    if depth > MAX_ASN1_DEPTH {
+        return Err(unsupported("CMS ASN.1 nesting exceeds depth limit"));
+    }
+    budget.step()?;
+    let (tag, constructed, tag_len) = parse_ber_tag(input)?;
+    let rest = &input[tag_len..];
+    let &len_byte = rest.first().ok_or_else(malformed)?;
+
+    if len_byte == 0x80 {
+        // Indefinite length is only valid for constructed encodings.
+        if !constructed {
+            return Err(malformed());
+        }
+        let mut pos = tag_len + 1;
+        let mut body = Vec::new();
+        loop {
+            if pos + 2 > input.len() {
+                return Err(malformed());
+            }
+            if input[pos] == 0x00 && input[pos + 1] == 0x00 {
+                pos += 2;
+                break;
+            }
+            let (child, child_consumed) = normalize_ber_tlv(&input[pos..], depth + 1, budget)?;
+            if body.len().saturating_add(child.len()) > MAX_CMS_BYTES {
+                return Err(unsupported("CMS input exceeds the size limit"));
+            }
+            if tag == [0x24] {
+                append_octet_string_payload(&child, &mut body)?;
+            } else {
+                body.extend_from_slice(&child);
+            }
+            pos += child_consumed;
+        }
+        let out_tag = if tag == [0x24] { &[0x04u8][..] } else { tag };
+        return Ok((encode_der_tlv(out_tag, &body)?, pos));
+    }
+
+    let (body_len, header_len) = if len_byte < 0x80 {
+        (len_byte as usize, tag_len + 1)
+    } else {
+        let count = (len_byte & 0x7f) as usize;
+        if count == 0 || count > 4 || rest.len() < 1 + count {
+            return Err(malformed());
+        }
+        let mut val = 0usize;
+        for &b in &rest[1..1 + count] {
+            val = (val << 8) | (b as usize);
+        }
+        (val, tag_len + 1 + count)
+    };
+
+    let end = header_len.checked_add(body_len).ok_or_else(malformed)?;
+    if end > input.len() {
+        return Err(malformed());
+    }
+    let content = &input[header_len..end];
+
+    if !constructed {
+        // Keep primitive payloads verbatim (only ensure minimal DER length encoding).
+        let is_minimal = is_minimal_der_length(len_byte, body_len);
+        if is_minimal {
+            return Ok((input[..end].to_vec(), end));
+        }
+        return Ok((encode_der_tlv(tag, content)?, end));
+    }
+
+    let mut pos = 0usize;
+    let mut body = Vec::with_capacity(content.len());
+    while pos < content.len() {
+        let (child, child_consumed) = normalize_ber_tlv(&content[pos..], depth + 1, budget)?;
+        if body.len().saturating_add(child.len()) > MAX_CMS_BYTES {
+            return Err(unsupported("CMS input exceeds the size limit"));
+        }
+        if tag == [0x24] {
+            append_octet_string_payload(&child, &mut body)?;
+        } else {
+            body.extend_from_slice(&child);
+        }
+        pos += child_consumed;
+    }
+    let out_tag = if tag == [0x24] { &[0x04u8][..] } else { tag };
+    Ok((encode_der_tlv(out_tag, &body)?, end))
+}
+
+fn is_minimal_der_length(len_byte: u8, body_len: usize) -> bool {
+    if body_len < 0x80 {
+        len_byte == body_len as u8
+    } else if body_len <= 0xff {
+        len_byte == 0x81
+    } else if body_len <= 0xffff {
+        len_byte == 0x82
+    } else if body_len <= 0xff_ffff {
+        len_byte == 0x83
+    } else {
+        len_byte == 0x84
+    }
+}
+
+fn append_octet_string_payload(tlv: &[u8], out: &mut Vec<u8>) -> Result<(), SignatureCheck> {
+    let (tag, body, consumed) = split_der_tlv(tlv).ok_or_else(malformed)?;
+    if tag != [0x04] || consumed != tlv.len() {
+        return Err(malformed());
+    }
+    if out.len().saturating_add(body.len()) > MAX_CMS_BYTES {
+        return Err(unsupported("CMS input exceeds the size limit"));
+    }
+    out.extend_from_slice(body);
+    Ok(())
+}
+
+fn split_der_tlv(input: &[u8]) -> Option<(&[u8], &[u8], usize)> {
+    let (tag, _, tag_len) = parse_ber_tag(input).ok()?;
+    let rest = &input[tag_len..];
+    let &len_byte = rest.first()?;
+    let (body_len, header_len) = if len_byte < 0x80 {
+        (len_byte as usize, tag_len + 1)
+    } else {
+        let count = (len_byte & 0x7f) as usize;
+        if count == 0 || count > 4 || rest.len() < 1 + count {
+            return None;
+        }
+        let mut val = 0usize;
+        for &b in &rest[1..1 + count] {
+            val = (val << 8) | (b as usize);
+        }
+        (val, tag_len + 1 + count)
+    };
+    let end = header_len.checked_add(body_len)?;
+    if end > input.len() {
+        return None;
+    }
+    Some((tag, &input[header_len..end], end))
+}
+
+fn iter_der_children(mut body: &[u8]) -> Option<Vec<(&[u8], &[u8])>> {
+    let mut children = Vec::new();
+    while !body.is_empty() {
+        let (tag, child_body, consumed) = split_der_tlv(body)?;
+        children.push((tag, child_body));
+        body = &body[consumed..];
+    }
+    Some(children)
+}
+
+/// Extract each `SignerInfo`'s original `signedAttrs` bytes with the `[0]` IMPLICIT tag
+/// replaced by `SET OF` (`0x31`), preserving original attribute order for fallback verification.
+fn extract_raw_signed_attrs(der_content_info: &[u8]) -> Vec<Vec<u8>> {
+    let mut result = Vec::new();
+    let Some((ci_tag, ci_body, _)) = split_der_tlv(der_content_info) else {
+        return result;
+    };
+    if ci_tag != [0x30] {
+        return result;
+    }
+    let Some(ci_children) = iter_der_children(ci_body) else {
+        return result;
+    };
+    let Some((_, explicit_content)) = ci_children.get(1).filter(|(tag, _)| *tag == [0xa0]) else {
+        return result;
+    };
+    let Some((sd_tag, sd_body, _)) = split_der_tlv(explicit_content) else {
+        return result;
+    };
+    if sd_tag != [0x30] {
+        return result;
+    }
+    let Some(sd_children) = iter_der_children(sd_body) else {
+        return result;
+    };
+    let Some((_, signer_infos_body)) = sd_children.last().filter(|(tag, _)| *tag == [0x31]) else {
+        return result;
+    };
+    let Some(signer_infos) = iter_der_children(signer_infos_body) else {
+        return result;
+    };
+    for (si_tag, si_body) in signer_infos {
+        if si_tag != [0x30] {
+            continue;
+        }
+        let Some(si_fields) = iter_der_children(si_body) else {
+            continue;
+        };
+        if let Some((_, attrs_body)) = si_fields.get(3).filter(|(tag, _)| *tag == [0xa0])
+            && let Ok(encoded) = encode_der_tlv(&[0x31], attrs_body)
+        {
+            result.push(encoded);
+        }
+    }
+    result
 }
 
 #[derive(Sequence)]
@@ -92,15 +420,18 @@ pub(super) struct VerifiedSigner<'a> {
 }
 
 pub(super) fn verify_signer<'a>(
-    data: &'a SignedData,
+    decoded: &'a DecodedSignedData,
     signer: &SignerInfo,
     content: &[&[u8]],
 ) -> Result<VerifiedSigner<'a>, SignatureCheck> {
-    let version = match signer.sid {
-        SignerIdentifier::IssuerAndSerialNumber(_) => CmsVersion::V1,
-        SignerIdentifier::SubjectKeyIdentifier(_) => CmsVersion::V3,
+    let data = &decoded.data;
+    let valid_version = match signer.sid {
+        SignerIdentifier::IssuerAndSerialNumber(_) => {
+            matches!(signer.version, CmsVersion::V1 | CmsVersion::V3)
+        }
+        SignerIdentifier::SubjectKeyIdentifier(_) => signer.version == CmsVersion::V3,
     };
-    if signer.version != version
+    if !valid_version
         || !null_or_absent(&signer.digest_alg)
         || !data
             .digest_algorithms
@@ -171,7 +502,23 @@ pub(super) fn verify_signer<'a>(
     }
     let cert = cert.ok_or_else(|| unavailable("CMS signing certificate is missing"))?;
     let certificate = certificate_der(cert)?;
-    verify_signature(signer, cert, &attrs.to_der().map_err(|_| malformed())?)?;
+    let der_attrs = attrs.to_der().map_err(|_| malformed())?;
+    match verify_signature(signer, cert, &der_attrs) {
+        Ok(()) => {}
+        Err(SignatureCheck::Mismatch) => {
+            let mut matched_raw = false;
+            for raw in &decoded.raw_signed_attrs {
+                if raw != &der_attrs && verify_signature(signer, cert, raw).is_ok() {
+                    matched_raw = true;
+                    break;
+                }
+            }
+            if !matched_raw {
+                return Err(SignatureCheck::Mismatch);
+            }
+        }
+        Err(other) => return Err(other),
+    }
     let has_certificate_binding = certificate_binding(attrs, cert, &certificate)?;
 
     Ok(VerifiedSigner {
@@ -192,6 +539,14 @@ pub(super) fn attribute(
         Some(attr) if matches.next().is_none() && attr.values.len() == 1 => Ok(attr.values.get(0)),
         Some(_) => Err(malformed()),
     }
+}
+
+pub(super) fn attribute_values(attrs: &Attributes, oid: ObjectIdentifier) -> Vec<&Any> {
+    attrs
+        .iter()
+        .filter(|attribute| attribute.oid == oid)
+        .flat_map(|attribute| attribute.values.iter())
+        .collect()
 }
 
 fn certificate_der(cert: &Certificate) -> Result<Vec<u8>, SignatureCheck> {
@@ -281,12 +636,22 @@ fn verify_signature(
         _ => return Err(unsupported("CMS digest algorithm")),
     };
     let mut algorithm = signature.clone();
-    if signature.oid == RSA || signature.oid == expected.0 {
+    if signature.oid == RSASSA_PSS {
+        if signature.parameters.is_none() {
+            return Err(malformed());
+        }
+    } else if signature.oid == RSA || signature.oid == expected.0 {
         if !null_or_absent(signature) {
             return Err(malformed());
         }
         algorithm.oid = expected.0;
-    } else if signature.oid != expected.1 || signature.parameters.is_some() {
+    } else if signature.oid == EC_PUBLIC_KEY || signature.oid == expected.1 {
+        if !null_or_absent(signature) {
+            return Err(malformed());
+        }
+        algorithm.oid = expected.1;
+        algorithm.parameters = None;
+    } else {
         return Err(unsupported("CMS signature algorithm or parameters"));
     }
     let signature = BitString::from_bytes(signer.signature.as_bytes()).map_err(|_| malformed())?;
@@ -327,31 +692,32 @@ fn certificate_binding(
     cert: &Certificate,
     der: &[u8],
 ) -> Result<bool, SignatureCheck> {
-    if attribute(attrs, SIGNING_CERTIFICATE)?.is_some() {
-        return Err(unsupported("legacy CMS signing certificate binding"));
+    if let Some(value) = attribute(attrs, SIGNING_CERTIFICATE_V2)? {
+        let binding: SigningCertificateV2 = value.decode_as().map_err(|_| malformed())?;
+        let id = binding.certs.first().ok_or_else(malformed)?;
+        let algorithm = match &id.algorithm {
+            Some(algorithm) if null_or_absent(algorithm) => algorithm.oid,
+            Some(_) => return Err(malformed()),
+            None => SHA256,
+        };
+        let tbs = cert.tbs_certificate();
+        if id.hash.as_bytes() != digest(algorithm, &[der])?
+            || id.issuer.as_ref().is_some_and(|issuer| {
+                &issuer.serial != tbs.serial_number()
+                    || !issuer.issuer.iter().any(
+                        |name| matches!(name, GeneralName::DirectoryName(name) if name == tbs.issuer()),
+                    )
+            })
+        {
+            return Err(SignatureCheck::Mismatch);
+        }
+        return Ok(true);
     }
-    let Some(value) = attribute(attrs, SIGNING_CERTIFICATE_V2)? else {
-        return Ok(false);
-    };
-    let binding: SigningCertificateV2 = value.decode_as().map_err(|_| malformed())?;
-    let id = binding.certs.first().ok_or_else(malformed)?;
-    let algorithm = match &id.algorithm {
-        Some(algorithm) if null_or_absent(algorithm) => algorithm.oid,
-        Some(_) => return Err(malformed()),
-        None => SHA256,
-    };
-    let tbs = cert.tbs_certificate();
-    if id.hash.as_bytes() != digest(algorithm, &[der])?
-        || id.issuer.as_ref().is_some_and(|issuer| {
-            &issuer.serial != tbs.serial_number()
-                || !issuer.issuer.iter().any(
-                    |name| matches!(name, GeneralName::DirectoryName(name) if name == tbs.issuer()),
-                )
-        })
-    {
-        return Err(SignatureCheck::Mismatch);
-    }
-    Ok(true)
+    // Legacy SHA-1 signingCertificate (v1) alone does not establish a strong SHA-2
+    // certificate binding, so return false rather than rejecting valid adbe.pkcs7.detached
+    // signatures that carry it for backward compatibility.
+    let _ = attribute(attrs, SIGNING_CERTIFICATE)?;
+    Ok(false)
 }
 
 pub(super) fn null_or_absent(algorithm: &AlgorithmIdentifierOwned) -> bool {

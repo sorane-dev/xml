@@ -383,6 +383,9 @@ p { margin: 0; }
   outline-offset: -8px;
   background: var(--color-key-50);
 }
+.stage[data-drag] iframe {
+  pointer-events: none;
+}
 .stage[data-drag] .empty-card {
   border-color: var(--accent);
   background: var(--color-key-50);

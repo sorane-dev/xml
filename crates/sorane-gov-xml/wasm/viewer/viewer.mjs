@@ -366,7 +366,7 @@ async function verificationInput(file, time) {
   const activePresets = activeTrustPresets(publicTrust);
   const presetAnchors = activePresets.flatMap((preset) => preset.anchors ?? []);
   const presetIntermediates = activePresets.flatMap((preset) => preset.intermediates ?? []);
-  const kind = kindOf(new Uint8Array(await file.slice(0, 5).arrayBuffer()));
+  const kind = kindOf(new Uint8Array(await file.slice(0, 1024).arrayBuffer()));
   if (!file.size || file.size > FILE_SIZE_LIMITS[kind]) {
     throw new Error(file.size ? `ファイルの上限は ${FILE_SIZE_LIMITS[kind] / VIEWER_MIB} MiB です。` : "ファイルが空です。");
   }
@@ -446,6 +446,7 @@ async function verify() {
         hasPreview = true;
       }
       if (result.verificationError) {
+        setDetails(true);
         setStatus("署名検証を実行できませんでした。", true);
       } else if (result.verificationSkipped) {
         setStatus("署名検証を省略し、プレビューを表示しました。", true);
@@ -504,7 +505,7 @@ function renderDisarmResult(disarm) {
 
 async function disarmCurrentDocument(profile = $("disarm-profile")?.value || "gov_document") {
   if (!currentFile) throw new Error("文書が開かれていません。");
-  const kind = currentKind || kindOf(new Uint8Array(await currentFile.slice(0, 5).arrayBuffer()));
+  const kind = currentKind || kindOf(new Uint8Array(await currentFile.slice(0, 1024).arrayBuffer()));
   if (kind === "pdf") throw new Error("PDF形式はCDR再構築の対象外です（XML / SVG / ZIP に対応しています）。");
   if ($("disarm-profile")) $("disarm-profile").value = profile;
 
@@ -684,6 +685,18 @@ $("preview-frame").addEventListener("load", () => {
       setStatus(`ZIP内の「${targetPath}」はプレビューに表示できません。`);
     }
   });
+  doc.addEventListener("dragenter", (event) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    drop.dataset.drag = "";
+  });
+  doc.addEventListener("dragover", (event) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    drop.dataset.drag = "";
+  });
+  doc.addEventListener("drop", handleFileDrop);
   applyPrintFit(frame);
 });
 
@@ -702,28 +715,45 @@ $("print-document").addEventListener("click", () => {
 });
 
 const drop = $("drop-zone");
-drop.addEventListener("dragenter", (event) => {
-  event.preventDefault();
-  if (++dragDepth === 1) drop.dataset.drag = "";
-});
-drop.addEventListener("dragleave", () => {
-  if (--dragDepth <= 0) delete drop.dataset.drag;
-});
-document.addEventListener("dragover", (event) => {
-  if (event.dataTransfer.types.includes("Files")) event.preventDefault();
-});
-document.addEventListener("drop", async (event) => {
-  if (!event.dataTransfer?.files?.length && !event.dataTransfer?.items?.length) return;
-  event.preventDefault();
+function hasDraggedFiles(event) {
+  const typesList = event.dataTransfer?.types;
+  return Boolean(typesList && Array.from(typesList).includes("Files"));
+}
+function resetDragState() {
   dragDepth = 0;
   delete drop.dataset.drag;
+}
+async function handleFileDrop(event) {
+  if (!event.dataTransfer?.files?.length && !event.dataTransfer?.items?.length) return;
+  event.preventDefault();
+  resetDragState();
   try {
     const entries = await collectDroppedEntries(event.dataTransfer);
     await openFileEntries(entries);
   } catch (error) {
     setStatus(`ファイルの読み込みに失敗しました: ${error instanceof Error ? error.message : String(error)}`);
   }
+}
+document.addEventListener("dragenter", (event) => {
+  if (!hasDraggedFiles(event)) return;
+  event.preventDefault();
+  if (++dragDepth === 1) drop.dataset.drag = "";
 });
+document.addEventListener("dragleave", () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) delete drop.dataset.drag;
+});
+document.addEventListener("dragover", (event) => {
+  if (!hasDraggedFiles(event)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  drop.dataset.drag = "";
+});
+document.addEventListener("drop", handleFileDrop);
+document.addEventListener("dragend", resetDragState);
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("blur", resetDragState);
+}
 
 const cdrForm = $("cdr-disarm-form");
 if (cdrForm) {

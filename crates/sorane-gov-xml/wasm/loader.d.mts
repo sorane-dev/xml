@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// Generated from scripts/sync-wasm-loaders.mjs — do not edit by hand.
 
 export type GovXmlVariant = "full" | "compact";
 
@@ -24,9 +25,8 @@ export interface DisarmRequestOptions {
   profile?: DisarmProfile;
   include_output_base64?: boolean;
   include_sarif?: boolean;
-  max_bytes?: number;
-  max_nodes?: number;
-  allow_safe_local_stylesheet_pi?: boolean;
+  preserve_comments?: boolean;
+  allow_local_xslt_pi?: boolean;
   allow_nested_zip?: boolean;
 }
 
@@ -40,14 +40,15 @@ export function disarmDocumentJson(
 ): Promise<string>;
 
 export interface ProcessDocumentPipelineOptions {
-  profile?: DisarmProfile;
-  include_document?: boolean;
+  disarm?: boolean;
+  disarm_profile?: DisarmProfile;
+  include_disarmed_base64?: boolean;
+  include_sarif?: boolean;
   include_markdown?: boolean;
   include_html?: boolean;
-  include_disarm?: boolean;
-  include_disarm_output_base64?: boolean;
-  include_sarif?: boolean;
+  include_ir?: boolean;
   max_bytes?: number;
+  max_depth?: number;
   max_nodes?: number;
 }
 
@@ -105,37 +106,37 @@ export function inspectXmlSvg(
   options?: InitGovXmlOptions,
 ): Promise<string>;
 
-export type GovXmlViewsInput =
+export type XmlViewsInput =
   | string
   | Record<string, unknown>
   | Array<Record<string, unknown>>;
 
 export function inspectXmlWithViewsJson(
   input: GovXmlInput,
-  views: GovXmlViewsInput,
+  views: XmlViewsInput,
   options?: InitGovXmlOptions,
 ): Promise<string>;
 
 export function inspectXmlWithViewsMarkdown(
   input: GovXmlInput,
-  views: GovXmlViewsInput,
+  views: XmlViewsInput,
   options?: InitGovXmlOptions,
 ): Promise<string>;
 
 export function inspectXmlWithViewsHtml(
   input: GovXmlInput,
-  views: GovXmlViewsInput,
+  views: XmlViewsInput,
   options?: InitGovXmlOptions,
 ): Promise<string>;
 
 export function inspectXmlWithViewsPrintableHtml(
   input: GovXmlInput,
-  views: GovXmlViewsInput,
+  views: XmlViewsInput,
   options?: InitGovXmlOptions,
 ): Promise<string>;
 
 export interface ListFormatsOptions extends InitGovXmlOptions {
-  views?: GovXmlViewsInput;
+  views?: XmlViewsInput;
 }
 
 export function listFormatsJson(
@@ -143,13 +144,13 @@ export function listFormatsJson(
 ): Promise<string>;
 
 export function validateViewJson(
-  views: GovXmlViewsInput,
+  views: XmlViewsInput,
   options?: InitGovXmlOptions,
 ): Promise<string>;
 
 export function matchViewsJson(
   input: GovXmlInput,
-  views: GovXmlViewsInput,
+  views: XmlViewsInput,
   options?: InitGovXmlOptions,
 ): Promise<string>;
 
@@ -162,7 +163,7 @@ export function renderXmlWithXslJson(
 export function renderXmlWithXslWithViewsJson(
   xmlInput: GovXmlInput,
   xslInput: GovXmlInput,
-  views: GovXmlViewsInput,
+  views: XmlViewsInput,
   options?: InitGovXmlOptions,
 ): Promise<string>;
 
@@ -173,6 +174,6 @@ export function renderPackageJson(
 
 export function renderPackageWithViewsJson(
   zipBytes: GovXmlInput,
-  views: GovXmlViewsInput,
+  views: XmlViewsInput,
   options?: InitGovXmlOptions,
 ): Promise<string>;

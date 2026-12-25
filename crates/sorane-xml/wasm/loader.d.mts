@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// Generated from scripts/sync-wasm-loaders.mjs — do not edit by hand.
 
 export type XmlVariant = "full" | "compact";
 
@@ -24,9 +25,8 @@ export interface DisarmRequestOptions {
   profile?: DisarmProfile;
   include_output_base64?: boolean;
   include_sarif?: boolean;
-  max_bytes?: number;
-  max_nodes?: number;
-  allow_safe_local_stylesheet_pi?: boolean;
+  preserve_comments?: boolean;
+  allow_local_xslt_pi?: boolean;
   allow_nested_zip?: boolean;
 }
 
@@ -40,14 +40,15 @@ export function disarmDocumentJson(
 ): Promise<string>;
 
 export interface ProcessDocumentPipelineOptions {
-  profile?: DisarmProfile;
-  include_document?: boolean;
+  disarm?: boolean;
+  disarm_profile?: DisarmProfile;
+  include_disarmed_base64?: boolean;
+  include_sarif?: boolean;
   include_markdown?: boolean;
   include_html?: boolean;
-  include_disarm?: boolean;
-  include_disarm_output_base64?: boolean;
-  include_sarif?: boolean;
+  include_ir?: boolean;
   max_bytes?: number;
+  max_depth?: number;
   max_nodes?: number;
 }
 

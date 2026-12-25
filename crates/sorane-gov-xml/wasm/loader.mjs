@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+// Generated from scripts/sync-wasm-loaders.mjs — do not edit by hand.
 
 const loaded = new Map();
 const textEncoder = new TextEncoder();
@@ -23,7 +24,7 @@ function toBytes(input) {
 
 /**
  * Initialize and cache the `@sorane/gov-xml` WebAssembly module.
- * Works seamlessly in both browsers (`fetch`) and Node.js (`file://`).
+ * Works in both browsers (`fetch`) and Node.js (`file://`).
  */
 export async function initGovXml(options = {}) {
   const variant = resolveVariant(options.variant);
@@ -164,7 +165,7 @@ export async function inspectXmlHtml(input, options = {}) {
 }
 
 /**
- * Inspect raw XML or ZIP bytes and return a standalone printable HTML document with print CSS.
+ * Inspect raw XML or ZIP bytes and return a standalone printable HTML document.
  */
 export async function inspectXmlPrintableHtml(input, options = {}) {
   const mod = await initGovXml(options);
@@ -186,8 +187,7 @@ function serializeViews(views) {
 }
 
 /**
- * Inspect raw XML or ZIP bytes with custom JSON view definitions (single object, array, or JSON string)
- * and return a JSON-serialized `GovDocument`.
+ * Inspect raw XML or ZIP bytes with custom JSON view definitions and return JSON.
  */
 export async function inspectXmlWithViewsJson(input, views, options = {}) {
   const mod = await initGovXml(options);

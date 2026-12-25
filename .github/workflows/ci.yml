@@ -123,6 +123,7 @@ jobs:
           else
             npx playwright install chromium --with-deps
           fi
+          node scripts/sync-wasm-loaders.mjs --check
           node scripts/test-viewer-assemble.mjs
           node scripts/test-viewer-webmcp.mjs
           node scripts/test-generate-sbom.mjs

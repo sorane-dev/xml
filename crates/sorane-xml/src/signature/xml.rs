@@ -476,6 +476,23 @@ struct SignatureCertificates {
     other: Vec<Vec<u8>>,
 }
 
+#[cfg(feature = "experimental-pqc")]
+fn xmldsig_pqc_oid(uri: &str) -> Option<x509_cert::der::asn1::ObjectIdentifier> {
+    // Experimental URIs from draft-eastlake-rfc9231bis-xmlsec-uris
+    match uri {
+        "http://www.w3.org/2026/08/xmldsig-more#ml-dsa-44" => Some(
+            x509_cert::der::asn1::ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3.17"),
+        ),
+        "http://www.w3.org/2026/08/xmldsig-more#ml-dsa-65" => Some(
+            x509_cert::der::asn1::ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3.18"),
+        ),
+        "http://www.w3.org/2026/08/xmldsig-more#ml-dsa-87" => Some(
+            x509_cert::der::asn1::ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3.19"),
+        ),
+        _ => None,
+    }
+}
+
 fn verify_signature_value(
     doc: &Document<'_>,
     signature: NodeId,
@@ -483,6 +500,16 @@ fn verify_signature_value(
     canonicalization: NodeId,
     method: NodeId,
 ) -> Result<SignatureCertificates, SignatureCheck> {
+    #[cfg(feature = "experimental-pqc")]
+    if let Some(uri) = attr(doc, method, "Algorithm")
+        && let Some(pqc_oid) = xmldsig_pqc_oid(uri)
+    {
+        if child_elements(doc, method).next().is_some() {
+            return Err(unsupported(format!("algorithm or parameters for {uri}")));
+        }
+        return verify_pqc_signature_value(doc, signature, signed_info, canonicalization, pqc_oid);
+    }
+
     require_algorithm(doc, method, RSA_SHA256)?;
     let (mode, prefixes) = canonicalization_parameters(doc, canonicalization)?;
     let value = required_child(doc, signature, "SignatureValue")?;
@@ -542,6 +569,85 @@ fn verify_signature_value(
         Err(SignatureCheck::Mismatch)
     } else {
         Err(unavailable("no usable embedded RSA certificate"))
+    }
+}
+
+#[cfg(feature = "experimental-pqc")]
+fn verify_pqc_signature_value(
+    doc: &Document<'_>,
+    signature: NodeId,
+    signed_info: NodeId,
+    canonicalization: NodeId,
+    pqc_oid: x509_cert::der::asn1::ObjectIdentifier,
+) -> Result<SignatureCertificates, SignatureCheck> {
+    use certval::PkiEnvironment;
+    use x509_cert::{der::asn1::BitString, spki::AlgorithmIdentifierOwned};
+
+    const MAX_PQC_SIGNATURE_TEXT_BYTES: usize = 8192;
+
+    let (mode, prefixes) = canonicalization_parameters(doc, canonicalization)?;
+    let value = required_child(doc, signature, "SignatureValue")?;
+    let bytes = decode_base64(doc, value, MAX_PQC_SIGNATURE_TEXT_BYTES)?;
+    let sig_bits =
+        BitString::from_bytes(&bytes).map_err(|_| unavailable("invalid PQC signature value"))?;
+    let key_info = required_child(doc, signature, "KeyInfo")?;
+    let certificates: Vec<_> = doc
+        .child_elements_by_name_ns(key_info, XMLDSIG_NS, "X509Data")
+        .into_iter()
+        .flat_map(|x509| doc.child_elements_by_name_ns(x509, XMLDSIG_NS, "X509Certificate"))
+        .take(MAX_CERTIFICATES + 1)
+        .collect();
+    if certificates.is_empty() || certificates.len() > MAX_CERTIFICATES {
+        return Err(unavailable(
+            "expected one to eight embedded X.509 certificates",
+        ));
+    }
+
+    let signed_info_bytes = canonical_bytes(
+        doc,
+        mode,
+        &NodeSet::tree_with_comments(signed_info, doc),
+        &prefixes,
+    )?;
+    let alg_id = AlgorithmIdentifierOwned {
+        oid: pqc_oid,
+        parameters: None,
+    };
+    let mut env = PkiEnvironment::new();
+    env.populate_5280_pki_environment();
+
+    let mut checked = false;
+    let mut result = SignatureCertificates::default();
+    for node in certificates {
+        let Ok(der) = decode_base64(doc, node, MAX_CERTIFICATE_TEXT_BYTES) else {
+            continue;
+        };
+        let Ok(cert) = Certificate::from_der(&der) else {
+            continue;
+        };
+        let spki = cert.tbs_certificate().subject_public_key_info();
+        let matching = if spki.algorithm.oid == pqc_oid && spki.algorithm.parameters.is_none() {
+            checked = true;
+            env.verify_signature_message(&env, &signed_info_bytes, &sig_bits, &alg_id, spki)
+                .is_ok()
+        } else {
+            false
+        };
+        let pool = if matching {
+            &mut result.matching
+        } else {
+            &mut result.other
+        };
+        if !pool.contains(&der) {
+            pool.push(der);
+        }
+    }
+    if !result.matching.is_empty() {
+        Ok(result)
+    } else if checked {
+        Err(SignatureCheck::Mismatch)
+    } else {
+        Err(unavailable("no usable embedded PQC certificate"))
     }
 }
 
@@ -795,6 +901,39 @@ impl C14nSink for DigestSink {
         self.bytes = self.bytes.saturating_add(bytes.len());
         if self.bytes <= MAX_C14N_BYTES {
             self.digest.update(bytes);
+        }
+    }
+}
+
+#[cfg(feature = "experimental-pqc")]
+fn canonical_bytes(
+    doc: &Document<'_>,
+    mode: C14nMode,
+    nodes: &NodeSet,
+    prefixes: &[String],
+) -> Result<Vec<u8>, SignatureCheck> {
+    let mut sink = BoundedBufferSink::default();
+    canonicalize_doc_to(doc, mode, Some(nodes), prefixes, &mut sink)
+        .map_err(|error| unavailable(format!("canonicalization failed: {error}")))?;
+    if sink.bytes > MAX_C14N_BYTES {
+        return Err(unavailable("canonicalized XML exceeds the size limit"));
+    }
+    Ok(sink.buf)
+}
+
+#[cfg(feature = "experimental-pqc")]
+#[derive(Default)]
+struct BoundedBufferSink {
+    buf: Vec<u8>,
+    bytes: usize,
+}
+
+#[cfg(feature = "experimental-pqc")]
+impl C14nSink for BoundedBufferSink {
+    fn write(&mut self, bytes: &[u8]) {
+        self.bytes = self.bytes.saturating_add(bytes.len());
+        if self.bytes <= MAX_C14N_BYTES {
+            self.buf.extend_from_slice(bytes);
         }
     }
 }

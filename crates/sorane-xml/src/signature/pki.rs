@@ -648,6 +648,21 @@ fn check_signing_certificate(
     if usage.is_some_and(|(_, usage)| !(usage.digital_signature() || usage.non_repudiation())) {
         return Err("signer key usage does not permit document signing".into());
     }
+    #[cfg(feature = "experimental-pqc")]
+    if is_pqc_signing_key_oid(&tbs.subject_public_key_info().algorithm.oid)
+        && usage.is_some_and(|(_, usage)| {
+            usage.key_encipherment()
+                || usage.data_encipherment()
+                || usage.key_agreement()
+                || usage.encipher_only()
+                || usage.decipher_only()
+        })
+    {
+        return Err(
+            "PQC signature certificate asserts disallowed encryption or key-agreement KeyUsage bits"
+                .into(),
+        );
+    }
     if !allows_signing(tbs, purpose, true) {
         return Err("signer EKU excludes the required signing purpose".into());
     }
@@ -659,6 +674,48 @@ fn check_signing_certificate(
         ));
     }
     Ok(())
+}
+
+#[cfg(feature = "experimental-pqc")]
+fn is_pqc_signing_key_oid(oid: &ObjectIdentifier) -> bool {
+    let s = oid.to_string();
+    // ML-DSA (RFC 9881), SLH-DSA (RFC 9909), Composite ML-DSA (RFC 10073)
+    matches!(
+        s.as_str(),
+        "2.16.840.1.101.3.4.3.17"
+            | "2.16.840.1.101.3.4.3.18"
+            | "2.16.840.1.101.3.4.3.19"
+            | "2.16.840.1.101.3.4.3.20"
+            | "2.16.840.1.101.3.4.3.21"
+            | "2.16.840.1.101.3.4.3.22"
+            | "2.16.840.1.101.3.4.3.23"
+            | "2.16.840.1.101.3.4.3.24"
+            | "2.16.840.1.101.3.4.3.25"
+            | "2.16.840.1.101.3.4.3.26"
+            | "2.16.840.1.101.3.4.3.27"
+            | "2.16.840.1.101.3.4.3.28"
+            | "2.16.840.1.101.3.4.3.29"
+            | "2.16.840.1.101.3.4.3.30"
+            | "2.16.840.1.101.3.4.3.31"
+            | "1.3.6.1.5.5.7.6.37"
+            | "1.3.6.1.5.5.7.6.38"
+            | "1.3.6.1.5.5.7.6.39"
+            | "1.3.6.1.5.5.7.6.40"
+            | "1.3.6.1.5.5.7.6.41"
+            | "1.3.6.1.5.5.7.6.42"
+            | "1.3.6.1.5.5.7.6.43"
+            | "1.3.6.1.5.5.7.6.44"
+            | "1.3.6.1.5.5.7.6.45"
+            | "1.3.6.1.5.5.7.6.46"
+            | "1.3.6.1.5.5.7.6.47"
+            | "1.3.6.1.5.5.7.6.48"
+            | "1.3.6.1.5.5.7.6.49"
+            | "1.3.6.1.5.5.7.6.50"
+            | "1.3.6.1.5.5.7.6.51"
+            | "1.3.6.1.5.5.7.6.52"
+            | "1.3.6.1.5.5.7.6.53"
+            | "1.3.6.1.5.5.7.6.54"
+    )
 }
 
 fn has_ocsp_no_check<P: x509_cert::certificate::Profile>(

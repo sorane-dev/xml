@@ -202,6 +202,38 @@ fn certificate_der(cert: &Certificate) -> Result<Vec<u8>, SignatureCheck> {
     Ok(bytes)
 }
 
+#[cfg(feature = "experimental-pqc")]
+fn pqc_cms_min_sha2_bits(oid: ObjectIdentifier) -> Option<u16> {
+    match oid.to_string().as_str() {
+        // FIPS 204 / RFC 9882: ML-DSA
+        "2.16.840.1.101.3.4.3.17" => Some(256), // ML-DSA-44
+        "2.16.840.1.101.3.4.3.18" => Some(384), // ML-DSA-65
+        "2.16.840.1.101.3.4.3.19" => Some(512), // ML-DSA-87
+        // FIPS 205 / RFC 9814: SLH-DSA
+        "2.16.840.1.101.3.4.3.20"
+        | "2.16.840.1.101.3.4.3.21"
+        | "2.16.840.1.101.3.4.3.26"
+        | "2.16.840.1.101.3.4.3.27" => Some(256), // 128s/128f
+        "2.16.840.1.101.3.4.3.22"
+        | "2.16.840.1.101.3.4.3.23"
+        | "2.16.840.1.101.3.4.3.28"
+        | "2.16.840.1.101.3.4.3.29" => Some(384), // 192s/192f
+        "2.16.840.1.101.3.4.3.24"
+        | "2.16.840.1.101.3.4.3.25"
+        | "2.16.840.1.101.3.4.3.30"
+        | "2.16.840.1.101.3.4.3.31" => Some(512), // 256s/256f
+        // RFC 10073: Composite ML-DSA
+        "1.3.6.1.5.5.7.6.37" | "1.3.6.1.5.5.7.6.38" | "1.3.6.1.5.5.7.6.39"
+        | "1.3.6.1.5.5.7.6.40" => Some(256), // MLDSA44-*
+        "1.3.6.1.5.5.7.6.41" | "1.3.6.1.5.5.7.6.42" | "1.3.6.1.5.5.7.6.43"
+        | "1.3.6.1.5.5.7.6.44" | "1.3.6.1.5.5.7.6.45" | "1.3.6.1.5.5.7.6.46"
+        | "1.3.6.1.5.5.7.6.47" | "1.3.6.1.5.5.7.6.48" => Some(384), // MLDSA65-*
+        "1.3.6.1.5.5.7.6.49" | "1.3.6.1.5.5.7.6.50" | "1.3.6.1.5.5.7.6.51"
+        | "1.3.6.1.5.5.7.6.52" | "1.3.6.1.5.5.7.6.53" | "1.3.6.1.5.5.7.6.54" => Some(512), // MLDSA87-*
+        _ => None,
+    }
+}
+
 fn verify_signature(
     signer: &SignerInfo,
     cert: &Certificate,
@@ -209,6 +241,39 @@ fn verify_signature(
 ) -> Result<(), SignatureCheck> {
     let digest = signer.digest_alg.oid;
     let signature = &signer.signature_algorithm;
+
+    #[cfg(feature = "experimental-pqc")]
+    if let Some(min_bits) = pqc_cms_min_sha2_bits(signature.oid) {
+        if signature.parameters.is_some() {
+            return Err(malformed());
+        }
+        let digest_bits = match digest {
+            SHA256 => 256,
+            SHA384 => 384,
+            SHA512 => 512,
+            _ => return Err(unsupported("CMS digest algorithm")),
+        };
+        if digest_bits < min_bits {
+            return Err(unsupported(
+                "CMS digest algorithm is weaker than required for the PQC signature algorithm",
+            ));
+        }
+        let spki = cert.tbs_certificate().subject_public_key_info();
+        if spki.algorithm.oid != signature.oid || spki.algorithm.parameters.is_some() {
+            return Err(unsupported("CMS PQC signing public key mismatch"));
+        }
+        let sig_bits =
+            BitString::from_bytes(signer.signature.as_bytes()).map_err(|_| malformed())?;
+        let mut env = PkiEnvironment::new();
+        env.populate_5280_pki_environment();
+        return env
+            .verify_signature_message(&env, attrs, &sig_bits, signature, spki)
+            .map_err(|err| match err {
+                certval::Error::Unrecognized => unsupported("CMS PQC signing public key"),
+                _ => SignatureCheck::Mismatch,
+            });
+    }
+
     let expected = match digest {
         SHA256 => (RSA_SHA256, ECDSA_SHA256),
         SHA384 => (RSA_SHA384, ECDSA_SHA384),

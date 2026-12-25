@@ -31,6 +31,7 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`), `#![forbid(unsafe_code)]`
 | `sorane-mark` | No | Exposes `XmlFenceRenderer` / `GovXmlFenceRenderer` adapter |
 | `signature-verification` | No | XMLDSig, XAdES, RFC 3161, and offline certificate validation |
 | `pdf-signature-verification` | No | PDF detached CMS / RFC 3161 signature verification |
+| `experimental-pqc` | No | Opt-in post-quantum signature verification (ML-DSA / SLH-DSA / Composite ML-DSA for X.509, CMS, PDF, RFC 3161, and draft XMLDSig) |
 | `cli` | No | Builds the `sorane-xml` CLI (`audit`, `inspect`, `verify`, `render`, `validate-view`, `list-formats`) |
 | `wasm` | No | Exposes `wasm-bindgen` entry points for `@sorane/xml` |
 | `local-viewer` | No | Enables standalone viewer entry points (pulls in `jp-gov` & `jp-trust-anchors`) |

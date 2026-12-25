@@ -216,24 +216,97 @@ fn parse_name(mut body: &[u8]) -> Option<ParsedName> {
     Some(ParsedName { dn, cn, org })
 }
 
+/// Map a known X.509 signature or public-key algorithm OID to its standard name.
+///
+/// Includes classical RSA/ECDSA/EdDSA OIDs as well as post-quantum algorithms
+/// standardized in FIPS 203 (RFC 9935 ML-KEM), FIPS 204 (RFC 9881 ML-DSA),
+/// FIPS 205 (RFC 9909 SLH-DSA), and RFC 10073 (Composite ML-DSA).
+pub fn algorithm_oid_name(oid: &str) -> Option<&'static str> {
+    let name = match oid {
+        // Classical RSA / ECDSA / EdDSA
+        "1.2.840.113549.1.1.1" => "rsaEncryption",
+        "1.2.840.113549.1.1.5" => "sha1WithRSAEncryption",
+        "1.2.840.113549.1.1.10" => "rsassaPss",
+        "1.2.840.113549.1.1.11" => "sha256WithRSAEncryption",
+        "1.2.840.113549.1.1.12" => "sha384WithRSAEncryption",
+        "1.2.840.113549.1.1.13" => "sha512WithRSAEncryption",
+        "1.2.840.10045.2.1" => "ecPublicKey",
+        "1.2.840.10045.4.3.2" => "ecdsa-with-SHA256",
+        "1.2.840.10045.4.3.3" => "ecdsa-with-SHA384",
+        "1.2.840.10045.4.3.4" => "ecdsa-with-SHA512",
+        "1.3.101.112" => "Ed25519",
+        "1.3.101.113" => "Ed448",
+        // FIPS 204 / RFC 9881: ML-DSA & HashML-DSA
+        "2.16.840.1.101.3.4.3.17" => "ML-DSA-44",
+        "2.16.840.1.101.3.4.3.18" => "ML-DSA-65",
+        "2.16.840.1.101.3.4.3.19" => "ML-DSA-87",
+        "2.16.840.1.101.3.4.3.32" => "HashML-DSA-44-with-SHA512",
+        "2.16.840.1.101.3.4.3.33" => "HashML-DSA-65-with-SHA512",
+        "2.16.840.1.101.3.4.3.34" => "HashML-DSA-87-with-SHA512",
+        // FIPS 205 / RFC 9909: SLH-DSA & HashSLH-DSA
+        "2.16.840.1.101.3.4.3.20" => "SLH-DSA-SHA2-128s",
+        "2.16.840.1.101.3.4.3.21" => "SLH-DSA-SHA2-128f",
+        "2.16.840.1.101.3.4.3.22" => "SLH-DSA-SHA2-192s",
+        "2.16.840.1.101.3.4.3.23" => "SLH-DSA-SHA2-192f",
+        "2.16.840.1.101.3.4.3.24" => "SLH-DSA-SHA2-256s",
+        "2.16.840.1.101.3.4.3.25" => "SLH-DSA-SHA2-256f",
+        "2.16.840.1.101.3.4.3.26" => "SLH-DSA-SHAKE-128s",
+        "2.16.840.1.101.3.4.3.27" => "SLH-DSA-SHAKE-128f",
+        "2.16.840.1.101.3.4.3.28" => "SLH-DSA-SHAKE-192s",
+        "2.16.840.1.101.3.4.3.29" => "SLH-DSA-SHAKE-192f",
+        "2.16.840.1.101.3.4.3.30" => "SLH-DSA-SHAKE-256s",
+        "2.16.840.1.101.3.4.3.31" => "SLH-DSA-SHAKE-256f",
+        "2.16.840.1.101.3.4.3.35" => "HashSLH-DSA-SHA2-128s-with-SHA256",
+        "2.16.840.1.101.3.4.3.36" => "HashSLH-DSA-SHA2-128f-with-SHA256",
+        "2.16.840.1.101.3.4.3.37" => "HashSLH-DSA-SHA2-192s-with-SHA512",
+        "2.16.840.1.101.3.4.3.38" => "HashSLH-DSA-SHA2-192f-with-SHA512",
+        "2.16.840.1.101.3.4.3.39" => "HashSLH-DSA-SHA2-256s-with-SHA512",
+        "2.16.840.1.101.3.4.3.40" => "HashSLH-DSA-SHA2-256f-with-SHA512",
+        "2.16.840.1.101.3.4.3.41" => "HashSLH-DSA-SHAKE-128s-with-SHAKE128",
+        "2.16.840.1.101.3.4.3.42" => "HashSLH-DSA-SHAKE-128f-with-SHAKE128",
+        "2.16.840.1.101.3.4.3.43" => "HashSLH-DSA-SHAKE-192s-with-SHAKE256",
+        "2.16.840.1.101.3.4.3.44" => "HashSLH-DSA-SHAKE-192f-with-SHAKE256",
+        "2.16.840.1.101.3.4.3.45" => "HashSLH-DSA-SHAKE-256s-with-SHAKE256",
+        "2.16.840.1.101.3.4.3.46" => "HashSLH-DSA-SHAKE-256f-with-SHAKE256",
+        // FIPS 203 / RFC 9935: ML-KEM
+        "2.16.840.1.101.3.4.4.1" => "ML-KEM-512",
+        "2.16.840.1.101.3.4.4.2" => "ML-KEM-768",
+        "2.16.840.1.101.3.4.4.3" => "ML-KEM-1024",
+        // RFC 10073: Composite ML-DSA
+        "1.3.6.1.5.5.7.6.37" => "MLDSA44-RSA2048-PSS-SHA256",
+        "1.3.6.1.5.5.7.6.38" => "MLDSA44-RSA2048-PKCS15-SHA256",
+        "1.3.6.1.5.5.7.6.39" => "MLDSA44-Ed25519-SHA512",
+        "1.3.6.1.5.5.7.6.40" => "MLDSA44-ECDSA-P256-SHA256",
+        "1.3.6.1.5.5.7.6.41" => "MLDSA65-RSA3072-PSS-SHA512",
+        "1.3.6.1.5.5.7.6.42" => "MLDSA65-RSA3072-PKCS15-SHA512",
+        "1.3.6.1.5.5.7.6.43" => "MLDSA65-RSA4096-PSS-SHA512",
+        "1.3.6.1.5.5.7.6.44" => "MLDSA65-RSA4096-PKCS15-SHA512",
+        "1.3.6.1.5.5.7.6.45" => "MLDSA65-ECDSA-P256-SHA512",
+        "1.3.6.1.5.5.7.6.46" => "MLDSA65-ECDSA-P384-SHA512",
+        "1.3.6.1.5.5.7.6.47" => "MLDSA65-ECDSA-brainpoolP256r1-SHA512",
+        "1.3.6.1.5.5.7.6.48" => "MLDSA65-Ed25519-SHA512",
+        "1.3.6.1.5.5.7.6.49" => "MLDSA87-ECDSA-P384-SHA512",
+        "1.3.6.1.5.5.7.6.50" => "MLDSA87-ECDSA-brainpoolP384r1-SHA512",
+        "1.3.6.1.5.5.7.6.51" => "MLDSA87-Ed448-SHAKE256",
+        "1.3.6.1.5.5.7.6.52" => "MLDSA87-RSA3072-PSS-SHA512",
+        "1.3.6.1.5.5.7.6.53" => "MLDSA87-RSA4096-PSS-SHA512",
+        "1.3.6.1.5.5.7.6.54" => "MLDSA87-ECDSA-P521-SHA512",
+        _ => return None,
+    };
+    Some(name)
+}
+
 fn parse_algorithm_identifier(body: &[u8]) -> Option<String> {
     let (oid_tag, oid_val, _) = read_tlv(body)?;
     if oid_tag != 0x06 {
         return None;
     }
     let oid = decode_oid(oid_val)?;
-    let name = match oid.as_str() {
-        "1.2.840.113549.1.1.5" => "sha1WithRSAEncryption",
-        "1.2.840.113549.1.1.10" => "rsassaPss",
-        "1.2.840.113549.1.1.11" => "sha256WithRSAEncryption",
-        "1.2.840.113549.1.1.12" => "sha384WithRSAEncryption",
-        "1.2.840.113549.1.1.13" => "sha512WithRSAEncryption",
-        "1.2.840.10045.4.3.2" => "ecdsa-with-SHA256",
-        "1.2.840.10045.4.3.3" => "ecdsa-with-SHA384",
-        "1.2.840.10045.4.3.4" => "ecdsa-with-SHA512",
-        other => other,
-    };
-    Some(name.to_owned())
+    Some(
+        algorithm_oid_name(oid.as_str())
+            .map(str::to_owned)
+            .unwrap_or(oid),
+    )
 }
 
 fn decode_oid(bytes: &[u8]) -> Option<String> {

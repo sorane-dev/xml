@@ -35,6 +35,7 @@ wasm-api = ["dep:wasm-bindgen"]
 wasm = ["wasm-api"]
 local-viewer = ["wasm-api", "xslt", "zip", "jp-gov", "jp-trust-anchors", "pdf-signature-verification"]
 pdf-signature-verification = ["signature-verification", "dep:lopdf"]
+experimental-pqc = ["signature-verification", "certval/pqc"]
 signature-verification = [
     "dep:base64",
     "dep:bergshamra-c14n",
@@ -78,3 +79,8 @@ lopdf = { version = "0.48", default-features = false, optional = true }
 lopdf = { version = "0.48", default-features = false, features = ["wasm_js"], optional = true }
 js-sys = { version = "=0.3.105", optional = true }
 wasm-bindgen = { version = "=0.2.128", optional = true }
+
+[dev-dependencies]
+ml-dsa = { version = "0.1.1", default-features = false, features = ["alloc"] }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
+slh-dsa = { version = "0.2.0-rc.5", default-features = false }

@@ -26,6 +26,7 @@ Back to [README](../README.md) · [sorane-xml crate README](../crates/sorane-xml
 | `sorane-mark` | No | Exposes `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` and `SUPPORTED_FENCE_LANGUAGES`. |
 | `signature-verification` | No | Enables XMLDSig, RFC 3161 and offline certificate validation. |
 | `pdf-signature-verification` | No | Enables the PDF signature verification API. |
+| `experimental-pqc` (`sorane-xml`) | No | Opt-in post-quantum signature verification on `sorane-xml` (ML-DSA, SLH-DSA, and Composite ML-DSA for X.509, CMS, PDF, RFC 3161, and draft XMLDSig). |
 | `cli` | No | Builds the `sorane-gov-xml` CLI, including `verify` for XML, e-Gov ZIPs and PDF. |
 | `wasm` | No | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` (`@sorane/gov-xml`). |
 
@@ -64,6 +65,8 @@ Back to [README](../README.md) · [sorane-xml crate README](../crates/sorane-xml
 
 Embedded `<X509Certificate>` elements inside XMLDSig signatures are parsed in pure Rust via `sorane_gov_xml::x509` with zero extra dependencies. The parser extracts Subject, Issuer, serial number, validity period, signature algorithm, and Japanese certificate authority hints (JPKI, MOJ Legal Affairs Bureau, LGPKI, GPKI, NTA, and JPS).
 
+Algorithm OID resolution (`algorithm_oid_name`) also maps standard post-quantum OIDs to human-readable names without enabling any cryptographic dependencies: ML-DSA / HashML-DSA (FIPS 204 / RFC 9881), SLH-DSA / HashSLH-DSA (FIPS 205 / RFC 9909), ML-KEM (FIPS 203 / RFC 9935), and Composite ML-DSA (RFC 10073).
+
 The inspection result shows descriptive metadata. Use the original XML bytes for signature verification.
 
 ### XMLDSig Verification
@@ -73,6 +76,13 @@ Enable `signature-verification` for the Rust API `sorane_gov_xml::verify_xml_sig
 Each signature report gives the `signature_value` check and each reference's `digest` check, with its resolved target and any exclusion of the containing signature. `match`, `mismatch`, `unsupported`, and `unavailable` describe these checks. `xades_signer_certificate` reports the SHA-2 digest binding in a verified `SigningCertificateV2` property when present. Standalone XML accepts same-document references. e-Gov ZIP verification also accepts sibling file references within the supplied archive.
 
 The CLI prints the reports as a JSON array in document order. Its exit code is zero when at least one signature is present and all signature values and all direct reference digests match. Check the reported targets to tell whether the data you need were covered.
+
+#### Experimental Post-Quantum Verification (`experimental-pqc`)
+
+Enable the opt-in `experimental-pqc` feature on `sorane-xml` to turn on post-quantum verification via `certval/pqc` (callers of `sorane-gov-xml` can opt in via Cargo feature unification on `sorane-xml` until the next `sorane-xml` minor release). It is disabled by default and is not included in the standard `@sorane/xml` or `@sorane/gov-xml` Wasm bundles.
+
+- **X.509, CMS, PDF (PAdES), and RFC 3161**: Verifies ML-DSA (RFC 9881 / RFC 9882), SLH-DSA (RFC 9909 / RFC 9814), and Composite ML-DSA (RFC 10073) chains and signatures, enforcing signing-only `KeyUsage` bits, absent algorithm parameters, matching SPKI OIDs, and SHA-2 digest strength minimums.
+- **Draft XMLDSig**: Supports `http://www.w3.org/2026/08/xmldsig-more#ml-dsa-{44,65,87}` from `draft-eastlake-rfc9231bis-xmlsec-uris`, verifying the canonicalized `<SignedInfo>` bytes directly. Because those URIs are still draft-stage, keep this feature opt-in.
 
 #### Certificate path and revocation
 

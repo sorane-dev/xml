@@ -7,12 +7,11 @@ mod common;
 
 use sorane_xml::{
     GovXmlError, MemoryResourceResolver, OutputMethod, PureRustXslt1Engine, ResourceResolver,
-    SandboxOptions, XsltEngine, XsltOptions, XsltOutput, build_sandboxed_iframe_tag,
-    sanitize_form_html,
+    SandboxOptions, XsltEngine, XsltOptions, XsltOutput, sanitize_form_html,
 };
 
 #[cfg(feature = "zip")]
-use sorane_xml::render_official_package;
+use sorane_xml::{build_sandboxed_iframe_tag, render_official_package};
 
 #[test]
 fn xslt1_supports_text_predicate_html_empty_tags_sort_format_number_and_include() {

@@ -4,7 +4,6 @@
 
 use crate::{
     error::GovXmlError,
-    formats,
     ir::{DocKind, GovDocument, PackageEntry},
     sandbox::{SandboxOptions, SanitizedHtml, sanitize_form_html},
     xml_util::decode_xml_bytes,
@@ -13,6 +12,7 @@ use crate::{
 
 #[cfg(feature = "zip")]
 use crate::{
+    formats,
     xml_util::extract_stylesheet_href,
     xslt::{MemoryResourceResolver, normalize_rel_path},
 };

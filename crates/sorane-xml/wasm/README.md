@@ -6,7 +6,7 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`) XML security auditor, form
 
 | Variant | Exports | Included Features |
 | --- | --- | --- |
-| `full` (default) | Compact exports plus `verifyXmlSignaturesJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson`, `./viewer.html`, and `./viewer/sdk/embed-sdk.mjs` | XMLDSig/XAdES verification, Japanese public-document formats & CA trust anchors (`jp-gov`, `jp-trust-anchors`), pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader, ZIP CDR, unified full-document Bunsen Mincho font provider, and Embeddable Viewer SDK |
+| `full` (default) | Compact exports plus `verifyXmlSignaturesJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson`, `./viewer.html`, and `./embed-sdk` | XMLDSig/XAdES verification, Japanese public-document formats & CA trust anchors (`jp-gov`, `jp-trust-anchors`), pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader, ZIP CDR, unified full-document Bunsen Mincho font provider, and Embeddable Viewer SDK |
 | `compact` | `auditXmlSecurityJson`, `disarmDocumentJson`, `processDocumentJson`, `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson`, `extractFontCoverageXmlJson`, `extractFontCoverageHtmlJson`, `redactDocumentJson`, `diffXmlJson`, `buildLtvUpgradeRequestJson` | Minimal general-purpose XML security audit (XXE/XInclude/XSLT/XSW), XML/SVG CDR, one-shot pipeline, full-document IVS/font coverage extraction, client-side PII redaction, semantic XML diff, zero-upload LTV request builder, and international XML inspection |
 
 ## Usage

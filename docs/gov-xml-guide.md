@@ -404,8 +404,8 @@ crates/sorane-xml/wasm/build.sh target/xml-wasm
 
 | Variant | Exports | Included capabilities |
 | --- | --- | --- |
-| `full` (default) | Compact exports plus `verifyXmlSignaturesJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson` | XMLDSig verification, pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader, and ZIP CDR. |
-| `compact` | `auditXmlSecurityJson`, `disarmDocumentJson`, `processDocumentJson`, `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson` | Smaller inspection, static auditing, and XML/SVG CDR bundle without XSLT or ZIP dependencies. |
+| `full` (default) | Compact exports plus `verifyXmlSignaturesJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson`, `./viewer.html`, and `./embed-sdk` | XMLDSig verification, Japanese public-document formats & CA trust anchors (`jp-gov`, `jp-trust-anchors`), pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader, ZIP CDR, unified full-document Bunsen Mincho font provider, and Embeddable Viewer SDK. |
+| `compact` | `auditXmlSecurityJson`, `disarmDocumentJson`, `processDocumentJson`, `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson`, `extractFontCoverageXmlJson`, `extractFontCoverageHtmlJson`, `redactDocumentJson`, `diffXmlJson`, `buildLtvUpgradeRequestJson` | Smaller inspection, static auditing, XML/SVG CDR, full-document IVS/font coverage, PII redaction, semantic diff, and zero-upload LTV request bundle without XSLT or ZIP dependencies. |
 
 ### Recommended Client-Side Offloading Architecture
 

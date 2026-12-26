@@ -2,7 +2,7 @@
 
 All notable changes to `sorane-xml`, `@sorane/xml`, and the public document viewer are documented here.
 
-## Unreleased
+## 0.14.0 (2026-12-27)
 
 - **New Japanese government & statistical XML readers**:
   - Added `tax-cert-poa` (NTA electronic tax payment certificates その1–その4 & electronic powers of attorney), `political-funds` (MIC Political Funds Balance & Audit Reports for mandatory Jan 2027 online filing), `vehicle-inspection` (MLIT Electronic Vehicle Inspection Certificate intake XML), `estat-sdmx` (MIC e-Stat API XML & SDMX-ML 2.1/3.0), `jp-social-insurance` (Japan Pension Service & Hello Work structured notices), and expanded `fhir-document` with MHLW JP-CLINS (電子カルテ情報共有サービス 2文書6情報: profile detection, `Condition`, `AllergyIntolerance`, and `jp-clins` fence tag).

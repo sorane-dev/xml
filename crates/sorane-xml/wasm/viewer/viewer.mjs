@@ -104,6 +104,8 @@ let ltvRequestUrl;
 let ltvBundleUrl;
 let redactedMdUrl;
 let redactedJsonUrl;
+let previewStyleUrl;
+let printFitStyleUrl;
 let dragDepth = 0;
 let proxyRevocationEvidence = { crls: [], ocsp: [] };
 let ltvEvidence = { crls: [], ocsp: [], intermediates: [], bundle: null };
@@ -361,6 +363,24 @@ function updateMarkdownDownload() {
   link.hidden = false;
 }
 
+function applyCurrentPrintFit(frame) {
+  if (!isStrictCspMode) {
+    applyPrintFit(frame);
+    return;
+  }
+  applyPrintFit(frame, {
+    createStyleUrl: (css) => {
+      if (printFitStyleUrl) URL.revokeObjectURL(printFitStyleUrl);
+      if (css === null) {
+        printFitStyleUrl = undefined;
+        return "";
+      }
+      printFitStyleUrl = URL.createObjectURL(new Blob([css], { type: "text/css;charset=utf-8" }));
+      return printFitStyleUrl;
+    },
+  });
+}
+
 async function showSelectedPreview() {
   const selectVal = $("preview-select").value;
   updateMarkdownDownload();
@@ -396,11 +416,23 @@ async function showSelectedPreview() {
     }
   }
 
+  const prevPreviewStyleUrl = previewStyleUrl;
+  let nextPreviewStyleUrl;
   $("preview-frame").srcdoc = buildPreviewSrcdoc(preparedSelected, {
     zoomPercent: $("preview-zoom")?.value || "100",
     overrideXsltFonts,
     unifiedFontCss,
+    createStyleUrl: isStrictCspMode
+      ? (css) => {
+        nextPreviewStyleUrl = URL.createObjectURL(new Blob([css], { type: "text/css;charset=utf-8" }));
+        return nextPreviewStyleUrl;
+      }
+      : null,
   });
+  previewStyleUrl = nextPreviewStyleUrl;
+  if (prevPreviewStyleUrl && prevPreviewStyleUrl !== nextPreviewStyleUrl) {
+    URL.revokeObjectURL(prevPreviewStyleUrl);
+  }
   $("preview-frame").hidden = false;
   $("print-document").hidden = false;
 }
@@ -595,6 +627,10 @@ function clearPreview() {
   clearPdfDisplay();
   if (markdownUrl) URL.revokeObjectURL(markdownUrl);
   markdownUrl = undefined;
+  if (previewStyleUrl) URL.revokeObjectURL(previewStyleUrl);
+  if (printFitStyleUrl) URL.revokeObjectURL(printFitStyleUrl);
+  previewStyleUrl = undefined;
+  printFitStyleUrl = undefined;
   currentKind = undefined;
   currentSha256 = undefined;
   hasPreview = false;
@@ -1121,7 +1157,7 @@ $("override-xslt-fonts").addEventListener("change", () => { if (documents.length
 $("preview-zoom").addEventListener("change", () => { if (documents.length) showSelectedPreview(); });
 $("print-layout")?.addEventListener("change", () => {
   const frame = $("preview-frame");
-  if (frame && !frame.hidden) applyPrintFit(frame);
+  if (frame && !frame.hidden) applyCurrentPrintFit(frame);
 });
 
 $("preview-frame").addEventListener("load", () => {
@@ -1169,13 +1205,13 @@ $("preview-frame").addEventListener("load", () => {
     drop.dataset.drag = "";
   });
   doc.addEventListener("drop", handleFileDrop);
-  applyPrintFit(frame);
+  applyCurrentPrintFit(frame);
 });
 
 $("print-document").addEventListener("click", () => {
   const frame = $("preview-frame");
   if (frame.hidden || !frame.contentWindow) return;
-  applyPrintFit(frame);
+  applyCurrentPrintFit(frame);
   const previousTitle = document.title;
   try {
     document.title = frame.contentDocument?.title?.trim() || currentDocumentTitle();
@@ -1205,7 +1241,7 @@ $("print-report")?.addEventListener("click", () => {
   });
   const printFrame = document.createElement("iframe");
   printFrame.setAttribute("sandbox", "allow-same-origin allow-modals");
-  printFrame.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden;";
+  printFrame.className = "print-report-frame";
   const cleanup = () => printFrame.remove();
   printFrame.addEventListener("load", () => {
     try {

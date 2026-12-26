@@ -191,7 +191,7 @@ async function runCli(argv) {
   if (strictCsp) {
     const outDir = resolve(dest);
     await mkdir(outDir, { recursive: true });
-    const strictCspPolicy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self' data:; img-src 'self' data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
+    const strictCspPolicy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' blob:; font-src 'self' data:; img-src 'self' data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
     const cssSri = sriSha384(css);
     const uiSri = sriSha384(ui);
     const dataAttrs = [

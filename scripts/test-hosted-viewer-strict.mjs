@@ -259,8 +259,37 @@ try {
   await expect(previewBody).toContainText("カタログ様式通知書");
   await expect(page.locator("#preview-frame")).toHaveAttribute(
     "srcdoc",
-    /sorane-unified-font[\s\S]*data:font\/woff2;base64,[\s\S]*Bunsen Mincho/,
+    /<link id="sorane-preview-styles" rel="stylesheet" href="blob:/,
   );
+  const strictSrcdoc = await page.locator("#preview-frame").getAttribute("srcdoc");
+  assert.ok(!/<style[\s>]/i.test(strictSrcdoc || ""), "strict-CSP preview srcdoc must not contain inline <style>");
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        const doc = globalThis.document.getElementById("preview-frame")?.contentDocument;
+        if (!doc?.body) return { hasFontFace: false, hasBunsen: false, computedFont: "" };
+        let cssText = "";
+        for (const sheet of doc.styleSheets) {
+          try {
+            for (const rule of sheet.cssRules) cssText += rule.cssText + "\n";
+          } catch {}
+        }
+        return {
+          hasFontFace: cssText.includes("data:font/woff2;base64,"),
+          hasBunsen: cssText.includes("Bunsen Mincho"),
+          computedFont: getComputedStyle(doc.body).fontFamily,
+        };
+      }),
+    )
+    .toMatchObject({
+      hasFontFace: true,
+      hasBunsen: true,
+    });
+  const computedBodyFont = await page.evaluate(() => {
+    const doc = globalThis.document.getElementById("preview-frame")?.contentDocument;
+    return doc?.body ? getComputedStyle(doc.body).fontFamily : "";
+  });
+  assert.ok(computedBodyFont.includes("Bunsen Mincho"), `expected computed fontFamily to include Bunsen Mincho, got: ${computedBodyFont}`);
 
   if (await page.locator("#details-panel").isHidden()) {
     await page.locator("#toggle-details").click();

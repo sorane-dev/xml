@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { Script, createContext } from "node:vm";
 import { bundleViewerScript } from "../crates/sorane-xml/wasm/viewer/assemble.mjs";
+import { buildPreviewSrcdoc } from "../crates/sorane-xml/wasm/viewer/modules/print-fit.mjs";
 import { buildPrintableReportHtml } from "../crates/sorane-xml/wasm/viewer/modules/report.mjs";
 import { verificationStatus as directVerificationStatus } from "../crates/sorane-xml/wasm/viewer/modules/status.mjs";
 import { kindOf as directKindOf } from "../crates/sorane-xml/wasm/viewer/modules/trust.mjs";
@@ -842,6 +843,32 @@ function testViewerPureModules() {
   assert.equal(queryRes.data.fields[0].value, "[PII_2]");
   assert.equal(queryRes.data.sections[0].rows[0][0], "佐藤 花子");
   assert.equal(queryRes.data.sections[0].rows[0][1], "10,000円");
+
+  // Strict-CSP preview srcdoc extracts inline <style> and style="..." into a blob stylesheet
+  let capturedPreviewCss = "";
+  const strictSrcdoc = buildPreviewSrcdoc(
+    {
+      structured: false,
+      html: '<!doctype html><html><head><style>h1{color:navy;}</style></head><body><p class="lead" style="font-size:14px;color:#333;">本文</p><div style="margin:0;">箱</div></body></html>',
+    },
+    {
+      unifiedFontCss: '@font-face { font-family: "Bunsen Mincho"; src: url("data:font/woff2;base64,AAAA") format("woff2"); } body { font-family: "Bunsen Mincho"; }',
+      createStyleUrl: (css) => {
+        capturedPreviewCss = css;
+        return "blob:https://portal.example/style-1";
+      },
+    },
+  );
+  assert.ok(strictSrcdoc.includes('<link id="sorane-preview-styles" rel="stylesheet" href="blob:https://portal.example/style-1">'));
+  assert.ok(strictSrcdoc.includes("style-src blob:;"));
+  assert.ok(!/<style[\s>]/i.test(strictSrcdoc), "strict preview srcdoc must not contain inline <style>");
+  assert.ok(!/\sstyle\s*=/i.test(strictSrcdoc), "strict preview srcdoc must not contain inline style=");
+  assert.ok(strictSrcdoc.includes('class="lead sorane-isp-1"'));
+  assert.ok(strictSrcdoc.includes('class="sorane-isp-2"'));
+  assert.ok(capturedPreviewCss.includes("h1{color:navy;}"));
+  assert.ok(capturedPreviewCss.includes(".sorane-isp-1{font-size:14px;color:#333;}"));
+  assert.ok(capturedPreviewCss.includes(".sorane-isp-2{margin:0;}"));
+  assert.ok(capturedPreviewCss.includes("Bunsen Mincho"));
 }
 
 async function testRevocationProxy() {

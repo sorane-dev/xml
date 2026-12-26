@@ -140,8 +140,40 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
             value: prac,
         });
     }
+    if let Some(clins_profile) = detect_jp_clins_profile(root) {
+        metadata.push(KeyValue {
+            label: "JP-CLINS プロファイル".into(),
+            value: clins_profile,
+        });
+    }
 
     let mut sections = Vec::new();
+
+    let cond_rows = collect_conditions(root);
+    if !cond_rows.is_empty() {
+        sections.push(TableSection {
+            title: "傷病名 (Condition)".into(),
+            headers: vec![
+                "傷病名・コード".into(),
+                "臨床状態".into(),
+                "発症日・記録日".into(),
+            ],
+            rows: cond_rows,
+        });
+    }
+
+    let allergy_rows = collect_allergies(root);
+    if !allergy_rows.is_empty() {
+        sections.push(TableSection {
+            title: "アレルギー・禁忌情報 (AllergyIntolerance)".into(),
+            headers: vec![
+                "アレルゲン・コード".into(),
+                "区分・重要度".into(),
+                "臨床状態".into(),
+            ],
+            rows: allergy_rows,
+        });
+    }
 
     let med_rows = collect_medication_requests(root);
     if !med_rows.is_empty() {
@@ -235,6 +267,94 @@ fn codeable_concept_label(cc: Node<'_, '_>) -> Option<String> {
         (None, Some(c)) => Some(c.to_owned()),
         (None, None) => None,
     }
+}
+
+fn detect_jp_clins_profile(root: Node<'_, '_>) -> Option<String> {
+    let mut profiles: Vec<&str> = Vec::new();
+    for node in root
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "profile")
+    {
+        if let Some(val) = node.attribute("value") {
+            let lower = val.to_ascii_lowercase();
+            if lower.contains("jpfhir.jp/fhir/clins") || lower.contains("clins") {
+                if lower.contains("referral") {
+                    profiles.push("診療情報提供書 (JP-CLINS eReferral)");
+                } else if lower.contains("discharge") {
+                    profiles.push("退院時サマリー (JP-CLINS eDischargeSummary)");
+                } else if lower.contains("checkup") {
+                    profiles.push("健診結果報告書 (JP-CLINS eCheckup)");
+                } else if lower.contains("patient") || lower.contains("6info") {
+                    profiles.push("電子カルテ情報共有 6情報 (JP-CLINS)");
+                } else {
+                    profiles.push("電子カルテ情報共有サービス (JP-CLINS)");
+                }
+            }
+        }
+    }
+    profiles.sort_unstable();
+    profiles.dedup();
+    if profiles.is_empty() {
+        None
+    } else {
+        Some(profiles.join(" / "))
+    }
+}
+
+fn collect_conditions(root: Node<'_, '_>) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    for cond in root
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "Condition")
+    {
+        if rows.len() >= DEFAULT_MAX_FIELDS {
+            break;
+        }
+        let code = child_by_local(cond, "code")
+            .and_then(codeable_concept_label)
+            .unwrap_or_default();
+        let status = child_by_local(cond, "clinicalStatus")
+            .and_then(codeable_concept_label)
+            .unwrap_or_default();
+        let date = fhir_val(cond, "onsetDateTime")
+            .or_else(|| fhir_val(cond, "recordedDate"))
+            .unwrap_or("")
+            .to_owned();
+        if !code.is_empty() || !status.is_empty() {
+            rows.push(vec![code, status, date]);
+        }
+    }
+    rows
+}
+
+fn collect_allergies(root: Node<'_, '_>) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    for al in root
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "AllergyIntolerance")
+    {
+        if rows.len() >= DEFAULT_MAX_FIELDS {
+            break;
+        }
+        let substance = child_by_local(al, "code")
+            .and_then(codeable_concept_label)
+            .unwrap_or_default();
+        let category = fhir_val(al, "category").unwrap_or("");
+        let criticality = fhir_val(al, "criticality").unwrap_or("");
+        let severity = match (category, criticality) {
+            ("", "") => String::new(),
+            (c, "") => c.to_owned(),
+            ("", k) => k.to_owned(),
+            (c, k) => format!("{c} / {k}"),
+        };
+        let status = child_by_local(al, "clinicalStatus")
+            .and_then(codeable_concept_label)
+            .unwrap_or_default();
+        if !substance.is_empty() || !severity.is_empty() {
+            rows.push(vec![substance, severity, status]);
+        }
+    }
+    rows
 }
 
 fn collect_medication_requests(root: Node<'_, '_>) -> Vec<Vec<String>> {

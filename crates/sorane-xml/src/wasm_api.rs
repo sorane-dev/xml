@@ -467,6 +467,50 @@ pub fn extract_local_zip_entry_bytes(bytes: &[u8], entry_path: &str) -> Result<V
         .map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+/// Extract full-document character and IVS coverage from raw XML bytes (for unified Bunsen Mincho
+/// static chunk loading or dynamic `sorane-font` subsetting).
+pub fn extract_font_coverage_xml_json(bytes: &[u8]) -> Result<String, JsValue> {
+    let cov = crate::ivs::extract_font_coverage_xml(bytes)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    serde_json::to_string(&cov).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Extract full-document character and IVS coverage from rendered HTML.
+pub fn extract_font_coverage_html_json(html: &str) -> Result<String, JsValue> {
+    let cov = crate::ivs::extract_font_coverage_html(html);
+    serde_json::to_string(&cov).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Detect and redact or pseudonymize PII in an inspected XML document (`mode`: `"mask"` or `"pseudonymize"`).
+pub fn redact_document_json(bytes: &[u8], mode: Option<String>) -> Result<String, JsValue> {
+    let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let redaction_mode = match mode.as_deref() {
+        Some("pseudonymize") => crate::pii::RedactionMode::Pseudonymize,
+        _ => crate::pii::RedactionMode::Mask,
+    };
+    let (redacted_doc, report) = crate::pii::redact_document(&doc, redaction_mode);
+    let payload = serde_json::json!({
+        "document": redacted_doc,
+        "markdown": redacted_doc.to_markdown(),
+        "pii_report": report,
+    });
+    serde_json::to_string(&payload).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Compute a semantic XML diff report comparing two XML documents.
+pub fn diff_xml_json(before_bytes: &[u8], after_bytes: &[u8]) -> Result<String, JsValue> {
+    let report = crate::diff::diff_xml(before_bytes, after_bytes)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    serde_json::to_string(&report).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Build a zero-upload LTV upgrade request (SHA-256 digests + RFC 3161 TimeStampReq DER only).
+pub fn build_ltv_upgrade_request_json(bytes: &[u8]) -> Result<String, JsValue> {
+    let req = crate::ltv_bundle::build_ltv_upgrade_request(bytes)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    serde_json::to_string(&req).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
 /// Generate the `#[wasm_bindgen]` wrapper functions delegating to the specified `wasm_api` path.
 #[doc(hidden)]
 #[macro_export]
@@ -723,6 +767,41 @@ macro_rules! define_wasm_bindgen_exports {
         ) -> Result<Vec<u8>, JsValue> {
             use $api as api;
             api::extract_local_zip_entry_bytes(bytes, entry_path)
+        }
+
+        /// Extract full-document character and IVS coverage from raw XML bytes.
+        #[wasm_bindgen]
+        pub fn extract_font_coverage_xml_json(bytes: &[u8]) -> Result<String, JsValue> {
+            use $api as api;
+            api::extract_font_coverage_xml_json(bytes)
+        }
+
+        /// Extract full-document character and IVS coverage from rendered HTML.
+        #[wasm_bindgen]
+        pub fn extract_font_coverage_html_json(html: &str) -> Result<String, JsValue> {
+            use $api as api;
+            api::extract_font_coverage_html_json(html)
+        }
+
+        /// Detect and redact or pseudonymize PII in an XML document.
+        #[wasm_bindgen]
+        pub fn redact_document_json(bytes: &[u8], mode: Option<String>) -> Result<String, JsValue> {
+            use $api as api;
+            api::redact_document_json(bytes, mode)
+        }
+
+        /// Compute a semantic diff comparing two XML documents.
+        #[wasm_bindgen]
+        pub fn diff_xml_json(before_bytes: &[u8], after_bytes: &[u8]) -> Result<String, JsValue> {
+            use $api as api;
+            api::diff_xml_json(before_bytes, after_bytes)
+        }
+
+        /// Build a zero-upload LTV upgrade request (digests + RFC 3161 TimeStampReq DER).
+        #[wasm_bindgen]
+        pub fn build_ltv_upgrade_request_json(bytes: &[u8]) -> Result<String, JsValue> {
+            use $api as api;
+            api::build_ltv_upgrade_request_json(bytes)
         }
     };
 }

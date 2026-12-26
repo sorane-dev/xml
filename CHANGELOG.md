@@ -4,6 +4,15 @@ All notable changes to `sorane-xml`, `@sorane/xml`, and the public document view
 
 ## Unreleased
 
+- **New Japanese government & statistical XML readers**:
+  - Added `tax-cert-poa` (NTA electronic tax payment certificates その1–その4 & electronic powers of attorney), `political-funds` (MIC Political Funds Balance & Audit Reports for mandatory Jan 2027 online filing), `vehicle-inspection` (MLIT Electronic Vehicle Inspection Certificate intake XML), `estat-sdmx` (MIC e-Stat API XML & SDMX-ML 2.1/3.0), `jp-social-insurance` (Japan Pension Service & Hello Work structured notices), and expanded `fhir-document` with MHLW JP-CLINS (電子カルテ情報共有サービス 2文書6情報: profile detection, `Condition`, `AllergyIntolerance`, and `jp-clins` fence tag).
+- **Administrative Standard Characters (MJ+ / IVS) & Unified Full-Document Bunsen Mincho Font Provider**:
+  - Added `sorane_xml::ivs` (`extract_font_coverage_xml`, `extract_font_coverage_html`, `analyze_ivs_text`) and viewer `modules/font-provider.mjs` applying a single coherent typeface across the entire document (avoiding mixed-glyph IVS spans) via static base-grouped WOFF2 chunk manifests (`--font-bundle`), dynamic `sorane-font` full-document subsetting (`--font-proxy` + `examples/font-subset-proxy/`), local font file selection, or opt-in `--embed-font` while keeping default single-file `viewer.html` lightweight.
+- **Browser-Side Rendering + Zero-Trust Server Cooperation**:
+  - Upgraded `examples/revocation-proxy/worker.mjs` to v2 with per-certificate-hash CRL routing, allowlisted RFC 6960 OCSP proxy, AIA intermediate CA fetch, server time, and hash-only RFC 3161 `/api/tsa` proxy.
+  - Added Embeddable Viewer SDK (`crates/sorane-xml/wasm/viewer/sdk/embed-sdk.mjs` & `.d.mts`, `--embed-parent-origin`), signed XSL / `xml_view` catalog client (`--xsl-catalog`), zero-content audit telemetry (`--audit-telemetry`), and zero-trust two-lane ingestion reference (`examples/two-lane-ingestion/`).
+  - Added client-side PII detection/redaction/pseudonymization (`sorane_xml::pii` with check-digit verified My Number + viewer preview masking), semantic XML diff (`sorane_xml::diff`, CLI `diff`), and zero-upload LTV evidence bundle (`sorane_xml::ltv_bundle`, CLI `ltv-request`), with synchronized `@sorane/xml` WASM exports.
+
 ## 0.13.0 (2026-12-26)
 
 - **Consolidated `sorane-gov-xml` / `@sorane/gov-xml` into `sorane-xml` / `@sorane/xml`**:

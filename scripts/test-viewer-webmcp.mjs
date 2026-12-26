@@ -663,7 +663,11 @@ async function testRevocationProxy() {
     body: JSON.stringify({ certificates_sha256: ["not-a-sha256"] }),
   }));
   assert.equal(emptyRes.status, 200);
-  assert.deepEqual(await emptyRes.json(), { crls: [], ocsp_responses: [] });
+  const emptyBody = await emptyRes.json();
+  assert.deepEqual(emptyBody.crls, []);
+  assert.deepEqual(emptyBody.ocsp_responses, []);
+  assert.deepEqual(emptyBody.intermediates, []);
+  assert.equal(typeof emptyBody.server_time?.unix_seconds, "number");
   assert.equal(fetchedUrls.length, 0);
 
   const okRes = await handler(new Request("https://portal.example/api/revocation", {

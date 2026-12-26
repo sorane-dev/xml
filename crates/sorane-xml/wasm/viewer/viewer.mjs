@@ -38,12 +38,28 @@ import {
   collectDroppedEntries,
   packageFileEntries,
 } from "./modules/zip-drop.mjs";
+import {
+  createFontProvider,
+  extractDocumentFontCoverage,
+} from "./modules/font-provider.mjs";
+import { setupEmbedBridge } from "./modules/embed.mjs";
+import { sendZeroContentAuditTelemetry } from "./modules/server-bridge.mjs";
 
 const isStrictCspMode = document.documentElement?.dataset?.viewerMode === "strict-csp";
 const inlineTrustText = $("public-trust")?.textContent?.trim();
 let publicTrust = inlineTrustText
   ? JSON.parse(inlineTrustText)
   : { id: "jp-public-documents", label: "", anchors: [], intermediates: [], optional_presets: [], tsa_presets: [] };
+
+const embeddedFontText = $("embedded-font")?.textContent?.trim() || "";
+const fontProvider = createFontProvider({
+  family: "Bunsen Mincho",
+  fontBundleUrl: isStrictCspMode ? (document.documentElement?.dataset?.fontBundle || "") : "",
+  fontProxyUrl: isStrictCspMode ? (document.documentElement?.dataset?.fontProxy || "") : "",
+  embeddedFontBase64: embeddedFontText,
+  embeddedFontFormat: document.documentElement?.dataset?.embeddedFontFormat || "woff2",
+});
+let previewRenderSeq = 0;
 
 const WORKER_TIMEOUT_MS = 60_000;
 
@@ -329,7 +345,34 @@ function updateMarkdownDownload() {
   link.hidden = false;
 }
 
-function showSelectedPreview() {
+function maskPiiInPreviewHtml(html) {
+  if (!html) return html;
+  const checkMyNumber = (digits) => {
+    if (!/^\d{12}$/.test(digits) || /^(\d)\1{11}$/.test(digits)) return false;
+    let sum = 0;
+    for (let n = 1; n <= 11; n++) {
+      const p = Number(digits[11 - n]);
+      const q = n <= 6 ? n + 1 : n - 5;
+      sum += p * q;
+    }
+    const rem = sum % 11;
+    const check = rem <= 1 ? 0 : 11 - rem;
+    return check === Number(digits[11]);
+  };
+  const redactTextNode = (text) => text
+    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[REDACTED_EMAIL]")
+    .replace(/\b0\d{1,3}-\d{2,4}-\d{4}\b/g, "███-████-████")
+    .replace(/\b\d{4}-\d{6}\b/g, "████-██████")
+    .replace(/\b(\d{4}-?\d{4}-?\d{4})\b/g, (full) => {
+      const digits = full.replaceAll("-", "");
+      return checkMyNumber(digits) ? "████████████" : full;
+    });
+  return html.replace(/(<style\b[^>]*>[\s\S]*?<\/style>|<script\b[^>]*>[\s\S]*?<\/script>|<!--[\s\S]*?-->|<[^>]+>)|([^<]+)/gi, (match, tag, text) => (
+    tag ? tag : redactTextNode(text)
+  ));
+}
+
+async function showSelectedPreview() {
   const selectVal = $("preview-select").value;
   updateMarkdownDownload();
   if (selectVal.startsWith("att:")) {
@@ -341,9 +384,33 @@ function showSelectedPreview() {
   $("preview-message").replaceChildren();
   const selected = documents[Number(selectVal)];
   if (!selected?.html) return;
-  $("preview-frame").srcdoc = buildPreviewSrcdoc(selected, {
+
+  const renderToken = ++previewRenderSeq;
+  const overrideXsltFonts = $("override-xslt-fonts")?.checked ?? false;
+  const unifyBunsen = ($("unify-bunsen-font")?.checked ?? false)
+    || fontProvider.mode() !== "system-local";
+  const redactEnabled = $("redact-pii-preview")?.checked ?? false;
+
+  const preparedSelected = redactEnabled
+    ? { ...selected, html: maskPiiInPreviewHtml(selected.html) }
+    : selected;
+
+  let unifiedFontCss = "";
+  if (unifyBunsen && !overrideXsltFonts) {
+    try {
+      const resolved = await fontProvider.resolveCssForHtml(preparedSelected.html);
+      if (renderToken !== previewRenderSeq) return;
+      unifiedFontCss = resolved.css;
+    } catch (error) {
+      if (renderToken !== previewRenderSeq) return;
+      setStatus(`フォント適用をフォールバックしました: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  $("preview-frame").srcdoc = buildPreviewSrcdoc(preparedSelected, {
     zoomPercent: $("preview-zoom")?.value || "100",
-    overrideXsltFonts: $("override-xslt-fonts")?.checked ?? false,
+    overrideXsltFonts,
+    unifiedFontCss,
   });
   $("preview-frame").hidden = false;
   $("print-document").hidden = false;
@@ -402,8 +469,42 @@ function showMetadata(result) {
     row(table, "表示できる文書", fmt.format(documents.length));
     if (attachments.length) row(table, "添付ファイル", fmt.format(attachments.length));
   }
+  const combinedHtml = documents.map((d) => d.html || "").join("\n");
+  const cov = combinedHtml ? extractDocumentFontCoverage(combinedHtml, { isHtml: true }) : null;
+  if (cov?.ivs_analysis?.total_occurrences) {
+    const examples = cov.ivs_analysis.sequences
+      .slice(0, 5)
+      .map((s) => `${s.text} (U+${s.code_id})`)
+      .join(" / ");
+    row(table, "行政事務標準文字 / IVS", `${fmt.format(cov.ivs_analysis.total_occurrences)} 件（${examples}）`);
+  }
+  row(table, "フォント供給方式", fontProvider.mode());
   for (const diagnostic of result.preview?.diagnostics ?? []) row(table, "診断", diagnostic);
   $("document-information").hidden = false;
+  embedBridge?.emitLoaded({
+    file: currentFile.name,
+    kind: result.kind,
+    sha256: currentSha256,
+    verificationStatus: verificationStatus(result),
+    securityAuditSafe: lastSecurityAudit?.safe,
+    documentCount: documents.length,
+    ivsCount: cov?.ivs_analysis?.total_occurrences ?? 0,
+  });
+  const telemetryEndpoint = isStrictCspMode ? document.documentElement?.dataset?.auditTelemetry : "";
+  if (telemetryEndpoint && currentSha256) {
+    sendZeroContentAuditTelemetry(
+      { endpointUrl: telemetryEndpoint },
+      {
+        sha256: currentSha256,
+        format: result.kind,
+        docKind: documents[0]?.doc_kind || result.kind,
+        verificationStatus: verificationStatus(result),
+        securityAuditSafe: lastSecurityAudit?.safe ?? true,
+        findingCodes: (lastSecurityAudit?.findings ?? []).map((f) => f.code),
+        ivsCount: cov?.ivs_analysis?.total_occurrences ?? 0,
+      },
+    ).catch(() => {});
+  }
 }
 
 function clearDisarm() {
@@ -972,6 +1073,50 @@ if (cdrForm) {
     }
   });
 }
+
+$("unify-bunsen-font")?.addEventListener("change", () => {
+  if (documents.length) showSelectedPreview();
+});
+$("redact-pii-preview")?.addEventListener("change", () => {
+  if (documents.length) showSelectedPreview();
+});
+$("local-font-file")?.addEventListener("change", async (event) => {
+  const file = event.target?.files?.[0];
+  if (!file) {
+    fontProvider.clearLocalFont();
+    if (documents.length) showSelectedPreview();
+    return;
+  }
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    fontProvider.setLocalFontBytes(bytes, file.name);
+    if ($("unify-bunsen-font")) $("unify-bunsen-font").checked = true;
+    setStatus(`ローカルフォント「${file.name}」を読み込みました。文書全体へ適用します。`);
+    if (documents.length) showSelectedPreview();
+  } catch (error) {
+    setStatus(`フォントの読み込みに失敗しました: ${error instanceof Error ? error.message : String(error)}`);
+  }
+});
+
+const embedBridge = setupEmbedBridge({
+  isStrictCspMode,
+  onLoadFile: (file) => openFile(file),
+  onSelectDocument: (target) => {
+    const idx = typeof target === "number"
+      ? target
+      : documents.findIndex((d) => d.path === target);
+    if (idx >= 0) {
+      $("preview-select").value = String(idx);
+      showSelectedPreview();
+    }
+  },
+  onDisarm: (profile) => disarmCurrentDocument(profile),
+  onSetRedaction: (enabled) => {
+    if ($("redact-pii-preview")) $("redact-pii-preview").checked = Boolean(enabled);
+    if (documents.length) showSelectedPreview();
+  },
+  onPrint: () => $("print-document")?.click(),
+});
 
 registerWebMcpTools({
   getCurrentFile: () => currentFile,

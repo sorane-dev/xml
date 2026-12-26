@@ -177,3 +177,35 @@ export function renderPackageWithViewsJson(
   views: XmlViewsInput,
   options?: InitXmlOptions,
 ): Promise<string>;
+
+export function extractFontCoverageXmlJson(
+  input: XmlInput,
+  options?: InitXmlOptions,
+): Promise<string>;
+
+export function extractFontCoverageHtmlJson(
+  html: string,
+  options?: InitXmlOptions,
+): Promise<string>;
+
+export type RedactionMode = "mask" | "pseudonymize";
+
+export interface RedactDocumentOptions extends InitXmlOptions {
+  mode?: RedactionMode;
+}
+
+export function redactDocumentJson(
+  input: XmlInput,
+  options?: RedactDocumentOptions,
+): Promise<string>;
+
+export function diffXmlJson(
+  beforeInput: XmlInput,
+  afterInput: XmlInput,
+  options?: InitXmlOptions,
+): Promise<string>;
+
+export function buildLtvUpgradeRequestJson(
+  input: XmlInput,
+  options?: InitXmlOptions,
+): Promise<string>;

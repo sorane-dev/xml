@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#0017c1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230017c1'/%3E%3Cpath d='M8 5.5h9.5l5 5v16H8z' fill='%23fff'/%3E%3Cpath d='M17.5 5.5v5h5z' fill='%23c5d7fb'/%3E%3Crect x='10.5' y='13.5' width='9' height='2' rx='1' fill='%230017c1'/%3E%3Crect x='10.5' y='17.5' width='6.5' height='2' rx='1' fill='%230017c1'/%3E%3Ccircle cx='22.5' cy='22.5' r='6' fill='%23259d63' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M19.8 22.5l1.9 1.9 3.6-3.8' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <title>公文書ビューア</title>
   <style><!-- @STYLE@ --></style>
@@ -85,6 +85,11 @@
           <summary>表示設定</summary>
           <div class="display-controls">
             <label class="checkbox"><input id="override-xslt-fonts" type="checkbox">XSLT帳票を読みやすいアウトラインフォントで表示</label>
+            <label class="checkbox"><input id="unify-bunsen-font" type="checkbox">文選明朝（行政事務標準文字 / IVS 対応）で文書全体を統一表示</label>
+            <label>ローカルフォント指定（任意・.woff2 / .ttf / .otf）
+              <input id="local-font-file" type="file" accept=".woff2,.ttf,.otf,font/woff2,font/ttf,font/otf">
+            </label>
+            <label class="checkbox"><input id="redact-pii-preview" type="checkbox">個人情報（マイナンバー・基礎年金番号等）を墨塗り表示</label>
             <label>表示倍率
               <select id="preview-zoom">
                 <option value="85">85%</option>

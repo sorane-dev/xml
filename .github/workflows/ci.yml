@@ -101,6 +101,7 @@ jobs:
           fi
           node scripts/sync-wasm-loaders.mjs --check
           node scripts/test-viewer-assemble.mjs
+          node scripts/test-server-cooperation.mjs
           node scripts/test-viewer-webmcp.mjs
           node scripts/test-generate-sbom.mjs
           node scripts/test-local-document-viewer.mjs "$RUNNER_TEMP/sorane-xml-wasm/viewer.html"

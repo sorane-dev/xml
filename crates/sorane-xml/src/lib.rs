@@ -53,15 +53,19 @@
 
 #[cfg(feature = "cli")]
 pub mod cli;
+pub mod diff;
 pub mod disarm;
 pub mod error;
 pub mod formats;
 pub mod geo_ir;
 pub mod ir;
+pub mod ivs;
+pub mod ltv_bundle;
 #[cfg(feature = "sorane-mark")]
 pub mod mark_adapter;
 #[cfg(feature = "xslt")]
 pub mod package;
+pub mod pii;
 pub mod pipeline;
 pub mod registry;
 pub mod render;
@@ -82,6 +86,7 @@ pub mod xslt;
 #[cfg(feature = "zip")]
 pub mod zip;
 
+pub use diff::{DiffChangeKind, XmlDiffEntry, XmlDiffReport, diff_xml, diff_xml_with_options};
 pub use disarm::{
     DisarmAction, DisarmActionKind, DisarmOptions, DisarmProfile, DisarmReport, DisarmedXml,
     disarm_svg, disarm_xml, sha256_hex,
@@ -89,6 +94,18 @@ pub use disarm::{
 #[cfg(feature = "zip")]
 pub use disarm::{DisarmedZip, disarm_zip};
 pub use error::GovXmlError;
+pub use ivs::{
+    DocumentFontCoverage, IvsAnalysis, IvsSequenceEntry, SpecialCharKind, analyze_ivs_text,
+    analyze_ivs_xml, extract_font_coverage_html, extract_font_coverage_text,
+    extract_font_coverage_xml,
+};
+pub use ltv_bundle::{
+    LtvEvidenceBundle, LtvUpgradeRequest, build_ltv_upgrade_request, build_sha256_timestamp_req_der,
+};
+pub use pii::{
+    PiiFinding, PiiKind, PiiReport, RedactionMode, detect_pii_in_document,
+    is_valid_corporate_number, is_valid_my_number, redact_document, redact_html, redact_text,
+};
 #[cfg(feature = "zip")]
 pub use pipeline::extract_local_zip_entry_bytes;
 #[cfg(all(feature = "xslt", feature = "zip"))]

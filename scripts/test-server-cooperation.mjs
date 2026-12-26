@@ -1,0 +1,320 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Unit tests for Browser x Server Zero-Trust Cooperation modules:
+// - Revocation Proxy v2 (CRL routing, OCSP proxy, AIA intermediates, server time, /api/tsa)
+// - Unified Full-Document Font Provider (static WOFF2 chunk manifest, dynamic subset API, local font, SRI check)
+// - Signed XSL Catalog, Zero-Content Audit Telemetry, and Zero-Upload LTV Bundle
+// - Embeddable Viewer SDK (strict origin validation, postMessage roundtrip)
+// - Two-Lane Zero-Trust Ingestion Server
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createRevocationProxyHandler, createTsaProxyHandler } from "../examples/revocation-proxy/worker.mjs";
+import { createFontSubsetProxyHandler } from "../examples/font-subset-proxy/worker.mjs";
+import { createTwoLaneIngestionHandler } from "../examples/two-lane-ingestion/server.mjs";
+import {
+  createFontProvider,
+  extractDocumentFontCoverage,
+  selectChunksForCoverage,
+} from "../crates/sorane-xml/wasm/viewer/modules/font-provider.mjs";
+import {
+  createXslCatalogClient,
+  sendZeroContentAuditTelemetry,
+  upgradeToLtvBundle,
+} from "../crates/sorane-xml/wasm/viewer/modules/server-bridge.mjs";
+import {
+  EMBED_MESSAGES,
+  createEmbeddedViewer,
+  normalizeTargetOrigin,
+} from "../crates/sorane-xml/wasm/viewer/sdk/embed-sdk.mjs";
+
+function sri384(buf) {
+  return `sha384-${createHash("sha384").update(buf).digest("base64")}`;
+}
+
+function sha256Hex(buf) {
+  return createHash("sha256").update(buf).digest("hex");
+}
+
+// 1. Revocation Proxy v2 + Hash-only TSA Proxy
+{
+  const certHash = "a".repeat(64);
+  const fetchedUrls = [];
+  const mockFetch = async (url, init) => {
+    fetchedUrls.push({ url, method: init?.method });
+    if (url.endsWith("pinned.crl")) return new Response(new Uint8Array([0x30, 0x03, 0x01, 0x01, 0xff]));
+    if (url.endsWith("/ocsp")) return new Response(new Uint8Array([0x30, 0x02, 0x05, 0x00]));
+    if (url.endsWith("subca.cer")) return new Response(new Uint8Array([0x30, 0x04, 0x02, 0x02, 0x01, 0x02]));
+    if (url.endsWith("/tsa")) return new Response(new Uint8Array([0x30, 0x05, 0x02, 0x01, 0x00, 0x05, 0x00]));
+    return new Response("not found", { status: 404 });
+  };
+
+  const handler = createRevocationProxyHandler({
+    crlUrlsByCertHash: { [certHash]: ["https://ca.example.go.jp/pinned.crl"] },
+    ocspResponders: { gpki: "https://ocsp.example.go.jp/ocsp" },
+    aiaIssuers: { ossubca: "https://ca.example.go.jp/subca.cer" },
+    fetcher: mockFetch,
+    now: () => new Date("2026-12-26T00:00:00Z"),
+  });
+
+  const req = new Request("https://portal.example.go.jp/api/revocation", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      certificates_sha256: [certHash],
+      ocsp_requests: [
+        { responder_id: "gpki", request_der_base64: Buffer.from([0x30, 0x01, 0x00]).toString("base64") },
+        { responder_id: "https://evil.invalid/ssrf", request_der_base64: "MAEA" },
+      ],
+      aia_issuers: ["ossubca", "../traversal"],
+      include_server_time: true,
+    }),
+  });
+  const res = await handler(req);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.crls.length, 1);
+  assert.equal(body.ocsp_responses.length, 1);
+  assert.equal(body.intermediates.length, 1);
+  assert.equal(body.server_time.iso8601, "2026-12-26T00:00:00.000Z");
+  assert.equal(fetchedUrls.length, 3); // SSRF/unallowlisted entries never fetched
+
+  const tsaHandler = createTsaProxyHandler({
+    tsaResponders: { jp_tsa: "https://tsa.example.go.jp/tsa" },
+    fetcher: mockFetch,
+  });
+  const tsaRes = await tsaHandler(
+    new Request("https://portal.example.go.jp/api/tsa", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        tsa_id: "jp_tsa",
+        tsq_der_base64: Buffer.from([0x30, 0x03, 0x02, 0x01, 0x01]).toString("base64"),
+      }),
+    }),
+  );
+  assert.equal(tsaRes.status, 200);
+  const tsaBody = await tsaRes.json();
+  assert.equal(tsaBody.tsa_id, "jp_tsa");
+  assert.ok(tsaBody.tsr_der_base64.length > 0);
+}
+
+// 2. Unified Full-Document Font Provider (Static WOFF2 Chunks + Dynamic Subset Proxy + Local)
+{
+  const html = "<style>.ignore{font:12px}</style><p>渡邊\u{E0101} 通知書 123</p>";
+  const cov = extractDocumentFontCoverage(html, { isHtml: true });
+  assert.equal(cov.ivs_analysis.total_occurrences, 1);
+  assert.ok(cov.unique_variation_sequences.includes("908A-E0101"));
+  assert.ok(cov.unique_codepoints_hex.includes("6E21")); // 渡
+  assert.ok(cov.unique_codepoints_hex.includes("901A")); // 通
+  assert.ok(!cov.unique_codepoints_hex.includes("0069")); // 'i' from .ignore excluded
+
+  const chunk0Bytes = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x00, 0x01]);
+  const chunk1Bytes = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x00, 0x02]);
+  const manifest = {
+    family: "Bunsen Mincho",
+    chunks: [
+      { id: "ascii", url: "/fonts/bunsen-00.woff2", sha384: sri384(chunk0Bytes), unicode_range: "U+0030-0039" },
+      { id: "kanji-ivs", url: "/fonts/bunsen-01.woff2", sha384: sri384(chunk1Bytes), unicode_range: "U+6E00-9100", bases: ["908A"] },
+      { id: "unused", url: "/fonts/bunsen-99.woff2", sha384: sri384(chunk0Bytes), unicode_range: "U+3040-309F" },
+    ],
+  };
+  assert.equal(selectChunksForCoverage(manifest, cov).length, 2);
+
+  const staticProvider = createFontProvider({
+    fontBundleUrl: "/fonts/bunsen-manifest.json",
+    baseHref: "https://sorane.dev/viewer/",
+    fetcher: async (url) => {
+      if (url.endsWith("bunsen-manifest.json")) return new Response(JSON.stringify(manifest));
+      if (url.endsWith("bunsen-00.woff2")) return new Response(chunk0Bytes);
+      if (url.endsWith("bunsen-01.woff2")) return new Response(chunk1Bytes);
+      return new Response("not found", { status: 404 });
+    },
+  });
+  const staticResolved = await staticProvider.resolveCssForHtml(html);
+  assert.equal(staticResolved.mode, "static-woff2-bundle");
+  assert.equal(staticResolved.chunksLoaded, 2);
+  assert.ok(staticResolved.css.includes('font-family: "Bunsen Mincho"'));
+  assert.ok(staticResolved.css.includes("body, table, th, td"));
+  assert.ok(staticResolved.css.includes("data:font/woff2;base64,"));
+
+  // Dynamic subset proxy paired with examples/font-subset-proxy/worker.mjs
+  const subsetWorker = createFontSubsetProxyHandler({
+    subsetter: async ({ codepoints, sequences }) => {
+      assert.ok(codepoints.includes("908A"));
+      assert.ok(sequences.includes("908A-E0101"));
+      return { woff2Bytes: chunk1Bytes };
+    },
+  });
+  const dynamicProvider = createFontProvider({
+    fontProxyUrl: "/api/font-subset",
+    baseHref: "https://sorane.dev/viewer/",
+    fetcher: (url, init) => subsetWorker(new Request(url, init)),
+  });
+  const dynResolved = await dynamicProvider.resolveCssForHtml(html);
+  assert.equal(dynResolved.mode, "dynamic-subset-proxy");
+  assert.equal(dynResolved.chunksLoaded, 1);
+  assert.ok(dynResolved.css.includes("data:font/woff2;base64,"));
+
+  // Local font file override works 100% offline without any fetcher
+  const offlineProvider = createFontProvider({});
+  offlineProvider.setLocalFontBytes(chunk0Bytes, "BunsenMincho.woff2");
+  const localResolved = await offlineProvider.resolveCssForHtml(html);
+  assert.equal(localResolved.mode, "local");
+  assert.ok(localResolved.css.includes("data:font/woff2;base64,"));
+}
+
+// 3. Signed XSL Catalog, Zero-Content Telemetry & Zero-Upload LTV Bundle
+{
+  const xslBytes = Buffer.from("<xsl:stylesheet version='1.0'/>", "utf8");
+  const catalogClient = createXslCatalogClient({
+    catalogUrl: "/api/xsl-catalog/manifest.json",
+    baseHref: "https://portal.example.go.jp/viewer/",
+    fetcher: async (url) => {
+      if (url.endsWith("manifest.json")) {
+        return new Response(JSON.stringify({
+          entries: [
+            { id: "teg800", form_id: "TEG800", kind: "xsl", url: "/api/xsl-catalog/teg800.xsl", sha384: sri384(xslBytes) },
+          ],
+        }));
+      }
+      return new Response(xslBytes);
+    },
+  });
+  const resolvedXsl = await catalogClient.resolveForMetadata({ formId: "TEG800" });
+  assert.equal(resolvedXsl.id, "teg800");
+  assert.equal(Buffer.from(resolvedXsl.bytes).toString("utf8"), "<xsl:stylesheet version='1.0'/>");
+
+  let telemetryBody = null;
+  const telRes = await sendZeroContentAuditTelemetry(
+    {
+      endpointUrl: "/api/audit-telemetry",
+      baseHref: "https://portal.example.go.jp/viewer/",
+      fetcher: async (_url, init) => {
+        telemetryBody = JSON.parse(init.body);
+        return new Response("ok", { status: 202 });
+      },
+    },
+    {
+      sha256: "b".repeat(64),
+      format: "xml",
+      docKind: "political-funds",
+      verificationStatus: "ok",
+      securityAuditSafe: true,
+      findingCodes: [],
+      ivsCount: 2,
+    },
+  );
+  assert.equal(telRes.sent, true);
+  assert.equal(telemetryBody.schema, "sorane.audit_telemetry.v1");
+  assert.equal(telemetryBody.ivs_count, 2);
+
+  const ltvBundle = await upgradeToLtvBundle({
+    ltvRequest: {
+      document_sha256: "c".repeat(64),
+      certificate_sha256s: ["d".repeat(64)],
+      document_tsq_der_base64: "MAUCAQEA",
+    },
+    tsaProxyUrl: "/api/tsa",
+    tsaId: "jp_tsa",
+    revocationProxyUrl: "/api/revocation",
+    baseHref: "https://portal.example.go.jp/viewer/",
+    fetcher: async (url) => {
+      if (url.endsWith("/api/tsa")) return new Response(JSON.stringify({ tsr_der_base64: "T1M=" }));
+      return new Response(JSON.stringify({ crls: ["Q1JM"], ocsp_responses: ["T0NTUA=="], intermediates: [] }));
+    },
+  });
+  assert.equal(ltvBundle.version, 1);
+  assert.equal(ltvBundle.tsa_responses_base64.length, 1);
+  assert.equal(ltvBundle.crls_base64.length, 1);
+  assert.equal(ltvBundle.ocsp_responses_base64.length, 1);
+}
+
+// 4. Embeddable Viewer SDK
+{
+  assert.throws(() => normalizeTargetOrigin("*"));
+  assert.equal(normalizeTargetOrigin("https://viewer.example.go.jp/app"), "https://viewer.example.go.jp");
+
+  const listeners = new Set();
+  const mockWindow = {
+    addEventListener: (_type, fn) => listeners.add(fn),
+    removeEventListener: (_type, fn) => listeners.delete(fn),
+  };
+  const posted = [];
+  const mockIframe = {
+    contentWindow: {
+      postMessage: (msg, origin) => {
+        posted.push({ msg, origin });
+        if (msg.type === EMBED_MESSAGES.LOAD) {
+          for (const fn of listeners) {
+            fn({
+              origin: "https://viewer.example.go.jp",
+              source: mockIframe.contentWindow,
+              data: {
+                protocol: 1,
+                type: EMBED_MESSAGES.LOADED,
+                requestId: msg.requestId,
+                payload: { file: msg.payload.filename, kind: "xml", documentCount: 1, verificationStatus: "ok" },
+              },
+            });
+          }
+        }
+      },
+    },
+  };
+  const controller = createEmbeddedViewer(mockIframe, {
+    targetOrigin: "https://viewer.example.go.jp",
+    eventTarget: mockWindow,
+  });
+  const loaded = await controller.loadBytes(new TextEncoder().encode("<Doc/>"), "sample.xml");
+  assert.equal(loaded.file, "sample.xml");
+  assert.equal(posted[0].origin, "https://viewer.example.go.jp");
+  controller.destroy();
+  assert.equal(listeners.size, 0);
+}
+
+// 5. Zero-Trust Two-Lane Ingestion Server
+{
+  const original = new TextEncoder().encode("<Doc><Body>Clean</Body></Doc>");
+  const disarmed = new TextEncoder().encode("<Doc><Body>Clean</Body></Doc>");
+  const ingestHandler = createTwoLaneIngestionHandler({
+    serverDisarm: async (bytes) => ({
+      outputBytes: disarmed,
+      outputSha256: sha256Hex(bytes),
+      outputSafe: true,
+    }),
+  });
+  const okRes = await ingestHandler(
+    new Request("https://portal.example.go.jp/api/ingest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        original_base64: Buffer.from(original).toString("base64"),
+        manifest: {
+          input_sha256: sha256Hex(original),
+          output_sha256: sha256Hex(disarmed),
+          doc_kind: "egov-official",
+        },
+      }),
+    }),
+  );
+  assert.equal(okRes.status, 200);
+  const okJson = await okRes.json();
+  assert.equal(okJson.lane_a_evidence.input_sha256, sha256Hex(original));
+  assert.equal(okJson.lane_b_business.output_safe, true);
+
+  // Tampered manifest hash is rejected
+  const badRes = await ingestHandler(
+    new Request("https://portal.example.go.jp/api/ingest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        original_base64: Buffer.from(original).toString("base64"),
+        manifest: { input_sha256: "0".repeat(64) },
+      }),
+    }),
+  );
+  assert.equal(badRes.status, 422);
+}
+
+console.log("All browser-server cooperation, font provider, Embeddable SDK, and two-lane ingestion tests passed.");

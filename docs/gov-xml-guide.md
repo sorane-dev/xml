@@ -39,13 +39,15 @@ Back to [README](../README.md) · [sorane-xml crate README](../crates/sorane-xml
 | Priority | Handler ID | `DocKind` | Fence languages | Format scope |
 | ---: | --- | --- | --- | --- |
 | 100 | `eltax` | `Eltax` | `eltax` | Local tax eLTAX electronic filing XML (`jp-gov`) |
+| 105 | `tax-cert-poa` | `TaxCertificateOrPoa` | `tax-cert`, `etax-poa` | NTA electronic tax payment certificates (電子納税証明書 その1–その4) and electronic powers of attorney (電子委任状 XML; `jp-gov`) |
 | 110 | `tax-deduction-cert` | `TaxDeductionCert` | `tax-deduction`, `kojo-xml` | NTA electronic tax deduction certificates, withholding slips, brokerage reports, and payment reports (`TEG104`–`TEG110`, `TEG200`/`TEG204`, `TEG300`, `TEG407`–`TEG409`, `TEG700`, `TEG800`–`TEG914`, `HSZ361`, `HSZ401`, `HSZ831`, `HSZ841`, `HSZ941`; `jp-gov`) |
 | 120 | `etax` | `Etax` | `etax` | NTA e-Tax (`.xtx` / XML) national tax filing XML (with Japanese form-name resolution for major e-Tax/eLTAX forms; `jp-gov`) |
 | 200 | `jp-pint-invoice` | `JpPintInvoice` | `jp-pint`, `peppol-ubl`, `ubl-xml` | JP PINT / Peppol BIS / UBL 2.1 trade documents (`Invoice`, `CreditNote`, `Order`, `OrderResponse`, `OrderResponseSimple`, `DespatchAdvice`, `ReceiptAdvice`, `ApplicationResponse` / MLR) |
 | 210 | `myna-health-check` | `MynaHealthCheck` | `myna-xml` | MynaPortal HL7 CDA health checkup, referral/discharge sections, and electronic prescription XML (`jp-gov`) |
-| 215 | `fhir-document` | `FhirDocument` | `fhir-xml`, `jp-fhir` | HL7 FHIR R4 / JP Core clinical XML (`Bundle`, `Composition`, `MedicationRequest`, `Observation`) |
+| 215 | `fhir-document` | `FhirDocument` | `fhir-xml`, `jp-fhir`, `jp-clins` | HL7 FHIR R4 / JP Core / MHLW JP-CLINS (電子カルテ情報共有サービス 2文書6情報) clinical XML (`Bundle`, `Composition`, `Condition`, `AllergyIntolerance`, `MedicationRequest`, `Observation`) |
 | 218 | `pmda-packins` | `PmdaPackageInsert` | `pmda-xml`, `packins-xml` | PMDA electronic package insert XML (医療用医薬品・医療機器 電子添文; `<PackIns>`, revision history, product/approval details, clinical/safety sections; `jp-gov`) |
 | 220 | `myna-medical-expense` | `MynaMedicalExpense` | `myna-xml` | MynaPortal medical expense notice XML (`jp-gov`) |
+| 225 | `political-funds` | `PoliticalFundsReport` | `seijishikin`, `political-funds` | MIC Political Funds Balance Report & Audit Report XML (政治資金収支報告書・監査報告書, mandatory online filing from Jan 2027; `jp-gov`) |
 | 230 | `jma-disaster` | `JmaDisaster` | `jma-xml` | JMA disaster prevention information XML (earthquake, intensity, tsunami, volcano, typhoon/weather) and JMA Atom 1.0 feeds (`jp-gov`) |
 | 240 | `l-alert-commons` | `LAlertCommons` | `l-alert`, `cap-xml` | L-Alert / Public Information Commons EDXL XML and OASIS CAP 1.2/1.1 alerts (with polygon area SVG; `jp-gov`) |
 | 245 | `egov-law` | `EgovLaw` | `egov-law-xml`, `law-xml` | e-Gov standard Japanese law XML (`<Law>` / `<LawFullText>`; `jp-gov`) |
@@ -56,8 +58,10 @@ Back to [README](../README.md) · [sorane-xml crate README](../crates/sorane-xml
 | 260 | `cals-ec` | `CalsEc` | `cals-xml` | MLIT, MAFF, and municipal CALS/EC electronic delivery XML (`jp-gov`) |
 | 262 | `landxml` | `LandXml` | `landxml`, `j-landxml` | MLIT i-Construction J-LandXML / LandXML 1.2 3D design data (alignments with clothoid/arc interpolation, vertical `ParaCurve`, cross-sections, TIN surfaces, metric scale bar, North-up SVG plan view) |
 | 265 | `gsi-gml` | `GsiGml` | `gsi-gml`, `fgd-gml`, `ksj-gml` | GSI FGD/DKGD/DKGNI GML (incl. DEM stats, `PolyhedralSurface`, mixed `<gml:Ring>` curves & projected CRS metric scale bar) and MLIT KSJ GML with North-up SVG map preview (`jp-gov`) |
+| 268 | `vehicle-inspection` | `VehicleInspectionCert` | `shakensho-xml`, `oss-xml` | MLIT Electronic Vehicle Inspection Certificate intake XML (電子車検証記録事項 XML; registration no., VIN, expiry, owner/user, specs; `jp-gov`) |
 | 270 | `plateau-citygml` | `PlateauCityGml` | `citygml`, `plateau-gml` | MLIT PLATEAU / CityGML 2.0 & 3.0 3D city models (all `cityObjectMember` kinds, i-UR `uro:`/`urf:` & `BuildingDetailAttribute`, `lod0MultiSurface` & LOD1/LOD2 horizontal ring fallback, height-shaded North-up SVG footprint preview; `jp-gov`) |
 | 275 | `kml-gpx` | `GeoXml` | `kml`, `kml-xml`, `gpx-xml` | KML 2.2 / GPX 1.1 geospatial XML with North-up SVG map preview (omits bare `gpx` to avoid shadowing `sorane-mark`) |
+| 278 | `estat-sdmx` | `EstatSdmx` | `sdmx-xml`, `estat-xml` | MIC Statistics Bureau e-Stat API XML and SDMX-ML 2.1 / 3.0 statistical datasets |
 | 295 | `moj-cadastral-map` | `MojCadastralMap` | `moj-map`, `chizu-xml` | MOJ cadastral map XML (登記所備付地図 XML; parcel table, shoelace area, North-up SVG boundary preview; `jp-gov`) |
 | 300 | `moj-touki` | `MojTouki` | `moj-touki`, `touki-xml` | MOJ Online Registration & Deposit XML (completion certificates, real estate/commercial/corporate/movable/receivables registration, deposit, electronic notarization; `jp-gov`) |
 | 310 | `security-advisory-xml` | `SecurityAdvisoryXml` | `cyclonedx-xml`, `spdx-xml`, `jvn-xml`, `scap-xml`, `oval-xml`, `xccdf-xml` | CycloneDX XML, SPDX RDF/XML, JVN iPedia RDF/XML, and OVAL/XCCDF/SCAP security advisory XML |
@@ -67,6 +71,7 @@ Back to [README](../README.md) · [sorane-xml crate README](../crates/sorane-xml
 | 350 | `auth-policy-xml` | `AuthPolicyXml` | `saml-xml`, `xacml-xml` | SAML 2.0 metadata/assertions and XACML authorization policy XML |
 | 360 | `office-xml` | `OfficeXml` | `ooxml-xml`, `odf-xml` | OOXML and ODF office document XML |
 | 370 | `web-feed-xml` | `WebFeedXml` | `rss-xml`, `atom-xml` | RSS 2.0 / 1.0 RDF and Atom 1.0 syndication feeds |
+| 395 | `jp-social-insurance` | `SocialInsuranceNotice` | `nenkin-xml`, `hellowork-xml`, `shaho-xml` | Japan Pension Service & Hello Work structured social/employment insurance notices (標準報酬決定・資格取得/喪失・離職票・納入告知額; `jp-gov`) |
 | 400 | `egov-official` | `EgovOfficial` | `egov-xml`, `egov-notice` | e-Gov and Japan Pension Service official notices and applications (`jp-gov`) |
 | Fallback | `generic` | `GenericXml` | `gov-xml` | Arbitrary well-formed XML (automatic title, key metadata, compact/era date, and repeating sibling table inference) |
 

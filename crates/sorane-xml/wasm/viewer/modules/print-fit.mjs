@@ -2,14 +2,20 @@
 
 import { $ } from "./dom.mjs";
 
-export function buildPreviewSrcdoc(selected, { zoomPercent = 100, overrideXsltFonts = false } = {}) {
+export function buildPreviewSrcdoc(
+  selected,
+  { zoomPercent = 100, overrideXsltFonts = false, unifiedFontCss = "" } = {},
+) {
   const html = selected.html;
   const doctype = /^\s*<!doctype [^>]*>/i.exec(html)?.[0] ?? "";
-  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
+  const policy = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`;
   const zoom = Number(zoomPercent || "100") / 100;
   const zoomRule = zoom !== 1 ? `html { zoom: ${zoom}; }` : "";
   const xsltFontOverride = overrideXsltFonts
     ? `body,table,th,td,div,p,span,li,dt,dd,a,caption{font-family:"BIZ UDPGothic","Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Yu Gothic","Meiryo","Noto Sans CJK JP","IPAexGothic",sans-serif!important;}pre,code,tt{font-family:"BIZ UDGothic","Cascadia Mono","SFMono-Regular",Consolas,"Menlo","Noto Sans Mono CJK JP",monospace!important;}`
+    : "";
+  const unifiedFontStyle = unifiedFontCss && !overrideXsltFonts
+    ? `<style id="sorane-unified-font">${unifiedFontCss}</style>`
     : "";
   const layout = selected.structured
     ? `<style>@media screen {
@@ -24,8 +30,8 @@ export function buildPreviewSrcdoc(selected, { zoomPercent = 100, overrideXsltFo
         .sorane-gov-preview-svg { overflow: auto; }
         .sorane-gov-preview-svg svg { display: block; margin: auto; }
         td, dd { overflow-wrap: anywhere; }
-      }</style>`
-    : `<style>html,body{text-rendering:optimizeLegibility;font-optical-sizing:auto;}${xsltFontOverride}@media screen{${zoomRule}}@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}</style>`;
+      }</style>${unifiedFontStyle}`
+    : `<style>html,body{text-rendering:optimizeLegibility;font-optical-sizing:auto;}${xsltFontOverride}@media screen{${zoomRule}}@media print{body{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}</style>${unifiedFontStyle}`;
   return doctype + policy + layout + html.slice(doctype.length);
 }
 

@@ -35,6 +35,7 @@ pub(super) struct Runtime<'a, 'i, 's, 'r> {
     pub(super) loaded_docs: BTreeMap<String, Arc<OwnedDoc>>,
     pub(super) keys: BTreeMap<(String, String), Vec<XNode<'a, 'i>>>,
     pub(super) active_templates: Vec<(usize, Option<String>)>,
+    pub(super) warnings: Vec<String>,
 }
 
 pub(super) fn build_keys<'a, 'i>(
@@ -422,11 +423,75 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
         &mut self,
         nodes: &mut [XNode<'a, 'i>],
         sorts: &[SortSpec],
+        context_node: XNode<'a, 'i>,
         current_node: XNode<'a, 'i>,
+        position: usize,
+        last: usize,
         vars: &BTreeMap<String, XVal<'a, 'i>>,
     ) -> Result<(), GovXmlError> {
         if sorts.is_empty() || nodes.len() <= 1 {
             return Ok(());
+        }
+        struct ResolvedSort {
+            descending: bool,
+            numeric: bool,
+            case_order: Option<bool>, // Some(true) => upper-first, Some(false) => lower-first
+        }
+        let mut resolved = Vec::with_capacity(sorts.len());
+        for s in sorts {
+            let descending = match &s.order {
+                Some(avt) => {
+                    self.eval_avt(
+                        avt,
+                        context_node.clone(),
+                        current_node.clone(),
+                        position,
+                        last,
+                        vars,
+                    )?
+                    .trim()
+                        == "descending"
+                }
+                None => false,
+            };
+            let numeric = match &s.data_type {
+                Some(avt) => {
+                    self.eval_avt(
+                        avt,
+                        context_node.clone(),
+                        current_node.clone(),
+                        position,
+                        last,
+                        vars,
+                    )?
+                    .trim()
+                        == "number"
+                }
+                None => false,
+            };
+            let case_order = match &s.case_order {
+                Some(avt) => match self
+                    .eval_avt(
+                        avt,
+                        context_node.clone(),
+                        current_node.clone(),
+                        position,
+                        last,
+                        vars,
+                    )?
+                    .trim()
+                {
+                    "upper-first" => Some(true),
+                    "lower-first" => Some(false),
+                    _ => None,
+                },
+                None => None,
+            };
+            resolved.push(ResolvedSort {
+                descending,
+                numeric,
+                case_order,
+            });
         }
         let total = nodes.len();
         let mut keyed: Vec<(XNode<'a, 'i>, Vec<String>)> = Vec::with_capacity(total);
@@ -447,11 +512,13 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
             keyed.push((n.clone(), vals));
         }
         keyed.sort_by(|a, b| {
-            for (idx, s) in sorts.iter().enumerate() {
+            for (idx, s) in resolved.iter().enumerate() {
                 let ord = if s.numeric {
                     let na = a.1[idx].trim().parse::<f64>().unwrap_or(f64::NAN);
                     let nb = b.1[idx].trim().parse::<f64>().unwrap_or(f64::NAN);
                     na.partial_cmp(&nb).unwrap_or(Ordering::Equal)
+                } else if let Some(upper_first) = s.case_order {
+                    cmp_case_order(&a.1[idx], &b.1[idx], upper_first)
                 } else {
                     a.1[idx].cmp(&b.1[idx])
                 };
@@ -698,6 +765,58 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                     )?;
                     out.push(OutNode::Comment(nodes_plain_text(&temp)));
                 }
+                Instr::ProcessingInstruction { name, body } => {
+                    let target = self
+                        .eval_avt(
+                            name,
+                            node.clone(),
+                            current_node.clone(),
+                            position,
+                            last,
+                            &local_vars,
+                        )?
+                        .trim()
+                        .to_owned();
+                    let mut temp = Vec::new();
+                    let mut dummy = Vec::new();
+                    self.exec_body(
+                        body,
+                        node.clone(),
+                        current_node.clone(),
+                        position,
+                        last,
+                        &local_vars,
+                        &mut temp,
+                        &mut dummy,
+                        depth + 1,
+                    )?;
+                    let data = nodes_plain_text(&temp).trim_start().to_owned();
+                    out.push(OutNode::ProcessingInstruction { target, data });
+                }
+                Instr::Message { terminate, body } => {
+                    let mut temp = Vec::new();
+                    let mut dummy = Vec::new();
+                    self.exec_body(
+                        body,
+                        node.clone(),
+                        current_node.clone(),
+                        position,
+                        last,
+                        &local_vars,
+                        &mut temp,
+                        &mut dummy,
+                        depth + 1,
+                    )?;
+                    let msg = nodes_plain_text(&temp);
+                    if *terminate {
+                        return Err(GovXmlError::Xslt(format!(
+                            "xsl:message terminated transformation: {msg}"
+                        )));
+                    }
+                    if self.warnings.len() < 64 {
+                        self.warnings.push(format!("xsl:message: {msg}"));
+                    }
+                }
                 Instr::Variable(binding) => {
                     let val = self.eval_binding(
                         binding,
@@ -803,7 +922,15 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                         XVal::NodeSet(ns) => ns,
                         _ => Vec::new(),
                     };
-                    self.sort_nodes(&mut nodes, sorts, current_node.clone(), &local_vars)?;
+                    self.sort_nodes(
+                        &mut nodes,
+                        sorts,
+                        node.clone(),
+                        current_node.clone(),
+                        position,
+                        last,
+                        &local_vars,
+                    )?;
                     let total = nodes.len();
                     for (i, n) in nodes.into_iter().enumerate() {
                         self.exec_body(
@@ -867,7 +994,15 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                             XNode::Attr { .. } | XNode::OwnedAttr { .. } => Vec::new(),
                         },
                     };
-                    self.sort_nodes(&mut nodes, sorts, current_node.clone(), &local_vars)?;
+                    self.sort_nodes(
+                        &mut nodes,
+                        sorts,
+                        node.clone(),
+                        current_node.clone(),
+                        position,
+                        last,
+                        &local_vars,
+                    )?;
                     let total = nodes.len();
                     for (i, n) in nodes.into_iter().enumerate() {
                         self.apply_templates_to_node(
@@ -968,6 +1103,14 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                     XNode::Node(n) if n.is_comment() => {
                         out.push(OutNode::Comment(n.text().unwrap_or("").to_owned()))
                     }
+                    XNode::Node(n) if n.is_pi() => {
+                        if let Some(pi) = n.pi() {
+                            out.push(OutNode::ProcessingInstruction {
+                                target: pi.target.to_owned(),
+                                data: pi.value.unwrap_or("").to_owned(),
+                            });
+                        }
+                    }
                     XNode::Node(n) if n.is_element() => {
                         let mut rendered_attrs = Vec::new();
                         if !use_attribute_sets.is_empty() {
@@ -1008,6 +1151,12 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                             disable_escaping: false,
                         }),
                         OwnedNodeKind::Comment(c) => out.push(OutNode::Comment(c.clone())),
+                        OwnedNodeKind::Pi { target, value } => {
+                            out.push(OutNode::ProcessingInstruction {
+                                target: target.clone(),
+                                data: value.clone().unwrap_or_default(),
+                            });
+                        }
                         OwnedNodeKind::Element { local, .. } => {
                             let mut rendered_attrs = Vec::new();
                             if !use_attribute_sets.is_empty() {
@@ -1123,8 +1272,16 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                         )
                     };
                     if !nums.is_empty() {
+                        let fmt_str = self.eval_avt(
+                            format,
+                            node.clone(),
+                            current_node.clone(),
+                            position,
+                            last,
+                            &local_vars,
+                        )?;
                         out.push(OutNode::Text {
-                            text: format_xslt_number(&nums, format),
+                            text: format_xslt_number(&nums, &fmt_str),
                             disable_escaping: false,
                         });
                     }
@@ -1368,14 +1525,46 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
 }
 
 fn temp_to_xval<'a, 'i>(temp: Vec<OutNode>) -> XVal<'a, 'i> {
-    if temp
-        .iter()
-        .any(|n| matches!(n, OutNode::Element { .. } | OutNode::Comment(_)))
-    {
+    if temp.iter().any(|n| {
+        matches!(
+            n,
+            OutNode::Element { .. } | OutNode::Comment(_) | OutNode::ProcessingInstruction { .. }
+        )
+    }) {
         XVal::Rtf(temp)
     } else {
         XVal::String(nodes_plain_text(&temp))
     }
+}
+
+fn cmp_case_order(a: &str, b: &str, upper_first: bool) -> Ordering {
+    for (ca, cb) in a.chars().zip(b.chars()) {
+        let la: Vec<char> = ca.to_lowercase().collect();
+        let lb: Vec<char> = cb.to_lowercase().collect();
+        let base = la.cmp(&lb);
+        if base != Ordering::Equal {
+            return base;
+        }
+        if ca != cb {
+            let a_upper = ca.is_uppercase();
+            let b_upper = cb.is_uppercase();
+            if a_upper != b_upper {
+                return if upper_first {
+                    if a_upper {
+                        Ordering::Less
+                    } else {
+                        Ordering::Greater
+                    }
+                } else if a_upper {
+                    Ordering::Greater
+                } else {
+                    Ordering::Less
+                };
+            }
+            return ca.cmp(&cb);
+        }
+    }
+    a.chars().count().cmp(&b.chars().count())
 }
 
 fn upsert_attr(attrs: &mut Vec<(String, String)>, name: String, value: String) {
@@ -1412,6 +1601,14 @@ fn copy_xnode(
         XNode::Node(n) if n.is_comment() => {
             out.push(OutNode::Comment(n.text().unwrap_or("").to_owned()))
         }
+        XNode::Node(n) if n.is_pi() => {
+            if let Some(pi) = n.pi() {
+                out.push(OutNode::ProcessingInstruction {
+                    target: pi.target.to_owned(),
+                    data: pi.value.unwrap_or("").to_owned(),
+                });
+            }
+        }
         XNode::Node(n) if n.is_element() => {
             let attrs = n
                 .attributes()
@@ -1442,6 +1639,10 @@ fn copy_xnode(
                 disable_escaping: false,
             }),
             OwnedNodeKind::Comment(c) => out.push(OutNode::Comment(c.clone())),
+            OwnedNodeKind::Pi { target, value } => out.push(OutNode::ProcessingInstruction {
+                target: target.clone(),
+                data: value.clone().unwrap_or_default(),
+            }),
             OwnedNodeKind::Element { local, attrs, .. } => {
                 let out_attrs = attrs
                     .iter()
@@ -1480,7 +1681,6 @@ fn copy_xnode(
                     );
                 }
             }
-            OwnedNodeKind::Pi { .. } => {}
         },
     }
 }

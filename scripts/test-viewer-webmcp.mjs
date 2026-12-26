@@ -6,14 +6,16 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { Script, createContext } from "node:vm";
-import { bundleViewerScript } from "../crates/sorane-gov-xml/wasm/viewer/assemble.mjs";
-import { verificationStatus as directVerificationStatus } from "../crates/sorane-gov-xml/wasm/viewer/modules/status.mjs";
-import { kindOf as directKindOf } from "../crates/sorane-gov-xml/wasm/viewer/modules/trust.mjs";
+import { bundleViewerScript } from "../crates/sorane-xml/wasm/viewer/assemble.mjs";
+import { buildPrintableReportHtml } from "../crates/sorane-xml/wasm/viewer/modules/report.mjs";
+import { verificationStatus as directVerificationStatus } from "../crates/sorane-xml/wasm/viewer/modules/status.mjs";
+import { kindOf as directKindOf } from "../crates/sorane-xml/wasm/viewer/modules/trust.mjs";
 import {
   buildStoredZip,
   crc32Bytes,
   normalizeVirtualPath,
-} from "../crates/sorane-gov-xml/wasm/viewer/modules/zip-drop.mjs";
+} from "../crates/sorane-xml/wasm/viewer/modules/zip-drop.mjs";
+import { createRevocationProxyHandler } from "../examples/revocation-proxy/worker.mjs";
 
 class MockElement {
   constructor(tagName, id = "") {
@@ -80,7 +82,7 @@ class MockElement {
 
 async function testWorkerDispatch() {
   const workerSource = await readFile(
-    new URL("../crates/sorane-gov-xml/wasm/viewer/worker.js", import.meta.url),
+    new URL("../crates/sorane-xml/wasm/viewer/worker.js", import.meta.url),
     "utf8",
   );
   assert.ok(!/<\/script/i.test(workerSource), "worker.js must not contain </script");
@@ -96,6 +98,10 @@ async function testWorkerDispatch() {
       security_audit: { safe: true, findings: [] },
       documents: [{ title: "Demo", doc_kind: "generic", html: "<p>Demo</p>", structured: true, markdown: "# Demo", summary: { metadata: [], fields: [], sections: [] } }],
     });
+  wasmBindgen.extract_local_zip_entry_bytes = (_bytes, entryPath) => {
+    if (entryPath === "attachments/doc.pdf") return new Uint8Array([0x25, 0x50, 0x44, 0x46]);
+    throw new Error(`entry not found: ${entryPath}`);
+  };
   wasmBindgen.disarm_local_document_json = (_bytes, kind, profile) =>
     JSON.stringify({
       kind,
@@ -163,6 +169,28 @@ async function testWorkerDispatch() {
   assert.equal(posted[1].mode, "disarm");
   assert.equal(posted[1].disarm.report.profile, "strict");
   assert.equal(posted[1].disarm.report.output_safe, true);
+
+  // 3. Extract entry mode: extracts ZIP attachment bytes or reports error.
+  await ctx.self.onmessage({
+    data: {
+      mode: "extract_entry",
+      bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
+      entryPath: "attachments/doc.pdf",
+    },
+  });
+  assert.equal(posted.length, 3);
+  assert.equal(posted[2].mode, "extract_entry");
+  assert.deepEqual(Array.from(posted[2].bytes), [0x25, 0x50, 0x44, 0x46]);
+
+  await ctx.self.onmessage({
+    data: {
+      mode: "extract_entry",
+      bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
+      entryPath: "../missing.pdf",
+    },
+  });
+  assert.equal(posted.length, 4);
+  assert.ok(posted[3].extractError.includes("entry not found"));
 }
 
 async function testViewerWebMcp() {
@@ -532,9 +560,127 @@ function testViewerPureModules() {
   assert.equal(directKindOf(new Uint8Array([0xef, 0xbb, 0xbf, 0x20, 0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37])), "pdf");
   assert.equal(directKindOf(new TextEncoder().encode("<?xml version=\"1.0\"?><Doc>%PDF-1.7</Doc>")), "xml");
   assert.equal(directKindOf(zip), "zip");
+
+  // ZIP embedded PDF signature status aggregation
+  assert.equal(
+    directVerificationStatus({
+      kind: "zip",
+      report: {
+        sources: [],
+        pdf_sources: [
+          {
+            name: "attachments/notice.pdf",
+            signatures: [
+              {
+                check: { status: "match" },
+                coverage: "current_revision",
+                signer_trust: "path_validated",
+              },
+            ],
+          },
+        ],
+      },
+      securityAudit: { safe: true, findings: [] },
+    }),
+    "ok",
+  );
+  assert.equal(
+    directVerificationStatus({
+      kind: "zip",
+      report: {
+        sources: [],
+        pdf_sources: [
+          {
+            name: "attachments/tampered.pdf",
+            signatures: [
+              {
+                check: { status: "mismatch" },
+                coverage: "current_revision",
+                signer_trust: "path_validated",
+              },
+            ],
+          },
+        ],
+      },
+      securityAudit: { safe: true, findings: [] },
+    }),
+    "bad",
+  );
+  assert.equal(
+    directVerificationStatus({
+      kind: "zip",
+      report: {
+        sources: [],
+        pdf_sources: [{ name: "attachments/broken.pdf", signatures: [], error: "parse error" }],
+      },
+      securityAudit: { safe: true, findings: [] },
+    }),
+    "bad",
+  );
+
+  // Printable verification report HTML generation & escaping
+  const printHtml = buildPrintableReportHtml({
+    fileName: "notice<script>.pdf",
+    formatLabel: "PDF文書",
+    fileSize: 4096,
+    sha256: "abcdef0123456789",
+    status: "ok",
+    verifiedAt: "2026-12-25 12:00:00",
+    reportInnerHtml: "<section class=\"result-card\">OK</section>",
+  });
+  assert.ok(printHtml.includes("size:A4 portrait;"));
+  assert.ok(printHtml.includes("Content-Security-Policy"));
+  assert.ok(printHtml.includes("notice&lt;script&gt;.pdf"));
+  assert.ok(!printHtml.includes("notice<script>.pdf"));
+  assert.ok(printHtml.includes("検証成功"));
+}
+
+async function testRevocationProxy() {
+  const crlBytes = new Uint8Array([0x30, 0x06, 0x02, 0x01, 0x01, 0x05, 0x00]);
+  const fetchedUrls = [];
+  const handler = createRevocationProxyHandler({
+    crlUrls: [
+      "https://ca.example.go.jp/root.crl",
+      "file:///etc/passwd", // disallowed scheme must be skipped
+    ],
+    fetcher: async (url, init) => {
+      fetchedUrls.push({ url, redirect: init.redirect });
+      return new Response(crlBytes, { status: 200 });
+    },
+  });
+
+  const getRes = await handler(new Request("https://portal.example/api/revocation", { method: "GET" }));
+  assert.equal(getRes.status, 405);
+
+  const badJsonRes = await handler(new Request("https://portal.example/api/revocation", {
+    method: "POST",
+    body: "{not-json",
+  }));
+  assert.equal(badJsonRes.status, 400);
+
+  const emptyRes = await handler(new Request("https://portal.example/api/revocation", {
+    method: "POST",
+    body: JSON.stringify({ certificates_sha256: ["not-a-sha256"] }),
+  }));
+  assert.equal(emptyRes.status, 200);
+  assert.deepEqual(await emptyRes.json(), { crls: [], ocsp_responses: [] });
+  assert.equal(fetchedUrls.length, 0);
+
+  const okRes = await handler(new Request("https://portal.example/api/revocation", {
+    method: "POST",
+    body: JSON.stringify({ certificates_sha256: ["a".repeat(64)] }),
+  }));
+  assert.equal(okRes.status, 200);
+  const okBody = await okRes.json();
+  assert.equal(okBody.crls.length, 1);
+  assert.equal(Buffer.from(okBody.crls[0], "base64").toString("hex"), Buffer.from(crlBytes).toString("hex"));
+  assert.equal(fetchedUrls.length, 1);
+  assert.equal(fetchedUrls[0].url, "https://ca.example.go.jp/root.crl");
+  assert.equal(fetchedUrls[0].redirect, "error");
 }
 
 testViewerPureModules();
+await testRevocationProxy();
 await testWorkerDispatch();
 await testViewerWebMcp();
-console.log("Viewer pure module, WebMCP & Worker tests passed.");
+console.log("Viewer pure module, Revocation Proxy, WebMCP & Worker tests passed.");

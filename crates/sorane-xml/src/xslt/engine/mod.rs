@@ -73,6 +73,7 @@ impl XsltEngine for PureRustXslt1Engine {
             loaded_docs: BTreeMap::new(),
             keys: build_keys(&xml_doc, &sheet, options.max_steps)?,
             active_templates: Vec::new(),
+            warnings: Vec::new(),
         };
 
         let mut global_vars = BTreeMap::new();
@@ -113,10 +114,13 @@ impl XsltEngine for PureRustXslt1Engine {
             sheet.doctype_system.as_deref(),
             options.max_output_bytes,
         )?;
+        let runtime_warnings = rt.warnings;
+        let mut warnings = sheet.warnings;
+        warnings.extend(runtime_warnings);
         Ok(XsltOutput {
             content,
             method,
-            warnings: sheet.warnings,
+            warnings,
         })
     }
 }
@@ -173,8 +177,9 @@ pub(super) struct VarBinding {
 
 pub(super) struct SortSpec {
     select: Expr,
-    descending: bool,
-    numeric: bool,
+    order: Option<Avt>,
+    data_type: Option<Avt>,
+    case_order: Option<Avt>,
     namespaces: BTreeMap<String, String>,
 }
 
@@ -256,12 +261,20 @@ pub(super) enum Instr {
     Comment {
         body: Vec<Instr>,
     },
+    ProcessingInstruction {
+        name: Avt,
+        body: Vec<Instr>,
+    },
+    Message {
+        terminate: bool,
+        body: Vec<Instr>,
+    },
     Number {
         value: Option<Expr>,
         count: Option<Vec<PatternBranch>>,
         from: Option<Vec<PatternBranch>>,
         level: NumberLevel,
-        format: String,
+        format: Avt,
         namespaces: BTreeMap<String, String>,
     },
 }

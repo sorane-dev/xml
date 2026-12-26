@@ -413,7 +413,7 @@ impl GovXmlFenceRenderer<'_> {
     #[cfg(not(feature = "xslt"))]
     fn render_form(&self, _lang: &str, _info: &str, _source: &str) -> Result<String, GovXmlError> {
         Err(GovXmlError::Unsupported(
-            "layout=form requires enabling the 'xslt' feature on sorane-gov-xml".into(),
+            "layout=form requires enabling the 'xslt' feature on sorane-xml".into(),
         ))
     }
 }

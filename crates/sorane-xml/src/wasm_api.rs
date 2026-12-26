@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Shared WebAssembly JSON API implementations for `sorane-xml` and `sorane-gov-xml`.
+//! WebAssembly JSON API implementations for `sorane-xml`.
 
 use wasm_bindgen::JsValue;
 
@@ -461,6 +461,12 @@ pub fn disarm_local_document_json(
         .map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+#[cfg(feature = "local-viewer")]
+pub fn extract_local_zip_entry_bytes(bytes: &[u8], entry_path: &str) -> Result<Vec<u8>, JsValue> {
+    crate::pipeline::extract_local_zip_entry_bytes(bytes, entry_path)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
 /// Generate the `#[wasm_bindgen]` wrapper functions delegating to the specified `wasm_api` path.
 #[doc(hidden)]
 #[macro_export]
@@ -706,6 +712,17 @@ macro_rules! define_wasm_bindgen_exports {
         ) -> Result<String, JsValue> {
             use $api as api;
             api::disarm_local_document_json(bytes, kind, profile)
+        }
+
+        /// Extract a single attachment entry from a ZIP package for the local viewer.
+        #[cfg(feature = "local-viewer")]
+        #[wasm_bindgen]
+        pub fn extract_local_zip_entry_bytes(
+            bytes: &[u8],
+            entry_path: &str,
+        ) -> Result<Vec<u8>, JsValue> {
+            use $api as api;
+            api::extract_local_zip_entry_bytes(bytes, entry_path)
         }
     };
 }

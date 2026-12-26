@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Error types returned by `sorane-gov-xml`.
+//! Error types returned by `sorane-xml`.
 
 use std::{error::Error, fmt};
 

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const repoRoot = resolve(new URL("..", import.meta.url).pathname);
-const assembleScript = join(repoRoot, "crates/sorane-gov-xml/wasm/viewer/assemble.mjs");
+const assembleScript = join(repoRoot, "crates/sorane-xml/wasm/viewer/assemble.mjs");
 
 const workDir = await mkdtemp(join(tmpdir(), "sorane-viewer-assemble-test-"));
 try {
@@ -18,8 +18,8 @@ try {
   await writeFile(join(workDir, ".keep"), "");
   const { mkdir } = await import("node:fs/promises");
   await mkdir(scratch, { recursive: true });
-  await writeFile(join(scratch, "sorane_gov_xml.js"), "function wasm_bindgen() { return Promise.resolve(); }\n");
-  await writeFile(join(scratch, "sorane_gov_xml_bg.wasm"), Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+  await writeFile(join(scratch, "sorane_xml.js"), "function wasm_bindgen() { return Promise.resolve(); }\n");
+  await writeFile(join(scratch, "sorane_xml_bg.wasm"), Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
 
   // 1. Offline single-file viewer.html
   const standaloneOut = join(workDir, "viewer.html");

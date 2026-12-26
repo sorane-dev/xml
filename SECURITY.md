@@ -2,11 +2,11 @@
 
 ## Supported Versions
 
-Security fixes are maintained on the latest minor release series of the `sorane-dev/xml` workspace crates (`sorane-xml`, `sorane-gov-xml`), their corresponding npm / WebAssembly packages (`@sorane/xml`, `@sorane/gov-xml`), and standalone / strict-CSP 公文書ビューア distributions.
+Security fixes are maintained on the latest minor release series of `sorane-xml`, its corresponding npm / WebAssembly package (`@sorane/xml`), and standalone / strict-CSP 公文書ビューア distributions.
 
 | Release Series | Supported |
 | --- | --- |
-| Latest `v0.12.x` / `xml-v0.12.x` / `gov-xml-v0.12.x` | Yes |
+| Latest `v0.13.x` / `v0.12.x` | Yes |
 | Older minor releases | Best-effort advisories; upgrade to latest |
 
 ## Reporting a Vulnerability
@@ -27,9 +27,9 @@ Please **do not** report security vulnerabilities through public GitHub issues o
 
 ## Security Architecture & Boundaries
 
-`sorane-xml` and `sorane-gov-xml` enforce the following defense-in-depth invariants across CLI, Rust library, and WebAssembly builds:
+`sorane-xml` enforces the following defense-in-depth invariants across CLI, Rust library, and WebAssembly builds:
 
-- **Memory safety**: `#![forbid(unsafe_code)]` across `sorane-xml` and `sorane-gov-xml`.
+- **Memory safety**: `#![forbid(unsafe_code)]` across `sorane-xml`.
 - **Zero-upload offline processing**: The standalone `viewer.html` enforces `connect-src 'none'` and performs all XSLT rendering, cryptographic verification, static security auditing, and CDR reconstruction locally inside an isolated Web Worker.
 - **Strict-CSP hosted deployment**: `assemble.mjs --strict-csp` outputs an externalized bundle with zero `'unsafe-inline'`, `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self'`, SHA-384 Subresource Integrity (`integrity`), and `SHA256SUMS.txt`. Any optional portal revocation proxy (`data-revocation-proxy`) is strictly same-origin and opt-in.
 - **Parser & archive hardening**: DTD / XXE / XInclude / external entity rejection, bounded XML depth (128), bounded XML signature verification input (16 MiB) and C14N output (32 MiB), ZIP bomb / Zip Slip / nested-ZIP depth guards, and XSLT step/recursion/output limits.

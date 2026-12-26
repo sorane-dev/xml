@@ -562,11 +562,54 @@ fn compact_summary(doc: &GovDocument) -> GovDocument {
     copy
 }
 
+#[cfg(all(feature = "xslt", feature = "zip"))]
+fn classify_attachment_mime(path: &str, kind_hint: &str) -> Option<(&'static str, &'static str)> {
+    let lower = path.to_ascii_lowercase();
+    if kind_hint == "pdf" || lower.ends_with(".pdf") {
+        return Some(("pdf", "application/pdf"));
+    }
+    if lower.ends_with(".png") {
+        return Some(("image", "image/png"));
+    }
+    if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        return Some(("image", "image/jpeg"));
+    }
+    if lower.ends_with(".gif") {
+        return Some(("image", "image/gif"));
+    }
+    if lower.ends_with(".webp") {
+        return Some(("image", "image/webp"));
+    }
+    if kind_hint == "csv" || lower.ends_with(".csv") {
+        return Some(("text", "text/csv;charset=utf-8"));
+    }
+    if lower.ends_with(".txt") || lower.ends_with(".tsv") {
+        return Some(("text", "text/plain;charset=utf-8"));
+    }
+    None
+}
+
+/// Extract a single file entry from a ZIP package (including 1-level nested ZIPs)
+/// using the same Zip-Slip and size limits as [`crate::render_official_package`].
+#[cfg(feature = "zip")]
+pub fn extract_local_zip_entry_bytes(
+    zip_bytes: &[u8],
+    entry_path: &str,
+) -> Result<Vec<u8>, GovXmlError> {
+    let archive = crate::zip::ZipArchive::open(zip_bytes)?;
+    let expanded = archive.expand_nested_zips(1)?;
+    expanded
+        .into_iter()
+        .find(|(path, _)| path == entry_path)
+        .map(|(_, data)| data)
+        .ok_or_else(|| GovXmlError::Zip(format!("ZIP entry '{entry_path}' not found")))
+}
+
 /// JSON helper shared by native tests and WASM `preview_local_document_json`.
 ///
 /// Preserves existing keys (`documents[].path`, `documents[].html`, `documents[].structured`,
 /// `diagnostics`) while enriching the response with `sha256`, `security_audit`, per-document
-/// AI-readable `markdown`, and structured `summary` IR for WebMCP tools.
+/// AI-readable `markdown`, structured `summary` IR, and ZIP `attachments` metadata.
 #[cfg(all(feature = "xslt", feature = "zip"))]
 pub fn preview_local_document_json_string(bytes: &[u8], kind: &str) -> Result<String, GovXmlError> {
     let sha256 = sha256_hex(bytes);
@@ -620,10 +663,25 @@ pub fn preview_local_document_json_string(bytes: &[u8], kind: &str) -> Result<St
                     })
                 })
                 .collect::<Vec<_>>();
+            let attachments = package
+                .package_entries
+                .into_iter()
+                .filter_map(|entry| {
+                    let (attachment_kind, mime_type) =
+                        classify_attachment_mime(&entry.path, &entry.kind_hint)?;
+                    Some(serde_json::json!({
+                        "path": entry.path,
+                        "kind": attachment_kind,
+                        "mime_type": mime_type,
+                        "size_bytes": entry.size_bytes,
+                    }))
+                })
+                .collect::<Vec<_>>();
             serde_json::json!({
                 "sha256": sha256,
                 "security_audit": security_audit,
                 "documents": documents,
+                "attachments": attachments,
                 "diagnostics": package.diagnostics,
             })
         }

@@ -92,6 +92,21 @@ pub struct PdfSignatureVerification {
     /// Detected PAdES long-term validation profile and `/DSS` artifact counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pades_ltv: Option<PdfLtvInfo>,
+    /// Claimed signer name from the PDF signature dictionary (`/Name`), unauthenticated outside CMS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer_name: Option<String>,
+    /// Claimed signing reason from the PDF signature dictionary (`/Reason`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Claimed signing location from the PDF signature dictionary (`/Location`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+    /// Claimed signing time from the PDF signature dictionary (`/M`), formatted for display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing_time: Option<String>,
+    /// DocMDP certification permission level (`/P`: 1 = no changes, 2 = form fill/sign, 3 = annotate/form/sign).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub doc_mdp_permission: Option<u8>,
 }
 
 /// Check signatures reachable through AcroForm fields, page widget annotations,
@@ -448,6 +463,11 @@ fn verify_signature(
         historical_certificate_path: None,
         timestamp: None,
         pades_ltv: None,
+        signer_name: pdf_dict_text(doc, dict, b"Name"),
+        reason: pdf_dict_text(doc, dict, b"Reason"),
+        location: pdf_dict_text(doc, dict, b"Location"),
+        signing_time: pdf_dict_text(doc, dict, b"M").map(|raw| format_pdf_date(&raw)),
+        doc_mdp_permission: extract_doc_mdp_permission(doc, dict),
     };
     let Some([0, gap_start, gap_end, tail]) = byte_range(doc, dict) else {
         return report;
@@ -953,6 +973,96 @@ fn extract_pdf_dss(doc: &Document) -> PdfDssEvidence {
         }
     }
     out
+}
+
+fn pdf_dict_text(doc: &Document, dict: &Dictionary, key: &[u8]) -> Option<String> {
+    let Ok(Object::String(raw, _)) = dict.get_deref(key, doc) else {
+        return None;
+    };
+    if raw.is_empty() || raw.len() > 2048 {
+        return None;
+    }
+    let decoded = if let Some(rest) = raw.strip_prefix(&[0xfe, 0xff]) {
+        let units: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_be_bytes(pair))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else if let Some(rest) = raw.strip_prefix(&[0xef, 0xbb, 0xbf]) {
+        String::from_utf8_lossy(rest).into_owned()
+    } else {
+        String::from_utf8_lossy(raw).into_owned()
+    };
+    let trimmed = decoded.trim().trim_matches('\0');
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn format_pdf_date(raw: &str) -> String {
+    let body = raw.strip_prefix("D:").unwrap_or(raw);
+    let b = body.as_bytes();
+    if b.len() >= 14 && b[..14].iter().all(u8::is_ascii_digit) {
+        let date = format!(
+            "{}-{}-{} {}:{}:{}",
+            &body[0..4],
+            &body[4..6],
+            &body[6..8],
+            &body[8..10],
+            &body[10..12],
+            &body[12..14]
+        );
+        let tz = &body[14..];
+        if tz.is_empty() {
+            return date;
+        }
+        if tz == "Z" || tz == "Z00'00'" {
+            return format!("{date}Z");
+        }
+        if (tz.starts_with('+') || tz.starts_with('-')) && tz.len() >= 3 {
+            let clean = tz.replace('\'', "");
+            if clean.len() >= 5 && clean[1..5].bytes().all(|c| c.is_ascii_digit()) {
+                return format!("{date}{}:{}", &clean[0..3], &clean[3..5]);
+            }
+            return format!("{date}{clean}");
+        }
+        return format!("{date} {tz}");
+    }
+    raw.to_owned()
+}
+
+fn extract_doc_mdp_permission(doc: &Document, dict: &Dictionary) -> Option<u8> {
+    let refs = dict.get_deref(b"Reference", doc).ok()?.as_array().ok()?;
+    for item in refs.iter().take(16) {
+        let Ok((_, resolved)) = doc.dereference(item) else {
+            continue;
+        };
+        let Ok(ref_dict) = resolved.as_dict() else {
+            continue;
+        };
+        if ref_dict
+            .get_deref(b"TransformMethod", doc)
+            .ok()
+            .and_then(|v| v.as_name().ok())
+            != Some(b"DocMDP")
+        {
+            continue;
+        }
+        let Ok(params) = ref_dict
+            .get_deref(b"TransformParams", doc)
+            .and_then(Object::as_dict)
+        else {
+            continue;
+        };
+        if let Ok(p) = params.get_deref(b"P", doc).and_then(Object::as_i64)
+            && matches!(p, 1..=3)
+        {
+            return Some(p as u8);
+        }
+        // Per ISO 32000-1 Table 254, default /P for DocMDP is 2.
+        return Some(2);
+    }
+    None
 }
 
 fn pdf_error(reason: &str) -> GovXmlError {

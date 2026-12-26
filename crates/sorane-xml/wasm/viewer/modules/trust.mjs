@@ -76,6 +76,16 @@ export function activeTrustPresets(publicTrust) {
   return active;
 }
 
+export function activeTsaTrustPresets(publicTrust) {
+  const active = [];
+  for (const preset of publicTrust.tsa_presets ?? []) {
+    if ($(`use-tsa-preset-${preset.id}`)?.checked) {
+      active.push(preset);
+    }
+  }
+  return active;
+}
+
 export function appendPresetCertItem(anchor, suffix = "") {
   const item = element("li", `${anchor.label}${suffix}`);
   for (const [label, url] of [["証明書", anchor.source], ["公表フィンガープリント", anchor.fingerprint_source]]) {
@@ -97,6 +107,7 @@ export function updateTrustSummary(publicTrust) {
 export function renderTrustPresets(publicTrust, onPresetChange) {
   $("preset-anchors")?.replaceChildren();
   $("optional-preset-toggles")?.replaceChildren();
+  $("tsa-preset-toggles")?.replaceChildren();
   for (const anchor of publicTrust.anchors ?? []) appendPresetCertItem(anchor);
   for (const intermediate of publicTrust.intermediates ?? []) appendPresetCertItem(intermediate, "（中間CA）");
 
@@ -114,6 +125,18 @@ export function renderTrustPresets(publicTrust, onPresetChange) {
     $("optional-preset-toggles").append(toggle);
     for (const anchor of preset.anchors ?? []) appendPresetCertItem(anchor, `（${preset.label}）`);
     for (const intermediate of preset.intermediates ?? []) appendPresetCertItem(intermediate, `（${preset.label}・中間CA）`);
+  }
+  for (const preset of publicTrust.tsa_presets ?? []) {
+    const toggle = element("label", null, "preset-toggle");
+    const checkbox = element("input");
+    checkbox.id = `use-tsa-preset-${preset.id}`;
+    checkbox.type = "checkbox";
+    checkbox.checked = false;
+    checkbox.addEventListener("change", () => onPresetChange());
+    toggle.append(checkbox, `${preset.label}を使用`);
+    $("tsa-preset-toggles")?.append(toggle);
+    for (const anchor of preset.anchors ?? []) appendPresetCertItem(anchor, `（TSA・${preset.label}）`);
+    for (const intermediate of preset.intermediates ?? []) appendPresetCertItem(intermediate, `（TSA・${preset.label}・中間CA）`);
   }
   updateTrustSummary(publicTrust);
 }

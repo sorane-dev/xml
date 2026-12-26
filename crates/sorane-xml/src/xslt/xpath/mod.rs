@@ -245,6 +245,16 @@ impl OwnedDoc {
             OutNode::Comment(text) => {
                 self.push_node(parent, OwnedNodeKind::Comment(text.clone()), max_nodes)?;
             }
+            OutNode::ProcessingInstruction { target, data } => {
+                self.push_node(
+                    parent,
+                    OwnedNodeKind::Pi {
+                        target: target.clone(),
+                        value: (!data.is_empty()).then(|| data.clone()),
+                    },
+                    max_nodes,
+                )?;
+            }
             OutNode::Element {
                 tag,
                 attrs,

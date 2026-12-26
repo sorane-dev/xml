@@ -139,8 +139,15 @@ export function xmlSignature(report, title) {
   return view.result;
 }
 
-export function pdfSignature(report) {
-  const view = card(`${report.document_timestamp ? "文書タイムスタンプ" : "PDF署名"} · オブジェクト ${report.object_id.join(" ")}`);
+const docMdpLabels = {
+  1: "変更不可（P=1）",
+  2: "フォーム入力・署名のみ許可（P=2）",
+  3: "注釈・フォーム入力・署名を許可（P=3）",
+};
+
+export function pdfSignature(report, titlePrefix = "") {
+  const base = `${report.document_timestamp ? "文書タイムスタンプ" : "PDF署名"} · オブジェクト ${report.object_id.join(" ")}`;
+  const view = card(titlePrefix ? `${titlePrefix} · ${base}` : base);
   checkRow(view.table, "署名と改訂データ", report.check);
   row(view.table, "署名の対象範囲", pill(coverage[report.coverage]));
   if (report.signed_revision_end != null) {
@@ -148,6 +155,13 @@ export function pdfSignature(report) {
   }
   if (report.byte_range) row(view.table, "ByteRange", element("code", report.byte_range.join(" ")));
   if (report.sub_filter) row(view.table, "署名形式", report.sub_filter);
+  if (report.signer_name) row(view.table, "申告署名者名", report.signer_name);
+  if (report.signing_time) row(view.table, "申告署名日時", report.signing_time);
+  if (report.reason) row(view.table, "署名の理由", report.reason);
+  if (report.location) row(view.table, "署名の場所", report.location);
+  if (report.doc_mdp_permission != null) {
+    row(view.table, "文書変更許可", docMdpLabels[report.doc_mdp_permission] ?? `P=${report.doc_mdp_permission}`);
+  }
   if (report.pades_ltv) {
     const ltv = report.pades_ltv;
     const isLtv = ltv.profile === "PAdES-LTA" || ltv.profile === "PAdES-LT";
@@ -204,4 +218,43 @@ export function buildDisarmCard(report) {
     });
   }
   return view.result;
+}
+
+function escapeReportHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+const reportStatusLabels = {
+  ok: "検証成功（署名の真正性を確認）",
+  warn: "要確認（警告または未確定項目あり）",
+  bad: "検証失敗（改ざん・失効・エラーの可能性）",
+  "": "署名なし／未検証",
+};
+
+export function buildPrintableReportHtml({
+  fileName,
+  formatLabel,
+  fileSize,
+  sha256,
+  status,
+  verifiedAt,
+  reportInnerHtml,
+}) {
+  const statusText = reportStatusLabels[status ?? ""] ?? reportStatusLabels[""];
+  const metaRows = [
+    ["対象ファイル", fileName],
+    ["形式", formatLabel],
+    ["サイズ", fileSize != null ? `${fmt.format(fileSize)} バイト` : ""],
+    ["SHA-256", sha256 ? `<code>${escapeReportHtml(sha256)}</code>` : ""],
+    ["検証日時", verifiedAt],
+    ["総合判定", `<strong>${escapeReportHtml(statusText)}</strong>`],
+  ].filter(([, v]) => v);
+  const metaHtml = metaRows
+    .map(([k, v]) => `<tr><th>${escapeReportHtml(k)}</th><td>${k === "SHA-256" || k === "総合判定" ? v : escapeReportHtml(v)}</td></tr>`)
+    .join("");
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>電子署名検証レポート - ${escapeReportHtml(fileName)}</title><style>@page{size:A4 portrait;margin:14mm;}body{font:400 11pt/1.55 "Noto Sans JP","Hiragino Sans","BIZ UDPGothic","Yu Gothic",sans-serif;color:#1a1a1a;margin:0;}h1{font-size:15pt;margin:0 0 10px;padding-bottom:6px;border-bottom:2px solid #0017c1;}h3{font-size:11.5pt;margin:14px 0 6px;padding-bottom:4px;border-bottom:1px solid #ccc;}table.meta{width:100%;border-collapse:collapse;margin:0 0 14px;font-size:10pt;}table.meta th,table.meta td{border:1px solid #ccc;padding:5px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere;}table.meta th{width:24%;background:#f2f2f2;font-weight:700;}code{font-family:ui-monospace,Consolas,monospace;font-size:9pt;overflow-wrap:anywhere;}.result-card{border:1px solid #ccc;border-radius:6px;padding:10px 12px;margin:10px 0;break-inside:avoid;}.result-rows{display:grid;gap:4px;margin:0;}.result-row{display:grid;grid-template-columns:12em 1fr;gap:8px;}.result-row dt{font-weight:700;color:#4d4d4d;}.result-row dd{margin:0;}.pill{display:inline-block;padding:1px 6px;border:1px solid #999;border-radius:3px;font-size:9pt;font-weight:700;margin-right:6px;}.pill[data-state="ok"]{background:#e6f5ec;border-color:#259d63;color:#115a36;}.pill[data-state="bad"]{background:#fdeeee;border-color:#ec0000;color:#a90000;}.pill[data-state="unknown"]{background:#fbf5e0;border-color:#b78f00;color:#6e5600;}.message{color:#555;font-size:9.5pt;}.alert{border:1px solid #ec0000;border-left:4px solid #ec0000;padding:6px 10px;background:#fdeeee;color:#a90000;font-weight:700;}details{margin-top:6px;}summary{font-weight:700;}footer{margin-top:18px;padding-top:6px;border-top:1px solid #ddd;font-size:8.5pt;color:#666;}</style></head><body><h1>電子署名検証レポート</h1><table class="meta">${metaHtml}</table><section>${reportInnerHtml}</section><footer>公文書ビューア（sorane-xml）によりローカルブラウザ内で生成</footer></body></html>`;
 }

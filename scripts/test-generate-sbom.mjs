@@ -28,33 +28,32 @@ function assertGraphConsistent(sbom) {
 
 const workDir = await mkdtemp(join(tmpdir(), "sorane-xml-sbom-test-"));
 try {
-  // 1. sorane-gov-xml local-viewer Wasm SBOM must exclude optional sorane-mark adapter crates.
-  const govOut = join(workDir, "sorane-gov-xml.cdx.json");
+  // 1. sorane-xml local-viewer Wasm SBOM must exclude optional sorane-mark adapter crates.
+  const viewerOut = join(workDir, "sorane-xml-viewer.cdx.json");
   execFileSync(
     process.execPath,
     [
       sbomScript,
       "--package",
-      "sorane-gov-xml",
+      "sorane-xml",
       "--features",
       "local-viewer",
       "--target",
       "wasm32-unknown-unknown",
-      govOut,
+      viewerOut,
     ],
     { stdio: "pipe" },
   );
-  const govSbom = JSON.parse(await readFile(govOut, "utf8"));
-  assertGraphConsistent(govSbom);
-  assert.equal(govSbom.metadata.component.name, "sorane-gov-xml");
-  const govNames = new Set(govSbom.components.map((c) => c.name));
-  assert.ok(govNames.has("sorane-xml"), "sorane-gov-xml SBOM must include sorane-xml");
-  assert.ok(govNames.has("roxmltree"), "sorane-gov-xml SBOM must include roxmltree");
+  const viewerSbom = JSON.parse(await readFile(viewerOut, "utf8"));
+  assertGraphConsistent(viewerSbom);
+  assert.equal(viewerSbom.metadata.component.name, "sorane-xml");
+  const viewerNames = new Set(viewerSbom.components.map((c) => c.name));
+  assert.ok(viewerNames.has("roxmltree"), "sorane-xml SBOM must include roxmltree");
   for (const forbidden of ["sorane-mark", "sorane-typeset", "charts-rs", "oxmaid", "krilla", "typst"]) {
-    assert.ok(!govNames.has(forbidden), `sorane-gov-xml SBOM must not include unrelated crate ${forbidden}`);
+    assert.ok(!viewerNames.has(forbidden), `sorane-xml SBOM must not include unrelated crate ${forbidden}`);
   }
 
-  // 2. sorane-xml CLI SBOM must be rooted at sorane-xml and exclude sorane-gov-xml & sorane-mark.
+  // 2. sorane-xml CLI SBOM must be rooted at sorane-xml and exclude sorane-mark.
   const xmlOut = join(workDir, "sorane-xml.cdx.json");
   execFileSync(
     process.execPath,
@@ -66,14 +65,13 @@ try {
   assert.equal(xmlSbom.metadata.component.name, "sorane-xml");
   const xmlNames = new Set(xmlSbom.components.map((c) => c.name));
   assert.ok(!xmlNames.has("sorane-mark"), "sorane-xml CLI SBOM must not include sorane-mark");
-  assert.ok(!xmlNames.has("sorane-gov-xml"), "sorane-xml CLI SBOM must not include sorane-gov-xml");
 
-  // 3. Default invocation defaults to sorane-gov-xml in sorane-dev/xml.
+  // 3. Default invocation defaults to sorane-xml in sorane-dev/xml.
   const defaultOut = join(workDir, "default.cdx.json");
   execFileSync(process.execPath, [sbomScript, defaultOut], { stdio: "pipe" });
   const defaultSbom = JSON.parse(await readFile(defaultOut, "utf8"));
   assertGraphConsistent(defaultSbom);
-  assert.equal(defaultSbom.metadata.component.name, "sorane-gov-xml");
+  assert.equal(defaultSbom.metadata.component.name, "sorane-xml");
 
   // 4. Reject unknown package names cleanly.
   assert.throws(() => {
@@ -83,7 +81,7 @@ try {
   });
 
   console.log(
-    `SBOM self-test passed (gov-xml-wasm=${govSbom.components.length + 1}, xml-cli=${xmlSbom.components.length + 1}, default=${defaultSbom.components.length + 1} components).`,
+    `SBOM self-test passed (xml-viewer-wasm=${viewerSbom.components.length + 1}, xml-cli=${xmlSbom.components.length + 1}, default=${defaultSbom.components.length + 1} components).`,
   );
 } finally {
   await rm(workDir, { recursive: true, force: true });

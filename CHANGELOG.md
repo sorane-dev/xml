@@ -1,8 +1,28 @@
 # Changelog
 
-All notable changes to `sorane-xml`, `sorane-gov-xml`, and the public document viewer are documented here.
+All notable changes to `sorane-xml`, `@sorane/xml`, and the public document viewer are documented here.
 
 ## Unreleased
+
+## 0.13.0 (2026-12-26)
+
+- **Consolidated `sorane-gov-xml` / `@sorane/gov-xml` into `sorane-xml` / `@sorane/xml`**:
+  - Removed the thin `crates/sorane-gov-xml` facade crate and enabled `jp-gov` and `jp-trust-anchors` in `sorane-xml`'s default and `cli` features (still opt-out via `default-features = false` and `@sorane/xml`'s `compact` Wasm variant).
+  - Relocated the standalone & Strict-CSP public document viewer (`viewer.html` / `viewer-strict`) to `crates/sorane-xml/wasm/viewer/` and included `./viewer.html` in the `@sorane/xml` npm package.
+  - Simplified CI, crates.io publishing, and GitHub Release / npm workflows to a single `sorane-xml` / `@sorane/xml` pipeline on `v*` tags.
+- **ZIP-embedded PDF & attachment verification/preview**:
+  - Verify PAdES/CMS signatures on PDFs embedded inside e-Gov ZIP packages (including 1-level nested ZIPs) via `EgovZipVerification::pdf_sources` and `integrity_matches()`.
+  - Surface ZIP attachments (`pdf`, `image`, `text`/`csv`) in local viewer previews with on-demand Worker extraction (`extract_local_zip_entry_bytes`), in-package link navigation, and WebMCP `get_document_overview` attachment listing.
+- **Real-world signature metadata, XAdES compatibility, TSA preset hooks & revocation proxy reference**:
+  - Extract and display PDF signature metadata (`/Name`, `/Reason` incl. UTF-16BE, `/Location`, `/M` signing time, and `/DocMDP` permission levels `/P` 1–3).
+  - Prefer `SigningCertificateV2` when coexisting with v1 `SigningCertificate`, and support SHA-256/384/512 inside standalone v1 `SigningCertificate` while continuing to reject SHA-1.
+  - Add optional `tsa_presets` schema/UI support in the viewer and a reference same-origin revocation proxy (`examples/revocation-proxy/worker.mjs`).
+- **Viewer audit print & CLI batch verification / SARIF**:
+  - Add A4 portrait printable verification report (`検証レポート印刷`, strict-CSP compatible) to the public document viewer.
+  - Extend `sorane-xml verify` to support multiple file paths, recursive directory verification (`.xml`, `.zip`, `.pdf`), and `--format json|sarif|summary` (preserving single-file default JSON compatibility).
+- **Pure-Rust XSLT 1.0 / XPath 1.0 & sandbox hardening**:
+  - Implement `<xsl:processing-instruction>`, `<xsl:message terminate="yes|no">`, `unparsed-entity-uri()`, AVT evaluation for `<xsl:sort>` (`order`, `data-type`, `case-order`) and `<xsl:number format="...">`, and Japanese numbering tokens (`あ`, `ア`, `い`, `イ`, `一`, `①`, `０１`).
+  - Align HTML sanitizer `<?` handling with HTML5 bogus-comment termination (`>`) and add deterministic fuzz/robustness stress tests across BER CMS, PDF, ZIP, XML, XSLT, and CDR parsers.
 
 ## 0.12.1 (2026-12-25)
 

@@ -85,33 +85,51 @@ pub(super) fn bind_signer<'a>(
     references: impl Iterator<Item = (NodeId, &'a XmlReferenceCheck)>,
     matching: &mut Vec<Vec<u8>>,
 ) -> Option<SignatureCheck> {
-    let mut properties = qualifying_properties(doc, signature)
-        .flat_map(|(qualifying, ns)| {
-            doc.child_elements_by_name_ns(qualifying, ns, "SignedProperties")
-                .into_iter()
-                .map(move |properties| (qualifying, properties, ns))
-        })
-        .flat_map(|(qualifying, properties, ns)| {
-            doc.child_elements_by_name_ns(properties, ns, "SignedSignatureProperties")
-                .into_iter()
-                .flat_map(move |signed_signature| {
-                    child_elements(doc, signed_signature).filter_map(move |node| {
-                        let elem = doc.element(node)?;
-                        (elem.matches_name_ns(ns, "SigningCertificateV2")
-                            || elem.matches_name_ns(ns, "SigningCertificate"))
-                        .then_some(BindingProperty {
+    let mut v2_props = Vec::new();
+    let mut v1_props = Vec::new();
+    for (qualifying, ns) in qualifying_properties(doc, signature) {
+        for properties in doc.child_elements_by_name_ns(qualifying, ns, "SignedProperties") {
+            for signed_signature in
+                doc.child_elements_by_name_ns(properties, ns, "SignedSignatureProperties")
+            {
+                for node in child_elements(doc, signed_signature) {
+                    let Some(elem) = doc.element(node) else {
+                        continue;
+                    };
+                    if elem.matches_name_ns(ns, "SigningCertificateV2") {
+                        v2_props.push(BindingProperty {
                             qualifying,
                             signed_properties: properties,
                             namespace: ns,
                             value: node,
-                        })
-                    })
-                })
-        });
-    let property = properties.next()?;
-    if properties.next().is_some() {
-        return Some(unavailable("multiple XAdES signing certificate properties"));
+                        });
+                    } else if elem.matches_name_ns(ns, "SigningCertificate") {
+                        v1_props.push(BindingProperty {
+                            qualifying,
+                            signed_properties: properties,
+                            namespace: ns,
+                            value: node,
+                        });
+                    }
+                }
+            }
+        }
     }
+    let property = if !v2_props.is_empty() {
+        if v2_props.len() > 1 {
+            return Some(unavailable(
+                "multiple XAdES SigningCertificateV2 properties",
+            ));
+        }
+        v2_props.pop()?
+    } else if !v1_props.is_empty() {
+        if v1_props.len() > 1 {
+            return Some(unavailable("multiple XAdES signing certificate properties"));
+        }
+        v1_props.pop()?
+    } else {
+        return None;
+    };
     let check = bind_property(doc, signature, property, references, matching);
     Some(check.unwrap_or_else(|check| check))
 }
@@ -150,18 +168,15 @@ fn bind_property<'a>(
             "XAdES signer certificate is outside verified SignedProperties",
         ));
     }
-    if !doc
+    let is_v2 = doc
         .element(property.value)
-        .is_some_and(|elem| elem.matches_name_ns(ns, "SigningCertificateV2"))
-    {
-        return Err(unsupported("legacy XAdES SigningCertificate property"));
-    }
+        .is_some_and(|elem| elem.matches_name_ns(ns, "SigningCertificateV2"));
 
     let cert = doc
         .child_elements_by_name_ns(property.value, ns, "Cert")
         .into_iter()
         .next()
-        .ok_or_else(|| unavailable("XAdES SigningCertificateV2 has no certificate reference"))?;
+        .ok_or_else(|| unavailable("XAdES SigningCertificate has no certificate reference"))?;
     let digests = doc.child_elements_by_name_ns(cert, ns, "CertDigest");
     let [digest] = digests.as_slice() else {
         return Err(unavailable("expected one XAdES signer certificate digest"));
@@ -182,6 +197,7 @@ fn bind_property<'a>(
         Some("http://www.w3.org/2001/04/xmlenc#sha512") => {
             select_matching::<Sha512>(matching, &expected)
         }
+        Some(_) if !is_v2 => return Err(unsupported("legacy XAdES SigningCertificate property")),
         Some(uri) => return Err(unsupported(format!("XAdES certificate digest {uri}"))),
         None => return Err(unavailable("missing XAdES certificate digest algorithm")),
     }?;
@@ -522,4 +538,102 @@ pub(super) fn extract_ltv(
         }),
         evidence,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha256};
+
+    fn run_bind(signed_sig_props_xml: &str, cert_der: &[u8]) -> Option<SignatureCheck> {
+        let xml = format!(
+            r##"<ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:xades="http://uri.etsi.org/01903/v1.3.2#" Id="sig1">
+                <ds:SignedInfo>
+                    <ds:Reference URI="#props1" Type="http://uri.etsi.org/01903#SignedProperties"/>
+                </ds:SignedInfo>
+                <ds:Object>
+                    <xades:QualifyingProperties Target="#sig1">
+                        <xades:SignedProperties Id="props1">
+                            <xades:SignedSignatureProperties>{signed_sig_props_xml}</xades:SignedSignatureProperties>
+                        </xades:SignedProperties>
+                    </xades:QualifyingProperties>
+                </ds:Object>
+            </ds:Signature>"##
+        );
+        let doc = bergshamra_xml::uppsala::parse(&xml).unwrap();
+        let sig = bergshamra_xml::XmlDocument::find_elements(&doc, XMLDSIG_NS, "Signature")[0];
+        let ref_node = doc
+            .descendants(sig)
+            .into_iter()
+            .find(|&id| {
+                doc.element(id)
+                    .is_some_and(|e| e.matches_name_ns(XMLDSIG_NS, "Reference"))
+            })
+            .unwrap();
+        let ref_check = XmlReferenceCheck {
+            uri: Some("#props1".into()),
+            target: Some(XmlReferenceTarget::Element {
+                id: "props1".into(),
+                local_name: "SignedProperties".into(),
+                namespace: Some("http://uri.etsi.org/01903/v1.3.2#".into()),
+            }),
+            excludes_containing_signature: false,
+            digest: SignatureCheck::Match,
+        };
+        let mut matching = vec![cert_der.to_vec()];
+        bind_signer(
+            &doc,
+            sig,
+            std::iter::once((ref_node, &ref_check)),
+            &mut matching,
+        )
+    }
+
+    #[test]
+    fn xades_v1_signing_certificate_accepts_sha256_and_rejects_sha1() {
+        let cert_der = b"synthetic-der-cert-bytes";
+        let digest_b64 = STANDARD.encode(Sha256::digest(cert_der));
+
+        let v1_sha256 = format!(
+            r##"<xades:SigningCertificate><xades:Cert><xades:CertDigest>
+                <ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
+                <ds:DigestValue>{digest_b64}</ds:DigestValue>
+            </xades:CertDigest></xades:Cert></xades:SigningCertificate>"##
+        );
+        assert_eq!(run_bind(&v1_sha256, cert_der), Some(SignatureCheck::Match));
+
+        let v1_wrong = v1_sha256.replace(&digest_b64, &STANDARD.encode([0u8; 32]));
+        assert_eq!(
+            run_bind(&v1_wrong, cert_der),
+            Some(SignatureCheck::Mismatch)
+        );
+
+        let v1_sha1 = r##"<xades:SigningCertificate><xades:Cert><xades:CertDigest>
+                <ds:DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1"/>
+                <ds:DigestValue>AAAAAAAAAAAAAAAAAAAAAAAAAAA=</ds:DigestValue>
+            </xades:CertDigest></xades:Cert></xades:SigningCertificate>"##;
+        assert!(matches!(
+            run_bind(v1_sha1, cert_der),
+            Some(SignatureCheck::Unsupported(_))
+        ));
+    }
+
+    #[test]
+    fn xades_v2_takes_precedence_when_coexisting_with_legacy_v1() {
+        let cert_der = b"synthetic-der-cert-bytes-v2";
+        let digest_b64 = STANDARD.encode(Sha256::digest(cert_der));
+
+        let both = format!(
+            r##"<xades:SigningCertificate><xades:Cert><xades:CertDigest>
+                <ds:DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1"/>
+                <ds:DigestValue>AAAAAAAAAAAAAAAAAAAAAAAAAAA=</ds:DigestValue>
+            </xades:CertDigest></xades:Cert></xades:SigningCertificate>
+            <xades:SigningCertificateV2><xades:Cert><xades:CertDigest>
+                <ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
+                <ds:DigestValue>{digest_b64}</ds:DigestValue>
+            </xades:CertDigest></xades:Cert></xades:SigningCertificateV2>"##
+        );
+        assert_eq!(run_bind(&both, cert_der), Some(SignatureCheck::Match));
+    }
 }

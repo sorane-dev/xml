@@ -2,15 +2,15 @@ name: Release soraneXML
 
 on:
   push:
-    tags: ["v*", "xml-v*", "gov-xml-v*"]
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing tag to publish from main, e.g. v0.12.1, xml-v0.12.1, or gov-xml-v0.12.1 (leave blank for a build check)
+        description: Existing tag to publish from main, e.g. v0.13.0 (leave blank for a build check)
         type: string
         required: false
       npm_only:
-        description: Skip binary builds and GitHub Release upload; only build Wasm and publish npm packages for release_tag
+        description: Skip binary builds and GitHub Release upload; only build Wasm and publish @sorane/xml for release_tag
         type: boolean
         default: false
         required: false
@@ -24,9 +24,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
-      xml_version: ${{ steps.meta.outputs.xml_version }}
-      gov_xml_version: ${{ steps.meta.outputs.gov_xml_version }}
-      release_scope: ${{ steps.meta.outputs.release_scope }}
       commit: ${{ steps.meta.outputs.commit }}
       tag: ${{ steps.meta.outputs.tag }}
     steps:
@@ -42,11 +39,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_TAG: ${{ inputs.release_tag }}
         run: |
-          metadata=$(cargo metadata --locked --no-deps --format-version 1)
-          xml_version=$(echo "$metadata" | jq -er '.packages[] | select(.name == "sorane-xml") | .version')
-          gov_xml_version=$(echo "$metadata" | jq -er '.packages[] | select(.name == "sorane-gov-xml") | .version')
-          echo "xml_version=$xml_version" >> "$GITHUB_OUTPUT"
-          echo "gov_xml_version=$gov_xml_version" >> "$GITHUB_OUTPUT"
+          version=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "sorane-xml") | .version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           commit=$(git rev-parse HEAD)
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           tag="$REQUESTED_TAG"
@@ -56,28 +51,14 @@ jobs:
             echo "::error::Rebuilding release assets for a tag must run from main"
             exit 1
           fi
-          if [[ "$tag" == gov-xml-v* ]]; then
-            release_scope="gov-xml"
-            version="$gov_xml_version"
-            expected_tag="gov-xml-v$gov_xml_version"
-          elif [[ "$tag" == xml-v* ]]; then
-            release_scope="xml"
-            version="$xml_version"
-            expected_tag="xml-v$xml_version"
-          else
-            release_scope="all"
-            version="$xml_version"
-            expected_tag="v$xml_version"
-          fi
-          echo "release_scope=$release_scope" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
           if [[ -n "$tag" ]]; then
             if [[ "$GITHUB_REPOSITORY" != "sorane-dev/xml" ]]; then
               echo "::error::Tag releases must run in sorane-dev/xml"
               exit 1
             fi
+            expected_tag="v$version"
             if [[ "$tag" != "$expected_tag" ]]; then
-              echo "::error::Release tag must match Cargo.toml (expected $expected_tag, got $tag)"
+              echo "::error::Release tag must match crates/sorane-xml/Cargo.toml (expected $expected_tag, got $tag)"
               exit 1
             fi
             tested_commit=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml \
@@ -131,7 +112,7 @@ jobs:
         with:
           shared-key: "release-${{ matrix.target }}"
           cache-on-failure: false
-      - name: Build CLI binaries
+      - name: Build CLI binary
         shell: bash
         run: |
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
@@ -147,69 +128,38 @@ jobs:
             remap="--remap-path-prefix=${HOME}=HOME --remap-path-prefix=${cargo_home}/registry/src=crates.io --remap-path-prefix=${cargo_home}/git/checkouts=git --remap-path-prefix=${rustup_home}=rustup --remap-path-prefix=${repo_dir}=."
           fi
           export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }${remap}"
-          scope="${{ needs.verify.outputs.release_scope }}"
-          if [[ "$scope" == "gov-xml" ]]; then
-            cargo build --locked --release --target "${{ matrix.target }}" -p sorane-gov-xml --features cli --bin sorane-gov-xml
-          elif [[ "$scope" == "xml" ]]; then
-            cargo build --locked --release --target "${{ matrix.target }}" -p sorane-xml --features cli --bin sorane-xml
-          else
-            cargo build --locked --release --target "${{ matrix.target }}" -p sorane-xml --features cli --bin sorane-xml
-            cargo build --locked --release --target "${{ matrix.target }}" -p sorane-gov-xml --features cli --bin sorane-gov-xml
-          fi
-      - name: Check release binaries for leaked host paths
+          cargo build --locked --release --target "${{ matrix.target }}" -p sorane-xml --features cli --bin sorane-xml
+      - name: Check release binary for leaked host paths
         shell: bash
         run: |
           target="${{ matrix.target }}"
-          scope="${{ needs.verify.outputs.release_scope }}"
           exe=""
           if [[ "$target" == *windows* ]]; then
             exe=".exe"
           fi
           scripts/check-binary-paths.sh --self-test
-          if [[ "$scope" == "gov-xml" ]]; then
-            scripts/check-binary-paths.sh "target/${target}/release/sorane-gov-xml${exe}"
-          elif [[ "$scope" == "xml" ]]; then
-            scripts/check-binary-paths.sh "target/${target}/release/sorane-xml${exe}"
-          else
-            scripts/check-binary-paths.sh \
-              "target/${target}/release/sorane-xml${exe}" \
-              "target/${target}/release/sorane-gov-xml${exe}"
-          fi
+          scripts/check-binary-paths.sh "target/${target}/release/sorane-xml${exe}"
       - name: Package release archive
         shell: bash
         run: |
-          xml_version="${{ needs.verify.outputs.xml_version }}"
-          gov_xml_version="${{ needs.verify.outputs.gov_xml_version }}"
+          version="${{ needs.verify.outputs.version }}"
           target="${{ matrix.target }}"
-          scope="${{ needs.verify.outputs.release_scope }}"
           exe=""
           if [[ "$target" == *windows* ]]; then
             exe=".exe"
           fi
           mkdir -p "$RUNNER_TEMP/artifacts"
-          package_one() {
-            local dir_name="$1"
-            local bin_name="$2"
-            local readme="$3"
-            local stage="$RUNNER_TEMP/stage/$dir_name"
-            mkdir -p "$stage"
-            cp "target/${target}/release/${bin_name}${exe}" "$stage/"
-            cp "$readme" "$stage/README.md"
-            cp LICENSE-MIT LICENSE-APACHE "$stage/"
-            local archive="$RUNNER_TEMP/artifacts/${dir_name}.${{ matrix.ext }}"
-            if [[ "${{ matrix.ext }}" == "tar.gz" ]]; then
-              tar -C "$RUNNER_TEMP/stage" -czf "$archive" "$dir_name"
-            else
-              (cd "$RUNNER_TEMP/stage" && 7z a -tzip "$archive" "$dir_name")
-            fi
-          }
-          if [[ "$scope" == "gov-xml" ]]; then
-            package_one "sorane-gov-xml-${gov_xml_version}-${target}" "sorane-gov-xml" "crates/sorane-gov-xml/README.md"
-          elif [[ "$scope" == "xml" ]]; then
-            package_one "sorane-xml-${xml_version}-${target}" "sorane-xml" "crates/sorane-xml/README.md"
+          dir_name="sorane-xml-${version}-${target}"
+          stage="$RUNNER_TEMP/stage/$dir_name"
+          mkdir -p "$stage"
+          cp "target/${target}/release/sorane-xml${exe}" "$stage/"
+          cp "crates/sorane-xml/README.md" "$stage/README.md"
+          cp LICENSE-MIT LICENSE-APACHE "$stage/"
+          archive="$RUNNER_TEMP/artifacts/${dir_name}.${{ matrix.ext }}"
+          if [[ "${{ matrix.ext }}" == "tar.gz" ]]; then
+            tar -C "$RUNNER_TEMP/stage" -czf "$archive" "$dir_name"
           else
-            package_one "sorane-xml-${xml_version}-${target}" "sorane-xml" "crates/sorane-xml/README.md"
-            package_one "sorane-gov-xml-${gov_xml_version}-${target}" "sorane-gov-xml" "crates/sorane-gov-xml/README.md"
+            (cd "$RUNNER_TEMP/stage" && 7z a -tzip "$archive" "$dir_name")
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -217,7 +167,7 @@ jobs:
           path: ${{ runner.temp }}/artifacts/sorane-*
 
   build-wasm:
-    name: Build @sorane/xml, @sorane/gov-xml Wasm packages, viewer, and SBOMs
+    name: Build @sorane/xml Wasm package, viewer, and SBOM
     needs: verify
     runs-on: ubuntu-latest
     env:
@@ -248,58 +198,35 @@ jobs:
       - name: Install wasm-bindgen-cli
         if: steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
         run: cargo install --locked wasm-bindgen-cli --version 0.2.128
-      - name: Build Wasm packages, viewers, and package-scoped SBOMs
+      - name: Build Wasm package, viewers, and SBOM
         run: |
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
           rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
           repo_dir="$(pwd)"
           remap="--remap-path-prefix=${HOME}=HOME --remap-path-prefix=${cargo_home}/registry/src=crates.io --remap-path-prefix=${cargo_home}/git/checkouts=git --remap-path-prefix=${rustup_home}=rustup --remap-path-prefix=${repo_dir}=."
           export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }${remap}"
-          scope="${{ needs.verify.outputs.release_scope }}"
-          xml_version="${{ needs.verify.outputs.xml_version }}"
-          gov_xml_version="${{ needs.verify.outputs.gov_xml_version }}"
+          version="${{ needs.verify.outputs.version }}"
           node scripts/test-viewer-assemble.mjs
           node scripts/test-generate-sbom.mjs
           mkdir -p "$RUNNER_TEMP/wasm-pack"
           scripts/check-binary-paths.sh --self-test
-          if [[ "$scope" == "gov-xml" ]]; then
-            crates/sorane-gov-xml/wasm/build.sh "$RUNNER_TEMP/sorane-gov-xml-wasm"
-            crates/sorane-gov-xml/wasm/viewer/build.sh --strict-csp "$RUNNER_TEMP/sorane-gov-xml-viewer-strict-${gov_xml_version}"
-            scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-gov-xml-wasm" "$RUNNER_TEMP/sorane-gov-xml-viewer-strict-${gov_xml_version}"
-            cp "$RUNNER_TEMP/sorane-gov-xml-wasm/viewer.html" "$RUNNER_TEMP/wasm-pack/"
-            (cd "$RUNNER_TEMP/sorane-gov-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
-            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}-wasm.tar.gz" sorane-gov-xml-wasm
-            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-viewer-strict-${gov_xml_version}.tar.gz" "sorane-gov-xml-viewer-strict-${gov_xml_version}"
-            node scripts/generate-sbom.mjs --package sorane-gov-xml --features local-viewer,cli "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}.cdx.json"
-          elif [[ "$scope" == "xml" ]]; then
-            crates/sorane-xml/wasm/build.sh "$RUNNER_TEMP/sorane-xml-wasm"
-            scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-xml-wasm"
-            (cd "$RUNNER_TEMP/sorane-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
-            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}-wasm.tar.gz" sorane-xml-wasm
-            node scripts/generate-sbom.mjs --package sorane-xml --features cli,wasm "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}.cdx.json"
-          else
-            crates/sorane-xml/wasm/build.sh "$RUNNER_TEMP/sorane-xml-wasm"
-            crates/sorane-gov-xml/wasm/build.sh "$RUNNER_TEMP/sorane-gov-xml-wasm"
-            crates/sorane-gov-xml/wasm/viewer/build.sh --strict-csp "$RUNNER_TEMP/sorane-gov-xml-viewer-strict-${gov_xml_version}"
-            scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-xml-wasm" "$RUNNER_TEMP/sorane-gov-xml-wasm" "$RUNNER_TEMP/sorane-gov-xml-viewer-strict-${gov_xml_version}"
-            cp "$RUNNER_TEMP/sorane-gov-xml-wasm/viewer.html" "$RUNNER_TEMP/wasm-pack/"
-            (cd "$RUNNER_TEMP/sorane-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
-            (cd "$RUNNER_TEMP/sorane-gov-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
-            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}-wasm.tar.gz" sorane-xml-wasm
-            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}-wasm.tar.gz" sorane-gov-xml-wasm
-            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-viewer-strict-${gov_xml_version}.tar.gz" "sorane-gov-xml-viewer-strict-${gov_xml_version}"
-            node scripts/generate-sbom.mjs --package sorane-xml --features cli,wasm "$RUNNER_TEMP/wasm-pack/sorane-xml-${xml_version}.cdx.json"
-            node scripts/generate-sbom.mjs --package sorane-gov-xml --features local-viewer,cli "$RUNNER_TEMP/wasm-pack/sorane-gov-xml-${gov_xml_version}.cdx.json"
-          fi
+          crates/sorane-xml/wasm/build.sh "$RUNNER_TEMP/sorane-xml-wasm"
+          crates/sorane-xml/wasm/viewer/build.sh --strict-csp "$RUNNER_TEMP/sorane-xml-viewer-strict-${version}"
+          scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-xml-wasm" "$RUNNER_TEMP/sorane-xml-viewer-strict-${version}"
+          cp "$RUNNER_TEMP/sorane-xml-wasm/viewer.html" "$RUNNER_TEMP/wasm-pack/"
+          (cd "$RUNNER_TEMP/sorane-xml-wasm" && npm pack --pack-destination "$RUNNER_TEMP/wasm-pack")
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-xml-${version}-wasm.tar.gz" sorane-xml-wasm
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/wasm-pack/sorane-xml-viewer-strict-${version}.tar.gz" "sorane-xml-viewer-strict-${version}"
+          node scripts/generate-sbom.mjs --package sorane-xml --features local-viewer,cli "$RUNNER_TEMP/wasm-pack/sorane-xml-${version}.cdx.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wasm-package
           path: |
             ${{ runner.temp }}/wasm-pack/viewer.html
             ${{ runner.temp }}/wasm-pack/*.tgz
-            ${{ runner.temp }}/wasm-pack/sorane-*-wasm.tar.gz
-            ${{ runner.temp }}/wasm-pack/sorane-gov-xml-viewer-strict-*.tar.gz
-            ${{ runner.temp }}/wasm-pack/sorane-*.cdx.json
+            ${{ runner.temp }}/wasm-pack/sorane-xml-*-wasm.tar.gz
+            ${{ runner.temp }}/wasm-pack/sorane-xml-viewer-strict-*.tar.gz
+            ${{ runner.temp }}/wasm-pack/sorane-xml-*.cdx.json
 
   release:
     name: Publish GitHub Release assets
@@ -327,7 +254,7 @@ jobs:
         run: |
           cd dist
           shopt -s nullglob
-          files=(sorane-xml-* sorane-gov-xml-*)
+          files=(sorane-xml-*)
           if [[ -f viewer.html ]]; then
             files+=(viewer.html)
           fi
@@ -343,7 +270,7 @@ jobs:
           fi
 
   publish-npm:
-    name: Publish npm packages
+    name: Publish @sorane/xml to npm
     needs: [release, build-wasm, verify]
     if: >-
       always() &&
@@ -368,7 +295,7 @@ jobs:
         with:
           name: wasm-package
           path: dist
-      - name: Publish packages with provenance
+      - name: Publish package with provenance
         run: |
           for pkg in "$PWD"/dist/*.tgz; do
             pkg_name=$(tar -xOf "$pkg" package/package.json | jq -r '.name')

@@ -10,10 +10,12 @@ import {
   row,
   statusIconSvg,
   types,
+  when,
 } from "./modules/dom.mjs";
 import { applyPrintFit, buildPreviewSrcdoc } from "./modules/print-fit.mjs";
 import {
   buildDisarmCard,
+  buildPrintableReportHtml,
   pdfSignature,
   securityAuditCard,
   xmlSignature,
@@ -22,6 +24,7 @@ import { detailsStates, verificationStatus } from "./modules/status.mjs";
 import {
   FILE_SIZE_LIMITS,
   activeTrustPresets,
+  activeTsaTrustPresets,
   kindOf,
   readTrust,
   renderTrustPresets,
@@ -40,7 +43,7 @@ const isStrictCspMode = document.documentElement?.dataset?.viewerMode === "stric
 const inlineTrustText = $("public-trust")?.textContent?.trim();
 let publicTrust = inlineTrustText
   ? JSON.parse(inlineTrustText)
-  : { id: "jp-public-documents", label: "", anchors: [], intermediates: [], optional_presets: [] };
+  : { id: "jp-public-documents", label: "", anchors: [], intermediates: [], optional_presets: [], tsa_presets: [] };
 
 const WORKER_TIMEOUT_MS = 60_000;
 
@@ -55,7 +58,11 @@ let disarmWorker;
 let disarmWorkerUrl;
 let disarmTimeoutId;
 let disarmGeneration = 0;
+let extractWorker;
+let extractWorkerUrl;
+let extractGeneration = 0;
 let documents = [];
+let attachments = [];
 let hasPreview = false;
 let lastResult;
 let lastSecurityAudit;
@@ -119,14 +126,27 @@ function showReport(result) {
     const signatures = report.sources.flatMap(({ name, issued_document, signatures }) =>
       signatures.map((signature, index) => xmlSignature(signature,
         `${name} · ${issued_document ? "鑑XMLの署名" : "署名"} ${index + 1}`)));
+    const pdfCards = (report.pdf_sources ?? []).flatMap(({ name, signatures: pdfSigs = [], error }) => {
+      const cards = pdfSigs.map((signature) => pdfSignature(signature, name));
+      if (error) {
+        const view = card(`${name} · PDF署名`);
+        view.table.remove();
+        view.result.append(element("p", "ZIP内PDFの署名検証を実行できませんでした。", "alert"),
+          element("p", error, "message"));
+        cards.push(view.result);
+      }
+      return cards;
+    });
     const scope = card("ZIP内のファイル");
     scope.table.remove();
     listDetails(scope.result, "署名との照合が一致したファイル", report.covered_entries,
       (li, file) => { li.textContent = file; }, true);
     listDetails(scope.result, "一致を確認していないファイル", report.uncovered_entries,
       (li, file) => { li.textContent = file; });
-    body.append(scope.result, ...signatures);
-    if (!signatures.length) body.append(element("p", "申請の構成情報XMLや、公文書の鑑XMLに検証対象の署名が見つかりませんでした。", "message"));
+    body.append(scope.result, ...signatures, ...pdfCards);
+    if (!signatures.length && !pdfCards.length) {
+      body.append(element("p", "申請の構成情報XML・公文書の鑑XML・添付PDFに検証対象の署名が見つかりませんでした。", "message"));
+    }
   } else {
     if (!report.length) body.append(element("p", "検証対象の署名が見つかりませんでした。", "message"));
     body.append(...report.map((signature, index) =>
@@ -155,11 +175,138 @@ function showReport(result) {
   reportUrl = URL.createObjectURL(download);
   $("export-report").href = reportUrl;
   $("export-report").hidden = false;
+  if ($("print-report")) $("print-report").hidden = false;
+}
+
+function escapeHtmlText(text) {
+  return String(text)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function clearPdfDisplay() {
+  if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+  pdfUrl = undefined;
+  $("pdf-open").removeAttribute("href");
+  $("save-pdf").removeAttribute("href");
+  $("save-pdf").removeAttribute("download");
+  $("pdf-frame").removeAttribute("src");
+  $("pdf-open").hidden = true;
+  $("save-pdf").hidden = true;
+  $("pdf-frame").hidden = true;
+}
+
+function showPdfBlob(blob, fileName) {
+  clearPdfDisplay();
+  $("preview-frame").hidden = true;
+  $("preview-frame").removeAttribute("srcdoc");
+  $("print-document").hidden = true;
+  $("preview-message").replaceChildren();
+  pdfUrl = URL.createObjectURL(blob);
+  $("pdf-open").href = pdfUrl;
+  $("pdf-open").hidden = false;
+  $("save-pdf").href = pdfUrl;
+  $("save-pdf").download = fileName;
+  $("save-pdf").hidden = false;
+  if (navigator.pdfViewerEnabled) {
+    $("pdf-frame").src = `${pdfUrl}#pagemode=none&view=FitH`;
+    $("pdf-frame").hidden = false;
+  } else {
+    $("preview-message").textContent = "「PDFを別タブで開く」から文書を表示できます。";
+  }
+}
+
+function stopExtractWorker() {
+  extractGeneration++;
+  extractWorker?.terminate();
+  extractWorker = undefined;
+  if (extractWorkerUrl) URL.revokeObjectURL(extractWorkerUrl);
+  extractWorkerUrl = undefined;
+}
+
+async function extractZipEntry(entryPath) {
+  if (!currentFile) throw new Error("文書が開かれていません。");
+  stopExtractWorker();
+  const revision = extractGeneration;
+  const bytes = new Uint8Array(await currentFile.arrayBuffer());
+  if (extractGeneration !== revision) return null;
+  return new Promise((resolve, reject) => {
+    const spawned = createEngineWorker();
+    extractWorker = spawned.worker;
+    extractWorkerUrl = spawned.url;
+    extractWorker.onmessage = ({ data }) => {
+      if (extractGeneration !== revision) return;
+      stopExtractWorker();
+      if (data.fatalError || data.extractError) {
+        reject(new Error(data.extractError || data.fatalError));
+        return;
+      }
+      resolve(data.bytes);
+    };
+    extractWorker.onerror = (error) => {
+      if (extractGeneration !== revision) return;
+      stopExtractWorker();
+      reject(new Error(error.message || "添付ファイルの抽出に失敗しました。"));
+    };
+    extractWorker.postMessage({ mode: "extract_entry", bytes, entryPath }, [bytes.buffer]);
+  });
+}
+
+async function showAttachmentPreview(attachment) {
+  if (!attachment) return;
+  clearPdfDisplay();
+  $("preview-frame").hidden = true;
+  $("print-document").hidden = true;
+  $("preview-message").textContent = `「${attachment.path}」を読み込んでいます…`;
+  try {
+    const bytes = await extractZipEntry(attachment.path);
+    if (!bytes) return;
+    const baseName = attachment.path.split("/").pop() || attachment.path;
+    if (attachment.kind === "pdf") {
+      showPdfBlob(new Blob([bytes], { type: "application/pdf" }), baseName);
+      return;
+    }
+    $("preview-message").replaceChildren();
+    let html;
+    if (attachment.kind === "image") {
+      const dataUrl = `data:${attachment.mime_type};base64,${bytesToBase64(bytes)}`;
+      html = `<!doctype html><html><body style="margin:0;padding:16px;background:#e7ebef;text-align:center;"><img src="${dataUrl}" alt="${escapeHtmlText(baseName)}" style="max-width:100%;height:auto;background:#fff;box-shadow:0 1px 3px #0003;"></body></html>`;
+    } else {
+      let decoded;
+      try {
+        decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        decoded = new TextDecoder("shift_jis").decode(bytes);
+      }
+      html = `<!doctype html><html><body style="margin:0;padding:20px;background:#fff;font-family:monospace;line-height:1.6;"><pre style="margin:0;white-space:pre-wrap;overflow-wrap:anywhere;">${escapeHtmlText(decoded)}</pre></body></html>`;
+    }
+    $("preview-frame").srcdoc = buildPreviewSrcdoc({ html, structured: false }, {
+      zoomPercent: $("preview-zoom")?.value || "100",
+      overrideXsltFonts: false,
+    });
+    $("preview-frame").hidden = false;
+    $("print-document").hidden = false;
+  } catch (error) {
+    $("preview-message").textContent = `添付ファイルを表示できませんでした。 ${error instanceof Error ? error.message : String(error)}`;
+  }
 }
 
 function currentDocumentTitle() {
-  const selected = documents[Number($("preview-select").value)];
-  const rawName = selected?.path || currentFile?.name || "";
+  const selectVal = $("preview-select").value;
+  const rawName = selectVal.startsWith("att:")
+    ? (attachments[Number(selectVal.slice(4))]?.path || currentFile?.name || "")
+    : (documents[Number(selectVal)]?.path || currentFile?.name || "");
   const fileName = rawName.split("/").pop() || rawName;
   return fileName.replace(/\.[^.]+$/, "") || fileName || document.title;
 }
@@ -169,7 +316,8 @@ function updateMarkdownDownload() {
   markdownUrl = undefined;
   const link = $("download-markdown");
   if (!link) return;
-  const selected = documents[Number($("preview-select").value)];
+  const selectVal = $("preview-select").value;
+  const selected = selectVal.startsWith("att:") ? null : documents[Number(selectVal)];
   if (!selected?.markdown) {
     link.removeAttribute("href");
     link.hidden = true;
@@ -182,8 +330,16 @@ function updateMarkdownDownload() {
 }
 
 function showSelectedPreview() {
-  const selected = documents[Number($("preview-select").value)];
+  const selectVal = $("preview-select").value;
   updateMarkdownDownload();
+  if (selectVal.startsWith("att:")) {
+    showAttachmentPreview(attachments[Number(selectVal.slice(4))]);
+    return;
+  }
+  stopExtractWorker();
+  clearPdfDisplay();
+  $("preview-message").replaceChildren();
+  const selected = documents[Number(selectVal)];
   if (!selected?.html) return;
   $("preview-frame").srcdoc = buildPreviewSrcdoc(selected, {
     zoomPercent: $("preview-zoom")?.value || "100",
@@ -205,36 +361,34 @@ function showPreview(result) {
     return;
   }
   if (result.kind === "pdf") {
-    pdfUrl = URL.createObjectURL(new Blob([currentFile], { type: "application/pdf" }));
-    $("pdf-open").href = pdfUrl;
-    $("pdf-open").hidden = false;
-    $("save-pdf").href = pdfUrl;
-    $("save-pdf").download = currentFile.name;
-    $("save-pdf").hidden = false;
-    if (navigator.pdfViewerEnabled) {
-      $("pdf-frame").src = `${pdfUrl}#pagemode=none&view=FitH`;
-      $("pdf-frame").hidden = false;
-    } else {
-      message.textContent = "「PDFを別タブで開く」から文書を表示できます。";
-    }
+    showPdfBlob(new Blob([currentFile], { type: "application/pdf" }), currentFile.name);
     return;
   }
   documents = result.preview?.documents ?? [];
-  if (!documents.length) {
-    message.textContent = "表示できるXML文書がありません。";
+  attachments = result.preview?.attachments ?? [];
+  if (!documents.length && !attachments.length) {
+    message.textContent = "表示できる文書がありません。";
     return;
   }
-  $("preview-select").replaceChildren(...documents.map((doc, index) => {
-    const option = element("option", doc.path || currentFile.name);
-    option.value = String(index);
-    return option;
-  }));
+  const options = [
+    ...documents.map((doc, index) => {
+      const option = element("option", doc.path || currentFile.name);
+      option.value = String(index);
+      return option;
+    }),
+    ...attachments.map((att, index) => {
+      const option = element("option", att.path);
+      option.value = `att:${index}`;
+      return option;
+    }),
+  ];
+  $("preview-select").replaceChildren(...options);
   const cover = result.report?.sources?.find((source) => source.issued_document && source.signatures.length);
   if (cover) {
     const index = documents.findIndex((doc) => doc.path === cover.name);
     if (index >= 0) $("preview-select").value = String(index);
   }
-  $("preview-picker").hidden = documents.length < 2;
+  $("preview-picker").hidden = options.length < 2;
   showSelectedPreview();
 }
 
@@ -244,7 +398,10 @@ function showMetadata(result) {
   row(table, "形式", types[result.kind]);
   row(table, "サイズ", `${fmt.format(currentFile.size)} バイト`);
   if (currentSha256) row(table, "SHA-256", element("code", currentSha256));
-  if (result.kind === "zip") row(table, "表示できる文書", fmt.format(documents.length));
+  if (result.kind === "zip") {
+    row(table, "表示できる文書", fmt.format(documents.length));
+    if (attachments.length) row(table, "添付ファイル", fmt.format(attachments.length));
+  }
   for (const diagnostic of result.preview?.diagnostics ?? []) row(table, "診断", diagnostic);
   $("document-information").hidden = false;
 }
@@ -277,22 +434,19 @@ function clearReport() {
   reportUrl = undefined;
   $("export-report").removeAttribute("href");
   $("export-report").hidden = true;
+  if ($("print-report")) $("print-report").hidden = true;
   $("report").replaceChildren();
 }
 
 function clearPreview() {
   clearDisarm();
-  if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+  stopExtractWorker();
+  clearPdfDisplay();
   if (markdownUrl) URL.revokeObjectURL(markdownUrl);
-  pdfUrl = undefined;
   markdownUrl = undefined;
   currentKind = undefined;
   currentSha256 = undefined;
   hasPreview = false;
-  $("pdf-open").removeAttribute("href");
-  $("save-pdf").removeAttribute("href");
-  $("save-pdf").removeAttribute("download");
-  $("pdf-frame").removeAttribute("src");
   $("preview-frame").removeAttribute("srcdoc");
   const mdLink = $("download-markdown");
   if (mdLink) {
@@ -308,6 +462,7 @@ function clearPreview() {
   $("preview-message").replaceChildren();
   $("metadata").replaceChildren();
   documents = [];
+  attachments = [];
 }
 
 function setStatus(text, visible = true) {
@@ -366,6 +521,9 @@ async function verificationInput(file, time) {
   const activePresets = activeTrustPresets(publicTrust);
   const presetAnchors = activePresets.flatMap((preset) => preset.anchors ?? []);
   const presetIntermediates = activePresets.flatMap((preset) => preset.intermediates ?? []);
+  const activeTsaPresets = activeTsaTrustPresets(publicTrust);
+  const tsaPresetAnchors = activeTsaPresets.flatMap((preset) => preset.anchors ?? []);
+  const tsaPresetIntermediates = activeTsaPresets.flatMap((preset) => preset.intermediates ?? []);
   const kind = kindOf(new Uint8Array(await file.slice(0, 1024).arrayBuffer()));
   if (!file.size || file.size > FILE_SIZE_LIMITS[kind]) {
     throw new Error(file.size ? `ファイルの上限は ${FILE_SIZE_LIMITS[kind] / VIEWER_MIB} MiB です。` : "ファイルが空です。");
@@ -394,7 +552,7 @@ async function verificationInput(file, time) {
       proxyRevocationEvidence.crls,
       proxyRevocationEvidence.ocsp,
     );
-    const tsa = await readTrust(tsaFiles, budget);
+    const tsa = await readTrust(tsaFiles, budget, tsaPresetAnchors, tsaPresetIntermediates);
     if (requireRevocation && !signer) {
       throw new Error("失効確認には文書署名者の信頼アンカーが必要です。");
     }
@@ -681,9 +839,15 @@ $("preview-frame").addEventListener("load", () => {
       $("preview-select").value = String(index);
       showSelectedPreview();
       $("preview-frame").focus();
-    } else {
-      setStatus(`ZIP内の「${targetPath}」はプレビューに表示できません。`);
+      return;
     }
+    const attIndex = attachments.findIndex((item) => item.path === targetPath);
+    if (attIndex >= 0) {
+      $("preview-select").value = `att:${attIndex}`;
+      showSelectedPreview();
+      return;
+    }
+    setStatus(`ZIP内の「${targetPath}」はプレビューに表示できません。`);
   });
   doc.addEventListener("dragenter", (event) => {
     if (!hasDraggedFiles(event)) return;
@@ -712,6 +876,39 @@ $("print-document").addEventListener("click", () => {
   } finally {
     document.title = previousTitle;
   }
+});
+
+$("print-report")?.addEventListener("click", () => {
+  if (!currentFile || !lastResult) return;
+  const reportEl = $("report");
+  if (!reportEl) return;
+  const clone = reportEl.cloneNode(true);
+  for (const detail of clone.querySelectorAll?.("details") ?? []) {
+    detail.setAttribute("open", "");
+  }
+  const html = buildPrintableReportHtml({
+    fileName: currentFile.name,
+    formatLabel: types[lastResult.kind] ?? lastResult.kind ?? "",
+    fileSize: currentFile.size,
+    sha256: currentSha256,
+    status: verificationStatus(lastResult),
+    verifiedAt: when(Math.floor(Date.now() / 1000)),
+    reportInnerHtml: clone.innerHTML ?? reportEl.innerHTML ?? "",
+  });
+  const printFrame = document.createElement("iframe");
+  printFrame.setAttribute("sandbox", "allow-same-origin allow-modals");
+  printFrame.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden;";
+  const cleanup = () => printFrame.remove();
+  printFrame.addEventListener("load", () => {
+    try {
+      printFrame.contentWindow?.focus();
+      printFrame.contentWindow?.print();
+    } finally {
+      setTimeout(cleanup, 1000);
+    }
+  });
+  printFrame.srcdoc = html;
+  document.body.append(printFrame);
 });
 
 const drop = $("drop-zone");
@@ -781,6 +978,7 @@ registerWebMcpTools({
   getCurrentKind: () => currentKind,
   getCurrentSha256: () => currentSha256,
   getDocuments: () => documents,
+  getAttachments: () => attachments,
   getLastResult: () => lastResult,
   getLastSecurityAudit: () => lastSecurityAudit,
   getLastDisarm: () => lastDisarm,

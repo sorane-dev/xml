@@ -588,6 +588,24 @@ fn compile_node(
             "comment" => Ok(Some(Instr::Comment {
                 body: compile_children(node, exclude_prefixes, sheet, depth + 1, max_depth)?,
             })),
+            "processing-instruction" => {
+                let name = node.attribute("name").ok_or_else(|| {
+                    GovXmlError::Xslt("xsl:processing-instruction missing 'name'".into())
+                })?;
+                Ok(Some(Instr::ProcessingInstruction {
+                    name: compile_avt(name, &ns_map)?,
+                    body: compile_children(node, exclude_prefixes, sheet, depth + 1, max_depth)?,
+                }))
+            }
+            "message" => {
+                let terminate = node
+                    .attribute("terminate")
+                    .is_some_and(|v| v.trim() == "yes");
+                Ok(Some(Instr::Message {
+                    terminate,
+                    body: compile_children(node, exclude_prefixes, sheet, depth + 1, max_depth)?,
+                }))
+            }
             "number" => {
                 let value = match node.attribute("value") {
                     Some(v) => Some(parse_expr(v)?),
@@ -606,7 +624,7 @@ fn compile_node(
                     Some("multiple") => NumberLevel::Multiple,
                     _ => NumberLevel::Single,
                 };
-                let format = node.attribute("format").unwrap_or("1").to_owned();
+                let format = compile_avt(node.attribute("format").unwrap_or("1"), &ns_map)?;
                 Ok(Some(Instr::Number {
                     value,
                     count,
@@ -616,7 +634,7 @@ fn compile_node(
                     namespaces: ns_map,
                 }))
             }
-            "fallback" | "message" => Ok(None),
+            "fallback" => Ok(None),
             other => {
                 sheet.warnings.push(format!(
                     "ignored unsupported XSLT instruction <xsl:{other}>"
@@ -662,11 +680,25 @@ fn parse_name_list(raw: Option<&str>) -> Vec<String> {
 
 fn compile_sort(node: Node<'_, '_>) -> Result<SortSpec, GovXmlError> {
     let sel_str = node.attribute("select").unwrap_or(".");
+    let ns_map = in_scope_namespaces(node);
+    let order = node
+        .attribute("order")
+        .map(|raw| compile_avt(raw, &ns_map))
+        .transpose()?;
+    let data_type = node
+        .attribute("data-type")
+        .map(|raw| compile_avt(raw, &ns_map))
+        .transpose()?;
+    let case_order = node
+        .attribute("case-order")
+        .map(|raw| compile_avt(raw, &ns_map))
+        .transpose()?;
     Ok(SortSpec {
         select: parse_expr(sel_str)?,
-        descending: node.attribute("order") == Some("descending"),
-        numeric: node.attribute("data-type") == Some("number"),
-        namespaces: in_scope_namespaces(node),
+        order,
+        data_type,
+        case_order,
+        namespaces: ns_map,
     })
 }
 

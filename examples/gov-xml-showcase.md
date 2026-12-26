@@ -1,5 +1,5 @@
 ---
-title: 日本の公文書 XML レンダリング ショーケース (sorane-gov-xml)
+title: 日本の公文書 XML レンダリング ショーケース (sorane-xml)
 description: e-Gov・e-Tax・電子的控除証明書・登記完了証・JP PINT・HL7 FHIR・ISO 20022/全銀・気象庁防災・e-Gov 法令 XML および xml_view v2 の実行可能サンプル集。
 lang: ja
 author: soraneMark Team
@@ -9,7 +9,7 @@ updated: 2026-12-22
 
 # 日本の公文書 XML レンダリング ショーケース
 
-本サンプルは、コンパニオンクレート [`sorane-gov-xml`](../docs/gov-xml-guide.md) の `GovXmlFenceRenderer` を有効にしてレンダリングすると、各 XML フェンスを構造化テーブル・サマリー SVG・Markdown IR・折りたたみ元 XML ソースとして安全に表示します。既定の `sorane-mark` 単体でも、通常の XML/JSON コードブロックとして診断ゼロで表示されます。
+本サンプルは、コンパニオンクレート [`sorane-xml`](../docs/gov-xml-guide.md) の `GovXmlFenceRenderer` を有効にしてレンダリングすると、各 XML フェンスを構造化テーブル・サマリー SVG・Markdown IR・折りたたみ元 XML ソースとして安全に表示します。既定の `sorane-mark` 単体でも、通常の XML/JSON コードブロックとして診断ゼロで表示されます。
 
 ## 1. e-Gov 通知書 (`egov-xml source=full`)
 
@@ -191,7 +191,7 @@ updated: 2026-12-22
 
 ## 9. e-Gov 標準法令 XML (`egov-law-xml layout=markdown`)
 
-`sorane-mark` 組み込みの `egov-law` フェンスと衝突しないよう、`sorane-gov-xml` では `egov-law-xml` / `law-xml` を使用します。`layout=markdown` は抽出 IR を Markdown へ変換して再レンダリングします。
+`sorane-mark` 組み込みの `egov-law` フェンスと衝突しないよう、`sorane-xml` では `egov-law-xml` / `law-xml` を使用します。`layout=markdown` は抽出 IR を Markdown へ変換して再レンダリングします。
 
 ```egov-law-xml layout=markdown
 <?xml version="1.0" encoding="UTF-8"?>

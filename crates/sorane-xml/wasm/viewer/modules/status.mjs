@@ -94,10 +94,22 @@ export function verificationStatus(result) {
     status = "bad";
   } else if (result.verificationSkipped) {
     status = "warn";
+  } else if (result.kind === "zip") {
+    const xmlSigs = (result.report?.sources ?? []).flatMap((source) => source.signatures ?? []);
+    const pdfSources = result.report?.pdf_sources ?? [];
+    const pdfSigs = pdfSources.flatMap((source) => source.signatures ?? []);
+    const hasPdfError = pdfSources.some((source) => Boolean(source.error));
+    if (xmlSigs.length || pdfSigs.length || hasPdfError) {
+      status = hasPdfError ? "bad" : "ok";
+      for (const signature of xmlSigs) {
+        status = worseStatus(status, xmlSignatureStatus(signature));
+      }
+      for (const signature of pdfSigs) {
+        status = worseStatus(status, pdfSignatureStatus(signature));
+      }
+    }
   } else {
-    const signatures = result.kind === "zip"
-      ? (result.report?.sources ?? []).flatMap((source) => source.signatures ?? [])
-      : (result.report ?? []);
+    const signatures = result.report ?? [];
     if (signatures.length) {
       status = "ok";
       for (const signature of signatures) {

@@ -100,15 +100,15 @@ async function runCli(argv) {
     source("viewer.css"),
     bundleViewerScript(),
     source("worker.js"),
-    readFile(join(scratch, "sorane_gov_xml.js"), "utf8"),
-    readFile(join(scratch, "sorane_gov_xml_bg.wasm")),
+    readFile(join(scratch, "sorane_xml.js"), "utf8"),
+    readFile(join(scratch, "sorane_xml_bg.wasm")),
     source("../../../../LICENSE-MIT"),
     source("../../../../LICENSE-APACHE"),
   ]);
 
   async function loadCerts(list = []) {
     return Promise.all(list.map(async (entry) => {
-      const der = await readFile(new URL(`../../../sorane-xml/assets/trust_anchors/${entry.file}`, import.meta.url));
+      const der = await readFile(new URL(`../../assets/trust_anchors/${entry.file}`, import.meta.url));
       if (createHash("sha256").update(der).digest("hex") !== entry.sha256) {
         throw new Error(`Trust-anchor fingerprint mismatch for ${entry.file}`);
       }
@@ -116,7 +116,7 @@ async function runCli(argv) {
     }));
   }
 
-  const preset = JSON.parse(await source("../../../sorane-xml/assets/trust_anchors/public-documents.json"));
+  const preset = JSON.parse(await source("../../assets/trust_anchors/public-documents.json"));
   const anchors = await loadCerts(preset.anchors);
   const intermediates = await loadCerts(preset.intermediates ?? []);
   const optional_presets = await Promise.all((preset.optional_presets ?? []).map(async (opt) => ({
@@ -124,7 +124,12 @@ async function runCli(argv) {
     anchors: await loadCerts(opt.anchors),
     intermediates: await loadCerts(opt.intermediates ?? []),
   })));
-  const trustRaw = JSON.stringify({ ...preset, anchors, intermediates, optional_presets });
+  const tsa_presets = await Promise.all((preset.tsa_presets ?? []).map(async (opt) => ({
+    ...opt,
+    anchors: await loadCerts(opt.anchors),
+    intermediates: await loadCerts(opt.intermediates ?? []),
+  })));
+  const trustRaw = JSON.stringify({ ...preset, anchors, intermediates, optional_presets, tsa_presets });
   const trustEmbedded = trustRaw.replaceAll("<", "\\u003c");
   const licenses = `${mit}\n${apache}`;
 
@@ -171,8 +176,8 @@ async function runCli(argv) {
       ["viewer.css", Buffer.from(css, "utf8")],
       ["viewer.mjs", Buffer.from(ui, "utf8")],
       ["worker.js", Buffer.from(worker, "utf8")],
-      ["sorane_gov_xml.js", Buffer.from(glue, "utf8")],
-      ["sorane_gov_xml_bg.wasm", wasm],
+      ["sorane_xml.js", Buffer.from(glue, "utf8")],
+      ["sorane_xml_bg.wasm", wasm],
       ["public-trust.json", Buffer.from(trustRaw, "utf8")],
       ["licenses.txt", Buffer.from(licenses, "utf8")],
     ];

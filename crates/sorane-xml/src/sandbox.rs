@@ -145,10 +145,13 @@ pub fn sanitize_form_html(raw_html: &str, options: &SandboxOptions) -> Sanitized
             continue;
         }
         if bytes[lt..].starts_with(b"<?") {
+            // HTML5 enters the bogus comment state on `<?` and terminates at the first `>`.
+            // Matching that rule avoids parser differentials and cleanly strips both XML-style
+            // `<?...?>` and XSLT HTML-method `<?...>` processing instructions.
             let end = bytes[lt + 2..]
-                .windows(2)
-                .position(|w| w == b"?>")
-                .map_or(bytes.len(), |p| lt + 2 + p + 2);
+                .iter()
+                .position(|&b| b == b'>')
+                .map_or(bytes.len(), |p| lt + 2 + p + 1);
             i = end;
             continue;
         }

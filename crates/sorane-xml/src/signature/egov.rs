@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+#[cfg(feature = "pdf-signature-verification")]
+use super::pdf::{MAX_PDF_SIGNATURE_INPUT_BYTES, PdfSignatureVerification, verify_pdf_signatures};
 use super::{
     SignatureCheck, SignatureValidation,
     pki::CertificateValidator,
@@ -24,6 +26,8 @@ use crate::{
 /// Upper bound on the compressed ZIP input.
 pub const MAX_EGOV_ZIP_INPUT_BYTES: usize = MAX_TOTAL_BYTES;
 const MAX_METADATA_BYTES: usize = 32 * 1024 * 1024;
+#[cfg(feature = "pdf-signature-verification")]
+const MAX_PDF_ENTRIES_PER_ZIP: usize = 16;
 
 /// Signature checks from one e-Gov configuration XML file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,11 +41,29 @@ pub struct EgovSignatureSource {
     pub signatures: Vec<XmlSignatureVerification>,
 }
 
+/// PDF PAdES / CMS signature checks from a PDF entry embedded in a ZIP package.
+#[cfg(feature = "pdf-signature-verification")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EgovPdfSignatureSource {
+    /// ZIP entry path of the PDF document.
+    pub name: String,
+    /// Signatures verified inside the PDF.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signatures: Vec<PdfSignatureVerification>,
+    /// Verification error if the PDF could not be parsed for signature checking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
 /// Package signatures and explicit coverage of detached file references.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EgovZipVerification {
     /// Configuration XML files checked, including unsigned ones.
     pub sources: Vec<EgovSignatureSource>,
+    /// Embedded PDF signature verification results, when present.
+    #[cfg(feature = "pdf-signature-verification")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pdf_sources: Vec<EgovPdfSignatureSource>,
     /// Files named by a fully matching XML signature, regardless of PKI trust.
     pub covered_entries: Vec<String>,
     /// All remaining files, including configuration XML and styling resources.
@@ -49,21 +71,39 @@ pub struct EgovZipVerification {
 }
 
 impl EgovZipVerification {
-    /// Whether all discovered signatures match and at least one detached file
-    /// or an issued cover document's body is covered.
+    /// Whether all discovered signatures match and at least one detached file,
+    /// an issued cover document's body, or an embedded PDF signature is covered.
     pub fn integrity_matches(&self) -> bool {
-        let covered = !self.covered_entries.is_empty()
+        let xml_covered = !self.covered_entries.is_empty()
             || self
                 .sources
                 .iter()
                 .flat_map(|source| &source.signatures)
                 .any(|signature| signature.covers_issued_body);
-        covered
-            && self
-                .sources
+        let xml_ok = self
+            .sources
+            .iter()
+            .flat_map(|source| &source.signatures)
+            .all(XmlSignatureVerification::integrity_matches);
+        #[cfg(feature = "pdf-signature-verification")]
+        {
+            let pdf_present = self
+                .pdf_sources
                 .iter()
-                .flat_map(|source| &source.signatures)
-                .all(XmlSignatureVerification::integrity_matches)
+                .any(|src| !src.signatures.is_empty() || src.error.is_some());
+            let pdf_ok = self.pdf_sources.iter().all(|src| {
+                src.error.is_none()
+                    && src
+                        .signatures
+                        .iter()
+                        .all(|sig| sig.check == SignatureCheck::Match)
+            });
+            (xml_covered || pdf_present) && xml_ok && pdf_ok
+        }
+        #[cfg(not(feature = "pdf-signature-verification"))]
+        {
+            xml_covered && xml_ok
+        }
     }
 }
 
@@ -100,6 +140,8 @@ pub fn verify_egov_zip_with_policy(
     verification.inspect_archive(bytes, "", true, policy)?;
     Ok(EgovZipVerification {
         sources: verification.sources,
+        #[cfg(feature = "pdf-signature-verification")]
+        pdf_sources: verification.pdf_sources,
         uncovered_entries: verification
             .entries
             .difference(&verification.covered)
@@ -112,6 +154,10 @@ pub fn verify_egov_zip_with_policy(
 #[derive(Default)]
 struct ZipVerification {
     sources: Vec<EgovSignatureSource>,
+    #[cfg(feature = "pdf-signature-verification")]
+    pdf_sources: Vec<EgovPdfSignatureSource>,
+    #[cfg(feature = "pdf-signature-verification")]
+    pdf_checked_count: usize,
     entries: BTreeSet<String>,
     covered: BTreeSet<String>,
     metadata_bytes: usize,
@@ -157,6 +203,41 @@ impl ZipVerification {
             let (dir, file) = name
                 .rsplit_once('/')
                 .map_or(("", name), |(dir, file)| (&name[..dir.len() + 1], file));
+
+            #[cfg(feature = "pdf-signature-verification")]
+            if file
+                .rsplit_once('.')
+                .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("pdf"))
+                && self.pdf_checked_count < MAX_PDF_ENTRIES_PER_ZIP
+                && entry.uncompressed_size <= MAX_PDF_SIGNATURE_INPUT_BYTES
+            {
+                self.pdf_checked_count += 1;
+                let pdf_bytes = archive.read_signed_entry(entry)?;
+                if pdf_bytes[..pdf_bytes.len().min(1024)]
+                    .windows(5)
+                    .any(|w| w == b"%PDF-")
+                {
+                    match verify_pdf_signatures(&pdf_bytes, policy) {
+                        Ok(signatures) if !signatures.is_empty() => {
+                            self.pdf_sources.push(EgovPdfSignatureSource {
+                                name: format!("{prefix}{name}"),
+                                signatures,
+                                error: None,
+                            });
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            self.pdf_sources.push(EgovPdfSignatureSource {
+                                name: format!("{prefix}{name}"),
+                                signatures: Vec::new(),
+                                error: Some(err.to_string()),
+                            });
+                        }
+                    }
+                }
+                continue;
+            }
+
             let configuration = is_configuration_xml(file);
             if !configuration
                 && !file

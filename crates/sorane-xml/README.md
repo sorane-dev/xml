@@ -32,7 +32,7 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`), `#![forbid(unsafe_code)]`
 | `signature-verification` | No | XMLDSig, XAdES, RFC 3161, and offline certificate validation |
 | `pdf-signature-verification` | No | PDF detached CMS / RFC 3161 signature verification |
 | `experimental-pqc` | No | Opt-in post-quantum signature verification (ML-DSA / SLH-DSA / Composite ML-DSA for X.509, CMS, PDF, RFC 3161, and draft XMLDSig) |
-| `cli` | No | Builds the `sorane-xml` CLI (`audit`, `inspect`, `verify`, `render`, `validate-view`, `list-formats`) |
+| `cli` | No | Builds the `sorane-xml` CLI (`audit`, `inspect`, `verify`, `render`, `diff`, `font-coverage`, `redact`, `ltv-request`, `validate-view`, `list-formats`) |
 | `wasm` | No | Exposes `wasm-bindgen` entry points for `@sorane/xml` |
 | `local-viewer` | No | Enables standalone / Strict-CSP public document viewer entry points |
 
@@ -42,8 +42,12 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`), `#![forbid(unsafe_code)]`
 cargo run --locked -p sorane-xml --features cli -- audit untrusted.xml --json
 cargo run --locked -p sorane-xml --features cli -- audit package.zip
 cargo run --locked -p sorane-xml --features cli -- inspect payment.xml --json
-cargo run --locked -p sorane-xml --features cli -- verify signed.xml --trust-anchor root.pem
+cargo run --locked -p sorane-xml --features cli -- verify signed.xml --trust-anchor root.pem --ltv-bundle ltv-evidence-bundle.json
 cargo run --locked -p sorane-xml --features cli -- verify ./documents --format sarif
+cargo run --locked -p sorane-xml --features cli -- diff before.xml after.xml
+cargo run --locked -p sorane-xml --features cli -- font-coverage notice.xml --json
+cargo run --locked -p sorane-xml --features cli -- redact notice.xml --mode pseudonymize
+cargo run --locked -p sorane-xml --features cli -- ltv-request signed.xml
 cargo run --locked -p sorane-xml --features cli -- list-formats --json
 ```
 

@@ -20,8 +20,9 @@ cargo run --locked -p sorane-xml --features cli -- audit untrusted.xml --json
 
 # Inspect and verify XML / e-Gov ZIP / PDF documents (single file or batch directory)
 cargo run --locked -p sorane-xml --features cli -- inspect notice.xml --json
-cargo run --locked -p sorane-xml --features cli -- verify signed-notice.xml --trust-anchor root.pem
+cargo run --locked -p sorane-xml --features cli -- verify signed-notice.xml --trust-anchor root.pem --ltv-bundle ltv-evidence-bundle.json
 cargo run --locked -p sorane-xml --features cli -- verify ./documents --format sarif
+cargo run --locked -p sorane-xml --features cli -- diff before.xml after.xml
 cargo run --locked -p sorane-xml --features cli -- list-formats --json
 
 # Build the standalone offline public document viewer (viewer.html)
@@ -29,6 +30,9 @@ crates/sorane-xml/wasm/viewer/build.sh target/viewer.html
 
 # Build the Strict-CSP split viewer bundle (zero 'unsafe-inline', SHA-384 SRI, SHA256SUMS.txt)
 crates/sorane-xml/wasm/viewer/build.sh --strict-csp target/viewer-strict
+
+# Generate a SHA-384 signed XSL / xml_view catalog manifest for --xsl-catalog
+node scripts/build-xsl-catalog.mjs ./catalog --out ./catalog/manifest.json
 
 # Generate a package-scoped CycloneDX 1.6 SBOM
 node scripts/generate-sbom.mjs --package sorane-xml --features local-viewer --target wasm32-unknown-unknown target/sorane-xml.cdx.json

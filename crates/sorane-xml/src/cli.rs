@@ -76,7 +76,7 @@ fn print_usage(bin_name: &str) {
         "Usage:\n\
          \x20 {bin_name} inspect <file.xml|file.zip> [--json|--html|--print-html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 {bin_name} audit <file.xml|file.xsl|file.svg|file.zip> [--json]\n\
-         \x20 {bin_name} verify <file|dir>... [--format json|sarif|summary] [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
+         \x20 {bin_name} verify <file|dir>... [--format json|sarif|summary] [--ltv-bundle <bundle.json>] [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
          \x20     [--tsa-trust-anchor <cert>]... [--tsa-intermediate <cert>]... [--tsa-crl <file>]... [--tsa-ocsp <file>]...\n\
          \x20 {bin_name} render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 {bin_name} diff <before.xml> <after.xml> [--json|--html]\n\
@@ -155,12 +155,23 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     let mut raw_paths: Vec<&str> = Vec::new();
     let mut format = VerifyFormat::Json;
     let mut at = None;
+    let mut ltv_bundle_path: Option<&str> = None;
     let mut options = CertificateValidationOptions::new(0, Vec::new());
     let mut tsa = CertificateValidationOptions::new(0, Vec::new());
     let mut remaining_bytes = MAX_TOTAL_TRUST_INPUT_BYTES;
     let mut args = args.iter().map(String::as_str);
     while let Some(arg) = args.next() {
         let (group, label, limit) = match arg {
+            "--ltv-bundle" => {
+                if ltv_bundle_path.is_some() {
+                    return Err("--ltv-bundle may be specified once".into());
+                }
+                ltv_bundle_path = Some(
+                    args.next()
+                        .ok_or("--ltv-bundle requires a bundle JSON file path")?,
+                );
+                continue;
+            }
             "--trust-anchor" => (
                 &mut options.trust_anchors,
                 "CERTIFICATE",
@@ -238,6 +249,56 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     }
     let trust_requested = !options.trust_anchors.is_empty();
     let tsa_requested = !tsa.trust_anchors.is_empty();
+    if let Some(bundle_path) = ltv_bundle_path {
+        if raw_paths.len() != 1 || Path::new(raw_paths[0]).is_dir() {
+            return Err("--ltv-bundle requires a single input file".into());
+        }
+        let bundle_file = fs::File::open(bundle_path)
+            .map_err(|err| format!("failed to open '{bundle_path}': {err}"))?;
+        let bundle_bytes = read_limited(bundle_file, bundle_path, MAX_TOTAL_TRUST_INPUT_BYTES)?;
+        let bundle = crate::ltv_bundle::LtvEvidenceBundle::from_json_bytes(&bundle_bytes)
+            .map_err(|err| err.to_string())?;
+        let doc_bytes = read_signature_input(raw_paths[0])?;
+        if !bundle.verify_document_binding(&doc_bytes) {
+            return Err(format!(
+                "LTV bundle document_sha256 does not match '{}'",
+                raw_paths[0]
+            ));
+        }
+        if trust_requested {
+            for (target, label, items, item_limit) in [
+                (
+                    &mut options.intermediates,
+                    "intermediate certificate",
+                    bundle.decoded_intermediates().map_err(|e| e.to_string())?,
+                    MAX_CERTIFICATE_BYTES,
+                ),
+                (
+                    &mut options.crls,
+                    "CRL",
+                    bundle.decoded_crls().map_err(|e| e.to_string())?,
+                    MAX_REVOCATION_EVIDENCE_BYTES,
+                ),
+                (
+                    &mut options.ocsp_responses,
+                    "OCSP response",
+                    bundle.decoded_ocsp_responses().map_err(|e| e.to_string())?,
+                    MAX_REVOCATION_EVIDENCE_BYTES,
+                ),
+            ] {
+                for der in items {
+                    if target.len() >= MAX_TRUST_INPUTS_PER_TYPE {
+                        return Err(format!("too many {label} entries with --ltv-bundle"));
+                    }
+                    if der.len() > item_limit || der.len() > remaining_bytes {
+                        return Err(format!("LTV bundle {label} exceeds trust input size limit"));
+                    }
+                    remaining_bytes -= der.len();
+                    target.push(der);
+                }
+            }
+        }
+    }
     if !trust_requested
         && (!options.intermediates.is_empty()
             || !options.crls.is_empty()

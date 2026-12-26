@@ -105,6 +105,15 @@ jobs:
           node scripts/test-viewer-webmcp.mjs
           node scripts/test-generate-sbom.mjs
           node scripts/test-local-document-viewer.mjs "$RUNNER_TEMP/sorane-xml-wasm/viewer.html"
+          crates/sorane-xml/wasm/viewer/build.sh --strict-csp \
+            --revocation-proxy /api/revocation \
+            --tsa-proxy /api/tsa \
+            --font-bundle /fonts/bunsen-manifest.json \
+            --xsl-catalog /api/xsl-catalog/manifest.json \
+            --audit-telemetry /api/audit \
+            --embed-parent-origin http://127.0.0.1:4173 \
+            "$RUNNER_TEMP/viewer-strict"
+          node scripts/test-hosted-viewer-strict.mjs "$RUNNER_TEMP/viewer-strict" 4173
 
   windows-check:
     name: Windows binary compilation check

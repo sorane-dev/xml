@@ -887,3 +887,11 @@ select:hover {
   }
   .pill { border: 1px solid CanvasText; }
 }
+
+.print-report-frame {
+  position: fixed;
+  width: 0;
+  height: 0;
+  border: 0;
+  visibility: hidden;
+}

@@ -13,8 +13,8 @@ while [[ $# -gt 0 ]]; do
       assemble_flags+=("--strict-csp")
       shift
       ;;
-    --revocation-proxy)
-      assemble_flags+=("--revocation-proxy" "$2")
+    --revocation-proxy|--tsa-proxy|--font-bundle|--font-proxy|--embed-font|--xsl-catalog|--audit-telemetry|--embed-parent-origin)
+      assemble_flags+=("$1" "$2")
       shift 2
       ;;
     *)

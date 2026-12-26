@@ -13,6 +13,7 @@ pub mod egov;
 #[cfg(feature = "jp-gov")]
 pub mod egov_law;
 pub mod enterprise_xml;
+pub mod estat_sdmx;
 #[cfg(feature = "jp-gov")]
 pub mod etax;
 pub mod fhir;
@@ -40,8 +41,16 @@ pub mod myna;
 pub mod plateau_citygml;
 #[cfg(feature = "jp-gov")]
 pub mod pmda_packins;
+#[cfg(feature = "jp-gov")]
+pub mod political_funds;
 pub mod publishing_xml;
 pub mod security_xml;
+#[cfg(feature = "jp-gov")]
+pub mod social_insurance;
+#[cfg(feature = "jp-gov")]
+pub mod tax_cert_poa;
+#[cfg(feature = "jp-gov")]
+pub mod vehicle_inspection;
 pub mod xml_view;
 
 use crate::{

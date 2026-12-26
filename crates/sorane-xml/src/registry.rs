@@ -117,6 +117,16 @@ impl FormatRegistry {
         });
         #[cfg(feature = "jp-gov")]
         reg.register(BuiltinHandler {
+            id: "tax-cert-poa",
+            label: "電子納税証明書 / 電子委任状 XML",
+            kind: DocKind::TaxCertificateOrPoa,
+            priority: 105,
+            fences: &["tax-cert", "etax-poa"],
+            match_fn: formats::tax_cert_poa::is_tax_cert_or_poa_xml,
+            inspect_fn: formats::tax_cert_poa::inspect_parsed,
+        });
+        #[cfg(feature = "jp-gov")]
+        reg.register(BuiltinHandler {
             id: "tax-deduction-cert",
             label: "電子的控除証明書 XML (国税庁標準)",
             kind: DocKind::TaxDeductionCert,
@@ -156,10 +166,10 @@ impl FormatRegistry {
         });
         reg.register(BuiltinHandler {
             id: "fhir-document",
-            label: "HL7 FHIR / JP Core 医療文書 XML",
+            label: "HL7 FHIR / JP Core / JP-CLINS 医療文書 XML",
             kind: DocKind::FhirDocument,
             priority: 215,
-            fences: &["fhir-xml", "jp-fhir"],
+            fences: &["fhir-xml", "jp-fhir", "jp-clins"],
             match_fn: formats::fhir::is_fhir_xml,
             inspect_fn: formats::fhir::inspect_parsed,
         });
@@ -182,6 +192,16 @@ impl FormatRegistry {
             fences: &["myna-xml"],
             match_fn: formats::myna::is_medical_expense_xml,
             inspect_fn: formats::myna::inspect_parsed,
+        });
+        #[cfg(feature = "jp-gov")]
+        reg.register(BuiltinHandler {
+            id: "political-funds",
+            label: "政治資金収支報告書・監査報告書 XML (総務省)",
+            kind: DocKind::PoliticalFundsReport,
+            priority: 225,
+            fences: &["seijishikin", "political-funds"],
+            match_fn: formats::political_funds::is_political_funds_xml,
+            inspect_fn: formats::political_funds::inspect_parsed,
         });
         #[cfg(feature = "jp-gov")]
         reg.register(BuiltinHandler {
@@ -283,6 +303,16 @@ impl FormatRegistry {
         });
         #[cfg(feature = "jp-gov")]
         reg.register(BuiltinHandler {
+            id: "vehicle-inspection",
+            label: "電子車検証記録事項 XML (国土交通省)",
+            kind: DocKind::VehicleInspectionCert,
+            priority: 268,
+            fences: &["shakensho-xml", "oss-xml"],
+            match_fn: formats::vehicle_inspection::is_vehicle_inspection_xml,
+            inspect_fn: formats::vehicle_inspection::inspect_parsed,
+        });
+        #[cfg(feature = "jp-gov")]
+        reg.register(BuiltinHandler {
             id: "plateau-citygml",
             label: "PLATEAU / CityGML 3D都市モデル",
             kind: DocKind::PlateauCityGml,
@@ -300,6 +330,15 @@ impl FormatRegistry {
             fences: &["kml", "kml-xml", "gpx-xml"],
             match_fn: formats::kml_gpx::is_kml_gpx_xml,
             inspect_fn: formats::kml_gpx::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "estat-sdmx",
+            label: "政府統計 e-Stat / SDMX-ML XML",
+            kind: DocKind::EstatSdmx,
+            priority: 278,
+            fences: &["sdmx-xml", "estat-xml"],
+            match_fn: formats::estat_sdmx::is_estat_sdmx_xml,
+            inspect_fn: formats::estat_sdmx::inspect_parsed,
         });
         #[cfg(feature = "jp-gov")]
         reg.register(BuiltinHandler {
@@ -390,6 +429,16 @@ impl FormatRegistry {
             fences: &["rss-xml", "atom-xml"],
             match_fn: formats::publishing_xml::is_web_feed_xml,
             inspect_fn: formats::publishing_xml::inspect_feed_parsed,
+        });
+        #[cfg(feature = "jp-gov")]
+        reg.register(BuiltinHandler {
+            id: "jp-social-insurance",
+            label: "社会保険・雇用保険公文書 XML",
+            kind: DocKind::SocialInsuranceNotice,
+            priority: 395,
+            fences: &["nenkin-xml", "hellowork-xml", "shaho-xml"],
+            match_fn: formats::social_insurance::is_social_insurance_xml,
+            inspect_fn: formats::social_insurance::inspect_parsed,
         });
         #[cfg(feature = "jp-gov")]
         reg.register(BuiltinHandler {

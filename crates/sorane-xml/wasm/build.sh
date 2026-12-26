@@ -27,6 +27,8 @@ build_variant compact --no-default-features --features wasm
 
 cp "$repo/crates/sorane-xml/wasm/loader.mjs" \
   "$repo/crates/sorane-xml/wasm/loader.d.mts" \
+  "$repo/crates/sorane-xml/wasm/viewer/sdk/embed-sdk.mjs" \
+  "$repo/crates/sorane-xml/wasm/viewer/sdk/embed-sdk.d.mts" \
   "$repo/crates/sorane-xml/wasm/README.md" \
   "$repo/LICENSE-APACHE" "$repo/LICENSE-MIT" "$scratch/"
 
@@ -63,6 +65,8 @@ cat > "$scratch/package.json" <<EOF
     "viewer.html",
     "loader.mjs",
     "loader.d.mts",
+    "embed-sdk.mjs",
+    "embed-sdk.d.mts",
     "README.md",
     "LICENSE-APACHE",
     "LICENSE-MIT",
@@ -77,6 +81,10 @@ cat > "$scratch/package.json" <<EOF
     "./loader": {
       "types": "./loader.d.mts",
       "import": "./loader.mjs"
+    },
+    "./embed-sdk": {
+      "types": "./embed-sdk.d.mts",
+      "import": "./embed-sdk.mjs"
     },
     "./viewer.html": "./viewer.html",
     "./full/*": "./full/*",

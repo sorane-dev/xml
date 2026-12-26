@@ -72,18 +72,54 @@ export async function bundleViewerScript(entryPath = join(viewerDir, "viewer.mjs
   return bundled;
 }
 
+function validateSameOriginPath(flag, value) {
+  if (!value || !value.startsWith("/") || value.startsWith("//") || /["'<>]/.test(value)) {
+    throw new Error(`${flag} must be a safe same-origin absolute path starting with '/', got: ${value}`);
+  }
+  return value;
+}
+
+function validateOrigin(flag, value) {
+  if (!value || value === "*" || /["'<>]/.test(value)) {
+    throw new Error(`${flag} must be an explicit http(s) origin (wildcard '*' is forbidden), got: ${value}`);
+  }
+  const parsed = new URL(value);
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(`${flag} must use https:// or http://, got: ${value}`);
+  }
+  return parsed.origin;
+}
+
 async function runCli(argv) {
   let strictCsp = false;
   let revocationProxy = "";
+  let tsaProxy = "";
+  let fontBundle = "";
+  let fontProxy = "";
+  let embedFontPath = "";
+  let xslCatalog = "";
+  let auditTelemetry = "";
+  let embedParentOrigin = "";
   const positional = [];
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--strict-csp") {
       strictCsp = true;
     } else if (argv[i] === "--revocation-proxy") {
-      revocationProxy = argv[++i] ?? "";
-      if (!revocationProxy.startsWith("/") || revocationProxy.startsWith("//") || /["'<>]/.test(revocationProxy)) {
-        throw new Error(`--revocation-proxy must be a safe same-origin absolute path starting with '/', got: ${revocationProxy}`);
-      }
+      revocationProxy = validateSameOriginPath("--revocation-proxy", argv[++i] ?? "");
+    } else if (argv[i] === "--tsa-proxy") {
+      tsaProxy = validateSameOriginPath("--tsa-proxy", argv[++i] ?? "");
+    } else if (argv[i] === "--font-bundle") {
+      fontBundle = validateSameOriginPath("--font-bundle", argv[++i] ?? "");
+    } else if (argv[i] === "--font-proxy") {
+      fontProxy = validateSameOriginPath("--font-proxy", argv[++i] ?? "");
+    } else if (argv[i] === "--embed-font") {
+      embedFontPath = argv[++i] ?? "";
+    } else if (argv[i] === "--xsl-catalog") {
+      xslCatalog = validateSameOriginPath("--xsl-catalog", argv[++i] ?? "");
+    } else if (argv[i] === "--audit-telemetry") {
+      auditTelemetry = validateSameOriginPath("--audit-telemetry", argv[++i] ?? "");
+    } else if (argv[i] === "--embed-parent-origin") {
+      embedParentOrigin = validateOrigin("--embed-parent-origin", argv[++i] ?? "");
     } else {
       positional.push(argv[i]);
     }
@@ -91,7 +127,9 @@ async function runCli(argv) {
 
   const [scratch, dest] = positional;
   if (!scratch || !dest) {
-    throw new Error("Usage: assemble.mjs [--strict-csp] [--revocation-proxy /path] <scratch-dir> <dest>");
+    throw new Error(
+      "Usage: assemble.mjs [--strict-csp] [--revocation-proxy /path] [--tsa-proxy /path] [--font-bundle /path] [--font-proxy /path] [--embed-font file.woff2] [--xsl-catalog /path] [--audit-telemetry /path] [--embed-parent-origin https://...] <scratch-dir> <dest>",
+    );
   }
 
   const source = (name) => readFile(new URL(name, import.meta.url), "utf8");
@@ -105,6 +143,15 @@ async function runCli(argv) {
     source("../../../../LICENSE-MIT"),
     source("../../../../LICENSE-APACHE"),
   ]);
+
+  let embeddedFontBase64 = "";
+  let embeddedFontFormat = "woff2";
+  if (embedFontPath) {
+    const fontBytes = await readFile(resolve(embedFontPath));
+    embeddedFontBase64 = fontBytes.toString("base64");
+    const lower = embedFontPath.toLowerCase();
+    embeddedFontFormat = lower.endsWith(".ttf") ? "ttf" : lower.endsWith(".otf") ? "otf" : "woff2";
+  }
 
   async function loadCerts(list = []) {
     return Promise.all(list.map(async (entry) => {
@@ -144,13 +191,22 @@ async function runCli(argv) {
   if (strictCsp) {
     const outDir = resolve(dest);
     await mkdir(outDir, { recursive: true });
-    const strictCspPolicy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self' data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
+    const strictCspPolicy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; font-src 'self' data:; img-src 'self' data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
     const cssSri = sriSha384(css);
     const uiSri = sriSha384(ui);
-    const proxyAttr = revocationProxy ? ` data-revocation-proxy="${revocationProxy}"` : "";
+    const dataAttrs = [
+      'data-viewer-mode="strict-csp"',
+      revocationProxy ? `data-revocation-proxy="${revocationProxy}"` : "",
+      tsaProxy ? `data-tsa-proxy="${tsaProxy}"` : "",
+      fontBundle ? `data-font-bundle="${fontBundle}"` : "",
+      fontProxy ? `data-font-proxy="${fontProxy}"` : "",
+      xslCatalog ? `data-xsl-catalog="${xslCatalog}"` : "",
+      auditTelemetry ? `data-audit-telemetry="${auditTelemetry}"` : "",
+      embedParentOrigin ? `data-embed-parent-origin="${embedParentOrigin}"` : "",
+    ].filter(Boolean).join(" ");
 
     let indexHtml = html
-      .replace('<html lang="ja">', `<html lang="ja" data-viewer-mode="strict-csp"${proxyAttr}>`)
+      .replace('<html lang="ja">', `<html lang="ja" ${dataAttrs}>`)
       .replace(
         /<meta http-equiv="Content-Security-Policy" content="[^"]*">/,
         `<meta http-equiv="Content-Security-Policy" content="${strictCspPolicy}">`,
@@ -199,6 +255,12 @@ async function runCli(argv) {
       mode: "strict-csp",
       csp: strictCspPolicy,
       revocation_proxy: revocationProxy || null,
+      tsa_proxy: tsaProxy || null,
+      font_bundle: fontBundle || null,
+      font_proxy: fontProxy || null,
+      xsl_catalog: xslCatalog || null,
+      audit_telemetry: auditTelemetry || null,
+      embed_parent_origin: embedParentOrigin || null,
       files: manifestFiles,
     }, null, 2)}\n`;
     await writeFile(join(outDir, "manifest.json"), manifest);
@@ -215,10 +277,19 @@ async function runCli(argv) {
         throw new Error(`Unsafe script end tag in ${key}`);
       }
     }
-    const standalone = html.replace(/<!-- @([A-Z]+)@ -->/g, (_, key) => {
+    let standalone = html.replace(/<!-- @([A-Z]+)@ -->/g, (_, key) => {
       if (!embed.has(key)) throw new Error(`Unknown viewer asset ${key}`);
       return embed.get(key);
     });
+    if (embeddedFontBase64) {
+      standalone = standalone.replace(
+        '<html lang="ja">',
+        `<html lang="ja" data-embedded-font-format="${embeddedFontFormat}">`,
+      ).replace(
+        "</body>",
+        `  <script type="text/plain" id="embedded-font">${embeddedFontBase64}</script>\n</body>`,
+      );
+    }
     await mkdir(dirname(resolve(dest)), { recursive: true });
     await writeFile(dest, standalone);
     console.log(resolve(dest));

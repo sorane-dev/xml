@@ -85,6 +85,11 @@
           <summary>表示設定</summary>
           <div class="display-controls">
             <label class="checkbox"><input id="override-xslt-fonts" type="checkbox">XSLT帳票を読みやすいアウトラインフォントで表示</label>
+            <label class="checkbox"><input id="unify-bunsen-font" type="checkbox">文選明朝（行政事務標準文字 / IVS 対応）で文書全体を統一表示</label>
+            <label>ローカルフォント指定（任意・.woff2 / .ttf / .otf）
+              <input id="local-font-file" type="file" accept=".woff2,.ttf,.otf,font/woff2,font/ttf,font/otf">
+            </label>
+            <label class="checkbox"><input id="redact-pii-preview" type="checkbox">個人情報（マイナンバー・基礎年金番号等）を墨塗り表示</label>
             <label>表示倍率
               <select id="preview-zoom">
                 <option value="85">85%</option>

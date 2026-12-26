@@ -71,6 +71,16 @@ pub enum DocKind {
     AuthPolicyXml,
     /// OOXML (WordprocessingML / SpreadsheetML / PresentationML / coreProperties) or ODF XML.
     OfficeXml,
+    /// NTA electronic tax payment certificate (電子納税証明書) or electronic POA (電子委任状) XML.
+    TaxCertificateOrPoa,
+    /// MIC Political Funds Balance Report or Audit Report XML (政治資金収支報告書・監査報告書).
+    PoliticalFundsReport,
+    /// MLIT Electronic Vehicle Inspection Certificate Intake XML (電子車検証記録事項 XML).
+    VehicleInspectionCert,
+    /// MIC Statistics Bureau e-Stat API XML or SDMX-ML 2.1/3.0 dataset.
+    EstatSdmx,
+    /// Japanese Social Insurance / Employment Insurance notice XML (年金機構・ハローワーク主要通知書).
+    SocialInsuranceNotice,
     /// Arbitrary XML mapped through a declarative JSON view definition.
     CustomXmlView,
     /// Fallback summary for arbitrary well-formed XML.
@@ -112,6 +122,11 @@ impl DocKind {
             Self::DataCatalogXml => "DCAT / オープンデータカタログ RDF/XML",
             Self::AuthPolicyXml => "SAML / XACML 認証・認可ポリシー XML",
             Self::OfficeXml => "OOXML / ODF オフィス文書 XML",
+            Self::TaxCertificateOrPoa => "電子納税証明書 / 電子委任状 XML",
+            Self::PoliticalFundsReport => "政治資金収支報告書・監査報告書 XML (総務省)",
+            Self::VehicleInspectionCert => "電子車検証記録事項 XML (国土交通省)",
+            Self::EstatSdmx => "政府統計 e-Stat / SDMX-ML XML",
+            Self::SocialInsuranceNotice => "社会保険・雇用保険公文書 XML",
             Self::CustomXmlView => "カスタム XML ビュー",
             Self::GenericXml => "XML 文書",
         }
@@ -151,6 +166,11 @@ impl DocKind {
             Self::DataCatalogXml => "data-catalog-xml",
             Self::AuthPolicyXml => "auth-policy-xml",
             Self::OfficeXml => "office-xml",
+            Self::TaxCertificateOrPoa => "tax-cert-poa",
+            Self::PoliticalFundsReport => "political-funds",
+            Self::VehicleInspectionCert => "vehicle-inspection",
+            Self::EstatSdmx => "estat-sdmx",
+            Self::SocialInsuranceNotice => "jp-social-insurance",
             Self::CustomXmlView => "custom-xml-view",
             Self::GenericXml => "generic-xml",
         }

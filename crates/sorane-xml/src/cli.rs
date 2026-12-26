@@ -54,6 +54,10 @@ fn run(args: &[String], bin_name: &str) -> Result<(), String> {
     match cmd {
         "inspect" => run_inspect(&args[1..]),
         "render" => run_render(&args[1..]),
+        "diff" => run_diff(&args[1..]),
+        "font-coverage" => run_font_coverage(&args[1..]),
+        "redact" => run_redact(&args[1..]),
+        "ltv-request" => run_ltv_request(&args[1..]),
         "validate-view" => run_validate_view(&args[1..]),
         "list-formats" => run_list_formats(&args[1..]),
         "-h" | "--help" | "help" => {
@@ -75,6 +79,10 @@ fn print_usage(bin_name: &str) {
          \x20 {bin_name} verify <file|dir>... [--format json|sarif|summary] [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
          \x20     [--tsa-trust-anchor <cert>]... [--tsa-intermediate <cert>]... [--tsa-crl <file>]... [--tsa-ocsp <file>]...\n\
          \x20 {bin_name} render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
+         \x20 {bin_name} diff <before.xml> <after.xml> [--json|--html]\n\
+         \x20 {bin_name} font-coverage <file.xml> [--json]\n\
+         \x20 {bin_name} redact <file.xml> [--mode mask|pseudonymize] [--json]\n\
+         \x20 {bin_name} ltv-request <file.xml|file.zip|file.pdf>\n\
          \x20 {bin_name} validate-view <view.json|dir>...\n\
          \x20 {bin_name} list-formats [--json] [--view <view.json>]... [--views-dir <dir>]"
     );
@@ -1094,5 +1102,129 @@ fn run_render(args: &[String]) -> Result<(), String> {
     } else if let Some(first) = pkg.documents.first() {
         println!("{}", first.sanitized_html.html);
     }
+    Ok(())
+}
+
+fn run_diff(args: &[String]) -> Result<(), String> {
+    let mut files = Vec::new();
+    let mut format = "markdown";
+    for arg in args {
+        match arg.as_str() {
+            "--json" => format = "json",
+            "--html" => format = "html",
+            other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
+            path => files.push(path),
+        }
+    }
+    if files.len() != 2 {
+        return Err("diff requires exactly two input XML files: <before.xml> <after.xml>".into());
+    }
+    let before = read_limited(open_input(files[0])?, files[0], DEFAULT_MAX_XML_BYTES)?;
+    let after = read_limited(open_input(files[1])?, files[1], DEFAULT_MAX_XML_BYTES)?;
+    let report = crate::diff::diff_xml(&before, &after).map_err(|e| e.to_string())?;
+    match format {
+        "json" => println!(
+            "{}",
+            serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+        ),
+        "html" => println!("{}", report.to_html()),
+        _ => println!("{}", report.to_markdown()),
+    }
+    Ok(())
+}
+
+fn run_font_coverage(args: &[String]) -> Result<(), String> {
+    let mut input = None;
+    let mut json = false;
+    for arg in args {
+        match arg.as_str() {
+            "--json" => json = true,
+            other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
+            path if input.is_none() => input = Some(path),
+            extra => return Err(format!("unexpected argument '{extra}'")),
+        }
+    }
+    let path = input.ok_or_else(|| "missing input XML file".to_owned())?;
+    let bytes = read_limited(open_input(path)?, path, DEFAULT_MAX_XML_BYTES)?;
+    let cov = crate::ivs::extract_font_coverage_xml(&bytes).map_err(|e| e.to_string())?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&cov).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "Total chars: {}, Unique codepoints: {}, Variation sequences: {}, IVS/MJ+ occurrences: {}",
+            cov.total_chars,
+            cov.unique_codepoints_hex.len(),
+            cov.unique_variation_sequences.len(),
+            cov.ivs_analysis.total_occurrences
+        );
+        for seq in &cov.ivs_analysis.sequences {
+            println!("  {} ({}, count={})", seq.text, seq.code_id, seq.count);
+        }
+    }
+    Ok(())
+}
+
+fn run_redact(args: &[String]) -> Result<(), String> {
+    let mut input = None;
+    let mut json = false;
+    let mut mode = crate::pii::RedactionMode::Mask;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--json" => json = true,
+            "--mode" => {
+                i += 1;
+                let val = args
+                    .get(i)
+                    .ok_or_else(|| "missing value for --mode".to_owned())?;
+                mode = match val.as_str() {
+                    "mask" => crate::pii::RedactionMode::Mask,
+                    "pseudonymize" => crate::pii::RedactionMode::Pseudonymize,
+                    other => {
+                        return Err(format!(
+                            "unknown --mode '{other}' (expected mask or pseudonymize)"
+                        ));
+                    }
+                };
+            }
+            other if other.starts_with('-') => return Err(format!("unknown option '{other}'")),
+            path if input.is_none() => input = Some(path),
+            extra => return Err(format!("unexpected argument '{extra}'")),
+        }
+        i += 1;
+    }
+    let path = input.ok_or_else(|| "missing input XML file".to_owned())?;
+    let bytes = read_limited(open_input(path)?, path, DEFAULT_MAX_XML_BYTES)?;
+    let doc = crate::formats::inspect(&bytes).map_err(|e| e.to_string())?;
+    let (redacted, report) = crate::pii::redact_document(&doc, mode);
+    if json {
+        let out = serde_json::json!({
+            "document": redacted,
+            "pii_report": report,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&out).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!("{}", redacted.to_markdown());
+    }
+    Ok(())
+}
+
+fn run_ltv_request(args: &[String]) -> Result<(), String> {
+    let path = args
+        .first()
+        .map(String::as_str)
+        .ok_or_else(|| "missing input file".to_owned())?;
+    let bytes = read_limited(open_input(path)?, path, MAX_EGOV_ZIP_INPUT_BYTES)?;
+    let req = crate::ltv_bundle::build_ltv_upgrade_request(&bytes).map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&req).map_err(|e| e.to_string())?
+    );
     Ok(())
 }

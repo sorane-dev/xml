@@ -38,12 +38,15 @@ node scripts/generate-sbom.mjs --package sorane-xml --features local-viewer --ta
 
 - [`sorane-xml` Guide (General-Purpose & Japanese Official XML)](docs/gov-xml-guide.md)
 - [e-Gov・行政ポータル向け公文書ビューア導入ガイド（Adoption Readiness）](docs/egov-adoption-readiness.md)
+- [改善ロードマップ & ブラウザ×サーバー連携アーキテクチャ設計（v0.14–v1.0）](docs/roadmap-v0.14-v1.0.md)
 - [Security Policy & Supply-Chain Governance](SECURITY.md)
 - [`sorane-xml` Crate README](crates/sorane-xml/README.md)
 - [`@sorane/xml` WebAssembly README](crates/sorane-xml/wasm/README.md)
 - [Declarative XML View JSON Schema](schemas/xml-view.schema.json)
 - [Markdown Fence Showcase (`sorane-mark` adapter)](examples/gov-xml-showcase.md)
-- [Same-Origin Revocation Proxy Reference](examples/revocation-proxy/README.md)
+- [Same-Origin Revocation / AIA / Hash-Only TSA Proxy Reference](examples/revocation-proxy/README.md)
+- [Full-Document Bunsen Mincho Font Subset Proxy Reference](examples/font-subset-proxy/README.md)
+- [Zero-Trust Two-Lane Ingestion Reference](examples/two-lane-ingestion/README.md)
 
 ## License
 

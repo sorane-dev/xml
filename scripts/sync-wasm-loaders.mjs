@@ -341,6 +341,47 @@ export async function renderPackageWithViewsJson(zipBytes, views, options = {}) 
   }
   return mod.render_package_with_views_json(toBytes(zipBytes), serializeViews(views));
 }
+
+/**
+ * Extract full-document character and IVS coverage from raw XML bytes (for unified Bunsen Mincho
+ * static WOFF2 chunk selection or dynamic \`sorane-font\` subsetting).
+ */
+export async function extractFontCoverageXmlJson(input, options = {}) {
+  const mod = await ${t.initFn}(options);
+  return mod.extract_font_coverage_xml_json(toBytes(input));
+}
+
+/**
+ * Extract full-document character and IVS coverage from rendered HTML.
+ */
+export async function extractFontCoverageHtmlJson(html, options = {}) {
+  const mod = await ${t.initFn}(options);
+  return mod.extract_font_coverage_html_json(String(html));
+}
+
+/**
+ * Detect and redact or pseudonymize PII in an inspected XML document (\`mode\`: \`"mask"\` | \`"pseudonymize"\`).
+ */
+export async function redactDocumentJson(input, options = {}) {
+  const mod = await ${t.initFn}(options);
+  return mod.redact_document_json(toBytes(input), options.mode ?? undefined);
+}
+
+/**
+ * Compute a semantic XML diff comparing two XML documents.
+ */
+export async function diffXmlJson(beforeInput, afterInput, options = {}) {
+  const mod = await ${t.initFn}(options);
+  return mod.diff_xml_json(toBytes(beforeInput), toBytes(afterInput));
+}
+
+/**
+ * Build a zero-upload LTV upgrade request (SHA-256 digests and RFC 3161 TimeStampReq DER only).
+ */
+export async function buildLtvUpgradeRequestJson(input, options = {}) {
+  const mod = await ${t.initFn}(options);
+  return mod.build_ltv_upgrade_request_json(toBytes(input));
+}
 `;
 }
 
@@ -522,6 +563,38 @@ export function renderPackageJson(
 export function renderPackageWithViewsJson(
   zipBytes: ${t.inputType},
   views: XmlViewsInput,
+  options?: ${t.initOptionsType},
+): Promise<string>;
+
+export function extractFontCoverageXmlJson(
+  input: ${t.inputType},
+  options?: ${t.initOptionsType},
+): Promise<string>;
+
+export function extractFontCoverageHtmlJson(
+  html: string,
+  options?: ${t.initOptionsType},
+): Promise<string>;
+
+export type RedactionMode = "mask" | "pseudonymize";
+
+export interface RedactDocumentOptions extends ${t.initOptionsType} {
+  mode?: RedactionMode;
+}
+
+export function redactDocumentJson(
+  input: ${t.inputType},
+  options?: RedactDocumentOptions,
+): Promise<string>;
+
+export function diffXmlJson(
+  beforeInput: ${t.inputType},
+  afterInput: ${t.inputType},
+  options?: ${t.initOptionsType},
+): Promise<string>;
+
+export function buildLtvUpgradeRequestJson(
+  input: ${t.inputType},
   options?: ${t.initOptionsType},
 ): Promise<string>;
 `;

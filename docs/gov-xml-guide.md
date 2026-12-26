@@ -364,22 +364,27 @@ Open **詳細** (highlighted in green when signatures validate, **問題点の�
 - **Signature Verification & Trust Settings**: Distinguishes digest and signature matches from signer trust, timestamps, and signed coverage. The default preset (`jp-public-documents`) bundles GPKI and LGPKI anchors/intermediates, alongside opt-in MOJ Commercial Registration CA and JPKI presets. [GPKI fingerprints](https://www.gpki.go.jp/selfcert/finger_print.html) · [LGPKI certificates](https://www.lgpki.go.jp/CAInfo/install.htm) · [MOJ Commercial Registration CA](https://crca1.moj.go.jp/toukikan.html) · [JPKI signing CA](https://www.jpki.go.jp/ca/ca_rules3.html)
 - **Static Security Audit Card**: Runs `audit_xml_security_json` on every opened XML/ZIP file, displaying any XXE, XInclude, XSLT, encoding, XSW, or ZIP findings and including `security_audit` and `sha256` in **JSONを保存**.
 - **CDR & AI Export (`無害化（CDR）・AI連携`)**: Runs client-side CDR inside a Web Worker across `gov_document`, `strict`, or `ai_ingest` profiles, exporting the reconstructed file, CDR JSON manifest, SARIF 2.1.0 report, and AI-readable Markdown (`.md`).
+- **Semantic XML Diff (`XML 差分比較（セマンティック Diff）`)**: Compares the currently opened XML against a second local XML file inside an isolated Web Worker, rendering added/removed/changed rows and exporting JSON/Markdown diff reports.
+- **Signed XSL / `xml_view` Catalog Auto-Completion**: When hosted with `--xsl-catalog`, automatically resolves SHA-384 verified stylesheets or declarative `xml_view` definitions for structured XML documents without sending document bytes to the server.
+- **Zero-Upload LTV Request & Evidence Bundle**: Generates hash-only RFC 3161 `TimeStampReq` (TSQ) requests (`ltv-request.json`) directly in the browser, and upgrades to portable LTV evidence bundles via portal `--tsa-proxy` / `--revocation-proxy` endpoints when configured.
 
 ### WebMCP Browser Agent Tools
 
-The standalone viewer registers 7 structured tools via the W3C WebMCP API (`document.modelContext ?? navigator.modelContext`, plus declarative `toolname` attributes on the CDR form) and exposes an inspectable bridge at `globalThis.soraneViewerTools` without loading any external network script:
+The standalone viewer registers 9 structured tools via the W3C WebMCP API (`document.modelContext ?? navigator.modelContext`, plus declarative `toolname` attributes on the CDR form) and exposes an inspectable bridge at `globalThis.soraneViewerTools` without loading any external network script:
 
 | Tool name | Mode | Purpose |
 | --- | --- | --- |
 | `get_document_overview` | Read-only | File metadata, SHA-256, document list, verification & security audit summary. |
-| `get_document_markdown` | Read-only | AI-readable Markdown with `max_chars` truncation and `trusted_metadata` / `untrusted_content` separation. |
-| `query_document_fields` | Read-only | Filtered search over metadata, leaf fields (with canonical `source_path`), and table sections. |
+| `get_document_markdown` | Read-only | AI-readable Markdown with `max_chars` truncation, optional `redact_pii` (`none` \| `mask` \| `pseudonymize`), and `trusted_metadata` / `untrusted_content` separation. |
+| `query_document_fields` | Read-only | Filtered search over metadata, leaf fields (with canonical `source_path`), and table sections, with optional `redact_pii` (`none` \| `mask` \| `pseudonymize`). |
 | `get_security_audit` | Read-only | Full static XXE / XInclude / XSLT / ZIP / XSW audit report. |
 | `get_signature_verification` | Read-only | XMLDSig / e-Gov ZIP / PDF cryptographic signature report and active trust presets. |
 | `select_package_document` | Action | Switch active previewed document in a multi-document ZIP package by index or path. |
 | `disarm_current_document` | Action | Execute CDR in the isolated Web Worker and return the before/after SHA-256 manifest. |
+| `get_font_coverage` | Read-only | Full-document Unicode/IVS coverage statistics and active Bunsen Mincho font provider mode. |
+| `get_ltv_upgrade_request` | Read-only | Generate a zero-upload LTV upgrade request (SHA-256 digests and RFC 3161 `TimeStampReq` DER only; zero plaintext/PII). |
 
-Content-returning tools (`get_document_markdown`, `query_document_fields`) wrap extracted document data with `trust_boundary: "UNTRUSTED_DOCUMENT_CONTENT"` so AI agents keep trusted cryptographic metadata separated from untrusted document prose (Indirect Prompt Injection defense).
+Content-returning tools (`get_document_markdown`, `query_document_fields`) wrap extracted document data with `trust_boundary: "UNTRUSTED_DOCUMENT_CONTENT"` so AI agents keep trusted cryptographic metadata separated from untrusted document prose (Indirect Prompt Injection defense). Passing `redact_pii: "mask"` or `"pseudonymize"` applies client-side redaction via `modules/pii.mjs` before returning content and reports `pii_redacted` and `pii_finding_count` in `trusted_metadata`.
 
 ```sh
 npm ci --ignore-scripts

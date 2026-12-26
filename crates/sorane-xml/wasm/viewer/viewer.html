@@ -135,6 +135,21 @@
           <div id="disarm-result" class="cdr-result" aria-live="polite"></div>
           <p id="webmcp-status" class="setting-note" hidden></p>
         </details>
+        <details id="diff-tools" class="settings" hidden>
+          <summary>XML 差分比較（セマンティック Diff）</summary>
+          <p class="setting-note">表示中の XML を比較元として、別の XML ファイルとの構造化差分（追加・削除・変更）をブラウザ内で計算します。</p>
+          <div class="setting-actions">
+            <label>比較対象のXMLを選択（比較先・改定後）
+              <input id="diff-target-file" type="file" accept=".xml,.xtx,.gml,.landxml,.kml,.xbrl,.xhtml,.htm,application/xml,text/xml">
+            </label>
+            <div class="cdr-actions">
+              <button id="run-diff" type="button" class="button primary" disabled>差分を比較</button>
+              <a id="download-diff-json" class="button" download="xml-diff.json" hidden>差分 (JSON)</a>
+              <a id="download-diff-md" class="button" download="xml-diff.md" hidden>差分 (Markdown)</a>
+            </div>
+          </div>
+          <div id="diff-result" class="diff-result" aria-live="polite"></div>
+        </details>
         <details id="trust-settings" class="settings">
           <summary>証明書の信頼設定 <span id="trust-summary"></span></summary>
           <p class="setting-note">公文書向けの信頼アンカーを同梱しています。失効確認に使うCRLやOCSP応答と、タイムスタンプ局の信頼設定は手元のファイルで指定できます。</p>
@@ -167,6 +182,13 @@
             <div id="revocation-proxy-box" class="proxy-box" hidden>
               <button id="fetch-revocation-proxy" type="button" class="button" disabled>ポータル経由で最新の失効情報（CRL/OCSP）を取得</button>
               <p id="revocation-proxy-status" class="setting-note" aria-live="polite" hidden></p>
+            </div>
+            <div id="ltv-upgrade-box" class="proxy-box">
+              <button id="export-ltv-request" type="button" class="button" disabled>ハッシュ専用 LTV 要求 (TSQ) を保存</button>
+              <a id="download-ltv-request" class="button" download="ltv-request.json" hidden>LTV要求 (JSON)</a>
+              <button id="build-ltv-bundle" type="button" class="button" disabled hidden>ポータル経由で LTV 証跡バンドルを生成</button>
+              <a id="download-ltv-bundle" class="button" download="ltv-evidence-bundle.json" hidden>LTV証跡バンドルを保存</a>
+              <p id="ltv-status" class="setting-note" aria-live="polite" hidden></p>
             </div>
             <button id="verify" type="button" class="button primary" disabled>この設定で再検証</button>
           </div>

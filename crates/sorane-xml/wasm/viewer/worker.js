@@ -80,6 +80,67 @@ self.onmessage = async ({ data }) => {
       }
       return;
     }
+    if (mode === "diff") {
+      try {
+        if (typeof wasm_bindgen.diff_xml_json !== "function") {
+          throw new Error("このビルドにはセマンティック XML Diff 機能が含まれていません。");
+        }
+        const diff = JSON.parse(wasm_bindgen.diff_xml_json(data.beforeBytes, data.afterBytes));
+        self.postMessage({ mode: "diff", diff });
+      } catch (error) {
+        self.postMessage({ mode: "diff", diffError: errorText(error) });
+      }
+      return;
+    }
+    if (mode === "render_with_xsl") {
+      try {
+        let rendered;
+        if (data.artifactKind === "xml_view") {
+          if (typeof wasm_bindgen.inspect_xml_with_views_html !== "function") {
+            throw new Error("このビルドにはカスタム xml_view レンダリング機能が含まれていません。");
+          }
+          const viewsJson = new TextDecoder("utf-8").decode(data.artifactBytes);
+          const html = wasm_bindgen.inspect_xml_with_views_html(bytes, viewsJson);
+          rendered = { html, structured: true, rendered_via_xslt: false };
+        } else {
+          if (typeof wasm_bindgen.render_xml_with_xsl_json !== "function") {
+            throw new Error("このビルドには XSLT レンダリング機能が含まれていません。");
+          }
+          const out = JSON.parse(wasm_bindgen.render_xml_with_xsl_json(bytes, data.artifactBytes));
+          rendered = { ...out, structured: !out.rendered_via_xslt };
+        }
+        self.postMessage({ mode: "render_with_xsl", rendered });
+      } catch (error) {
+        self.postMessage({ mode: "render_with_xsl", renderError: errorText(error) });
+      }
+      return;
+    }
+    if (mode === "ltv_request") {
+      try {
+        if (typeof wasm_bindgen.build_ltv_upgrade_request_json !== "function") {
+          throw new Error("このビルドには LTV 要求生成機能が含まれていません。");
+        }
+        const ltvRequest = JSON.parse(wasm_bindgen.build_ltv_upgrade_request_json(bytes));
+        self.postMessage({ mode: "ltv_request", ltvRequest });
+      } catch (error) {
+        self.postMessage({ mode: "ltv_request", ltvError: errorText(error) });
+      }
+      return;
+    }
+    if (mode === "redact_document") {
+      try {
+        if (typeof wasm_bindgen.redact_document_json !== "function") {
+          throw new Error("このビルドには PII 仮名化機能が含まれていません。");
+        }
+        const redacted = JSON.parse(
+          wasm_bindgen.redact_document_json(bytes, data.redactionMode || "mask"),
+        );
+        self.postMessage({ mode: "redact_document", redacted });
+      } catch (error) {
+        self.postMessage({ mode: "redact_document", redactError: errorText(error) });
+      }
+      return;
+    }
     const result = { kind, usesPublicTrust, activePresets };
     try {
       result.securityAudit = auditSecurity(bytes, kind);

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 import { $ } from "./dom.mjs";
+import { extractDocumentFontCoverage } from "./font-provider.mjs";
+import { redactPiiText, redactQueryResult } from "./pii.mjs";
 import { verificationStatus } from "./status.mjs";
 
 export function wrapUntrustedContent(content, trustedMetadata) {
@@ -77,6 +79,11 @@ export function buildViewerTools(ctx) {
         properties: {
           index: { type: "integer", minimum: 0, description: "Optional 0-based document index for ZIP packages." },
           max_chars: { type: "integer", minimum: 100, maximum: 200000, description: "Optional maximum character length (default: 32000)." },
+          redact_pii: {
+            type: "string",
+            enum: ["none", "mask", "pseudonymize"],
+            description: "Optional client-side PII redaction mode before returning Markdown (default: none).",
+          },
         },
         additionalProperties: false,
       },
@@ -92,10 +99,16 @@ export function buildViewerTools(ctx) {
         if (!doc?.markdown) {
           return { ok: false, error: "Markdown representation is unavailable for the selected document." };
         }
+        const redactMode = args.redact_pii === "mask" || args.redact_pii === "pseudonymize"
+          ? args.redact_pii
+          : "none";
+        const { text: processedMarkdown, findingCount: piiFindingCount } = redactMode === "none"
+          ? { text: doc.markdown, findingCount: 0 }
+          : redactPiiText(doc.markdown, redactMode);
         const maxChars = Math.min(Math.max(Number(args.max_chars) || 32000, 100), 200000);
-        const totalChars = doc.markdown.length;
+        const totalChars = processedMarkdown.length;
         const truncated = totalChars > maxChars;
-        const content = truncated ? doc.markdown.slice(0, maxChars) : doc.markdown;
+        const content = truncated ? processedMarkdown.slice(0, maxChars) : processedMarkdown;
         return {
           ok: true,
           ...wrapUntrustedContent(content, {
@@ -109,6 +122,8 @@ export function buildViewerTools(ctx) {
             total_chars: totalChars,
             returned_chars: content.length,
             truncated,
+            pii_redacted: redactMode,
+            pii_finding_count: piiFindingCount,
           }),
         };
       },
@@ -124,6 +139,11 @@ export function buildViewerTools(ctx) {
           section: { type: "string", description: "Optional table section title substring filter." },
           offset: { type: "integer", minimum: 0, description: "Pagination offset for fields (default: 0)." },
           limit: { type: "integer", minimum: 1, maximum: 200, description: "Maximum fields returned (default: 50)." },
+          redact_pii: {
+            type: "string",
+            enum: ["none", "mask", "pseudonymize"],
+            description: "Optional client-side PII redaction mode applied to metadata, fields, and tables (default: none).",
+          },
         },
         additionalProperties: false,
       },
@@ -144,6 +164,9 @@ export function buildViewerTools(ctx) {
         const secFilter = typeof args.section === "string" ? args.section.trim().toLowerCase() : "";
         const offset = Math.max(Number(args.offset) || 0, 0);
         const limit = Math.min(Math.max(Number(args.limit) || 50, 1), 200);
+        const redactMode = args.redact_pii === "mask" || args.redact_pii === "pseudonymize"
+          ? args.redact_pii
+          : "none";
 
         const matchText = (text) => !q || String(text ?? "").toLowerCase().includes(q);
         const metadata = (summary.metadata ?? []).filter(
@@ -162,15 +185,20 @@ export function buildViewerTools(ctx) {
             total_rows: (sec.rows ?? []).length,
           }));
 
+        const rawPayload = {
+          metadata,
+          fields,
+          total_matching_fields: allFields.length,
+          sections,
+        };
+        const { data: safePayload, findingCount: piiFindingCount } = redactMode === "none"
+          ? { data: rawPayload, findingCount: 0 }
+          : redactQueryResult(rawPayload, redactMode);
+
         return {
           ok: true,
           ...wrapUntrustedContent(
-            {
-              metadata,
-              fields,
-              total_matching_fields: allFields.length,
-              sections,
-            },
+            safePayload,
             {
               file_name: currentFile.name,
               sha256: ctx.getCurrentSha256() ?? null,
@@ -179,6 +207,8 @@ export function buildViewerTools(ctx) {
               doc_kind: doc.doc_kind ?? summary.kind ?? null,
               offset,
               limit,
+              pii_redacted: redactMode,
+              pii_finding_count: piiFindingCount,
             },
           ),
         };
@@ -298,6 +328,66 @@ export function buildViewerTools(ctx) {
             response.output_base64 = disarm.output_base64;
           }
           return response;
+        } catch (error) {
+          return {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          };
+        }
+      },
+    },
+    {
+      name: "get_font_coverage",
+      description: "Return full-document Unicode character and IVS / MJ+ variation-sequence coverage for the loaded document(s) along with the active Bunsen Mincho font provider mode.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          index: { type: "integer", minimum: 0, description: "Optional 0-based document index (omit to analyze all documents)." },
+        },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true },
+      execute: async (args = {}) => {
+        const currentFile = ctx.getCurrentFile();
+        const documents = ctx.getDocuments();
+        if (!currentFile || !documents.length) {
+          return { ok: false, error: "No inspectable document is currently loaded." };
+        }
+        const html = Number.isInteger(args.index) && args.index >= 0 && args.index < documents.length
+          ? (documents[args.index]?.html ?? "")
+          : documents.map((d) => d.html || "").join("\n");
+        const cov = extractDocumentFontCoverage(html, { isHtml: true });
+        return {
+          ok: true,
+          file_name: currentFile.name,
+          font_provider_mode: ctx.getFontProviderMode ? ctx.getFontProviderMode() : "system-local",
+          total_chars: cov.total_chars,
+          unique_codepoints_count: cov.unique_codepoints_hex.length,
+          unique_variation_sequences: cov.unique_variation_sequences,
+          ivs_analysis: cov.ivs_analysis,
+        };
+      },
+    },
+    {
+      name: "get_ltv_upgrade_request",
+      description: "Build a zero-upload LTV upgrade request (SHA-256 digests and RFC 3161 TimeStampReq DER only; zero document plaintext or PII).",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+      execute: async () => {
+        const currentFile = ctx.getCurrentFile();
+        if (!currentFile) {
+          return { ok: false, error: "No document is currently loaded." };
+        }
+        if (typeof ctx.buildLtvUpgradeRequest !== "function") {
+          return { ok: false, error: "LTV upgrade request generation is unavailable." };
+        }
+        try {
+          const ltvRequest = await ctx.buildLtvUpgradeRequest();
+          return {
+            ok: true,
+            file_name: currentFile.name,
+            ltv_request: ltvRequest,
+          };
         } catch (error) {
           return {
             ok: false,

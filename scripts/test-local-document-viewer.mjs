@@ -448,9 +448,100 @@ try {
   });
   assert.equal(printedZip, true, "expected #print-document to invoke iframe contentWindow.print() for ZIP");
 
+  const makeValidMyNumber = (prefix11) => {
+    let sum = 0;
+    for (let n = 1; n <= 11; n++) {
+      const p = Number(prefix11[11 - n]);
+      const q = n <= 6 ? n + 1 : n - 5;
+      sum += p * q;
+    }
+    const rem = sum % 11;
+    return `${prefix11}${rem <= 1 ? 0 : 11 - rem}`;
+  };
+  const ensureDetailsOpen = async (selector) => {
+    const loc = page.locator(selector);
+    if (!(await loc.evaluate((el) => el.open))) {
+      await page.locator(`${selector} > summary`).click();
+    }
+  };
+  const validMyNumber = makeValidMyNumber("12345678901");
+  const baseXml = `<?xml version="1.0" encoding="UTF-8"?><Notice><Name>渡邊\u{E0101}</Name><MyNumber>${validMyNumber}</MyNumber><Email>taro@example.go.jp</Email><Amount>10000</Amount></Notice>`;
+  const revisedXml = `<?xml version="1.0" encoding="UTF-8"?><Notice><Name>渡邊\u{E0101}</Name><MyNumber>${validMyNumber}</MyNumber><Email>taro@example.go.jp</Email><Amount>20000</Amount><Note>改定追記</Note></Notice>`;
+
+  await input.setInputFiles({
+    name: "pii-ivs-diff.xml",
+    mimeType: "application/xml",
+    buffer: Buffer.from(baseXml, "utf8"),
+  });
+  await done();
+  if (await page.locator("#details-panel").isHidden()) {
+    await detailsBtn.click();
+  }
+  await expect(page.locator("#details-panel")).toBeVisible();
+
+  await ensureDetailsOpen("#display-settings");
+  await page.locator("#redact-pii-preview").check();
+  await expect(document).toContainText("████████████");
+  await expect(document).not.toContainText(validMyNumber);
+  await page.locator("#redact-pii-preview").uncheck();
+  await expect(document).toContainText(validMyNumber);
+
+  await page.locator("#unify-bunsen-font").check();
+  await expect(page.locator("#preview-frame")).toHaveAttribute(
+    "srcdoc",
+    /sorane-unified-font[\s\S]*Bunsen Mincho/,
+  );
+  await page.locator("#unify-bunsen-font").uncheck();
+
+  await ensureDetailsOpen("#document-information");
+  await expect(page.locator("#metadata")).toContainText("行政事務標準文字 / IVS");
+
+  await ensureDetailsOpen("#diff-tools");
+  await page.locator("#diff-target-file").setInputFiles({
+    name: "pii-ivs-diff-v2.xml",
+    mimeType: "application/xml",
+    buffer: Buffer.from(revisedXml, "utf8"),
+  });
+  await page.locator("#run-diff").click();
+  const diffResult = page.locator("#diff-result");
+  await expect(diffResult.locator(".diff-table")).toBeVisible();
+  await expect(diffResult).toContainText("10000");
+  await expect(diffResult).toContainText("20000");
+  await expect(diffResult).toContainText("改定追記");
+  await expect(page.locator("#download-diff-json")).toBeVisible();
+  await expect(page.locator("#download-diff-md")).toBeVisible();
+
+  await ensureDetailsOpen("#trust-settings");
+  await page.locator("#export-ltv-request").click();
+  await expect(page.locator("#download-ltv-request")).toBeVisible();
+  const ltvDownloadPromise = page.waitForEvent("download");
+  await page.locator("#download-ltv-request").click();
+  const ltvDownload = await ltvDownloadPromise;
+  const ltvRaw = await readFile(await ltvDownload.path(), "utf8");
+  const ltvJson = JSON.parse(ltvRaw);
+  assert.match(ltvJson.document_sha256, /^[0-9a-f]{64}$/);
+  assert.ok(typeof ltvJson.document_tsq_der_base64 === "string" && ltvJson.document_tsq_der_base64.length > 0);
+  assert.ok(!ltvRaw.includes(validMyNumber), "LTV request must not contain My Number plaintext");
+  assert.ok(!ltvRaw.includes("渡邊"), "LTV request must not contain document plaintext");
+
+  const webMcpMd = await page.evaluate(() =>
+    globalThis.soraneViewerTools.invokeTool("get_document_markdown", { redact_pii: "pseudonymize" }),
+  );
+  assert.equal(webMcpMd.ok, true);
+  assert.equal(webMcpMd.trusted_metadata.pii_redacted, "pseudonymize");
+  assert.ok(webMcpMd.untrusted_content.includes("[MYNUMBER_1]"));
+  assert.ok(!webMcpMd.untrusted_content.includes(validMyNumber));
+
+  const webMcpFont = await page.evaluate(() =>
+    globalThis.soraneViewerTools.invokeTool("get_font_coverage"),
+  );
+  assert.equal(webMcpFont.ok, true);
+  assert.ok(webMcpFont.total_chars > 0);
+  assert.ok(Array.isArray(webMcpFont.unique_variation_sequences) && webMcpFont.unique_variation_sequences.length >= 1);
+
   assert.deepEqual(requests.filter((url) => /^https?:/.test(url)), []);
   assert.deepEqual(errors, []);
-  console.log("Offline file viewer: XML, ZIP, PDF, GML/LandXML/KML, >4 MiB verification, multi-file XML+XSL, A4 print fit, TSA trust, coverage, and export passed.");
+  console.log("Offline file viewer: XML, ZIP, PDF, GML/LandXML/KML, >4 MiB verification, multi-file XML+XSL, A4 print fit, TSA trust, coverage, PII masking, Bunsen Mincho unification, diff UI, LTV request, WebMCP, and export passed.");
 } finally {
   await browser.close();
 }

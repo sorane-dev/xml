@@ -42,8 +42,13 @@ import {
   createFontProvider,
   extractDocumentFontCoverage,
 } from "./modules/font-provider.mjs";
+import { redactPiiHtml } from "./modules/pii.mjs";
 import { setupEmbedBridge } from "./modules/embed.mjs";
-import { sendZeroContentAuditTelemetry } from "./modules/server-bridge.mjs";
+import {
+  createXslCatalogClient,
+  sendZeroContentAuditTelemetry,
+  upgradeToLtvBundle,
+} from "./modules/server-bridge.mjs";
 
 const isStrictCspMode = document.documentElement?.dataset?.viewerMode === "strict-csp";
 const inlineTrustText = $("public-trust")?.textContent?.trim();
@@ -59,6 +64,10 @@ const fontProvider = createFontProvider({
   embeddedFontBase64: embeddedFontText,
   embeddedFontFormat: document.documentElement?.dataset?.embeddedFontFormat || "woff2",
 });
+const xslCatalogUrl = isStrictCspMode ? (document.documentElement?.dataset?.xslCatalog || "") : "";
+const xslCatalogClient = xslCatalogUrl ? createXslCatalogClient({ catalogUrl: xslCatalogUrl }) : null;
+const tsaProxyUrl = isStrictCspMode ? (document.documentElement?.dataset?.tsaProxy || "") : "";
+const revocationProxyEndpoint = isStrictCspMode ? (document.documentElement?.dataset?.revocationProxy || "") : "";
 let previewRenderSeq = 0;
 
 const WORKER_TIMEOUT_MS = 60_000;
@@ -89,6 +98,10 @@ let disarmUrl;
 let disarmJsonUrl;
 let disarmSarifUrl;
 let markdownUrl;
+let diffJsonUrl;
+let diffMdUrl;
+let ltvRequestUrl;
+let ltvBundleUrl;
 let dragDepth = 0;
 let proxyRevocationEvidence = { crls: [], ocsp: [] };
 
@@ -345,33 +358,6 @@ function updateMarkdownDownload() {
   link.hidden = false;
 }
 
-function maskPiiInPreviewHtml(html) {
-  if (!html) return html;
-  const checkMyNumber = (digits) => {
-    if (!/^\d{12}$/.test(digits) || /^(\d)\1{11}$/.test(digits)) return false;
-    let sum = 0;
-    for (let n = 1; n <= 11; n++) {
-      const p = Number(digits[11 - n]);
-      const q = n <= 6 ? n + 1 : n - 5;
-      sum += p * q;
-    }
-    const rem = sum % 11;
-    const check = rem <= 1 ? 0 : 11 - rem;
-    return check === Number(digits[11]);
-  };
-  const redactTextNode = (text) => text
-    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[REDACTED_EMAIL]")
-    .replace(/\b0\d{1,3}-\d{2,4}-\d{4}\b/g, "███-████-████")
-    .replace(/\b\d{4}-\d{6}\b/g, "████-██████")
-    .replace(/\b(\d{4}-?\d{4}-?\d{4})\b/g, (full) => {
-      const digits = full.replaceAll("-", "");
-      return checkMyNumber(digits) ? "████████████" : full;
-    });
-  return html.replace(/(<style\b[^>]*>[\s\S]*?<\/style>|<script\b[^>]*>[\s\S]*?<\/script>|<!--[\s\S]*?-->|<[^>]+>)|([^<]+)/gi, (match, tag, text) => (
-    tag ? tag : redactTextNode(text)
-  ));
-}
-
 async function showSelectedPreview() {
   const selectVal = $("preview-select").value;
   updateMarkdownDownload();
@@ -392,7 +378,7 @@ async function showSelectedPreview() {
   const redactEnabled = $("redact-pii-preview")?.checked ?? false;
 
   const preparedSelected = redactEnabled
-    ? { ...selected, html: maskPiiInPreviewHtml(selected.html) }
+    ? { ...selected, html: redactPiiHtml(selected.html, "mask").html }
     : selected;
 
   let unifiedFontCss = "";
@@ -421,8 +407,10 @@ function showPreview(result) {
   const message = $("preview-message");
   const cdrTools = $("cdr-ai-tools");
   const runDisarmBtn = $("run-disarm");
+  const diffTools = $("diff-tools");
   if (cdrTools) cdrTools.hidden = result.kind === "pdf";
   if (runDisarmBtn) runDisarmBtn.disabled = result.kind === "pdf" || !currentFile;
+  if (diffTools) diffTools.hidden = result.kind !== "xml";
   if (result.previewError) {
     message.textContent = `文書を表示できませんでした。 ${result.previewError}`;
     return;
@@ -457,6 +445,9 @@ function showPreview(result) {
   }
   $("preview-picker").hidden = options.length < 2;
   showSelectedPreview();
+  if (currentKind === "xml" && xslCatalogClient?.enabled && documents[0]?.structured) {
+    tryResolveCatalogStylesheet(documents[0]);
+  }
 }
 
 function showMetadata(result) {
@@ -539,8 +530,53 @@ function clearReport() {
   $("report").replaceChildren();
 }
 
+function clearDiff() {
+  if (diffJsonUrl) URL.revokeObjectURL(diffJsonUrl);
+  if (diffMdUrl) URL.revokeObjectURL(diffMdUrl);
+  diffJsonUrl = undefined;
+  diffMdUrl = undefined;
+  for (const key of ["download-diff-json", "download-diff-md"]) {
+    const node = $(key);
+    if (node) {
+      node.removeAttribute("href");
+      node.hidden = true;
+    }
+  }
+  const resultNode = $("diff-result");
+  if (resultNode) resultNode.replaceChildren();
+  const targetInput = $("diff-target-file");
+  if (targetInput) targetInput.value = "";
+  const runBtn = $("run-diff");
+  if (runBtn) runBtn.disabled = true;
+}
+
+function clearLtv() {
+  if (ltvRequestUrl) URL.revokeObjectURL(ltvRequestUrl);
+  if (ltvBundleUrl) URL.revokeObjectURL(ltvBundleUrl);
+  ltvRequestUrl = undefined;
+  ltvBundleUrl = undefined;
+  for (const key of ["download-ltv-request", "download-ltv-bundle"]) {
+    const node = $(key);
+    if (node) {
+      node.removeAttribute("href");
+      node.hidden = true;
+    }
+  }
+  const statusNode = $("ltv-status");
+  if (statusNode) {
+    statusNode.textContent = "";
+    statusNode.hidden = true;
+  }
+  const exportBtn = $("export-ltv-request");
+  if (exportBtn) exportBtn.disabled = true;
+  const bundleBtn = $("build-ltv-bundle");
+  if (bundleBtn) bundleBtn.disabled = true;
+}
+
 function clearPreview() {
   clearDisarm();
+  clearDiff();
+  clearLtv();
   stopExtractWorker();
   clearPdfDisplay();
   if (markdownUrl) URL.revokeObjectURL(markdownUrl);
@@ -556,7 +592,7 @@ function clearPreview() {
   }
   const runDisarmBtn = $("run-disarm");
   if (runDisarmBtn) runDisarmBtn.disabled = true;
-  for (const key of ["pdf-open", "pdf-frame", "preview-picker", "preview-frame", "print-document", "save-pdf", "document-information", "cdr-ai-tools"]) {
+  for (const key of ["pdf-open", "pdf-frame", "preview-picker", "preview-frame", "print-document", "save-pdf", "document-information", "cdr-ai-tools", "diff-tools"]) {
     const node = $(key);
     if (node) node.hidden = true;
   }
@@ -813,6 +849,155 @@ async function disarmCurrentDocument(profile = $("disarm-profile")?.value || "go
   });
 }
 
+function runAuxWorkerTask(message, transfer = []) {
+  return new Promise((resolve, reject) => {
+    const spawned = createEngineWorker();
+    const cleanup = () => {
+      clearTimeout(timer);
+      spawned.worker.terminate();
+      if (spawned.url) URL.revokeObjectURL(spawned.url);
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error("処理がタイムアウトしました（60秒）。"));
+    }, WORKER_TIMEOUT_MS);
+    spawned.worker.onmessage = ({ data }) => {
+      cleanup();
+      if (data.fatalError) {
+        reject(new Error(data.fatalError));
+        return;
+      }
+      resolve(data);
+    };
+    spawned.worker.onerror = (error) => {
+      cleanup();
+      reject(new Error(error.message || "処理エンジンでエラーが発生しました。"));
+    };
+    spawned.worker.postMessage(message, transfer);
+  });
+}
+
+async function tryResolveCatalogStylesheet(docEntry) {
+  const fileAtStart = currentFile;
+  if (!fileAtStart || !xslCatalogClient?.enabled) return;
+  try {
+    const artifact = await xslCatalogClient.resolveForMetadata({
+      rootTag: docEntry.summary?.root_element || "",
+      namespace: docEntry.summary?.namespace || "",
+      formId: docEntry.format_id || docEntry.doc_kind || "",
+      stylesheetHref: docEntry.summary?.stylesheet_href || "",
+    });
+    if (!artifact || currentFile !== fileAtStart) return;
+    const xmlBytes = new Uint8Array(await fileAtStart.arrayBuffer());
+    const artifactBytes = new Uint8Array(artifact.bytes);
+    const res = await runAuxWorkerTask(
+      {
+        mode: "render_with_xsl",
+        bytes: xmlBytes,
+        artifactBytes,
+        artifactKind: artifact.kind,
+      },
+      [xmlBytes.buffer, artifactBytes.buffer],
+    );
+    if (currentFile !== fileAtStart || res.renderError || !res.rendered?.html) return;
+    docEntry.html = res.rendered.html;
+    docEntry.structured = Boolean(res.rendered.structured);
+    showSelectedPreview();
+    const metaTable = $("metadata");
+    if (metaTable) row(metaTable, "XSLカタログ補完", artifact.label);
+  } catch (error) {
+    setStatus(`XSLカタログの補完をスキップしました: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function buildLtvUpgradeRequest() {
+  if (!currentFile) throw new Error("文書が開かれていません。");
+  const bytes = new Uint8Array(await currentFile.arrayBuffer());
+  const res = await runAuxWorkerTask({ mode: "ltv_request", bytes }, [bytes.buffer]);
+  if (res.ltvError) throw new Error(res.ltvError);
+  return res.ltvRequest;
+}
+
+function diffKindLabel(kind) {
+  if (kind === "added") return "追加";
+  if (kind === "removed") return "削除";
+  return "変更";
+}
+
+function formatDiffMarkdown(diff) {
+  const lines = [
+    "# XML セマンティック差分レポート",
+    "",
+    `- **比較元**: ${diff.before_title} (\`${diff.before_kind}\`)`,
+    `- **比較先**: ${diff.after_title} (\`${diff.after_kind}\`)`,
+    `- **変更件数**: 合計 ${diff.total_changes} 件（追加 ${diff.added_count} / 削除 ${diff.removed_count} / 変更 ${diff.changed_count}）`,
+    "",
+  ];
+  const esc = (s) => String(s ?? "—").replaceAll("|", "\\|").replaceAll("\n", " ");
+  if (Array.isArray(diff.element_changes) && diff.element_changes.length) {
+    lines.push("## XML 要素差分", "", "| 種別 | パス | 変更前 | 変更後 |", "| --- | --- | --- | --- |");
+    for (const item of diff.element_changes) {
+      lines.push(`| ${diffKindLabel(item.kind)} | \`${esc(item.path)}\` | ${esc(item.before)} | ${esc(item.after)} |`);
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function renderDiffResult(diff) {
+  const container = $("diff-result");
+  if (!container) return;
+  container.replaceChildren();
+  const summary = element(
+    "p",
+    `合計 ${fmt.format(diff.total_changes)} 件の差分（追加 ${fmt.format(diff.added_count)} / 削除 ${fmt.format(diff.removed_count)} / 変更 ${fmt.format(diff.changed_count)}）`,
+    diff.total_changes ? "info-note" : "message",
+  );
+  container.append(summary);
+
+  const changes = Array.isArray(diff.element_changes) ? diff.element_changes : [];
+  if (changes.length) {
+    const table = element("table", null, "diff-table");
+    const thead = element("thead");
+    const hrow = element("tr");
+    for (const h of ["種別", "パス", "変更前", "変更後"]) {
+      hrow.append(element("th", h));
+    }
+    thead.append(hrow);
+    const tbody = element("tbody");
+    for (const item of changes) {
+      const cls = item.kind === "added" ? "diff-added" : item.kind === "removed" ? "diff-removed" : "diff-changed";
+      const tr = element("tr", null, cls);
+      tr.append(element("td", diffKindLabel(item.kind)));
+      const pathCell = element("td");
+      pathCell.append(element("code", item.path));
+      tr.append(pathCell);
+      tr.append(element("td", item.before ?? "—"));
+      tr.append(element("td", item.after ?? "—"));
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    container.append(table);
+  }
+
+  if (diffJsonUrl) URL.revokeObjectURL(diffJsonUrl);
+  if (diffMdUrl) URL.revokeObjectURL(diffMdUrl);
+  const stem = (currentFile?.name || "document").replace(/\.[^.]+$/, "") || "document";
+  diffJsonUrl = URL.createObjectURL(new Blob([JSON.stringify(diff, null, 2)], { type: "application/json" }));
+  const jsonLink = $("download-diff-json");
+  if (jsonLink) {
+    jsonLink.href = diffJsonUrl;
+    jsonLink.download = `${stem}-diff.json`;
+    jsonLink.hidden = false;
+  }
+  diffMdUrl = URL.createObjectURL(new Blob([formatDiffMarkdown(diff)], { type: "text/markdown;charset=utf-8" }));
+  const mdLink = $("download-diff-md");
+  if (mdLink) {
+    mdLink.href = diffMdUrl;
+    mdLink.download = `${stem}-diff.md`;
+    mdLink.hidden = false;
+  }
+}
+
 function openFile(file) {
   if (!file) return;
   clearPreview();
@@ -829,6 +1014,13 @@ function openFile(file) {
   $("empty-state").hidden = true;
   const proxyBtn = $("fetch-revocation-proxy");
   if (proxyBtn) proxyBtn.disabled = false;
+  const ltvReqBtn = $("export-ltv-request");
+  if (ltvReqBtn) ltvReqBtn.disabled = false;
+  const ltvBundleBtn = $("build-ltv-bundle");
+  if (ltvBundleBtn && (tsaProxyUrl || revocationProxyEndpoint)) {
+    ltvBundleBtn.hidden = false;
+    ltvBundleBtn.disabled = false;
+  }
   verify();
 }
 
@@ -1118,6 +1310,107 @@ const embedBridge = setupEmbedBridge({
   onPrint: () => $("print-document")?.click(),
 });
 
+$("diff-target-file")?.addEventListener("change", (event) => {
+  const hasTarget = Boolean(event.target?.files?.[0]);
+  const runBtn = $("run-diff");
+  if (runBtn) runBtn.disabled = !hasTarget || !currentFile;
+});
+
+$("run-diff")?.addEventListener("click", async () => {
+  const targetFile = $("diff-target-file")?.files?.[0];
+  const container = $("diff-result");
+  if (!currentFile || !targetFile) return;
+  const runBtn = $("run-diff");
+  if (runBtn) runBtn.disabled = true;
+  if (container) container.replaceChildren(element("p", "XML 差分を計算しています…", "message"));
+  try {
+    const beforeBytes = new Uint8Array(await currentFile.arrayBuffer());
+    const afterBytes = new Uint8Array(await targetFile.arrayBuffer());
+    const res = await runAuxWorkerTask(
+      { mode: "diff", beforeBytes, afterBytes },
+      [beforeBytes.buffer, afterBytes.buffer],
+    );
+    if (res.diffError) throw new Error(res.diffError);
+    renderDiffResult(res.diff);
+  } catch (error) {
+    if (container) {
+      container.replaceChildren(element("p", `差分を比較できませんでした: ${error instanceof Error ? error.message : String(error)}`, "alert"));
+    }
+  } finally {
+    if (runBtn) runBtn.disabled = !($("diff-target-file")?.files?.[0]) || !currentFile;
+  }
+});
+
+$("export-ltv-request")?.addEventListener("click", async () => {
+  if (!currentFile) return;
+  const btn = $("export-ltv-request");
+  const statusEl = $("ltv-status");
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.textContent = "ハッシュ専用 LTV 要求（TSQ）を生成しています…";
+    statusEl.hidden = false;
+  }
+  try {
+    const ltvRequest = await buildLtvUpgradeRequest();
+    if (ltvRequestUrl) URL.revokeObjectURL(ltvRequestUrl);
+    const stem = (currentFile?.name || "document").replace(/\.[^.]+$/, "") || "document";
+    ltvRequestUrl = URL.createObjectURL(new Blob([JSON.stringify(ltvRequest, null, 2)], { type: "application/json" }));
+    const link = $("download-ltv-request");
+    if (link) {
+      link.href = ltvRequestUrl;
+      link.download = `${stem}-ltv-request.json`;
+      link.hidden = false;
+    }
+    if (statusEl) {
+      statusEl.textContent = `LTV 要求を生成しました（SHA-256: ${ltvRequest.document_sha256.slice(0, 16)}… / 文書本文は含まれません）。`;
+    }
+  } catch (error) {
+    if (statusEl) {
+      statusEl.textContent = `LTV 要求の生成に失敗しました: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  } finally {
+    if (btn) btn.disabled = !currentFile;
+  }
+});
+
+$("build-ltv-bundle")?.addEventListener("click", async () => {
+  if (!currentFile) return;
+  const btn = $("build-ltv-bundle");
+  const statusEl = $("ltv-status");
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.textContent = "ポータルからタイムスタンプ・失効証跡を取得しています…";
+    statusEl.hidden = false;
+  }
+  try {
+    const ltvRequest = await buildLtvUpgradeRequest();
+    const bundle = await upgradeToLtvBundle({
+      ltvRequest,
+      tsaProxyUrl,
+      tsaId: "default",
+      revocationProxyUrl: revocationProxyEndpoint,
+    });
+    if (ltvBundleUrl) URL.revokeObjectURL(ltvBundleUrl);
+    const stem = (currentFile?.name || "document").replace(/\.[^.]+$/, "") || "document";
+    ltvBundleUrl = URL.createObjectURL(new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" }));
+    const link = $("download-ltv-bundle");
+    if (link) {
+      link.href = ltvBundleUrl;
+      link.download = `${stem}-ltv-evidence-bundle.json`;
+      link.hidden = false;
+    }
+    if (statusEl) {
+      statusEl.textContent = `LTV 証跡バンドルを生成しました（TSA ${bundle.tsa_responses_base64.length} 件 / CRL ${bundle.crls_base64.length} 件 / OCSP ${bundle.ocsp_responses_base64.length} 件）。`;
+    }
+  } catch (error) {
+    if (statusEl) {
+      statusEl.textContent = `LTV 証跡バンドルの生成に失敗しました: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  } finally {
+    if (btn) btn.disabled = !currentFile;
+  }
+});
+
 registerWebMcpTools({
   getCurrentFile: () => currentFile,
   getCurrentKind: () => currentKind,
@@ -1127,6 +1420,8 @@ registerWebMcpTools({
   getLastResult: () => lastResult,
   getLastSecurityAudit: () => lastSecurityAudit,
   getLastDisarm: () => lastDisarm,
+  getFontProviderMode: () => fontProvider.mode(),
+  buildLtvUpgradeRequest,
   selectDocument: (targetIndex) => {
     $("preview-select").value = String(targetIndex);
     showSelectedPreview();

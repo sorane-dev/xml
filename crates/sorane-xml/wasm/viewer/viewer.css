@@ -802,6 +802,42 @@ select:hover {
 }
 .proxy-box .setting-note { margin: 0; }
 
+.diff-result {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.diff-result:empty { display: none; }
+.diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+.diff-table th,
+.diff-table td {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.diff-table th {
+  background: var(--color-neutral-solid-gray-50);
+  font-weight: 700;
+}
+.diff-added {
+  background: #e6f4ec;
+  color: #0b4a2b;
+}
+.diff-removed {
+  background: #fdecec;
+  color: #7d1919;
+}
+.diff-changed {
+  background: #fff6db;
+  color: #5c4300;
+}
+
 @media (max-width: 740px) {
   .workspace[data-details] { grid-template-columns: minmax(0, 1fr); }
   .details-panel {
@@ -839,7 +875,9 @@ select:hover {
   .empty-card,
   .alert,
   .info-note,
-  .cert-hint {
+  .cert-hint,
+  .diff-table th,
+  .diff-table td {
     border: 1px solid ButtonText;
   }
   .button:disabled,

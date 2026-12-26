@@ -12,6 +12,10 @@ All notable changes to `sorane-xml`, `@sorane/xml`, and the public document view
   - Upgraded `examples/revocation-proxy/worker.mjs` to v2 with per-certificate-hash CRL routing, allowlisted RFC 6960 OCSP proxy, AIA intermediate CA fetch, server time, and hash-only RFC 3161 `/api/tsa` proxy.
   - Added Embeddable Viewer SDK (`crates/sorane-xml/wasm/viewer/sdk/embed-sdk.mjs` & `.d.mts`, `--embed-parent-origin`), signed XSL / `xml_view` catalog client (`--xsl-catalog`), zero-content audit telemetry (`--audit-telemetry`), and zero-trust two-lane ingestion reference (`examples/two-lane-ingestion/`).
   - Added client-side PII detection/redaction/pseudonymization (`sorane_xml::pii` with check-digit verified My Number + viewer preview masking), semantic XML diff (`sorane_xml::diff`, CLI `diff`), and zero-upload LTV evidence bundle (`sorane_xml::ltv_bundle`, CLI `ltv-request`), with synchronized `@sorane/xml` WASM exports.
+- **Viewer UI, WebMCP 9 Tools & Playwright E2E Expansion**:
+  - Wired 2-document Semantic XML Diff UI (`#diff-tools`, JSON/Markdown export), signed XSL / `xml_view` catalog auto-completion, and zero-upload LTV request / portal LTV evidence bundle UI (`#ltv-upgrade-box`) in the standalone viewer via isolated Web Worker modes (`diff`, `render_with_xsl`, `ltv_request`, `redact_document`).
+  - Extracted shared client-side PII redaction/pseudonymization into `crates/sorane-xml/wasm/viewer/modules/pii.mjs`, added optional `redact_pii` (`none` | `mask` | `pseudonymize`) to WebMCP `get_document_markdown` and `query_document_fields`, and added `get_font_coverage` and `get_ltv_upgrade_request` (9 WebMCP tools total).
+  - Expanded Node unit/Worker/WebMCP tests (`scripts/test-viewer-webmcp.mjs`) and Chromium Playwright E2E tests (`scripts/test-local-document-viewer.mjs`) covering PII masking/restore, full-document Bunsen Mincho unification, IVS metadata, 2-document diff, zero-upload LTV TSQ export, and live WebMCP invocation.
 
 ## 0.13.0 (2026-12-26)
 

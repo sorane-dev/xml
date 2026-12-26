@@ -1,15 +1,13 @@
 # @sorane/xml
 
-Clean-room, permissive-licensed (`MIT OR Apache-2.0`) general-purpose XML security auditor, format reader, pure-Rust XSLT 1.0 renderer, and XMLDSig verifier compiled to WebAssembly.
-
-This bundle does **not** include Japanese agency format handlers or bundled Japanese CA DER trust anchors. For Japanese public-document support and the standalone `viewer.html`, use `@sorane/gov-xml`.
+Clean-room, permissive-licensed (`MIT OR Apache-2.0`) XML security auditor, format reader (international & Japanese public documents), pure-Rust XSLT 1.0 renderer, XMLDSig/PAdES verifier, and standalone offline `viewer.html` compiled to WebAssembly.
 
 ## Variants
 
 | Variant | Exports | Included Features |
 | --- | --- | --- |
-| `full` (default) | Compact exports plus `verifyXmlSignaturesJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson` | XMLDSig verification, pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader, and ZIP CDR |
-| `compact` | `auditXmlSecurityJson`, `disarmDocumentJson`, `processDocumentJson`, `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson` | XML security audit (XXE/XInclude/XSLT/XSW), XML/SVG CDR, one-shot pipeline, and XML inspection (incl. custom `xml_view` v1/v2 JSON views) |
+| `full` (default) | Compact exports plus `verifyXmlSignaturesJson`, `renderXmlWithXslJson`, `renderXmlWithXslWithViewsJson`, `renderPackageJson`, `renderPackageWithViewsJson`, and `./viewer.html` | XMLDSig/XAdES verification, Japanese public-document formats & CA trust anchors (`jp-gov`, `jp-trust-anchors`), pure-Rust XSLT 1.0 engine, HTML sanitizer, ZIP package reader, and ZIP CDR |
+| `compact` | `auditXmlSecurityJson`, `disarmDocumentJson`, `processDocumentJson`, `inspectXml*`, `inspectXmlWithViews*`, `listFormatsJson`, `validateViewJson`, `matchViewsJson` | Minimal general-purpose XML security audit (XXE/XInclude/XSLT/XSW), XML/SVG CDR, one-shot pipeline, and international XML inspection (excludes XSLT, ZIP, `jp-gov`, and JP CA DERs) |
 
 ## Usage
 

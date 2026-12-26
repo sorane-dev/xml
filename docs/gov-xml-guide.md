@@ -1,38 +1,40 @@
 ---
-title: Japanese Official XML and XSLT 1.0 Guide (sorane-gov-xml)
-description: Architecture, XML security auditing, Content Disarm & Reconstruction (CDR), supported formats, FormatRegistry, xml_view v2, bounded XML parsing, pure-Rust XSLT 1.0 rendering, typed geospatial/business IRs, CLI, WebMCP offline viewer, and @sorane/gov-xml WebAssembly reference.
+title: XML, XSLT 1.0, and Japanese Official Document Guide (sorane-xml)
+description: Architecture, XML security auditing, Content Disarm & Reconstruction (CDR), supported formats, FormatRegistry, xml_view v2, bounded XML parsing, pure-Rust XSLT 1.0 rendering, typed geospatial/business IRs, CLI, WebMCP offline viewer, and @sorane/xml WebAssembly reference.
 lang: en
 section: Guides
 ---
 
-# Japanese Official XML and XSLT 1.0 Guide (`sorane-gov-xml`)
+# XML, XSLT 1.0, and Japanese Official Document Guide (`sorane-xml`)
 
-Back to [README](../README.md) · [sorane-xml crate README](../crates/sorane-xml/README.md) · [sorane-gov-xml crate README](../crates/sorane-gov-xml/README.md) · [Runnable Showcase](../examples/gov-xml-showcase.md).
+Back to [README](../README.md) · [sorane-xml crate README](../crates/sorane-xml/README.md) · [Runnable Showcase](../examples/gov-xml-showcase.md).
 
-`sorane-xml` is the primary clean-room general-purpose XML crate (`MIT OR Apache-2.0`, `#![forbid(unsafe_code)]`) providing static XXE/XInclude/XSLT/XSW security auditing, Content Disarm & Reconstruction (`disarm_xml`/`disarm_svg`/`disarm_zip`), a unified one-shot pipeline (`process_document`), international XML readers (ISO 20022, UBL/Peppol, FHIR, XBRL/iXBRL, CycloneDX/SPDX/SCAP, SAML/XACML, LandXML, KML/GPX, JATS/EPUB/TEI, RSS/Atom, OOXML/ODF), pure-Rust XSLT 1.0 form rendering, and XMLDSig verification. `sorane-gov-xml` is its Japanese public-document distribution facade enabling the `jp-gov` and `jp-trust-anchors` features plus the standalone offline `viewer.html`.
+`sorane-xml` is a clean-room XML crate (`MIT OR Apache-2.0`, `#![forbid(unsafe_code)]`) providing static XXE/XInclude/XSLT/XSW security auditing, Content Disarm & Reconstruction (`disarm_xml`/`disarm_svg`/`disarm_zip`), a unified one-shot pipeline (`process_document`), international XML readers (ISO 20022, UBL/Peppol, FHIR, XBRL/iXBRL, CycloneDX/SPDX/SCAP, SAML/XACML, LandXML, KML/GPX, JATS/EPUB/TEI, RSS/Atom, OOXML/ODF), Japanese public-document formats & bundled CA trust anchors (`jp-gov`, `jp-trust-anchors`), pure-Rust XSLT 1.0 form rendering, XMLDSig/XAdES/PAdES verification, and the standalone offline `viewer.html`.
 
 ## Design Principles and Feature Flags
 
 - **Optional signature verification**. Bergshamra canonicalization and RustCrypto verification are enabled by `signature-verification`.
-- **Zero bloat to `sorane-mark`**: `sorane-mark` does not depend on `sorane-gov-xml`. Host applications opt in by enabling the `sorane-mark` feature on `sorane-gov-xml`.
+- **Zero bloat to `sorane-mark`**: `sorane-mark` does not depend on `sorane-xml`. Host applications opt in by enabling the `sorane-mark` feature on `sorane-xml`.
 - **Safe offline defaults**: DTD internal subsets are rejected (`allow_dtd = false`), external-only `<!DOCTYPE ...>` declarations are stripped or rejected based on `DoctypePolicy`, iterative nesting depth (`DEFAULT_MAX_XML_DEPTH = 128`) and strict encoding decoding (`decode_xml_bytes_strict`) are enforced, ZIP readers enforce Zip-Slip, CRC-32, overlapping-LFH, and cumulative decompression-bomb limits, XSLT execution enforces XPath-depth/step/output budgets, and transformed form HTML is sanitized for sandboxed iframe rendering.
 - **No-default-features compatibility**: the inspection core builds with `--no-default-features` on both native targets and `wasm32-unknown-unknown`.
 
 | Feature flag | Default | Purpose |
 | --- | --- | --- |
-| `default` | Enabled | Enables `xslt` and `zip`. |
+| `default` | Enabled | Enables `xslt`, `zip`, `jp-gov`, and `jp-trust-anchors`. |
 | `xslt` | Yes | Exposes `XsltEngine`, `PureRustXslt1Engine`, `sanitize_form_html`, `build_sandboxed_iframe_tag`, and `render_xml_with_xsl*`. |
 | `zip` | Yes | Enables the bounded Central-Directory ZIP reader (`CP932` filenames, Zip-Slip/CRC-32/bomb guard, nested ZIP expansion), `disarm_zip`, and `render_official_package*`. |
-| `sorane-mark` | No | Exposes `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` and `SUPPORTED_FENCE_LANGUAGES`. |
+| `jp-gov` | Yes | Enables Japanese public-document readers (e-Gov, e-Tax/eLTAX, MynaPortal, PMDA, JMA, Law, JPO, MOJ, CALS, GSI, PLATEAU, Borehole). |
+| `jp-trust-anchors` | Yes | Embeds official Japanese CA DER certificates (GPKI, LGPKI, MOJ CRCA, JPKI). |
+| `sorane-mark` | No | Exposes `XmlFenceRenderer` / `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` and `SUPPORTED_FENCE_LANGUAGES`. |
 | `signature-verification` | No | Enables XMLDSig, XAdES, RFC 3161, and offline certificate validation. |
 | `pdf-signature-verification` | No | Enables the PDF signature verification API. |
-| `experimental-pqc` (`sorane-xml`) | No | Opt-in post-quantum signature verification on `sorane-xml` (ML-DSA, SLH-DSA, and Composite ML-DSA for X.509, CMS, PDF, RFC 3161, and draft XMLDSig). |
-| `cli` | No | Builds the `sorane-gov-xml` CLI, including `audit`, `inspect`, `verify` (XML, e-Gov ZIP, PDF), `render`, `validate-view`, and `list-formats`. |
-| `wasm` | No | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` (`@sorane/gov-xml`). |
+| `experimental-pqc` | No | Opt-in post-quantum signature verification (ML-DSA, SLH-DSA, and Composite ML-DSA for X.509, CMS, PDF, RFC 3161, and draft XMLDSig). |
+| `cli` | No | Builds the `sorane-xml` CLI, including `audit`, `inspect`, `verify` (XML, e-Gov ZIP, PDF, batch directories, SARIF), `render`, `validate-view`, and `list-formats`. |
+| `wasm` | No | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` (`@sorane/xml`). |
 
 ## Supported XML Formats and Dispatch Precedence
 
-`FormatRegistry::builtin()` dispatches handlers in ascending `(priority, registration_order)` order. When a document matches multiple handlers, the lowest priority number wins. Handlers tagged `jp-gov` are enabled by default in `sorane-gov-xml` and opt-in on `sorane-xml`.
+`FormatRegistry::builtin()` dispatches handlers in ascending `(priority, registration_order)` order. When a document matches multiple handlers, the lowest priority number wins. Handlers tagged `jp-gov` are enabled by default and can be excluded via `default-features = false`.
 
 | Priority | Handler ID | `DocKind` | Fence languages | Format scope |
 | ---: | --- | --- | --- | --- |
@@ -70,7 +72,7 @@ Back to [README](../README.md) · [sorane-xml crate README](../crates/sorane-xml
 
 ### Embedded XMLDSig X.509 Certificate Metadata Inspection
 
-Embedded `<X509Certificate>` elements inside XMLDSig signatures are parsed in pure Rust via `sorane_gov_xml::x509` with zero extra dependencies. The parser extracts Subject, Issuer, serial number, validity period, signature algorithm, and Japanese certificate authority hints (JPKI, MOJ Legal Affairs Bureau, LGPKI, GPKI, NTA, and JPS).
+Embedded `<X509Certificate>` elements inside XMLDSig signatures are parsed in pure Rust via `sorane_xml::x509` with zero extra dependencies. The parser extracts Subject, Issuer, serial number, validity period, signature algorithm, and Japanese certificate authority hints (JPKI, MOJ Legal Affairs Bureau, LGPKI, GPKI, NTA, and JPS).
 
 Algorithm OID resolution (`algorithm_oid_name`) also maps standard post-quantum OIDs to human-readable names without enabling any cryptographic dependencies: ML-DSA / HashML-DSA (FIPS 204 / RFC 9881), SLH-DSA / HashSLH-DSA (FIPS 205 / RFC 9909), ML-KEM (FIPS 203 / RFC 9935), and Composite ML-DSA (RFC 10073).
 
@@ -78,7 +80,7 @@ The inspection result shows descriptive metadata. Use the original XML bytes for
 
 ### XMLDSig Verification
 
-Enable `signature-verification` for the Rust API `sorane_gov_xml::verify_xml_signatures`, or use the CLI's `verify` command or the full Wasm bundle. The verifier checks RSA-SHA256 with embedded X.509 certificates and SHA-256 digests for same-document references. It handles empty URIs, local ID fragments (including percent-encoded Japanese IDs), canonical XML 1.0 and 1.1, exclusive canonicalization, and the enveloped-signature transform. The original document encoding is decoded without replacing invalid bytes.
+Enable `signature-verification` for the Rust API `sorane_xml::verify_xml_signatures`, or use the CLI's `verify` command or the full Wasm bundle. The verifier checks RSA-SHA256 with embedded X.509 certificates and SHA-256 digests for same-document references. It handles empty URIs, local ID fragments (including percent-encoded Japanese IDs), canonical XML 1.0 and 1.1, exclusive canonicalization, and the enveloped-signature transform. The original document encoding is decoded without replacing invalid bytes.
 
 Each signature report gives the `signature_value` check and each reference's `digest` check, with its resolved target and any exclusion of the containing signature. `match`, `mismatch`, `unsupported`, and `unavailable` describe these checks. `xades_signer_certificate` reports the SHA-2 digest binding in a verified `SigningCertificateV2` property when present. Standalone XML accepts same-document references. e-Gov ZIP verification also accepts sibling file references within the supplied archive.
 
@@ -86,7 +88,7 @@ The CLI prints the reports as a JSON array in document order. Its exit code is z
 
 #### Experimental Post-Quantum Verification (`experimental-pqc`)
 
-Enable the opt-in `experimental-pqc` feature on `sorane-xml` to turn on post-quantum verification via `certval/pqc` (callers of `sorane-gov-xml` can opt in via Cargo feature unification on `sorane-xml` until the next `sorane-xml` minor release). It is disabled by default and is not included in the standard `@sorane/xml` or `@sorane/gov-xml` Wasm bundles.
+Enable the opt-in `experimental-pqc` feature on `sorane-xml` to turn on post-quantum verification via `certval/pqc`. It is disabled by default and is not included in the standard `@sorane/xml` Wasm bundle.
 
 - **X.509, CMS, PDF (PAdES), and RFC 3161**: Verifies ML-DSA (RFC 9881 / RFC 9882), SLH-DSA (RFC 9909 / RFC 9814), and Composite ML-DSA (RFC 10073) chains and signatures, enforcing signing-only `KeyUsage` bits, absent algorithm parameters, matching SPKI OIDs, and SHA-2 digest strength minimums.
 - **Draft XMLDSig**: Supports `http://www.w3.org/2026/08/xmldsig-more#ml-dsa-{44,65,87}` from `draft-eastlake-rfc9231bis-xmlsec-uris`, verifying the canonicalized `<SignedInfo>` bytes directly. Because those URIs are still draft-stage, keep this feature opt-in.
@@ -157,9 +159,9 @@ The crate root re-exports lightweight sniffing and bounded parsing helpers that 
 | `DEFAULT_MAX_FIELDS` | 500 | Maximum flattened leaf fields collected into a `GovDocument`. |
 
 ```rust
-use sorane_gov_xml::{DoctypePolicy, PreparedXml, XmlParseOptions, looks_like_xml, sniff_head};
+use sorane_xml::{DoctypePolicy, PreparedXml, XmlParseOptions, looks_like_xml, sniff_head};
 
-fn parse_strict(bytes: &[u8]) -> Result<PreparedXml, sorane_gov_xml::GovXmlError> {
+fn parse_strict(bytes: &[u8]) -> Result<PreparedXml, sorane_xml::GovXmlError> {
     assert!(looks_like_xml(bytes));
     let _prefix = sniff_head(bytes, 512);
     let opts = XmlParseOptions::strict()
@@ -219,7 +221,7 @@ Built-in readers, custom Rust `XmlFormatHandler` implementations, and declarativ
 
 ```rust
 use std::path::Path;
-use sorane_gov_xml::{FormatRegistry, GovXmlFenceRenderer};
+use sorane_xml::{FormatRegistry, GovXmlFenceRenderer};
 
 let mut registry = FormatRegistry::builtin();
 registry.register_views_dir(Path::new("views"))?;
@@ -232,7 +234,7 @@ Custom Rust `XmlFormatHandler` implementations supply a `config_fingerprint(&sel
 
 ## Pure-Rust XSLT 1.0 Form Rendering, Quirks-Mode Sandbox, and ZIP Packages
 
-With the `xslt` feature enabled, `sorane-gov-xml` executes embedded `.xsl` stylesheets without native C libraries or external processes:
+With the `xslt` feature enabled, `sorane-xml` executes embedded `.xsl` stylesheets without native C libraries or external processes:
 
 - **`PureRustXslt1Engine` and `XsltOptions`**: implements the `XsltEngine` trait with default resource limits (`max_depth: 64`, `max_steps: 200_000`, `max_output_bytes: 8 MiB`, `allow_document_fn: false`).
 - **In-stylesheet lookup and RTF node-set extensions**: `document('')` resolves inline lookup tables in the stylesheet itself even with `allow_document_fn: false`. When `allow_document_fn: true`, relative `document(uri)` calls resolve through `ResourceResolver` with `normalize_rel_path` traversal guards and a 32-document cache cap. `exsl:node-set()`, `msxsl:node-set()`, and `xalan:nodeset()` convert result-tree fragments into full XPath-navigable node-sets backed by bounded `OwnedDoc` trees.
@@ -242,10 +244,10 @@ With the `xslt` feature enabled, `sorane-gov-xml` executes embedded `.xsl` style
 
 ## `sorane-mark` Integration, Fence Caching, and PDF Output
 
-Enable `features = ["sorane-mark"]` on `sorane-gov-xml` to register `GovXmlFenceRenderer` before `sorane-mark`'s built-in fence renderers:
+Enable `features = ["sorane-mark"]` on `sorane-xml` to register `GovXmlFenceRenderer` before `sorane-mark`'s built-in fence renderers:
 
 ```rust
-use sorane_gov_xml::GovXmlFenceRenderer;
+use sorane_xml::GovXmlFenceRenderer;
 use sorane_mark::{RenderExtensions, RenderOptions, render_with_extensions};
 
 let renderer = GovXmlFenceRenderer::new();
@@ -279,7 +281,7 @@ let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?
 
 ## Structured Geospatial & Typed Business IRs
 
-Beyond `GovDocument` summaries, `sorane-xml` and `sorane-gov-xml` expose typed IR parsers with explicit bounded [`XmlParseOptions`] controls:
+Beyond `GovDocument` summaries, `sorane-xml` expose typed IR parsers with explicit bounded [`XmlParseOptions`] controls:
 
 - **GSI FGD / DKGD / DKGNI / KSJ GML (`GeoDataset`, `FgdGmlOptions`)** (`jp-gov`): `parse_fgd_gml_with_options`, `merge_fgd_gml_files_with_options`, and `parse_fgd_zip_with_options` perform two-pass cross-file `gml:id` / `xlink:href` resolution (supporting `PolyhedralSurface`, mixed inline `<gml:Curve>` + `<gml:OrientableCurve orientation="-">` rings, relative path resolution, and skipping incomplete rings with unresolved `xlink:href` without partial fallback). `GeoDataset` tracks `feature_counts_by_file`, `skipped_features_by_file`, and per-feature `GeoFeature::source_file`; `FgdGmlOptions` supports `with_include_empty_geometry`, `with_allowed_srs_names`, `with_validate_srs`, and `with_include_gml_attributes` (preserving `gml:id`, `srsName`, and wrapped `<gml:timePosition>` children such as `lfSpanFr` / `devDate`).
 - **GSI DEM Elevation Grids (`DemGrid`, `DemMergeOptions`)** (`jp-gov`): `parse_dem_tile_with_options`, `merge_dem_tiles`, and `merge_dem_zip` support streaming multi-tile merging (up to `MAX_DEM_TILES`), whitespace-delimited `<gml:tupleList>`, `DemPointKind` classification, `with_max_cells`, `with_allowed_srs_names`, `with_validate_srs`, `with_strict_point_kinds`, and hypsometric SVG output.
@@ -287,40 +289,40 @@ Beyond `GovDocument` summaries, `sorane-xml` and `sorane-gov-xml` expose typed I
 - **LandXML 1.2 / J-LandXML (`LandXmlModel`, `LandXmlOptions`)**: `parse_landxml_with_options` (accepting `LandXmlOptions` or `XmlParseOptions`) and `parse_landxml_parsed(&ParsedXml, ...)` (for zero-double-parse integration with `roxmltree::Node` callers) extract clothoid alignments (8-point Gauss-Legendre), vertical `ParaCurve` profiles, projected cross-sections, and TIN meshes (`LandXmlTinSurface` with `group_name`, `surf_type`, `invalid_points`, `hidden_faces`, `invalid_faces` including 3D collinear/coincident triangle rejection, `with_tin_surfaces_only`, and `with_allow_invalid_point_ids`).
 - **Typed Business & Tax IRs**: `parse_etax_typed` (`jp-gov`), `parse_edinet_package_files` / `parse_edinet_zip` (iXBRL/XBRL), and `parse_jp_pint_invoice` / `build_jp_pint_invoice_xml`.
 
-## CLI Reference (`sorane-gov-xml`)
+## CLI Reference (`sorane-xml`)
 
 Build and invoke the CLI with `--features cli`:
 
 ```sh
 # Statically audit XML, XSL, SVG, or ZIP archives for XXE, XInclude, XSLT, and XSW risks
-cargo run --locked -p sorane-gov-xml --features cli -- audit untrusted.xml --json
-cargo run --locked -p sorane-gov-xml --features cli -- audit package.zip
+cargo run --locked -p sorane-xml --features cli -- audit untrusted.xml --json
+cargo run --locked -p sorane-xml --features cli -- audit package.zip
 
 # Inspect XML or ZIP archives as Markdown (default), JSON, HTML, printable HTML, or SVG
-cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml
-cargo run --locked -p sorane-gov-xml --features cli -- inspect notice.xml --json --view views/custom.json
-cargo run --locked -p sorane-gov-xml --features cli -- inspect package.zip --html --views-dir views/
-cargo run --locked -p sorane-gov-xml --features cli -- inspect map.xml --print-html > map-print.html
-cargo run --locked -p sorane-gov-xml --features cli -- inspect map.xml --svg > map.svg
+cargo run --locked -p sorane-xml --features cli -- inspect notice.xml
+cargo run --locked -p sorane-xml --features cli -- inspect notice.xml --json --view views/custom.json
+cargo run --locked -p sorane-xml --features cli -- inspect package.zip --html --views-dir views/
+cargo run --locked -p sorane-xml --features cli -- inspect map.xml --print-html > map-print.html
+cargo run --locked -p sorane-xml --features cli -- inspect map.xml --svg > map.svg
 
 # Verify signature values and reference digests on original XML bytes
-cargo run --locked -p sorane-gov-xml --features cli -- verify signed-notice.xml
-cargo run --locked -p sorane-gov-xml --features cli -- verify signed-notice.xml --trust-anchor ca.der --at 2026-12-23T00:00:00Z --crl issuing-ca.crl --require-revocation
+cargo run --locked -p sorane-xml --features cli -- verify signed-notice.xml
+cargo run --locked -p sorane-xml --features cli -- verify signed-notice.xml --trust-anchor ca.der --at 2026-12-23T00:00:00Z --crl issuing-ca.crl --require-revocation
 
 # Render XML + XSL or ZIP packages to sanitized HTML output
-cargo run --locked -p sorane-gov-xml --features cli -- render notice.xml --xsl notice.xsl --out-dir dist/
-cargo run --locked -p sorane-gov-xml --features cli -- render package.zip --views-dir views/ --out-dir dist/
+cargo run --locked -p sorane-xml --features cli -- render notice.xml --xsl notice.xsl --out-dir dist/
+cargo run --locked -p sorane-xml --features cli -- render package.zip --views-dir views/ --out-dir dist/
 
 # Validate custom xml_view JSON files or directories
-cargo run --locked -p sorane-gov-xml --features cli -- validate-view views/
+cargo run --locked -p sorane-xml --features cli -- validate-view views/
 
 # List all registered handlers and dispatch priorities
-cargo run --locked -p sorane-gov-xml --features cli -- list-formats --json --views-dir views/
+cargo run --locked -p sorane-xml --features cli -- list-formats --json --views-dir views/
 ```
 
 ## Content Disarm & Reconstruction (CDR) and Sandbox Hardening
 
-To support zero-trust document sanitization (e.g., LGWAN gateways, public submission portals, and AI ingestion pipelines), `sorane-xml` and `sorane-gov-xml` provide pure-Rust Content Disarm & Reconstruction (`disarm_xml`, `disarm_svg`, `disarm_zip`, `disarm_document`):
+To support zero-trust document sanitization (e.g., LGWAN gateways, public submission portals, and AI ingestion pipelines), `sorane-xml` provide pure-Rust Content Disarm & Reconstruction (`disarm_xml`, `disarm_svg`, `disarm_zip`, `disarm_document`):
 
 - **Allowlist Structural Reconstruction**: Rebuilds canonical UTF-8 XML and SVG from parsed `roxmltree` trees (`allow_dtd = false`). Hostile constructs such as internal DTD subsets / XXE / Billion Laughs and obfuscated UTF-7 payloads are rejected outright; external-only `<!DOCTYPE>`, `<xi:include>`, dangerous XSLT extensions (`msxsl:script`, Xalan Java/Redirect, Saxon, PHP, external `document()`), external `xsi:schemaLocation` / `xml:base`, comments, and disallowed processing instructions are stripped.
 - **SVG Strict Allowlist**: `disarm_svg` (and `disarm_xml` when root is `<svg>`) enforces an element/attribute allowlist, stripping `<script>`, `<foreignObject>`, `on*` event handlers, `javascript:` / external URIs, and external CSS `@import` / `url(...)`.
@@ -329,7 +331,7 @@ To support zero-trust document sanitization (e.g., LGWAN gateways, public submis
 - **Hardened HTML Sandbox (`xslt` feature)**: `sanitize_form_html` strips mXSS parser-switching blocks (`<noscript>`, `<template>`, `<foreignObject>`, `<math>`), decodes CSS backslash/hex escapes before URL/import filtering, blocks external form `action`/`formaction`, neutralizes `</style>` breakouts, and supports strict CSP `<meta>` injection via `SandboxOptions::strict()` (`STRICT_SANDBOX_CSP`).
 
 ```rust
-use sorane_gov_xml::{DisarmOptions, ProcessDocumentOptions, disarm_xml, process_document};
+use sorane_xml::{DisarmOptions, ProcessDocumentOptions, disarm_xml, process_document};
 
 let disarmed = disarm_xml(untrusted_xml, &DisarmOptions::strict())?;
 assert!(disarmed.report.output_safe);
@@ -347,10 +349,10 @@ The build also uses `wasm-opt` when it is available.
 
 ```sh
 rustup target add --toolchain 1.96.0 wasm32-unknown-unknown
-rustup run 1.96.0 bash crates/sorane-gov-xml/wasm/viewer/build.sh
+rustup run 1.96.0 bash crates/sorane-xml/wasm/viewer/build.sh
 ```
 
-Open `target/viewer.html` in a browser. The 公文書ビューア is also available at [sorane.dev/viewer.html](https://sorane.dev/viewer.html), as a GitHub Release download, and in the `@sorane/gov-xml` npm package. The HTML embeds its WebAssembly engine and runs completely offline inside a dedicated Web Worker (with a 60-second execution timeout guard). Choose or drop an XML, XTX, e-Gov application or issued-document ZIP, or PDF file.
+Open `target/viewer.html` in a browser. The 公文書ビューア is also available at [sorane.dev/viewer.html](https://sorane.dev/viewer.html), as a GitHub Release download, and in the `@sorane/xml` npm package. The HTML embeds its WebAssembly engine and runs completely offline inside a dedicated Web Worker (with a 60-second execution timeout guard). Choose or drop an XML, XTX, e-Gov application or issued-document ZIP, or PDF file.
 
 Open **詳細** (highlighted in green when signatures validate, **問題点の表示** in yellow when verification needs attention or static security auditing reports findings, or red only when authenticity/tampering or signature verification fails) to view:
 
@@ -381,12 +383,12 @@ node scripts/test-local-document-viewer.mjs
 node scripts/test-viewer-webmcp.mjs
 ```
 
-## WebAssembly Reference (`@sorane/gov-xml`) & Client-to-Backend Pattern
+## WebAssembly Reference (`@sorane/xml`) & Client-to-Backend Pattern
 
 Build both WebAssembly variants using the build script.
 
 ```sh
-crates/sorane-gov-xml/wasm/build.sh target/gov-xml-wasm
+crates/sorane-xml/wasm/build.sh target/xml-wasm
 ```
 
 | Variant | Exports | Included capabilities |
@@ -401,4 +403,4 @@ To eliminate server-side XXE/XSLT attack surfaces while keeping backend ingestio
 1. **Client (Browser Web Worker + WASM)**: Run `verifyXmlSignaturesJson` on the original bytes first (if signed), then call `processDocumentJson(bytes, { pipeline: { profile: "strict", include_disarm_output_base64: true, include_sarif: true } })` to preview sanitized HTML locally and generate the disarmed payload + structured IR + Markdown + SHA-256 manifest.
 2. **Backend (Zero-Trust Verification)**: Never trust client assertions alone — run `sorane_xml::audit_xml_security` / `disarm_xml` (or `disarm_zip`) in Rust on the received payload with strict byte/node limits, verify the SHA-256 hash matches the manifest, and store only the reconstructed clean bytes or structured JSON IR.
 
-See [crates/sorane-gov-xml/wasm/README.md](../crates/sorane-gov-xml/wasm/README.md) for complete TypeScript/ES module usage examples.
+See [crates/sorane-xml/wasm/README.md](../crates/sorane-xml/wasm/README.md) for complete TypeScript/ES module usage examples.

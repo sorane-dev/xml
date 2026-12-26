@@ -7,11 +7,11 @@ section: Guides
 
 # e-Gov・行政ポータル向け公文書ビューア導入ガイド
 
-本書は、`sorane-gov-xml`（単一HTMLオフライン版 `viewer.html` および Strict-CSP 分割配備版 `viewer-strict`）を、e-Gov 公文書ビューアや自治体・府省ポータル・LGWAN 端末へ公式採用・組み込みする際の技術比較、互換性マトリクス、セキュリティ・アクセシビリティ適合チェックリスト、および運用ガバナンス手順をまとめたものです。
+本書は、`sorane-xml`（単一HTMLオフライン版 `viewer.html` および Strict-CSP 分割配備版 `viewer-strict`）を、e-Gov 公文書ビューアや自治体・府省ポータル・LGWAN 端末へ公式採用・組み込みする際の技術比較、互換性マトリクス、セキュリティ・アクセシビリティ適合チェックリスト、および運用ガバナンス手順をまとめたものです。
 
 ## 1. e-Gov 公式「公文書ビューア」との比較
 
-| 比較項目 | e-Gov 公式「公文書ビューア」（2026年3月公開） | `sorane-gov-xml` 公文書ビューア |
+| 比較項目 | e-Gov 公式「公文書ビューア」（2026年3月公開） | `sorane-xml` 公文書ビューア |
 | --- | --- | --- |
 | 処理方式 | ブラウザから e-Gov サーバへ XML/XSL を送信し、サーバ側で変換 | **100% クライアント完結（Pure Rust + WebAssembly）**。ファイルは外部送信されない |
 | 入力操作 | ZIP 解凍後に XML と XSL を複数選択して送信 | **ZIP 直接投入（入れ子 ZIP 対応）**、**XML+XSL 複数選択**、**解凍済みフォルダ選択・ドロップ**のすべてに対応 |
@@ -53,16 +53,16 @@ section: Guides
 
 ```bash
 # Strict-CSP 分割ビルド（'unsafe-inline' ゼロ・SRI sha384 付き）
-crates/sorane-gov-xml/wasm/viewer/build.sh --strict-csp target/viewer-strict
+crates/sorane-xml/wasm/viewer/build.sh --strict-csp target/viewer-strict
 
 # 同一オリジンの失効情報（CRL/OCSP）プロキシを有効にする場合（任意）
-crates/sorane-gov-xml/wasm/viewer/build.sh --strict-csp --revocation-proxy /api/revocation target/viewer-strict
+crates/sorane-xml/wasm/viewer/build.sh --strict-csp --revocation-proxy /api/revocation target/viewer-strict
 ```
 
 出力ディレクトリには以下が生成されます。
 
 - `index.html`（`data-viewer-mode="strict-csp"`、`<link>` / `<script>` に `integrity="sha384-..."` 付与）
-- `viewer.css`、`viewer.mjs`、`worker.js`、`sorane_gov_xml.js`、`sorane_gov_xml_bg.wasm`
+- `viewer.css`、`viewer.mjs`、`worker.js`、`sorane_xml.js`、`sorane_xml_bg.wasm`
 - `public-trust.json`、`licenses.txt`、`manifest.json`、`SHA256SUMS.txt`
 
 ### 4.2 推奨 HTTP レスポンスヘッダ
@@ -108,5 +108,5 @@ Cross-Origin-Resource-Policy: same-origin
 ## 6. 信頼アンカー・SBOM・サプライチェーン運用ガバナンス
 
 1. **信頼アンカー更新管理**: `crates/sorane-xml/assets/trust_anchors/public-documents.json` の各証明書は公式配布 URL・公表フィンガープリント URL・SHA-256 と紐付けて管理され、ビルド時に自動検証されます。
-2. **SBOM（CycloneDX 1.6 JSON）生成**: `node scripts/generate-sbom.mjs --package sorane-gov-xml --features local-viewer --target wasm32-unknown-unknown target/sorane-gov-xml.cdx.json` により、公文書ビューアの実依存クレート（`sorane-mark` 等の無関係なワークスペース依存を除外）とライセンス一覧をゼロ外部依存で生成し、GitHub Release に自動添付します。
+2. **SBOM（CycloneDX 1.6 JSON）生成**: `node scripts/generate-sbom.mjs --package sorane-xml --features local-viewer --target wasm32-unknown-unknown target/sorane-xml.cdx.json` により、公文書ビューアの実依存クレート（`sorane-mark` 等の無関係なワークスペース依存を除外）とライセンス一覧をゼロ外部依存で生成し、GitHub Release に自動添付します。
 3. **配布物完全性検証**: リリース成果物（バイナリ、`viewer.html`、Strict-CSP アーカイブ、SBOM）はすべて `SHA256SUMS.txt` と併せて公開され、脆弱性報告窓口および対応方針は [`SECURITY.md`](../SECURITY.md) に定めています。

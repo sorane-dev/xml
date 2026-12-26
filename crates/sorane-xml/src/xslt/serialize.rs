@@ -20,6 +20,8 @@ pub enum OutNode {
     },
     /// Output XML/HTML comment.
     Comment(String),
+    /// Output XML/HTML processing instruction (`<?target data?>`).
+    ProcessingInstruction { target: String, data: String },
 }
 
 const HTML_VOID_ELEMENTS: &[&str] = &[
@@ -44,7 +46,7 @@ pub fn detect_output_method(explicit: Option<OutputMethod>, nodes: &[OutNode]) -
                 };
             }
             OutNode::Text { text, .. } if text.trim().is_empty() => continue,
-            OutNode::Comment(_) => continue,
+            OutNode::Comment(_) | OutNode::ProcessingInstruction { .. } => continue,
             OutNode::Text { .. } => return OutputMethod::Xml,
         }
     }
@@ -172,6 +174,14 @@ fn push_checked(out: &mut String, s: &str, limit: usize) -> Result<(), GovXmlErr
     Ok(())
 }
 
+fn is_valid_pi_target(target: &str) -> bool {
+    is_valid_xml_name(target) && !target.contains(':') && !target.eq_ignore_ascii_case("xml")
+}
+
+fn sanitize_pi_data(data: &str) -> String {
+    data.replace("?>", "? >")
+}
+
 fn write_text_only(node: &OutNode, out: &mut String, limit: usize) -> Result<(), GovXmlError> {
     match node {
         OutNode::Text { text, .. } => push_checked(out, text, limit)?,
@@ -180,7 +190,7 @@ fn write_text_only(node: &OutNode, out: &mut String, limit: usize) -> Result<(),
                 write_text_only(child, out, limit)?;
             }
         }
-        OutNode::Comment(_) => {}
+        OutNode::Comment(_) | OutNode::ProcessingInstruction { .. } => {}
     }
     Ok(())
 }
@@ -206,6 +216,20 @@ fn write_html(
             push_checked(out, "<!--", limit)?;
             push_checked(out, &sanitize_comment_body(body), limit)?;
             push_checked(out, "-->", limit)?;
+        }
+        OutNode::ProcessingInstruction { target, data } => {
+            if !is_valid_pi_target(target) {
+                return Err(GovXmlError::Xslt(format!(
+                    "invalid XSLT processing-instruction target: '{target}'"
+                )));
+            }
+            push_checked(out, "<?", limit)?;
+            push_checked(out, target, limit)?;
+            if !data.is_empty() {
+                push_checked(out, " ", limit)?;
+                push_checked(out, &data.replace('>', " "), limit)?;
+            }
+            push_checked(out, ">", limit)?;
         }
         OutNode::Element {
             tag,
@@ -265,6 +289,20 @@ fn write_xml(node: &OutNode, out: &mut String, limit: usize) -> Result<(), GovXm
             push_checked(out, "<!--", limit)?;
             push_checked(out, &sanitize_comment_body(body), limit)?;
             push_checked(out, "-->", limit)?;
+        }
+        OutNode::ProcessingInstruction { target, data } => {
+            if !is_valid_pi_target(target) {
+                return Err(GovXmlError::Xslt(format!(
+                    "invalid XSLT processing-instruction target: '{target}'"
+                )));
+            }
+            push_checked(out, "<?", limit)?;
+            push_checked(out, target, limit)?;
+            if !data.is_empty() {
+                push_checked(out, " ", limit)?;
+                push_checked(out, &sanitize_pi_data(data), limit)?;
+            }
+            push_checked(out, "?>", limit)?;
         }
         OutNode::Element {
             tag,
@@ -347,14 +385,14 @@ fn escape_xml_text(s: &str) -> String {
     out
 }
 
-/// Concatenate the plain-text content of a result-tree node list (skipping comments).
+/// Concatenate the plain-text content of a result-tree node list (skipping comments and PIs).
 pub(crate) fn nodes_plain_text(nodes: &[OutNode]) -> String {
     let mut out = String::new();
     for node in nodes {
         match node {
             OutNode::Text { text, .. } => out.push_str(text),
             OutNode::Element { children, .. } => out.push_str(&nodes_plain_text(children)),
-            OutNode::Comment(_) => {}
+            OutNode::Comment(_) | OutNode::ProcessingInstruction { .. } => {}
         }
     }
     out

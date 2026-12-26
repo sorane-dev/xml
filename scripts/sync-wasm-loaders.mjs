@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT OR Apache-2.0
-// Single-source generator and drift checker for @sorane/xml and @sorane/gov-xml
-// WebAssembly JS loaders (loader.mjs) and TypeScript declarations (loader.d.mts).
+// Single-source generator and drift checker for @sorane/xml
+// WebAssembly JS loader (loader.mjs) and TypeScript declarations (loader.d.mts).
 //
 // Usage:
 //   node scripts/sync-wasm-loaders.mjs          # regenerate loader files in place
@@ -26,18 +26,6 @@ const TARGETS = [
     derType: "XmlDerInput",
     initOptionsType: "InitXmlOptions",
     docLabel: "document summary",
-  },
-  {
-    dir: "crates/sorane-gov-xml/wasm",
-    pkgName: "@sorane/gov-xml",
-    cliName: "sorane-gov-xml",
-    wasmStem: "sorane_gov_xml",
-    initFn: "initGovXml",
-    variantType: "GovXmlVariant",
-    inputType: "GovXmlInput",
-    derType: "GovXmlDerInput",
-    initOptionsType: "InitGovXmlOptions",
-    docLabel: "`GovDocument`",
   },
 ];
 
@@ -569,5 +557,5 @@ if (checkOnly) {
     );
     process.exit(1);
   }
-  console.log("Wasm loader files are in sync (4 files verified).");
+  console.log(`Wasm loader files are in sync (${TARGETS.length * 2} files verified).`);
 }

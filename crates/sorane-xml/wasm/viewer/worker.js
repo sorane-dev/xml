@@ -24,11 +24,11 @@ let engineReady;
 function ensureEngine() {
   if (!engineReady) {
     if (typeof wasm_bindgen !== "function") {
-      importScripts("./sorane_gov_xml.js");
+      importScripts("./sorane_xml.js");
     }
     const source = typeof embeddedWasm === "string"
       ? fromBase64(embeddedWasm)
-      : "./sorane_gov_xml_bg.wasm";
+      : "./sorane_xml_bg.wasm";
     engineReady = wasm_bindgen({ module_or_path: source });
   }
   return engineReady;
@@ -53,6 +53,19 @@ self.onmessage = async ({ data }) => {
   } = data;
   try {
     await ensureEngine();
+    if (mode === "extract_entry") {
+      try {
+        if (typeof wasm_bindgen.extract_local_zip_entry_bytes !== "function") {
+          throw new Error("このビルドにはZIP添付ファイル抽出機能が含まれていません。");
+        }
+        const extracted = wasm_bindgen.extract_local_zip_entry_bytes(bytes, data.entryPath);
+        const copy = new Uint8Array(extracted);
+        self.postMessage({ mode: "extract_entry", entryPath: data.entryPath, bytes: copy }, [copy.buffer]);
+      } catch (error) {
+        self.postMessage({ mode: "extract_entry", entryPath: data.entryPath, extractError: errorText(error) });
+      }
+      return;
+    }
     if (mode === "disarm") {
       try {
         if (typeof wasm_bindgen.disarm_local_document_json !== "function") {

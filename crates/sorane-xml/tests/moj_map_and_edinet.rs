@@ -403,7 +403,7 @@ fn tdnet_ixbrl_extracts_company_name_and_profit() {
     );
 }
 
-#[cfg(feature = "zip")]
+#[cfg(all(feature = "xslt", feature = "zip"))]
 #[test]
 fn edinet_zip_inspects_ixbrl_htm_and_ignores_plain_html() {
     use sorane_xml::{PureRustXslt1Engine, SandboxOptions, XsltOptions, render_official_package};

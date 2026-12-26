@@ -34,6 +34,7 @@ export function buildViewerTools(ctx) {
           return { ok: false, loaded: false, error: "No document is currently loaded." };
         }
         const documents = ctx.getDocuments();
+        const attachments = ctx.getAttachments ? ctx.getAttachments() : [];
         const lastResult = ctx.getLastResult();
         const lastSecurityAudit = ctx.getLastSecurityAudit();
         const selectedIndex = activeDocumentIndex();
@@ -57,6 +58,13 @@ export function buildViewerTools(ctx) {
             doc_kind: doc.doc_kind ?? doc.summary?.kind ?? null,
             structured: Boolean(doc.structured),
             has_markdown: Boolean(doc.markdown),
+          })),
+          attachments: attachments.map((att, index) => ({
+            index,
+            path: att.path,
+            kind: att.kind,
+            mime_type: att.mime_type,
+            size_bytes: att.size_bytes,
           })),
         };
       },

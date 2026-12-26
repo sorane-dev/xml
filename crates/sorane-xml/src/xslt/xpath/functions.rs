@@ -429,7 +429,7 @@ pub(super) fn eval_func<'a, 'i, 'e>(
             let val = if is_xslt_ns {
                 match local {
                     "version" => "1.0",
-                    "vendor" => "sorane-gov-xml",
+                    "vendor" => "sorane-xml",
                     "vendor-url" => "https://sorane.dev",
                     _ => "",
                 }
@@ -484,9 +484,18 @@ pub(super) fn eval_func<'a, 'i, 'e>(
                         | "function-available"
                         | "element-available"
                         | "document"
+                        | "unparsed-entity-uri"
                 )
             };
             Ok(XVal::Bool(available))
+        }
+        "unparsed-entity-uri" => {
+            let expr = args.first().ok_or_else(|| {
+                GovXmlError::Xslt("unparsed-entity-uri() requires 1 argument".into())
+            })?;
+            let _ = eval_expr(expr, ctx)?.to_xpath_string();
+            // External DTD subsets and unparsed entities are disabled for XXE protection.
+            Ok(XVal::String(String::new()))
         }
         "element-available" => {
             let expr = args.first().ok_or_else(|| {
@@ -517,6 +526,7 @@ pub(super) fn eval_func<'a, 'i, 'e>(
                                 | "element"
                                 | "attribute"
                                 | "comment"
+                                | "processing-instruction"
                                 | "number"
                                 | "text"
                                 | "sort"

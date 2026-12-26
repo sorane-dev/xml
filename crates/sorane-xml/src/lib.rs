@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Clean-room general-purpose XML security auditor, format reader, pure-Rust XSLT 1.0 form
-//! renderer, XMLDSig verifier, and optional `sorane-mark` `FenceRenderer` adapter.
+//! Clean-room XML security auditor, format reader (international & Japanese public documents),
+//! pure-Rust XSLT 1.0 form renderer, XMLDSig/PAdES verifier, and optional `sorane-mark`
+//! `FenceRenderer` adapter.
 //!
-//! Default features include international/general XML formats, static XXE/XInclude/XSLT/XSW
-//! security auditing, bounded ZIP handling, and pure-Rust XSLT 1.0 rendering with sandboxed HTML
-//! output. Japanese public-document formats and bundled CA trust anchors are opt-in via the
-//! `jp-gov` and `jp-trust-anchors` features (and enabled by default in the `sorane-gov-xml`
-//! facade crate).
+//! Default features include international/general XML formats, Japanese public-document formats
+//! (`jp-gov`), bundled Japanese public-document CA trust anchors (`jp-trust-anchors`), static
+//! XXE/XInclude/XSLT/XSW security auditing, bounded ZIP handling, and pure-Rust XSLT 1.0 rendering
+//! with sandboxed HTML output. Disable default features (`default-features = false`) for minimal
+//! builds.
 //!
 //! # Examples
 //!
@@ -88,6 +89,8 @@ pub use disarm::{
 #[cfg(feature = "zip")]
 pub use disarm::{DisarmedZip, disarm_zip};
 pub use error::GovXmlError;
+#[cfg(feature = "zip")]
+pub use pipeline::extract_local_zip_entry_bytes;
 #[cfg(all(feature = "xslt", feature = "zip"))]
 pub use pipeline::preview_local_document_json_string;
 pub use pipeline::{

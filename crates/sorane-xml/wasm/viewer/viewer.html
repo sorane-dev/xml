@@ -75,6 +75,7 @@
     <aside id="details-panel" class="details-panel" aria-labelledby="report-heading" hidden>
       <header class="panel-header">
         <h2 id="report-heading">詳細</h2>
+        <button id="print-report" class="button" type="button" title="署名検証結果をA4レポートとして印刷またはPDF保存" hidden>検証レポート印刷</button>
         <a id="export-report" class="button" download="verification.json" hidden>JSONを保存</a>
         <button id="close-details" class="button close" type="button" aria-label="詳細を閉じる">×</button>
       </header>
@@ -148,6 +149,7 @@
             </fieldset>
             <fieldset id="tsa-inputs">
               <legend>タイムスタンプ局</legend>
+              <div id="tsa-preset-toggles"></div>
               <label>信頼アンカー<input type="file" multiple></label>
               <label>中間証明書<input type="file" multiple></label>
               <label>CRL<input type="file" multiple></label>

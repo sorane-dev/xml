@@ -151,7 +151,7 @@ fn apply_imports_invokes_lower_precedence_template_and_introspection_works() {
         out.content
     );
     assert!(
-        out.content.contains(r#"<p id="vendor">sorane-gov-xml</p>"#),
+        out.content.contains(r#"<p id="vendor">sorane-xml</p>"#),
         "{}",
         out.content
     );

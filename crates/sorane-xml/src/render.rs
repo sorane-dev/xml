@@ -144,7 +144,7 @@ impl GovDocument {
                 md.push_str("\n## 電子署名・検証結果 (XMLDSig / XAdES)\n\n");
             } else {
                 md.push_str("\n## 電子署名メタデータ (XMLDSig / XAdES)\n\n");
-                md.push_str("> この表示は署名メタデータです。元のXMLファイルは `sorane-gov-xml verify` で照合できます。\n\n");
+                md.push_str("> この表示は署名メタデータです。元のXMLファイルは `sorane-xml verify` で照合できます。\n\n");
             }
             for (idx, sig) in self.signatures.iter().enumerate() {
                 let _ = writeln!(md, "### 署名 {}\n", idx + 1);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Shared CLI implementation for `sorane-xml` and `sorane-gov-xml`.
+//! CLI implementation for `sorane-xml`.
 
 use std::{
     env, fs,
@@ -72,13 +72,39 @@ fn print_usage(bin_name: &str) {
         "Usage:\n\
          \x20 {bin_name} inspect <file.xml|file.zip> [--json|--html|--print-html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 {bin_name} audit <file.xml|file.xsl|file.svg|file.zip> [--json]\n\
-         \x20 {bin_name} verify <file.xml|file.zip|file.pdf> [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
+         \x20 {bin_name} verify <file|dir>... [--format json|sarif|summary] [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
          \x20     [--tsa-trust-anchor <cert>]... [--tsa-intermediate <cert>]... [--tsa-crl <file>]... [--tsa-ocsp <file>]...\n\
          \x20 {bin_name} render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 {bin_name} validate-view <view.json|dir>...\n\
          \x20 {bin_name} list-formats [--json] [--view <view.json>]... [--views-dir <dir>]"
     );
 }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VerifyFormat {
+    Json,
+    Sarif,
+    Summary,
+}
+
+struct VerifyIssue {
+    rule_id: &'static str,
+    level: &'static str,
+    message: String,
+}
+
+struct FileVerifyOutcome {
+    path: String,
+    format: &'static str,
+    passed: bool,
+    summary: String,
+    report_json: Option<serde_json::Value>,
+    error: Option<String>,
+    issues: Vec<VerifyIssue>,
+}
+
+const MAX_BATCH_FILES: usize = 512;
+const MAX_BATCH_DEPTH: usize = 16;
 
 fn run_audit(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     let mut input = None;
@@ -118,7 +144,8 @@ fn run_audit(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
 }
 
 fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
-    let mut path = None;
+    let mut raw_paths: Vec<&str> = Vec::new();
+    let mut format = VerifyFormat::Json;
     let mut at = None;
     let mut options = CertificateValidationOptions::new(0, Vec::new());
     let mut tsa = CertificateValidationOptions::new(0, Vec::new());
@@ -150,6 +177,22 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
                 "OCSP RESPONSE",
                 MAX_REVOCATION_EVIDENCE_BYTES,
             ),
+            "--format" => {
+                let value = args
+                    .next()
+                    .ok_or("--format requires one of: json, sarif, summary")?;
+                format = match value {
+                    "json" => VerifyFormat::Json,
+                    "sarif" => VerifyFormat::Sarif,
+                    "summary" => VerifyFormat::Summary,
+                    other => {
+                        return Err(format!(
+                            "unknown --format '{other}' (expected json, sarif, or summary)"
+                        ));
+                    }
+                };
+                continue;
+            }
             "--at" => {
                 if at.is_some() {
                     return Err("--at may be specified once".into());
@@ -168,9 +211,7 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
             }
             flag if flag.starts_with('-') => return Err(format!("unknown flag '{flag}'")),
             input => {
-                if path.replace(input).is_some() {
-                    return Err("expected a single input path".into());
-                }
+                raw_paths.push(input);
                 continue;
             }
         };
@@ -184,7 +225,9 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
         remaining_bytes -= der.len();
         group.push(der);
     }
-    let path = path.ok_or("missing input file path")?;
+    if raw_paths.is_empty() {
+        return Err("missing input file path".into());
+    }
     let trust_requested = !options.trust_anchors.is_empty();
     let tsa_requested = !tsa.trust_anchors.is_empty();
     if !trust_requested
@@ -203,7 +246,6 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     if at.is_some() && !trust_requested && !tsa_requested {
         return Err("--at requires certificate or timestamp trust anchors".into());
     }
-    let bytes = read_signature_input(path)?;
     if trust_requested || tsa_requested {
         options.verification_time_unix_seconds = match at {
             Some(value) => value,
@@ -226,73 +268,487 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
         signer: validator.as_ref(),
         tsa: tsa.as_ref(),
     };
-    if is_signature_pdf(&bytes) {
-        let reports = verify_pdf_signatures(&bytes, policy).map_err(|err| err.to_string())?;
-        let json = serde_json::to_string_pretty(&reports).map_err(|err| err.to_string())?;
-        println!("{json}");
-        let current = reports.iter().any(|report| {
-            report.coverage == PdfCoverage::CurrentRevision && !report.document_timestamp
-        });
-        let valid = reports.iter().all(|report| {
-            report.check == SignatureCheck::Match
-                && (!tsa_requested
-                    || report
-                        .timestamp
-                        .as_ref()
-                        .is_some_and(|stamp| stamp.trusted_interval().is_some()))
-                && (!trust_requested
-                    || report.document_timestamp
-                    || report
-                        .certificate_path
-                        .as_ref()
-                        .is_some_and(|path| path.meets_trust_requirements()))
-        });
-        return Ok(if current && valid {
+
+    let single_file_mode = raw_paths.len() == 1 && !Path::new(raw_paths[0]).is_dir();
+    let target_paths = expand_verify_paths(&raw_paths)?;
+    if target_paths.is_empty() {
+        return Err("no verifiable .xml, .zip, or .pdf files found".into());
+    }
+
+    let outcomes: Vec<FileVerifyOutcome> = target_paths
+        .iter()
+        .map(|p| verify_single_file(p, policy, trust_requested, tsa_requested))
+        .collect();
+
+    if single_file_mode && format == VerifyFormat::Json {
+        let outcome = &outcomes[0];
+        if let Some(err) = &outcome.error {
+            return Err(err.clone());
+        }
+        if let Some(report_json) = &outcome.report_json {
+            let json = serde_json::to_string_pretty(report_json).map_err(|err| err.to_string())?;
+            println!("{json}");
+        }
+        return Ok(if outcome.passed {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE
         });
     }
-    let signature_matches = |sig: &crate::signature::xml::XmlSignatureVerification| {
-        sig.integrity_matches()
-            && (!tsa_requested
-                || sig
-                    .timestamps
-                    .iter()
-                    .any(|stamp| stamp.trusted_interval().is_some()))
-            && (!trust_requested
-                || sig
-                    .certificate_path
-                    .as_ref()
-                    .is_some_and(|path| path.meets_trust_requirements()))
+
+    let total = outcomes.len();
+    let passed_count = outcomes.iter().filter(|o| o.passed).count();
+    let failed_count = total - passed_count;
+
+    match format {
+        VerifyFormat::Json => {
+            let files: Vec<serde_json::Value> = outcomes
+                .iter()
+                .map(|o| {
+                    serde_json::json!({
+                        "path": o.path,
+                        "format": o.format,
+                        "passed": o.passed,
+                        "summary": o.summary,
+                        "error": o.error,
+                        "report": o.report_json,
+                    })
+                })
+                .collect();
+            let payload = serde_json::json!({
+                "summary": {
+                    "total": total,
+                    "passed": passed_count,
+                    "failed": failed_count,
+                },
+                "files": files,
+            });
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&payload).map_err(|err| err.to_string())?
+            );
+        }
+        VerifyFormat::Summary => {
+            for o in &outcomes {
+                let status = if o.passed { "PASS" } else { "FAIL" };
+                println!("{status} [{}] {} — {}", o.format, o.path, o.summary);
+            }
+            println!("Summary: {passed_count}/{total} passed, {failed_count} failed");
+        }
+        VerifyFormat::Sarif => {
+            let sarif = build_verify_sarif(bin_name, &outcomes);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&sarif).map_err(|err| err.to_string())?
+            );
+        }
+    }
+
+    Ok(if failed_count == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+fn expand_verify_paths(raw_paths: &[&str]) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for &raw in raw_paths {
+        let path = Path::new(raw);
+        if path.is_dir() {
+            collect_verifiable_files(path, 0, &mut out)?;
+        } else {
+            if out.len() >= MAX_BATCH_FILES {
+                return Err(format!("batch limit exceeded ({MAX_BATCH_FILES} files)"));
+            }
+            out.push(raw.to_string());
+        }
+    }
+    Ok(out)
+}
+
+fn collect_verifiable_files(dir: &Path, depth: usize, out: &mut Vec<String>) -> Result<(), String> {
+    if depth > MAX_BATCH_DEPTH {
+        return Ok(());
+    }
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .map_err(|err| format!("failed to read directory '{}': {err}", dir.display()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| format!("failed to list directory '{}': {err}", dir.display()))?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            collect_verifiable_files(&path, depth + 1, out)?;
+        } else if path.is_file() && has_verifiable_extension(&path) {
+            if out.len() >= MAX_BATCH_FILES {
+                return Err(format!("batch limit exceeded ({MAX_BATCH_FILES} files)"));
+            }
+            out.push(path.to_string_lossy().into_owned());
+        }
+    }
+    Ok(())
+}
+
+fn has_verifiable_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("xml")
+                || ext.eq_ignore_ascii_case("zip")
+                || ext.eq_ignore_ascii_case("pdf")
+        })
+}
+
+fn pdf_report_matches(
+    report: &crate::signature::pdf::PdfSignatureVerification,
+    trust_requested: bool,
+    tsa_requested: bool,
+) -> bool {
+    report.check == SignatureCheck::Match
+        && (!tsa_requested
+            || report
+                .timestamp
+                .as_ref()
+                .is_some_and(|stamp| stamp.trusted_interval().is_some()))
+        && (!trust_requested
+            || report.document_timestamp
+            || report
+                .certificate_path
+                .as_ref()
+                .is_some_and(|path| path.meets_trust_requirements()))
+}
+
+fn xml_signature_matches(
+    sig: &crate::signature::xml::XmlSignatureVerification,
+    trust_requested: bool,
+    tsa_requested: bool,
+) -> bool {
+    sig.integrity_matches()
+        && (!tsa_requested
+            || sig
+                .timestamps
+                .iter()
+                .any(|stamp| stamp.trusted_interval().is_some()))
+        && (!trust_requested
+            || sig
+                .certificate_path
+                .as_ref()
+                .is_some_and(|path| path.meets_trust_requirements()))
+}
+
+fn verify_single_file(
+    path: &str,
+    policy: SignatureValidation<'_>,
+    trust_requested: bool,
+    tsa_requested: bool,
+) -> FileVerifyOutcome {
+    let bytes = match read_signature_input(path) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            return FileVerifyOutcome {
+                path: path.to_string(),
+                format: "error",
+                passed: false,
+                summary: err.clone(),
+                report_json: None,
+                issues: vec![VerifyIssue {
+                    rule_id: "SORANE-SIG-001",
+                    level: "error",
+                    message: err.clone(),
+                }],
+                error: Some(err),
+            };
+        }
     };
-    if is_signature_zip(&bytes) {
-        let report = verify_egov_zip_with_policy(&bytes, policy).map_err(|err| err.to_string())?;
-        let json = serde_json::to_string_pretty(&report).map_err(|err| err.to_string())?;
-        println!("{json}");
-        return Ok(
-            if report.integrity_matches()
-                && report
+
+    if is_signature_pdf(&bytes) {
+        match verify_pdf_signatures(&bytes, policy) {
+            Ok(reports) => {
+                let current = reports.iter().any(|report| {
+                    report.coverage == PdfCoverage::CurrentRevision && !report.document_timestamp
+                });
+                let valid = reports
+                    .iter()
+                    .all(|report| pdf_report_matches(report, trust_requested, tsa_requested));
+                let passed = current && valid;
+                let mut issues = Vec::new();
+                if reports.is_empty() {
+                    issues.push(VerifyIssue {
+                        rule_id: "SORANE-SIG-003",
+                        level: "warning",
+                        message: "No PDF signature found".into(),
+                    });
+                } else {
+                    if !current {
+                        issues.push(VerifyIssue {
+                            rule_id: "SORANE-SIG-001",
+                            level: "error",
+                            message: "No PDF signature covers the current document revision".into(),
+                        });
+                    }
+                    for report in &reports {
+                        let (obj_num, obj_gen) = report.object_id;
+                        if report.check != SignatureCheck::Match {
+                            issues.push(VerifyIssue {
+                                rule_id: "SORANE-SIG-001",
+                                level: "error",
+                                message: format!(
+                                    "PDF signature ({obj_num} {obj_gen} R) cryptographic check failed ({:?})",
+                                    report.check
+                                ),
+                            });
+                        } else if !pdf_report_matches(report, trust_requested, tsa_requested) {
+                            issues.push(VerifyIssue {
+                                rule_id: "SORANE-SIG-002",
+                                level: "warning",
+                                message: format!(
+                                    "PDF signature ({obj_num} {obj_gen} R) did not satisfy certificate trust or timestamp requirements",
+                                ),
+                            });
+                        }
+                    }
+                }
+                let summary = if passed {
+                    format!("{} PDF signature(s) verified", reports.len())
+                } else if let Some(first) = issues.first() {
+                    first.message.clone()
+                } else {
+                    "PDF signature verification failed".into()
+                };
+                FileVerifyOutcome {
+                    path: path.to_string(),
+                    format: "pdf",
+                    passed,
+                    summary,
+                    report_json: serde_json::to_value(&reports).ok(),
+                    error: None,
+                    issues,
+                }
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                FileVerifyOutcome {
+                    path: path.to_string(),
+                    format: "pdf",
+                    passed: false,
+                    summary: msg.clone(),
+                    report_json: None,
+                    issues: vec![VerifyIssue {
+                        rule_id: "SORANE-SIG-001",
+                        level: "error",
+                        message: msg.clone(),
+                    }],
+                    error: Some(msg),
+                }
+            }
+        }
+    } else if is_signature_zip(&bytes) {
+        match verify_egov_zip_with_policy(&bytes, policy) {
+            Ok(report) => {
+                let xml_ok = report
                     .sources
                     .iter()
                     .flat_map(|source| &source.signatures)
-                    .all(signature_matches)
-            {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            },
-        );
-    }
-    let signatures =
-        verify_xml_signatures_with_policy(&bytes, policy).map_err(|err| err.to_string())?;
-    let json = serde_json::to_string_pretty(&signatures).map_err(|err| err.to_string())?;
-    println!("{json}");
-    if signatures.is_empty() || !signatures.iter().all(signature_matches) {
-        Ok(ExitCode::FAILURE)
+                    .all(|sig| xml_signature_matches(sig, trust_requested, tsa_requested));
+                let pdf_ok = report.pdf_sources.iter().all(|source| {
+                    source.error.is_none()
+                        && source
+                            .signatures
+                            .iter()
+                            .all(|sig| pdf_report_matches(sig, trust_requested, tsa_requested))
+                });
+                let passed = report.integrity_matches() && xml_ok && pdf_ok;
+                let xml_sig_count: usize = report.sources.iter().map(|s| s.signatures.len()).sum();
+                let pdf_sig_count: usize =
+                    report.pdf_sources.iter().map(|s| s.signatures.len()).sum();
+                let mut issues = Vec::new();
+                if xml_sig_count == 0 && pdf_sig_count == 0 {
+                    issues.push(VerifyIssue {
+                        rule_id: "SORANE-SIG-003",
+                        level: "warning",
+                        message: "No verifiable signature found in ZIP package".into(),
+                    });
+                } else if !report.integrity_matches() {
+                    issues.push(VerifyIssue {
+                        rule_id: "SORANE-SIG-001",
+                        level: "error",
+                        message: "ZIP package signature or embedded PDF integrity check failed"
+                            .into(),
+                    });
+                } else if !xml_ok || !pdf_ok {
+                    issues.push(VerifyIssue {
+                        rule_id: "SORANE-SIG-002",
+                        level: "warning",
+                        message:
+                            "ZIP package signature did not satisfy trust or timestamp requirements"
+                                .into(),
+                    });
+                }
+                let summary = if passed {
+                    format!("ZIP verified ({xml_sig_count} XML + {pdf_sig_count} PDF signature(s))")
+                } else if let Some(first) = issues.first() {
+                    first.message.clone()
+                } else {
+                    "ZIP verification failed".into()
+                };
+                FileVerifyOutcome {
+                    path: path.to_string(),
+                    format: "zip",
+                    passed,
+                    summary,
+                    report_json: serde_json::to_value(&report).ok(),
+                    error: None,
+                    issues,
+                }
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                FileVerifyOutcome {
+                    path: path.to_string(),
+                    format: "zip",
+                    passed: false,
+                    summary: msg.clone(),
+                    report_json: None,
+                    issues: vec![VerifyIssue {
+                        rule_id: "SORANE-SIG-001",
+                        level: "error",
+                        message: msg.clone(),
+                    }],
+                    error: Some(msg),
+                }
+            }
+        }
     } else {
-        Ok(ExitCode::SUCCESS)
+        match verify_xml_signatures_with_policy(&bytes, policy) {
+            Ok(signatures) => {
+                let passed = !signatures.is_empty()
+                    && signatures
+                        .iter()
+                        .all(|sig| xml_signature_matches(sig, trust_requested, tsa_requested));
+                let mut issues = Vec::new();
+                if signatures.is_empty() {
+                    issues.push(VerifyIssue {
+                        rule_id: "SORANE-SIG-003",
+                        level: "warning",
+                        message: "No XML signature found".into(),
+                    });
+                } else {
+                    for (idx, sig) in signatures.iter().enumerate() {
+                        if !sig.integrity_matches() {
+                            issues.push(VerifyIssue {
+                                rule_id: "SORANE-SIG-001",
+                                level: "error",
+                                message: format!(
+                                    "XML signature #{} integrity verification failed",
+                                    idx + 1
+                                ),
+                            });
+                        } else if !xml_signature_matches(sig, trust_requested, tsa_requested) {
+                            issues.push(VerifyIssue {
+                                rule_id: "SORANE-SIG-002",
+                                level: "warning",
+                                message: format!(
+                                    "XML signature #{} did not satisfy certificate trust or timestamp requirements",
+                                    idx + 1
+                                ),
+                            });
+                        }
+                    }
+                }
+                let summary = if passed {
+                    format!("{} XML signature(s) verified", signatures.len())
+                } else if let Some(first) = issues.first() {
+                    first.message.clone()
+                } else {
+                    "XML signature verification failed".into()
+                };
+                FileVerifyOutcome {
+                    path: path.to_string(),
+                    format: "xml",
+                    passed,
+                    summary,
+                    report_json: serde_json::to_value(&signatures).ok(),
+                    error: None,
+                    issues,
+                }
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                FileVerifyOutcome {
+                    path: path.to_string(),
+                    format: "xml",
+                    passed: false,
+                    summary: msg.clone(),
+                    report_json: None,
+                    issues: vec![VerifyIssue {
+                        rule_id: "SORANE-SIG-001",
+                        level: "error",
+                        message: msg.clone(),
+                    }],
+                    error: Some(msg),
+                }
+            }
+        }
     }
+}
+
+fn build_verify_sarif(bin_name: &str, outcomes: &[FileVerifyOutcome]) -> serde_json::Value {
+    let results: Vec<serde_json::Value> = outcomes
+        .iter()
+        .flat_map(|outcome| {
+            outcome.issues.iter().map(|issue| {
+                serde_json::json!({
+                    "ruleId": issue.rule_id,
+                    "level": issue.level,
+                    "message": { "text": issue.message },
+                    "locations": [
+                        {
+                            "physicalLocation": {
+                                "artifactLocation": { "uri": outcome.path }
+                            }
+                        }
+                    ]
+                })
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": bin_name,
+                        "version": env!("CARGO_PKG_VERSION"),
+                        "rules": [
+                            {
+                                "id": "SORANE-SIG-001",
+                                "shortDescription": { "text": "Signature cryptographic or integrity verification failure" },
+                                "defaultConfiguration": { "level": "error" }
+                            },
+                            {
+                                "id": "SORANE-SIG-002",
+                                "shortDescription": { "text": "Certificate trust chain, revocation, or timestamp policy not met" },
+                                "defaultConfiguration": { "level": "warning" }
+                            },
+                            {
+                                "id": "SORANE-SIG-003",
+                                "shortDescription": { "text": "No verifiable electronic signature found" },
+                                "defaultConfiguration": { "level": "warning" }
+                            }
+                        ]
+                    }
+                },
+                "results": results
+            }
+        ]
+    })
 }
 
 fn parse_verification_time(text: &str) -> Result<u64, String> {

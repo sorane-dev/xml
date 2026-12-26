@@ -23,6 +23,7 @@ build_variant() {
 
 build_variant full --features wasm,signature-verification
 build_variant compact --no-default-features --features wasm
+"$repo/crates/sorane-xml/wasm/viewer/build.sh" "$scratch/viewer.html" "$target"
 
 cp "$repo/crates/sorane-xml/wasm/loader.mjs" \
   "$repo/crates/sorane-xml/wasm/loader.d.mts" \
@@ -34,7 +35,7 @@ cat > "$scratch/package.json" <<EOF
 {
   "name": "@sorane/xml",
   "version": "${version:-0.1.0}",
-  "description": "Clean-room general-purpose XML security auditor, format reader, pure-Rust XSLT 1.0 renderer, and XMLDSig verifier compiled to WebAssembly",
+  "description": "Clean-room XML security auditor, format reader (ISO 20022, UBL, e-Gov, e-Tax, MynaPortal, MOJ, JMA), pure-Rust XSLT 1.0 renderer, XMLDSig/PAdES verifier, and offline public-document viewer compiled to WebAssembly",
   "homepage": "https://sorane.dev",
   "repository": {
     "type": "git",
@@ -46,6 +47,9 @@ cat > "$scratch/package.json" <<EOF
     "xxe",
     "security",
     "xmldsig",
+    "egov",
+    "etax",
+    "myna",
     "iso20022",
     "ubl",
     "wasm"
@@ -56,6 +60,7 @@ cat > "$scratch/package.json" <<EOF
   "main": "./loader.mjs",
   "types": "./loader.d.mts",
   "files": [
+    "viewer.html",
     "loader.mjs",
     "loader.d.mts",
     "README.md",
@@ -73,6 +78,7 @@ cat > "$scratch/package.json" <<EOF
       "types": "./loader.d.mts",
       "import": "./loader.mjs"
     },
+    "./viewer.html": "./viewer.html",
     "./full/*": "./full/*",
     "./compact/*": "./compact/*"
   }

@@ -19,7 +19,7 @@ env:
 
 jobs:
   xml-and-viewer:
-    name: XML crates (sorane-xml, sorane-gov-xml), Wasm & Viewer E2E
+    name: sorane-xml crate, Wasm & Viewer E2E
     runs-on: ubuntu-latest
     steps:
       - name: Use Ubuntu archives for browser dependencies
@@ -64,40 +64,21 @@ jobs:
           cargo clippy --locked -p sorane-xml --all-features --all-targets -- -D warnings
           cargo clippy --locked -p sorane-xml --no-default-features --all-targets -- -D warnings
           cargo clippy --locked -p sorane-xml --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-xml --features xslt --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-xml --features zip --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-xml --features jp-gov,jp-trust-anchors --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-gov-xml --all-features --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-gov-xml --no-default-features --all-targets -- -D warnings
+          cargo clippy --locked -p sorane-xml --no-default-features --features xslt,zip --all-targets -- -D warnings
+          cargo clippy --locked -p sorane-xml --no-default-features --features xslt --all-targets -- -D warnings
+          cargo clippy --locked -p sorane-xml --no-default-features --features zip --all-targets -- -D warnings
           RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-xml --no-deps --all-features
           RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-xml --no-deps --no-default-features
-          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-gov-xml --no-deps --all-features
-          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-gov-xml --no-deps --no-default-features
           cargo check --locked -p sorane-xml --target wasm32-unknown-unknown --features wasm --lib
+          cargo check --locked -p sorane-xml --target wasm32-unknown-unknown --features local-viewer --lib
           cargo check --locked -p sorane-xml --target wasm32-unknown-unknown --no-default-features --features wasm --lib
           cargo check --locked -p sorane-xml --target wasm32-unknown-unknown --no-default-features --lib
-          cargo check --locked -p sorane-gov-xml --target wasm32-unknown-unknown --features wasm --lib
-          cargo check --locked -p sorane-gov-xml --target wasm32-unknown-unknown --no-default-features --features wasm --lib
-          cargo check --locked -p sorane-gov-xml --target wasm32-unknown-unknown --no-default-features --lib
           cargo test --locked -p sorane-xml
           cargo test --locked -p sorane-xml --no-default-features
-          cargo test --locked -p sorane-xml --features jp-gov,jp-trust-anchors
+          cargo test --locked -p sorane-xml --no-default-features --features xslt,zip
           cargo test --locked -p sorane-xml --all-features
-          cargo test --locked -p sorane-gov-xml --all-features
-          cargo test --locked -p sorane-gov-xml --no-default-features
           cargo package --locked -p sorane-xml --no-verify
-          xml_dep_ver=$(cargo metadata --locked --no-deps --format-version 1 |
-            jq -er '.packages[] | select(.name == "sorane-gov-xml") | .dependencies[] | select(.name == "sorane-xml") | .req' |
-            sed 's/^\^//')
-          xml_status=$(curl -sS -o /dev/null -w '%{http_code}' -A 'sorane-xml-ci' \
-            "https://crates.io/api/v1/crates/sorane-xml/${xml_dep_ver}" || echo "000")
-          if [[ "$xml_status" == "200" ]]; then
-            cargo package --locked -p sorane-gov-xml --no-verify
-          else
-            echo "::notice::sorane-xml ${xml_dep_ver} is not yet published on crates.io; verifying sorane-gov-xml package file list only"
-            cargo package --locked -p sorane-gov-xml --list >/dev/null
-          fi
-      - name: Build and verify @sorane/xml and @sorane/gov-xml Wasm packages (full and compact)
+      - name: Build and verify @sorane/xml Wasm package (full, compact, and viewer)
         run: |
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
           rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
@@ -110,11 +91,6 @@ jobs:
           scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-xml-wasm"
           node scripts/test-xml-wasm.mjs "$RUNNER_TEMP/sorane-xml-wasm" target/debug/sorane-xml
           node scripts/test-xml-wasm.mjs "$RUNNER_TEMP/sorane-xml-wasm" target/debug/sorane-xml --compact
-          cargo build --locked -p sorane-gov-xml --features cli --bin sorane-gov-xml
-          crates/sorane-gov-xml/wasm/build.sh "$RUNNER_TEMP/sorane-gov-xml-wasm"
-          scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-gov-xml-wasm"
-          node scripts/test-gov-xml-wasm.mjs "$RUNNER_TEMP/sorane-gov-xml-wasm" target/debug/sorane-gov-xml
-          node scripts/test-gov-xml-wasm.mjs "$RUNNER_TEMP/sorane-gov-xml-wasm" target/debug/sorane-gov-xml --compact
       - name: Verify the packaged public document viewer in Chromium
         run: |
           npm ci --ignore-scripts
@@ -127,7 +103,7 @@ jobs:
           node scripts/test-viewer-assemble.mjs
           node scripts/test-viewer-webmcp.mjs
           node scripts/test-generate-sbom.mjs
-          node scripts/test-local-document-viewer.mjs "$RUNNER_TEMP/sorane-gov-xml-wasm/viewer.html"
+          node scripts/test-local-document-viewer.mjs "$RUNNER_TEMP/sorane-xml-wasm/viewer.html"
 
   windows-check:
     name: Windows binary compilation check
@@ -144,11 +120,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: "windows-check"
-      - name: Check sorane-xml and sorane-gov-xml binaries on Windows
+      - name: Check sorane-xml binary on Windows
         shell: bash
         run: |
           cargo check --locked -p sorane-xml --features cli --bin sorane-xml
-          cargo check --locked -p sorane-gov-xml --features cli --bin sorane-gov-xml
 
   release-binary-paths:
     name: Release binary path-leak check
@@ -166,7 +141,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: "release-paths"
-      - name: Build release binaries with path remapping and check for leaks
+      - name: Build release binary with path remapping and check for leaks
         run: |
           scripts/check-binary-paths.sh --self-test
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
@@ -175,7 +150,4 @@ jobs:
           remap="--remap-path-prefix=${HOME}=HOME --remap-path-prefix=${cargo_home}/registry/src=crates.io --remap-path-prefix=${cargo_home}/git/checkouts=git --remap-path-prefix=${rustup_home}=rustup --remap-path-prefix=${repo_dir}=."
           export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }${remap}"
           cargo build --locked --release -p sorane-xml --features cli --bin sorane-xml
-          cargo build --locked --release -p sorane-gov-xml --features cli --bin sorane-gov-xml
-          scripts/check-binary-paths.sh \
-            target/release/sorane-xml \
-            target/release/sorane-gov-xml
+          scripts/check-binary-paths.sh target/release/sorane-xml

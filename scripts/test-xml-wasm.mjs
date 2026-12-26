@@ -37,16 +37,21 @@ console.log(
     `gzip=${fmtKb(gzipSync(wasmBytes).length)}, brotli=${fmtKb(brotliCompressSync(wasmBytes).length)}`,
 );
 
-// Verify no Japanese CA DER certificates or preset IDs are embedded in @sorane/xml.
-const wasmText = wasmBytes.toString("latin1");
-for (const forbidden of [
-  "gpki-jgca-root-2023",
-  "lgpki-organization-r2-2023",
-  "moj-crca-root-2026",
-  "jpki-sign-ca-2023",
-  "d7a5514d93f7d53bd27de2051f8e1ff71ca0ac78facfe46a8bcca4589984ae64",
-]) {
-  assert.ok(!wasmText.includes(forbidden), `unexpected JP CA artifact in sorane_xml_bg.wasm: ${forbidden}`);
+if (compact) {
+  // Compact @sorane/xml (--no-default-features --features wasm) must not embed Japanese CA DERs.
+  const wasmText = wasmBytes.toString("latin1");
+  for (const forbidden of [
+    "gpki-jgca-root-2023",
+    "lgpki-organization-r2-2023",
+    "moj-crca-root-2026",
+    "jpki-sign-ca-2023",
+    "d7a5514d93f7d53bd27de2051f8e1ff71ca0ac78facfe46a8bcca4589984ae64",
+  ]) {
+    assert.ok(!wasmText.includes(forbidden), `unexpected JP CA artifact in compact sorane_xml_bg.wasm: ${forbidden}`);
+  }
+} else {
+  const viewerHtml = readFileSync(resolve(buildDir, "viewer.html"), "utf8");
+  assert.ok(viewerHtml.includes("<title>公文書ビューア</title>"), "viewer.html must be packaged in @sorane/xml");
 }
 
 const {
@@ -66,14 +71,19 @@ const {
   renderXmlWithXslJson,
 } = await import(pathToFileURL(loaderPath).href);
 
-// Default @sorane/xml must NOT register jp-gov-only handlers.
 const formats = JSON.parse(await listFormatsJson({ variant }));
 const formatIds = new Set(formats.map((f) => f.id));
 assert.ok(formatIds.has("iso20022"), "iso20022 should be registered in @sorane/xml");
 assert.ok(formatIds.has("security-advisory-xml"), "security-advisory-xml should be registered");
-assert.ok(!formatIds.has("etax"), "etax must not be registered without jp-gov");
-assert.ok(!formatIds.has("moj-touki"), "moj-touki must not be registered without jp-gov");
-assert.ok(!formatIds.has("egov-official"), "egov-official must not be registered without jp-gov");
+if (compact) {
+  assert.ok(!formatIds.has("etax"), "etax must not be registered in compact variant");
+  assert.ok(!formatIds.has("moj-touki"), "moj-touki must not be registered in compact variant");
+  assert.ok(!formatIds.has("egov-official"), "egov-official must not be registered in compact variant");
+} else {
+  assert.ok(formatIds.has("etax"), "etax should be registered in full @sorane/xml");
+  assert.ok(formatIds.has("moj-touki"), "moj-touki should be registered in full @sorane/xml");
+  assert.ok(formatIds.has("egov-official"), "egov-official should be registered in full @sorane/xml");
+}
 
 // Security audit checks + CLI parity.
 const xxeXml = Buffer.from(

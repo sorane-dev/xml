@@ -130,6 +130,9 @@
               <a id="download-disarm-json" class="button" download="disarm-report.json" hidden>CDRレポート (JSON)</a>
               <a id="download-disarm-sarif" class="button" download="disarm-report.sarif.json" hidden>SARIFを保存</a>
               <a id="download-markdown" class="button" hidden>AI向けMarkdownを保存</a>
+              <button id="run-redact" type="button" class="button" disabled>PII仮名化エクスポート</button>
+              <a id="download-redacted-md" class="button" download="redacted.md" hidden>仮名化Markdownを保存</a>
+              <a id="download-redacted-json" class="button" download="redacted-pii.json" hidden>仮名化レポート (JSON)</a>
             </div>
           </form>
           <div id="disarm-result" class="cdr-result" aria-live="polite"></div>
@@ -188,6 +191,7 @@
               <a id="download-ltv-request" class="button" download="ltv-request.json" hidden>LTV要求 (JSON)</a>
               <button id="build-ltv-bundle" type="button" class="button" disabled hidden>ポータル経由で LTV 証跡バンドルを生成</button>
               <a id="download-ltv-bundle" class="button" download="ltv-evidence-bundle.json" hidden>LTV証跡バンドルを保存</a>
+              <label>LTV証跡バンドルを読み込んで再検証<input id="ltv-bundle-file" type="file" accept=".json,application/json"></label>
               <p id="ltv-status" class="setting-note" aria-live="polite" hidden></p>
             </div>
             <button id="verify" type="button" class="button primary" disabled>この設定で再検証</button>

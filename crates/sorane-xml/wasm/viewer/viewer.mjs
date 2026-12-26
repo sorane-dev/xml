@@ -102,8 +102,11 @@ let diffJsonUrl;
 let diffMdUrl;
 let ltvRequestUrl;
 let ltvBundleUrl;
+let redactedMdUrl;
+let redactedJsonUrl;
 let dragDepth = 0;
 let proxyRevocationEvidence = { crls: [], ocsp: [] };
+let ltvEvidence = { crls: [], ocsp: [], intermediates: [], bundle: null };
 
 function setDetailsStatus(status) {
   const button = $("toggle-details");
@@ -410,6 +413,8 @@ function showPreview(result) {
   const diffTools = $("diff-tools");
   if (cdrTools) cdrTools.hidden = result.kind === "pdf";
   if (runDisarmBtn) runDisarmBtn.disabled = result.kind === "pdf" || !currentFile;
+  const runRedactBtn = $("run-redact");
+  if (runRedactBtn) runRedactBtn.disabled = result.kind !== "xml" || !currentFile;
   if (diffTools) diffTools.hidden = result.kind !== "xml";
   if (result.previewError) {
     message.textContent = `文書を表示できませんでした。 ${result.previewError}`;
@@ -504,16 +509,22 @@ function clearDisarm() {
   if (disarmUrl) URL.revokeObjectURL(disarmUrl);
   if (disarmJsonUrl) URL.revokeObjectURL(disarmJsonUrl);
   if (disarmSarifUrl) URL.revokeObjectURL(disarmSarifUrl);
+  if (redactedMdUrl) URL.revokeObjectURL(redactedMdUrl);
+  if (redactedJsonUrl) URL.revokeObjectURL(redactedJsonUrl);
   disarmUrl = undefined;
   disarmJsonUrl = undefined;
   disarmSarifUrl = undefined;
-  for (const key of ["download-disarmed", "download-disarm-json", "download-disarm-sarif"]) {
+  redactedMdUrl = undefined;
+  redactedJsonUrl = undefined;
+  for (const key of ["download-disarmed", "download-disarm-json", "download-disarm-sarif", "download-redacted-md", "download-redacted-json"]) {
     const node = $(key);
     if (node) {
       node.removeAttribute("href");
       node.hidden = true;
     }
   }
+  const redactBtn = $("run-redact");
+  if (redactBtn) redactBtn.disabled = true;
   const resultNode = $("disarm-result");
   if (resultNode) resultNode.replaceChildren();
 }
@@ -571,6 +582,9 @@ function clearLtv() {
   if (exportBtn) exportBtn.disabled = true;
   const bundleBtn = $("build-ltv-bundle");
   if (bundleBtn) bundleBtn.disabled = true;
+  const bundleInput = $("ltv-bundle-file");
+  if (bundleInput) bundleInput.value = "";
+  ltvEvidence = { crls: [], ocsp: [], intermediates: [], bundle: null };
 }
 
 function clearPreview() {
@@ -686,8 +700,9 @@ async function verificationInput(file, time) {
       budget,
       presetAnchors,
       presetIntermediates,
-      proxyRevocationEvidence.crls,
-      proxyRevocationEvidence.ocsp,
+      proxyRevocationEvidence.crls.concat(ltvEvidence.crls),
+      proxyRevocationEvidence.ocsp.concat(ltvEvidence.ocsp),
+      ltvEvidence.intermediates,
     );
     const tsa = await readTrust(tsaFiles, budget, tsaPresetAnchors, tsaPresetIntermediates);
     if (requireRevocation && !signer) {
@@ -884,7 +899,7 @@ async function tryResolveCatalogStylesheet(docEntry) {
     const artifact = await xslCatalogClient.resolveForMetadata({
       rootTag: docEntry.summary?.root_element || "",
       namespace: docEntry.summary?.namespace || "",
-      formId: docEntry.format_id || docEntry.doc_kind || "",
+      formId: docEntry.summary?.format_id || docEntry.format_id || docEntry.doc_kind || "",
       stylesheetHref: docEntry.summary?.stylesheet_href || "",
     });
     if (!artifact || currentFile !== fileAtStart) return;
@@ -1408,6 +1423,89 @@ $("build-ltv-bundle")?.addEventListener("click", async () => {
     }
   } finally {
     if (btn) btn.disabled = !currentFile;
+  }
+});
+
+$("ltv-bundle-file")?.addEventListener("change", async (event) => {
+  const file = event.target?.files?.[0];
+  const statusEl = $("ltv-status");
+  if (!file || !currentFile) return;
+  if (statusEl) {
+    statusEl.textContent = "LTV証跡バンドルを検証しています…";
+    statusEl.hidden = false;
+  }
+  try {
+    const raw = await file.text();
+    const bundle = JSON.parse(raw);
+    if (bundle?.version !== 1 || typeof bundle?.document_sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(bundle.document_sha256)) {
+      throw new Error("LTV証跡バンドルの形式が不正です（version: 1 および 64 桁の document_sha256 が必要）。");
+    }
+    const expectedSha = currentSha256 || (await buildLtvUpgradeRequest()).document_sha256;
+    if (bundle.document_sha256.toLowerCase() !== expectedSha.toLowerCase()) {
+      ltvEvidence = { crls: [], ocsp: [], intermediates: [], bundle: null };
+      if (statusEl) {
+        statusEl.textContent = "LTV証跡バンドルの SHA-256 が現在の文書と一致しません（別文書または改ざんの可能性があります）。";
+      }
+      return;
+    }
+    const decodeList = (arr) => (Array.isArray(arr) ? arr.slice(0, 32).map((b64) => fromBase64(String(b64).replace(/\s+/g, ""))) : []);
+    const crls = decodeList(bundle.crls_base64);
+    const ocsp = decodeList(bundle.ocsp_responses_base64);
+    const intermediates = decodeList(bundle.intermediates_base64);
+    const tsaCount = Array.isArray(bundle.tsa_responses_base64) ? bundle.tsa_responses_base64.length : 0;
+    ltvEvidence = { crls, ocsp, intermediates, bundle };
+    if (statusEl) {
+      statusEl.textContent = `LTV証跡バンドルの SHA-256 結合を確認しました（TSA ${tsaCount} 件 / CRL ${crls.length} 件 / OCSP ${ocsp.length} 件 / 中間CA ${intermediates.length} 件）。`;
+    }
+    if (currentFile) verify();
+  } catch (error) {
+    ltvEvidence = { crls: [], ocsp: [], intermediates: [], bundle: null };
+    if (statusEl) {
+      statusEl.textContent = `LTV証跡バンドルの読み込みに失敗しました: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+});
+
+$("run-redact")?.addEventListener("click", async () => {
+  if (!currentFile || currentKind !== "xml") return;
+  const btn = $("run-redact");
+  const container = $("disarm-result");
+  if (btn) btn.disabled = true;
+  if (container) container.replaceChildren(element("p", "PII 仮名化を実行しています…", "message"));
+  try {
+    const bytes = new Uint8Array(await currentFile.arrayBuffer());
+    const res = await runAuxWorkerTask(
+      { mode: "redact_document", bytes, redactionMode: "pseudonymize" },
+      [bytes.buffer],
+    );
+    if (res.redactError) throw new Error(res.redactError);
+    if (redactedMdUrl) URL.revokeObjectURL(redactedMdUrl);
+    if (redactedJsonUrl) URL.revokeObjectURL(redactedJsonUrl);
+    const stem = (currentFile.name || "document").replace(/\.[^.]+$/, "") || "document";
+    redactedMdUrl = URL.createObjectURL(new Blob([res.redacted?.markdown || ""], { type: "text/markdown;charset=utf-8" }));
+    redactedJsonUrl = URL.createObjectURL(new Blob([JSON.stringify(res.redacted, null, 2)], { type: "application/json" }));
+    const mdLink = $("download-redacted-md");
+    if (mdLink) {
+      mdLink.href = redactedMdUrl;
+      mdLink.download = `${stem}-redacted.md`;
+      mdLink.hidden = false;
+    }
+    const jsonLink = $("download-redacted-json");
+    if (jsonLink) {
+      jsonLink.href = redactedJsonUrl;
+      jsonLink.download = `${stem}-redacted-pii.json`;
+      jsonLink.hidden = false;
+    }
+    const findingCount = res.redacted?.pii_report?.total_findings ?? res.redacted?.finding_count ?? 0;
+    if (container) {
+      container.replaceChildren(element("p", `PII 仮名化が完了しました（検出 ${fmt.format(findingCount)} 件）。`, "info-note"));
+    }
+  } catch (error) {
+    if (container) {
+      container.replaceChildren(element("p", `PII 仮名化に失敗しました: ${error instanceof Error ? error.message : String(error)}`, "alert"));
+    }
+  } finally {
+    if (btn) btn.disabled = !currentFile || currentKind !== "xml";
   }
 });
 

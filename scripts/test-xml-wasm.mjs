@@ -69,6 +69,11 @@ const {
   validateViewJson,
   matchViewsJson,
   renderXmlWithXslJson,
+  extractFontCoverageXmlJson,
+  extractFontCoverageHtmlJson,
+  redactDocumentJson,
+  diffXmlJson,
+  buildLtvUpgradeRequestJson,
 } = await import(pathToFileURL(loaderPath).href);
 
 const formats = JSON.parse(await listFormatsJson({ variant }));
@@ -80,9 +85,19 @@ if (compact) {
   assert.ok(!formatIds.has("moj-touki"), "moj-touki must not be registered in compact variant");
   assert.ok(!formatIds.has("egov-official"), "egov-official must not be registered in compact variant");
 } else {
-  assert.ok(formatIds.has("etax"), "etax should be registered in full @sorane/xml");
-  assert.ok(formatIds.has("moj-touki"), "moj-touki should be registered in full @sorane/xml");
-  assert.ok(formatIds.has("egov-official"), "egov-official should be registered in full @sorane/xml");
+  for (const id of [
+    "etax",
+    "moj-touki",
+    "egov-official",
+    "tax-cert-poa",
+    "political-funds",
+    "vehicle-inspection",
+    "estat-sdmx",
+    "jp-social-insurance",
+    "fhir-document",
+  ]) {
+    assert.ok(formatIds.has(id), `${id} should be registered in full @sorane/xml`);
+  }
 }
 
 // Security audit checks + CLI parity.
@@ -167,6 +182,53 @@ if (compact) {
 </xsl:stylesheet>`;
   const rendered = JSON.parse(await renderXmlWithXslJson(orderXml, xsl, { variant }));
   assert.ok(rendered.html.includes("12500"));
+
+  const embedSdk = await import(pathToFileURL(resolve(buildDir, "embed-sdk.mjs")).href);
+  assert.equal(embedSdk.EMBED_PROTOCOL_VERSION, 1);
+  assert.equal(typeof embedSdk.createEmbeddedViewer, "function");
+  assert.equal(
+    embedSdk.normalizeTargetOrigin("https://portal.example.go.jp/path"),
+    "https://portal.example.go.jp",
+  );
 }
+
+// New v0.14 WASM APIs (available in both full and compact variants).
+const makeValidMyNumber = (prefix11) => {
+  let sum = 0;
+  for (let n = 1; n <= 11; n++) {
+    const p = Number(prefix11[11 - n]);
+    const q = n <= 6 ? n + 1 : n - 5;
+    sum += p * q;
+  }
+  const rem = sum % 11;
+  return `${prefix11}${rem <= 1 ? 0 : 11 - rem}`;
+};
+const validMyNumber = makeValidMyNumber("12345678901");
+const ivsXml = Buffer.from(
+  `<?xml version="1.0" encoding="UTF-8"?><Notice><Name>渡邊\u{E0101}</Name><MyNumber>${validMyNumber}</MyNumber><Email>taro@example.go.jp</Email><Amount>10000</Amount></Notice>`,
+  "utf8",
+);
+const xmlCov = JSON.parse(await extractFontCoverageXmlJson(ivsXml, { variant }));
+assert.ok(xmlCov.total_chars > 0);
+assert.ok(xmlCov.unique_variation_sequences.includes("908A-E0101"));
+
+const htmlCov = JSON.parse(await extractFontCoverageHtmlJson("<p>渡邊\u{E0101}</p>", { variant }));
+assert.ok(htmlCov.unique_variation_sequences.includes("908A-E0101"));
+
+const redacted = JSON.parse(await redactDocumentJson(ivsXml, { variant, mode: "pseudonymize" }));
+assert.ok(redacted.markdown.includes("[MYNUMBER_1]"));
+assert.ok(redacted.markdown.includes("[EMAIL_1]"));
+assert.ok(!redacted.markdown.includes(validMyNumber));
+
+const afterXml = Buffer.from(
+  `<?xml version="1.0" encoding="UTF-8"?><Notice><Name>渡邊\u{E0101}</Name><MyNumber>${validMyNumber}</MyNumber><Email>taro@example.go.jp</Email><Amount>20000</Amount><Note>追加</Note></Notice>`,
+  "utf8",
+);
+const diff = JSON.parse(await diffXmlJson(ivsXml, afterXml, { variant }));
+assert.ok(diff.total_changes >= 2);
+
+const ltvReq = JSON.parse(await buildLtvUpgradeRequestJson(ivsXml, { variant }));
+assert.match(ltvReq.document_sha256, /^[0-9a-f]{64}$/);
+assert.ok(typeof ltvReq.document_tsq_der_base64 === "string" && ltvReq.document_tsq_der_base64.length > 0);
 
 console.log(`[${variant}] @sorane/xml checks passed.`);

@@ -49,7 +49,24 @@ pub struct LtvEvidenceBundle {
     pub intermediates_base64: Vec<String>,
 }
 
+const MAX_LTV_BUNDLE_ITEMS_PER_TYPE: usize = 32;
+const MAX_LTV_BUNDLE_BYTES_PER_TYPE: usize = 16 * 1024 * 1024;
+
 impl LtvEvidenceBundle {
+    /// Parse and validate an [`LtvEvidenceBundle`] from raw JSON bytes (`version == 1`).
+    pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, GovXmlError> {
+        let bundle: Self = serde_json::from_slice(bytes).map_err(|err| {
+            GovXmlError::CertificateValidation(format!("invalid LTV evidence bundle JSON: {err}"))
+        })?;
+        if bundle.version != 1 {
+            return Err(GovXmlError::CertificateValidation(format!(
+                "unsupported LTV evidence bundle version: {}",
+                bundle.version
+            )));
+        }
+        Ok(bundle)
+    }
+
     /// Verify that `document_bytes` matches this bundle's cryptographic `document_sha256` binding.
     pub fn verify_document_binding(&self, document_bytes: &[u8]) -> bool {
         self.version == 1
@@ -57,6 +74,60 @@ impl LtvEvidenceBundle {
                 .document_sha256
                 .eq_ignore_ascii_case(&sha256_hex(document_bytes))
     }
+
+    /// Decode Base64-encoded X.509 CRL DER blobs from this bundle.
+    pub fn decoded_crls(&self) -> Result<Vec<Vec<u8>>, GovXmlError> {
+        decode_base64_der_list(&self.crls_base64, "CRL")
+    }
+
+    /// Decode Base64-encoded RFC 6960 OCSP response DER blobs from this bundle.
+    pub fn decoded_ocsp_responses(&self) -> Result<Vec<Vec<u8>>, GovXmlError> {
+        decode_base64_der_list(&self.ocsp_responses_base64, "OCSP response")
+    }
+
+    /// Decode Base64-encoded X.509 intermediate CA DER blobs from this bundle.
+    pub fn decoded_intermediates(&self) -> Result<Vec<Vec<u8>>, GovXmlError> {
+        decode_base64_der_list(&self.intermediates_base64, "intermediate certificate")
+    }
+
+    /// Decode Base64-encoded RFC 3161 `TimeStampResp` DER blobs from this bundle.
+    pub fn decoded_tsa_responses(&self) -> Result<Vec<Vec<u8>>, GovXmlError> {
+        decode_base64_der_list(&self.tsa_responses_base64, "TSA response")
+    }
+}
+
+fn decode_base64_der_list(items: &[String], label: &str) -> Result<Vec<Vec<u8>>, GovXmlError> {
+    if items.len() > MAX_LTV_BUNDLE_ITEMS_PER_TYPE {
+        return Err(GovXmlError::SizeLimit(format!(
+            "LTV bundle contains too many {label} entries ({} > {MAX_LTV_BUNDLE_ITEMS_PER_TYPE})",
+            items.len()
+        )));
+    }
+    let mut out = Vec::with_capacity(items.len());
+    let mut total_bytes = 0usize;
+    for (idx, item) in items.iter().enumerate() {
+        let clean: String = item.chars().filter(|c| !c.is_whitespace()).collect();
+        if clean.is_empty() {
+            return Err(GovXmlError::CertificateValidation(format!(
+                "LTV bundle {label} entry #{idx} is empty"
+            )));
+        }
+        let der = decode_standard_base64(&clean).ok_or_else(|| {
+            GovXmlError::CertificateValidation(format!(
+                "LTV bundle {label} entry #{idx} is not valid Base64"
+            ))
+        })?;
+        total_bytes = total_bytes
+            .checked_add(der.len())
+            .filter(|&n| n <= MAX_LTV_BUNDLE_BYTES_PER_TYPE)
+            .ok_or_else(|| {
+                GovXmlError::SizeLimit(format!(
+                    "LTV bundle {label} entries exceed {MAX_LTV_BUNDLE_BYTES_PER_TYPE} bytes"
+                ))
+            })?;
+        out.push(der);
+    }
+    Ok(out)
 }
 
 /// Build a minimal DER-encoded RFC 3161 `TimeStampReq` (v1, SHA-256 `2.16.840.1.101.3.4.2.1`,

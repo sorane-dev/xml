@@ -16,6 +16,11 @@ All notable changes to `sorane-xml`, `@sorane/xml`, and the public document view
   - Wired 2-document Semantic XML Diff UI (`#diff-tools`, JSON/Markdown export), signed XSL / `xml_view` catalog auto-completion, and zero-upload LTV request / portal LTV evidence bundle UI (`#ltv-upgrade-box`) in the standalone viewer via isolated Web Worker modes (`diff`, `render_with_xsl`, `ltv_request`, `redact_document`).
   - Extracted shared client-side PII redaction/pseudonymization into `crates/sorane-xml/wasm/viewer/modules/pii.mjs`, added optional `redact_pii` (`none` | `mask` | `pseudonymize`) to WebMCP `get_document_markdown` and `query_document_fields`, and added `get_font_coverage` and `get_ltv_upgrade_request` (9 WebMCP tools total).
   - Expanded Node unit/Worker/WebMCP tests (`scripts/test-viewer-webmcp.mjs`) and Chromium Playwright E2E tests (`scripts/test-local-document-viewer.mjs`) covering PII masking/restore, full-document Bunsen Mincho unification, IVS metadata, 2-document diff, zero-upload LTV TSQ export, and live WebMCP invocation.
+- **LTV Bundle Re-Verification, PII Export UI, Catalog Builder & Hosted Strict-CSP E2E**:
+  - Added `LtvEvidenceBundle::from_json_bytes` and bounded Base64 DER decoding helpers (`decoded_crls`, `decoded_ocsp_responses`, `decoded_intermediates`, `decoded_tsa_responses`), CLI `sorane-xml verify --ltv-bundle <bundle.json>`, and viewer offline LTV evidence bundle loading (`#ltv-bundle-file`) with SHA-256 binding verification and intermediate CA injection in `modules/trust.mjs`.
+  - Added viewer **PII仮名化エクスポート** UI (`#run-redact`) for downloading pseudonymized Markdown (`.md`) and JSON reports via the `redact_document` Worker mode, plus `summary.format_id` lookup for signed XSL catalog resolution.
+  - Added `scripts/build-xsl-catalog.mjs` to generate deterministic SHA-384 SRI manifests for `.xsl`/`.xslt` (with optional `.meta.json` sidecars) and `xml_view` v2 JSON definitions.
+  - Expanded `scripts/test-xml-wasm.mjs` (`full` & `compact` coverage for IVS/font coverage, PII redaction, diff, LTV request, new 6 JP gov format IDs, and `./embed-sdk`), and added hosted Strict-CSP Playwright E2E (`scripts/test-hosted-viewer-strict.mjs`) to `.github/workflows/ci.yml`.
 
 ## 0.13.0 (2026-12-26)
 

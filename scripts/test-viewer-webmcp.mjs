@@ -160,7 +160,7 @@ async function testWorkerDispatch() {
     JSON.stringify({
       document_sha256: "a".repeat(64),
       document_tsq_der_base64: "MAw=",
-      certificates_sha256: [],
+      certificate_sha256s: [],
     });
   wasmBindgen.redact_document_json = (_bytes, redactionMode) =>
     JSON.stringify({
@@ -331,6 +331,7 @@ async function testViewerWebMcp() {
     "diff-tools", "diff-target-file", "run-diff", "download-diff-json",
     "download-diff-md", "diff-result", "ltv-upgrade-box", "export-ltv-request",
     "download-ltv-request", "build-ltv-bundle", "download-ltv-bundle", "ltv-status",
+    "ltv-bundle-file", "run-redact", "download-redacted-md", "download-redacted-json",
     "unify-bunsen-font", "local-font-file", "redact-pii-preview",
   ];
   for (const id of ids) {
@@ -382,7 +383,7 @@ async function testViewerWebMcp() {
               ltvRequest: {
                 document_sha256: "b".repeat(64),
                 document_tsq_der_base64: "MAw=",
-                certificates_sha256: [],
+                certificate_sha256s: [],
               },
             },
           });

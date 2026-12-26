@@ -25,15 +25,23 @@ export function trustFiles(id) {
   return Array.from($(id).querySelectorAll('input[type="file"]'), (input) => Array.from(input.files));
 }
 
-export async function readTrust(groups, budget, anchors = [], intermediates = [], extraCrls = [], extraOcsp = []) {
-  const hasExtra = extraCrls.length > 0 || extraOcsp.length > 0;
+export async function readTrust(
+  groups,
+  budget,
+  anchors = [],
+  intermediates = [],
+  extraCrls = [],
+  extraOcsp = [],
+  extraIntermediates = [],
+) {
+  const hasExtra = extraCrls.length > 0 || extraOcsp.length > 0 || extraIntermediates.length > 0;
   if (anchors.length === 0 && intermediates.length === 0 && !hasExtra && groups.every((files) => files.length === 0)) return undefined;
   if (anchors.length + groups[0].length === 0) throw new Error("信頼設定には信頼アンカーが必要です。");
   const result = [];
   for (const [index, files] of groups.entries()) {
     const presetItems = index === 0 ? anchors : index === 1 ? intermediates : [];
     const group = presetItems.map((entry) => fromBase64(entry.der));
-    const extraRaw = index === 2 ? extraCrls : index === 3 ? extraOcsp : [];
+    const extraRaw = index === 1 ? extraIntermediates : index === 2 ? extraCrls : index === 3 ? extraOcsp : [];
     for (const raw of extraRaw) group.push(raw.slice());
     if (files.length + group.length > 32) throw new Error("信頼設定のファイルは各項目32件までです。");
     for (const der of group) budget.remaining -= der.length;

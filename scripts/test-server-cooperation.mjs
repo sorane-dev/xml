@@ -317,4 +317,54 @@ function sha256Hex(buf) {
   assert.equal(badRes.status, 422);
 }
 
+// 6. Signed XSL / xml_view catalog manifest builder
+{
+  const { mkdtemp, readFile, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { buildXslCatalogManifest } = await import("./build-xsl-catalog.mjs");
+
+  const dir = await mkdtemp(join(tmpdir(), "sorane-xsl-catalog-"));
+  try {
+    const xslBody = '<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform"/>';
+    const viewBody = JSON.stringify({
+      version: 2,
+      id: "municipal-grant",
+      title: "補助金決定通知書",
+      root: { name: "GrantNotice", namespace: "https://example.go.jp/grant" },
+      entries: [],
+    });
+    await writeFile(join(dir, "sample.xsl"), xslBody, "utf8");
+    await writeFile(
+      join(dir, "sample.meta.json"),
+      JSON.stringify({ id: "sample-form", label: "サンプル様式", root_tag: "SampleDoc", form_id: "FORM-01" }),
+      "utf8",
+    );
+    await writeFile(join(dir, "grant.json"), viewBody, "utf8");
+
+    const manifest = await buildXslCatalogManifest({ dir, baseUrl: "/api/xsl-catalog" });
+    assert.equal(manifest.version, 1);
+    assert.equal(manifest.entries.length, 2);
+    const client = createXslCatalogClient({
+      catalogUrl: "/api/xsl-catalog/manifest.json",
+      baseHref: "https://portal.example.go.jp/",
+      fetcher: async (url) => {
+        if (url.endsWith("/manifest.json")) {
+          return new Response(JSON.stringify(manifest), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+        const name = url.split("/").pop();
+        return new Response(await readFile(join(dir, name)), { status: 200 });
+      },
+    });
+    const xslHit = await client.resolveForMetadata({ rootTag: "SampleDoc" });
+    assert.equal(xslHit.kind, "xsl");
+    assert.equal(xslHit.label, "サンプル様式");
+    const viewHit = await client.resolveForMetadata({ rootTag: "GrantNotice", namespace: "https://example.go.jp/grant" });
+    assert.equal(viewHit.kind, "xml_view");
+    assert.equal(viewHit.id, "municipal-grant");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 console.log("All browser-server cooperation, font provider, Embeddable SDK, and two-lane ingestion tests passed.");

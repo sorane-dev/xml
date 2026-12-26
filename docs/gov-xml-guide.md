@@ -363,10 +363,10 @@ Open **詳細** (highlighted in green when signatures validate, **問題点の�
 
 - **Signature Verification & Trust Settings**: Distinguishes digest and signature matches from signer trust, timestamps, and signed coverage. The default preset (`jp-public-documents`) bundles GPKI and LGPKI anchors/intermediates, alongside opt-in MOJ Commercial Registration CA and JPKI presets. [GPKI fingerprints](https://www.gpki.go.jp/selfcert/finger_print.html) · [LGPKI certificates](https://www.lgpki.go.jp/CAInfo/install.htm) · [MOJ Commercial Registration CA](https://crca1.moj.go.jp/toukikan.html) · [JPKI signing CA](https://www.jpki.go.jp/ca/ca_rules3.html)
 - **Static Security Audit Card**: Runs `audit_xml_security_json` on every opened XML/ZIP file, displaying any XXE, XInclude, XSLT, encoding, XSW, or ZIP findings and including `security_audit` and `sha256` in **JSONを保存**.
-- **CDR & AI Export (`無害化（CDR）・AI連携`)**: Runs client-side CDR inside a Web Worker across `gov_document`, `strict`, or `ai_ingest` profiles, exporting the reconstructed file, CDR JSON manifest, SARIF 2.1.0 report, and AI-readable Markdown (`.md`).
+- **CDR, PII Export & AI (`無害化（CDR）・AI連携`)**: Runs client-side CDR inside a Web Worker across `gov_document`, `strict`, or `ai_ingest` profiles (exporting reconstructed file, CDR JSON manifest, SARIF 2.1.0, and AI-readable Markdown), and provides **PII仮名化エクスポート** to download pseudonymized Markdown (`.md`) and PII finding reports (`.json`).
 - **Semantic XML Diff (`XML 差分比較（セマンティック Diff）`)**: Compares the currently opened XML against a second local XML file inside an isolated Web Worker, rendering added/removed/changed rows and exporting JSON/Markdown diff reports.
-- **Signed XSL / `xml_view` Catalog Auto-Completion**: When hosted with `--xsl-catalog`, automatically resolves SHA-384 verified stylesheets or declarative `xml_view` definitions for structured XML documents without sending document bytes to the server.
-- **Zero-Upload LTV Request & Evidence Bundle**: Generates hash-only RFC 3161 `TimeStampReq` (TSQ) requests (`ltv-request.json`) directly in the browser, and upgrades to portable LTV evidence bundles via portal `--tsa-proxy` / `--revocation-proxy` endpoints when configured.
+- **Signed XSL / `xml_view` Catalog Auto-Completion**: When hosted with `--xsl-catalog`, automatically resolves SHA-384 verified stylesheets or declarative `xml_view` definitions for structured XML documents without sending document bytes to the server. Generate manifests deterministically with `node scripts/build-xsl-catalog.mjs <dir> --out manifest.json`.
+- **Zero-Upload LTV Request, Bundle Export & Offline Re-Verification**: Generates hash-only RFC 3161 `TimeStampReq` (TSQ) requests (`ltv-request.json`), upgrades to portable LTV evidence bundles via portal `--tsa-proxy` / `--revocation-proxy` endpoints, and re-verifies saved `ltv-evidence-bundle.json` files offline against the original document SHA-256 (also supported via `sorane-xml verify --ltv-bundle <bundle.json>`).
 
 ### WebMCP Browser Agent Tools
 
@@ -390,6 +390,7 @@ Content-returning tools (`get_document_markdown`, `query_document_fields`) wrap 
 npm ci --ignore-scripts
 npx playwright install chromium
 node scripts/test-local-document-viewer.mjs
+node scripts/test-hosted-viewer-strict.mjs target/viewer-strict 4173
 node scripts/test-viewer-webmcp.mjs
 ```
 

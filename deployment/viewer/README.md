@@ -16,4 +16,10 @@ The preparation step reads `target/viewer-strict/` and replaces only `target/clo
 
 ## Publish and verify
 
-Review the route and current Worker version, then repeat the dry run command without `--dry-run`. Confirm both short URLs land on `/viewer/`. Compare the decoded HTTP bodies to the approved checksums, check the page and worker policies separately and open a synthetic sample document. Keep the active Worker version and checksums with the release record. Restore a previously verified Worker version if a later update fails.
+Review the route and current Worker version, then repeat the dry run command without `--dry-run`. Check both short URLs, the decoded files and the response policies against the approved release.
+
+```sh
+node deployment/viewer/verify.mjs "https://${VIEWER_HOST}" "${APPROVED_SUMS_SHA256}"
+```
+
+Open a synthetic sample document in a browser. Keep the active Worker version and checksums with the release record. Restore a previously verified Worker version if a later update fails.

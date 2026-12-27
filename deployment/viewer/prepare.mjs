@@ -46,7 +46,7 @@ export function readBundle(source, expected) {
   return files;
 }
 
-export function headers(origin) {
+export function policies(origin) {
   const url = new URL(origin);
   assert.equal(url.origin, origin, "Expected a canonical origin without a path");
   assert.ok(/^https:\/\/[a-z0-9.-]+$/.test(origin) || /^http:\/\/127\.0\.0\.1:\d+$/.test(origin));
@@ -57,6 +57,11 @@ export function headers(origin) {
     "img-src data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
   const worker = `default-src 'none'; script-src ${base}sorane_xml.js 'wasm-unsafe-eval'; ` +
     `connect-src ${base}sorane_xml_bg.wasm; worker-src 'none'; base-uri 'none'`;
+  return { page, worker };
+}
+
+export function headers(origin) {
+  const { page, worker } = policies(origin);
   return `/viewer/*
   ! Access-Control-Allow-Origin
   Strict-Transport-Security: max-age=63072000; includeSubDomains

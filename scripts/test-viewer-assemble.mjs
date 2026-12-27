@@ -8,7 +8,8 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { headers, prepare, readBundle } from "../deployment/viewer/prepare.mjs";
+import { headers, policies, prepare, readBundle } from "../deployment/viewer/prepare.mjs";
+import { verify } from "../deployment/viewer/verify.mjs";
 import fallback from "../deployment/viewer/fallback.mjs";
 
 const repoRoot = resolve(new URL("..", import.meta.url).pathname);
@@ -149,6 +150,33 @@ try {
   assert.throws(() => readBundle(defaults, "0".repeat(64)), /Unapproved/);
   const portalPin = await pin(strictDir);
   assert.throws(() => readBundle(strictDir, portalPin), /Unexpected integration/);
+  const responseFor = async (url, options) => {
+    assert.equal(options.redirect, "manual");
+    assert.equal(options.credentials, "omit");
+    assert.equal(new URL(url).origin, origin);
+    const path = new URL(url).pathname;
+    if (!path.startsWith("/viewer/")) return fallback.fetch(new Request(url));
+    const name = path.slice("/viewer/".length) || "index.html";
+    const { page, worker } = policies(origin);
+    const responseHeaders = new Headers({
+      "referrer-policy": "no-referrer", "x-content-type-options": "nosniff",
+      "cross-origin-resource-policy": "same-origin", "cross-origin-opener-policy": "same-origin",
+      "x-frame-options": "DENY", "cache-control": "no-transform, no-cache",
+    });
+    if (name.endsWith(".wasm")) responseHeaders.set("content-type", "application/wasm");
+    if (name.endsWith("js")) responseHeaders.set("content-type", "text/javascript");
+    if (name === "index.html") responseHeaders.set("content-security-policy", page);
+    if (name === "worker.js") responseHeaders.set("content-security-policy", worker);
+    return new Response(await readFile(join(staged, "viewer", name)), { headers: responseHeaders });
+  };
+  assert.equal(await verify(defaults, origin, approved, responseFor), 10);
+  await assert.rejects(verify(defaults, origin, approved, async (...args) => {
+    const response = await responseFor(...args);
+    if (args[0].endsWith("worker.js")) response.headers.delete("content-security-policy");
+    return response;
+  }), /worker\.js/);
+  await writeFile(join(staged, "viewer", "viewer.css"), "stale");
+  await assert.rejects(verify(defaults, origin, approved, responseFor), /Content differs/);
   await writeFile(join(defaults, "worker.js"), "changed");
   assert.throws(() => prepare(defaults, staged, origin, approved), /checksums differ/);
   assert.notEqual(await readFile(join(staged, "viewer", "worker.js"), "utf8"), "changed");

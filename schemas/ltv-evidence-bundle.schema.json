@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sorane.dev/schemas/ltv-evidence-bundle.schema.json",
+  "title": "sorane-xml Zero-Upload LTV Request & Evidence Bundle",
+  "description": "JSON Schema covering hash-only LTV upgrade requests (LtvUpgradeRequest) and self-contained offline LTV evidence bundles (LtvEvidenceBundle v1).",
+  "oneOf": [
+    { "$ref": "#/$defs/ltvUpgradeRequest" },
+    { "$ref": "#/$defs/ltvEvidenceBundle" }
+  ],
+  "$defs": {
+    "sha256Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "base64Der": {
+      "type": "string",
+      "minLength": 4,
+      "pattern": "^[A-Za-z0-9+/=\\r\\n]+$"
+    },
+    "ltvUpgradeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "document_sha256",
+        "certificate_sha256s",
+        "signature_value_sha256s",
+        "document_tsq_der_base64"
+      ],
+      "properties": {
+        "document_sha256": { "$ref": "#/$defs/sha256Hex" },
+        "certificate_sha256s": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/sha256Hex" }
+        },
+        "signature_value_sha256s": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/sha256Hex" }
+        },
+        "document_tsq_der_base64": { "$ref": "#/$defs/base64Der" }
+      }
+    },
+    "ltvEvidenceBundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "document_sha256",
+        "assembled_at_unix",
+        "tsa_id",
+        "tsa_responses_base64",
+        "crls_base64",
+        "ocsp_responses_base64",
+        "intermediates_base64"
+      ],
+      "properties": {
+        "version": { "type": "integer", "const": 1 },
+        "document_sha256": { "$ref": "#/$defs/sha256Hex" },
+        "assembled_at_unix": { "type": "integer", "minimum": 0 },
+        "tsa_id": { "type": ["string", "null"] },
+        "tsa_responses_base64": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/base64Der" }
+        },
+        "crls_base64": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/base64Der" }
+        },
+        "ocsp_responses_base64": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/base64Der" }
+        },
+        "intermediates_base64": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/base64Der" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sorane.dev/schemas/cdr-disarm-report.schema.json",
+  "title": "sorane-xml CDR DisarmReport",
+  "description": "Cryptographically bound Content Disarm and Reconstruction (CDR) report emitted by sorane-xml disarm.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "profile",
+    "engine_version",
+    "input_bytes",
+    "output_bytes",
+    "input_sha256",
+    "output_sha256",
+    "input_audit",
+    "output_safe",
+    "signature_present",
+    "signature_invalidated",
+    "stripped_count",
+    "rewritten_count"
+  ],
+  "properties": {
+    "profile": {
+      "type": "string",
+      "enum": ["strict", "gov_document", "ai_ingest"]
+    },
+    "engine_version": { "type": "string", "minLength": 1 },
+    "input_bytes": { "type": "integer", "minimum": 0 },
+    "output_bytes": { "type": "integer", "minimum": 0 },
+    "input_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "output_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "input_audit": { "$ref": "#/$defs/xmlSecurityAuditReport" },
+    "output_safe": { "type": "boolean" },
+    "signature_present": { "type": "boolean" },
+    "signature_invalidated": { "type": "boolean" },
+    "actions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/disarmAction" }
+    },
+    "stripped_count": { "type": "integer", "minimum": 0 },
+    "rewritten_count": { "type": "integer", "minimum": 0 },
+    "blocked_entries": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "disarmAction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "rule_id", "detail"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["stripped", "rewritten", "blocked", "normalized"]
+        },
+        "rule_id": { "type": "string", "minLength": 1 },
+        "location": { "type": "string" },
+        "detail": { "type": "string" }
+      }
+    },
+    "securityFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "doctype_external_system",
+            "doctype_internal_subset",
+            "external_entity_declaration",
+            "parameter_entity_declaration",
+            "entity_expansion_risk",
+            "x_include_directive",
+            "external_schema_location",
+            "external_stylesheet_pi",
+            "xslt_external_document",
+            "xslt_script_extension",
+            "duplicate_id_attribute",
+            "signature_wrapping_risk",
+            "unsafe_xml_encoding",
+            "input_size_limit_exceeded",
+            "malformed_xml",
+            "zip_entry_unsafe_path",
+            "zip_bomb_risk"
+          ]
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "critical"]
+        },
+        "message": { "type": "string" },
+        "location": { "type": "string" },
+        "snippet": { "type": "string" }
+      }
+    },
+    "xmlSecurityAuditReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["safe", "blocked_by_strict_parser", "input_bytes", "findings"],
+      "properties": {
+        "safe": { "type": "boolean" },
+        "blocked_by_strict_parser": { "type": "boolean" },
+        "input_bytes": { "type": "integer", "minimum": 0 },
+        "detected_encoding": { "type": "string" },
+        "findings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/securityFinding" }
+        }
+      }
+    }
+  }
+}

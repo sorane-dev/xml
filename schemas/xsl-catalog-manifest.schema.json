@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sorane.dev/schemas/xsl-catalog-manifest.schema.json",
+  "title": "sorane-xml Signed XSL & xml_view Catalog Manifest",
+  "description": "Same-origin SHA-384 SRI catalog manifest consumed by viewer-strict (--xsl-catalog) and emitted by build-xsl-catalog.mjs / @sorane/core emitXslCatalog.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "entries"],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "entries": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/catalogEntry" }
+    }
+  },
+  "$defs": {
+    "catalogEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "label", "url", "sha384"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["xsl", "xml_view"] },
+        "label": { "type": "string", "minLength": 1 },
+        "url": {
+          "type": "string",
+          "pattern": "^/(?!/)"
+        },
+        "sha384": {
+          "type": "string",
+          "pattern": "^sha384-[A-Za-z0-9+/=]{64}$"
+        },
+        "stylesheet_href": { "type": "string", "minLength": 1 },
+        "form_id": { "type": "string", "minLength": 1 },
+        "root_tag": { "type": "string", "minLength": 1 },
+        "namespace": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

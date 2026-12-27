@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sorane.dev/schemas/verification-report.schema.json",
+  "title": "sorane-xml Signature Verification Reports",
+  "description": "JSON Schema covering XMLDSig/XAdES (array of XmlSignatureVerification), PAdES/CMS PDF (array of PdfSignatureVerification), and e-Gov ZIP (EgovZipVerification) verification outputs.",
+  "anyOf": [
+    {
+      "title": "XmlSignatureVerificationList",
+      "type": "array",
+      "items": { "$ref": "#/$defs/xmlSignatureVerification" }
+    },
+    {
+      "title": "PdfSignatureVerificationList",
+      "type": "array",
+      "items": { "$ref": "#/$defs/pdfSignatureVerification" }
+    },
+    {
+      "$ref": "#/$defs/egovZipVerification"
+    }
+  ],
+  "$defs": {
+    "sha256Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "signatureCheck": {
+      "type": "object",
+      "required": ["status"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["match", "mismatch", "unsupported", "unavailable"]
+        },
+        "reason": { "type": "string" }
+      }
+    },
+    "signerTrust": {
+      "type": "string",
+      "enum": ["not_evaluated", "path_validated", "rejected", "indeterminate"]
+    },
+    "xmlSignatureVerification": {
+      "type": "object",
+      "required": ["id", "signature_value", "matching_certificate_sha256", "references", "signer_trust"],
+      "properties": {
+        "id": { "type": ["string", "null"] },
+        "signature_value": { "$ref": "#/$defs/signatureCheck" },
+        "matching_certificate_sha256": { "anyOf": [{ "$ref": "#/$defs/sha256Hex" }, { "type": "null" }] },
+        "embedded_certificates": { "type": "array", "items": { "type": "object" } },
+        "references": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["excludes_containing_signature", "digest"],
+            "properties": {
+              "uri": { "type": ["string", "null"] },
+              "target": { "type": ["object", "string", "null"] },
+              "excludes_containing_signature": { "type": "boolean" },
+              "digest": { "$ref": "#/$defs/signatureCheck" }
+            }
+          }
+        },
+        "covers_issued_body": { "type": "boolean" },
+        "signer_trust": { "$ref": "#/$defs/signerTrust" },
+        "xades_signer_certificate": { "$ref": "#/$defs/signatureCheck" },
+        "certificate_path": { "type": ["object", "null"] },
+        "timestamps": { "type": "array", "items": { "type": "object" } },
+        "historical_certificate_path": { "type": ["object", "null"] },
+        "xades_ltv": { "type": ["object", "null"] }
+      }
+    },
+    "pdfSignatureVerification": {
+      "type": "object",
+      "required": [
+        "object_id",
+        "sub_filter",
+        "document_timestamp",
+        "byte_range",
+        "signed_revision_end",
+        "coverage",
+        "check",
+        "matching_certificate_sha256",
+        "signer_trust"
+      ],
+      "properties": {
+        "object_id": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "integer", "minimum": 0 }
+        },
+        "sub_filter": { "type": "string" },
+        "document_timestamp": { "type": "boolean" },
+        "byte_range": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": { "type": "integer", "minimum": 0 }
+            },
+            { "type": "null" }
+          ]
+        },
+        "signed_revision_end": { "type": ["integer", "null"], "minimum": 0 },
+        "coverage": { "type": "string" },
+        "check": { "$ref": "#/$defs/signatureCheck" },
+        "matching_certificate_sha256": { "anyOf": [{ "$ref": "#/$defs/sha256Hex" }, { "type": "null" }] },
+        "embedded_certificates": { "type": "array", "items": { "type": "object" } },
+        "signer_trust": { "$ref": "#/$defs/signerTrust" },
+        "certificate_path": { "type": ["object", "null"] },
+        "historical_certificate_path": { "type": ["object", "null"] },
+        "timestamp": { "type": ["object", "null"] },
+        "pades_ltv": { "type": ["object", "null"] },
+        "signer_name": { "type": "string" },
+        "reason": { "type": "string" },
+        "location": { "type": "string" },
+        "signing_time": { "type": "string" },
+        "doc_mdp_permission": { "type": "integer", "minimum": 1, "maximum": 3 }
+      }
+    },
+    "egovZipVerification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sources", "covered_entries", "uncovered_entries"],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "signatures"],
+            "properties": {
+              "name": { "type": "string" },
+              "issued_document": { "type": "boolean" },
+              "signatures": {
+                "type": "array",
+                "items": { "$ref": "#/$defs/xmlSignatureVerification" }
+              }
+            }
+          }
+        },
+        "pdf_sources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string" },
+              "signatures": {
+                "type": "array",
+                "items": { "$ref": "#/$defs/pdfSignatureVerification" }
+              },
+              "error": { "type": "string" }
+            }
+          }
+        },
+        "covered_entries": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "uncovered_entries": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

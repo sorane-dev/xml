@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sorane.dev/schemas/semantic-diff.schema.json",
+  "title": "sorane-xml XmlDiffReport",
+  "description": "Semantic XML diff report comparing two revisions of a document (emitted by sorane-xml diff / diffXmlJson).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "before_kind",
+    "after_kind",
+    "before_title",
+    "after_title",
+    "total_changes",
+    "added_count",
+    "removed_count",
+    "changed_count",
+    "metadata_changes",
+    "element_changes"
+  ],
+  "properties": {
+    "before_kind": { "type": "string", "minLength": 1 },
+    "after_kind": { "type": "string", "minLength": 1 },
+    "before_title": { "type": "string" },
+    "after_title": { "type": "string" },
+    "total_changes": { "type": "integer", "minimum": 0 },
+    "added_count": { "type": "integer", "minimum": 0 },
+    "removed_count": { "type": "integer", "minimum": 0 },
+    "changed_count": { "type": "integer", "minimum": 0 },
+    "metadata_changes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/xmlDiffEntry" }
+    },
+    "element_changes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/xmlDiffEntry" }
+    }
+  },
+  "$defs": {
+    "xmlDiffEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "kind", "before", "after"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "kind": {
+          "type": "string",
+          "enum": ["added", "removed", "changed"]
+        },
+        "before": { "type": ["string", "null"] },
+        "after": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

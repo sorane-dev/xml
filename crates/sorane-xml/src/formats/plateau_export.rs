@@ -274,9 +274,7 @@ fn effective_height_m(b: &PlateauBuilding, max_height_m: f64) -> f64 {
 fn has_flood_risk(b: &PlateauBuilding) -> bool {
     b.flood_risks.iter().any(|r| {
         r.kind != "landslide"
-            && (r.depth_m.is_some_and(|d| d > 0.0)
-                || r.rank.is_some()
-                || r.description.is_some())
+            && (r.depth_m.is_some_and(|d| d > 0.0) || r.rank.is_some() || r.description.is_some())
     })
 }
 
@@ -358,9 +356,9 @@ fn building_base_rgb(
             }
         }
         PlateauColorMode::Usage => match b.usage_code.as_deref().map(str::trim) {
-            Some("401") => [37, 99, 235],   // office: blue
+            Some("401") => [37, 99, 235],          // office: blue
             Some("402" | "404") => [219, 39, 119], // commercial: pink
-            Some("403") => [147, 51, 234],  // hotel: purple
+            Some("403") => [147, 51, 234],         // hotel: purple
             Some("411" | "412" | "413" | "414" | "415") => [22, 163, 74], // residential: green
             Some("421" | "422") => [13, 148, 136], // public/education: teal
             Some("431" | "441") => [100, 116, 139], // industrial/warehouse: slate
@@ -728,7 +726,10 @@ pub fn render_isometric_svg_with_options(
         r##"<text x="20" y="27" fill="#f8fafc" font-size="14" font-weight="bold">{}</text>"##,
         escape_xml(&truncate_chars(title, 38))
     );
-    let lod2_count = drawable.iter().filter(|b| !b.surfaces_3d.is_empty()).count();
+    let lod2_count = drawable
+        .iter()
+        .filter(|b| !b.surfaces_3d.is_empty())
+        .count();
     let badge = if lod2_count > 0 {
         format!("Isometric 3D / {}棟 (LOD2:{lod2_count})", drawable.len())
     } else {
@@ -777,7 +778,10 @@ pub fn render_isometric_svg_with_options(
             frame.min_ground_z, frame.max_ground_z, opts.azimuth_deg, opts.elevation_deg
         )
     } else {
-        format!("方位{:.0}° 仰角{:.0}°", opts.azimuth_deg, opts.elevation_deg)
+        format!(
+            "方位{:.0}° 仰角{:.0}°",
+            opts.azimuth_deg, opts.elevation_deg
+        )
     };
     let legend_note = match opts.color_mode {
         PlateauColorMode::DisasterRisk => "赤=土砂+浸水 · 橙=土砂 · 黄=浸水想定",
@@ -829,10 +833,7 @@ pub fn build_plateau_3d_scene(model: &PlateauCityModel) -> Option<Plateau3dScene
             .map(|&(lat, lon)| frame.to_xy(lat, lon))
             .collect();
         let fp = ensure_ccw(dedup_ring_2d(&raw_fp));
-        let footprint_m: Vec<[f64; 2]> = fp
-            .iter()
-            .map(|&(x, y)| [round2(x), round2(y)])
-            .collect();
+        let footprint_m: Vec<[f64; 2]> = fp.iter().map(|&(x, y)| [round2(x), round2(y)]).collect();
 
         let interiors_m: Vec<Vec<[f64; 2]>> = b
             .footprint_interiors
@@ -864,7 +865,11 @@ pub fn build_plateau_3d_scene(model: &PlateauCityModel) -> Option<Plateau3dScene
                     .iter()
                     .map(|&(lat, lon, z)| {
                         let (x, y) = frame.to_xy(lat, lon);
-                        [round2(x), round2(y), round2((z - frame.min_ground_z).max(0.0))]
+                        [
+                            round2(x),
+                            round2(y),
+                            round2((z - frame.min_ground_z).max(0.0)),
+                        ]
                     })
                     .collect();
                 faces_m.push(Plateau3dSceneFace {
@@ -1012,7 +1017,8 @@ pub fn export_plateau_geojson(model: &PlateauCityModel) -> String {
         "name": model.model_name.as_deref().unwrap_or("PLATEAU CityGML"),
         "features": features,
     });
-    serde_json::to_string_pretty(&fc).unwrap_or_else(|_| r#"{"type":"FeatureCollection","features":[]}"#.into())
+    serde_json::to_string_pretty(&fc)
+        .unwrap_or_else(|_| r#"{"type":"FeatureCollection","features":[]}"#.into())
 }
 
 fn close_geojson_ring(ring: &[(f64, f64)], z: Option<f64>) -> Vec<serde_json::Value> {
@@ -1053,7 +1059,13 @@ fn build_building_triangles(
 ) -> Vec<MeshTriangle> {
     let mut tris = Vec::new();
     let height_m = effective_height_m(b, 600.0);
-    let base_rgb = building_base_rgb(b, height_m, color_mode, frame.min_ground_z, frame.max_ground_z);
+    let base_rgb = building_base_rgb(
+        b,
+        height_m,
+        color_mode,
+        frame.min_ground_z,
+        frame.max_ground_z,
+    );
     let roof_col = [
         base_rgb[0] as f32 / 255.0,
         base_rgb[1] as f32 / 255.0,
@@ -1209,7 +1221,13 @@ fn triangulate_surface_3d(
     }
 }
 
-fn push_tri(out: &mut Vec<MeshTriangle>, p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], color: [f32; 3]) {
+fn push_tri(
+    out: &mut Vec<MeshTriangle>,
+    p0: [f32; 3],
+    p1: [f32; 3],
+    p2: [f32; 3],
+    color: [f32; 3],
+) {
     let u = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
     let v = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
     let nx = u[1] * v[2] - u[2] * v[1];
@@ -1344,7 +1362,10 @@ pub fn export_plateau_obj(model: &PlateauCityModel) -> Option<String> {
     let frame = LocalFrame::from_buildings(model, &drawable)?;
 
     let mut obj = String::new();
-    let _ = writeln!(obj, "# Generated by sorane-xml (PLATEAU CityGML 3D exporter)");
+    let _ = writeln!(
+        obj,
+        "# Generated by sorane-xml (PLATEAU CityGML 3D exporter)"
+    );
     if let Some(ref name) = model.model_name {
         let _ = writeln!(obj, "# Model: {}", name.replace(['\r', '\n'], " "));
     }
@@ -1367,11 +1388,16 @@ pub fn export_plateau_obj(model: &PlateauCityModel) -> Option<String> {
         if tris.is_empty() {
             continue;
         }
-        let safe_id: String = b
-            .id
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') { c } else { '_' })
-            .collect();
+        let safe_id: String =
+            b.id.chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
         let _ = writeln!(obj, "o {safe_id}");
         for t in &tris {
             let _ = writeln!(obj, "v {:.3} {:.3} {:.3}", t.p0[0], t.p0[1], t.p0[2]);
@@ -1389,7 +1415,10 @@ pub fn export_plateau_obj(model: &PlateauCityModel) -> Option<String> {
 /// Export a [`PlateauCityModel`] as a spec-compliant Binary glTF 2.0 (`.glb`) file
 /// with triangulated 3D geometry (LOD2 surfaces when present, else extruded prisms),
 /// real relative ground elevations, flat-shaded normals, and PBR vertex colors.
-pub fn export_plateau_glb(model: &PlateauCityModel, color_mode: PlateauColorMode) -> Option<Vec<u8>> {
+pub fn export_plateau_glb(
+    model: &PlateauCityModel,
+    color_mode: PlateauColorMode,
+) -> Option<Vec<u8>> {
     let drawable: Vec<&PlateauBuilding> = model
         .buildings
         .iter()

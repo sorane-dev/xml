@@ -6,11 +6,10 @@
 #![cfg(feature = "jp-gov")]
 
 use sorane_xml::{
-    DocKind, Plateau3dOptions, PlateauCodelists, PlateauColorMode, build_plateau_3d_scene,
-    detect_kind, export_plateau_geojson, export_plateau_glb, export_plateau_obj, inspect,
-    parse_plateau_citygml, parse_plateau_citygml_streaming,
+    DocKind, Plateau3dOptions, PlateauCodelists, PlateauColorMode, XmlParseOptions,
+    build_plateau_3d_scene, detect_kind, export_plateau_geojson, export_plateau_glb,
+    export_plateau_obj, inspect, parse_plateau_citygml, parse_plateau_citygml_streaming,
     parse_plateau_citygml_with_options_and_codelists, render_isometric_svg_with_options,
-    XmlParseOptions,
 };
 
 const RICH_PLATEAU_V4_GML: &[u8] = r##"<?xml version="1.0" encoding="UTF-8"?>
@@ -282,9 +281,18 @@ fn plateau_3d_scene_isometric_options_and_geojson_obj_glb_exports() {
     let gltf_json: serde_json::Value =
         serde_json::from_slice(&glb[20..20 + json_len]).expect("valid glTF JSON chunk");
     assert_eq!(gltf_json["asset"]["version"], "2.0");
-    assert_eq!(gltf_json["meshes"][0]["primitives"][0]["attributes"]["POSITION"], 0);
-    assert_eq!(gltf_json["meshes"][0]["primitives"][0]["attributes"]["NORMAL"], 1);
-    assert_eq!(gltf_json["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"], 2);
+    assert_eq!(
+        gltf_json["meshes"][0]["primitives"][0]["attributes"]["POSITION"],
+        0
+    );
+    assert_eq!(
+        gltf_json["meshes"][0]["primitives"][0]["attributes"]["NORMAL"],
+        1
+    );
+    assert_eq!(
+        gltf_json["meshes"][0]["primitives"][0]["attributes"]["COLOR_0"],
+        2
+    );
     let bin_hdr = 20 + json_len;
     assert_eq!(&glb[bin_hdr + 4..bin_hdr + 8], b"BIN\0");
 }
@@ -300,12 +308,16 @@ fn plateau_codelists_plane_rectangular_srs_and_citygml3() {
       <gml:name>8</gml:name>
     </gml:Definition>
   </gml:dictionaryEntry>
-</gml:Dictionary>"#.as_bytes();
+</gml:Dictionary>"#
+        .as_bytes();
 
     let mut codelists = PlateauCodelists::new();
     assert_eq!(
         codelists
-            .load_gml_dictionary("codelists/RiverFloodingRiskAttribute_description.xml", dict_xml)
+            .load_gml_dictionary(
+                "codelists/RiverFloodingRiskAttribute_description.xml",
+                dict_xml
+            )
             .expect("load dict"),
         1
     );
@@ -356,5 +368,8 @@ fn plateau_codelists_plane_rectangular_srs_and_citygml3() {
 fn plateau_streaming_rejects_doctype_and_detects_large_inputs() {
     let xxe = br#"<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe "bad">]><core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0"/>"#;
     assert!(parse_plateau_citygml_streaming(xxe).is_err());
-    assert_eq!(detect_kind(RICH_PLATEAU_V4_GML), Some(DocKind::PlateauCityGml));
+    assert_eq!(
+        detect_kind(RICH_PLATEAU_V4_GML),
+        Some(DocKind::PlateauCityGml)
+    );
 }

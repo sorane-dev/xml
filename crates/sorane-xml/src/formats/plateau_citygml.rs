@@ -62,7 +62,11 @@ impl PlateauCodelists {
     }
 
     /// Parse a single PLATEAU `codelists/*.xml` (`gml:Dictionary`) and merge its entries.
-    pub fn load_gml_dictionary(&mut self, path_hint: &str, bytes: &[u8]) -> Result<usize, GovXmlError> {
+    pub fn load_gml_dictionary(
+        &mut self,
+        path_hint: &str,
+        bytes: &[u8],
+    ) -> Result<usize, GovXmlError> {
         let prepared = PreparedXml::from_bytes(bytes)?;
         let parsed = prepared.parse(bytes)?;
         let root = parsed.root();
@@ -108,7 +112,12 @@ impl PlateauCodelists {
 
     /// Resolve a code using an explicit `codeSpace` attribute (e.g. `../../codelists/Building_usage.xml`)
     /// or a fallback dictionary name, returning the human-readable description if found.
-    pub fn resolve(&self, code_space: Option<&str>, fallback_dict: &str, code: &str) -> Option<&str> {
+    pub fn resolve(
+        &self,
+        code_space: Option<&str>,
+        fallback_dict: &str,
+        code: &str,
+    ) -> Option<&str> {
         let code = code.trim();
         if code.is_empty() {
             return None;
@@ -189,10 +198,15 @@ pub fn inspect_streaming(
     codelists: Option<&PlateauCodelists>,
 ) -> Result<GovDocument, GovXmlError> {
     let mut model = parse_plateau_citygml_streaming_with_codelists(data, codelists)?;
-    model.diagnostics.push(
-        "大規模 PLATEAU CityGML のためストリーミング解析で処理しました。".into(),
-    );
-    Ok(gov_document_from_model(&model, None, Vec::new(), Vec::new()))
+    model
+        .diagnostics
+        .push("大規模 PLATEAU CityGML のためストリーミング解析で処理しました。".into());
+    Ok(gov_document_from_model(
+        &model,
+        None,
+        Vec::new(),
+        Vec::new(),
+    ))
 }
 
 /// Inspect a pre-parsed PLATEAU / CityGML document.
@@ -446,7 +460,10 @@ fn gov_document_from_model(
     }
 
     let mut diagnostics = model.diagnostics.clone();
-    let total_bldgs = *model.object_counts.get("Building").unwrap_or(&model.buildings.len());
+    let total_bldgs = *model
+        .object_counts
+        .get("Building")
+        .unwrap_or(&model.buildings.len());
     if total_bldgs > MAX_BUILDING_ROWS {
         diagnostics.push(format!(
             "建築物一覧は全 {total_bldgs} 棟のうち先頭 {MAX_BUILDING_ROWS} 棟を表示しています。"
@@ -1187,10 +1204,11 @@ fn extract_building(
     let surfaces_3d = extract_building_surfaces_3d(obj, env_dim);
     let (base_elevation_m, roof_elevation_m) = extract_building_z_range(obj, env_dim, &surfaces_3d);
 
-    let measured_height_m = raw_measured_height.or_else(|| match (base_elevation_m, roof_elevation_m) {
-        (Some(bz), Some(rz)) if rz > bz + 0.5 => Some(((rz - bz) * 10.0).round() / 10.0),
-        _ => None,
-    });
+    let measured_height_m =
+        raw_measured_height.or_else(|| match (base_elevation_m, roof_elevation_m) {
+            (Some(bz), Some(rz)) if rz > bz + 0.5 => Some(((rz - bz) * 10.0).round() / 10.0),
+            _ => None,
+        });
 
     PlateauBuilding {
         id,
@@ -1545,7 +1563,10 @@ fn extract_building_z_range(
     }
 }
 
-fn extract_first_pos_list_2d(scope: Node<'_, '_>, env_dim: Option<usize>) -> Option<Vec<(f64, f64)>> {
+fn extract_first_pos_list_2d(
+    scope: Node<'_, '_>,
+    env_dim: Option<usize>,
+) -> Option<Vec<(f64, f64)>> {
     let pl = scope
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "posList")?;
@@ -1563,7 +1584,10 @@ fn parse_pos_list_node_2d(pl: Node<'_, '_>, env_dim: Option<usize>) -> Option<Ve
     (coords.len() >= 3).then_some(coords)
 }
 
-fn parse_pos_list_node_3d(pl: Node<'_, '_>, env_dim: Option<usize>) -> Option<Vec<(f64, f64, f64)>> {
+fn parse_pos_list_node_3d(
+    pl: Node<'_, '_>,
+    env_dim: Option<usize>,
+) -> Option<Vec<(f64, f64, f64)>> {
     let (nums, stride) = parse_pos_list_raw(pl, env_dim)?;
     if stride < 3 {
         return None;
@@ -1652,12 +1676,15 @@ fn extract_structured_disaster_risks(
             "BuildingLandSlideRiskAttribute" | "LandSlideRiskAttribute" => {
                 let area = first_descendant_text_and_codespace(desc, "areaType")
                     .map(|(c, cs)| decode_landslide_area_type(&c, cs.as_deref(), codelists));
-                let ldesc = first_descendant_text_and_codespace(desc, "description").map(|(c, cs)| {
-                    codelists
-                        .and_then(|cl| cl.resolve(cs.as_deref(), "LandSlideRiskAttribute_description", &c))
-                        .map(str::to_owned)
-                        .unwrap_or(c)
-                });
+                let ldesc =
+                    first_descendant_text_and_codespace(desc, "description").map(|(c, cs)| {
+                        codelists
+                            .and_then(|cl| {
+                                cl.resolve(cs.as_deref(), "LandSlideRiskAttribute_description", &c)
+                            })
+                            .map(str::to_owned)
+                            .unwrap_or(c)
+                    });
                 let label = match (area, ldesc) {
                     (Some(a), Some(d)) => format!("{a} ({d})"),
                     (Some(a), None) => a,
@@ -1698,12 +1725,15 @@ fn extract_structured_disaster_risks(
             _ => continue,
         };
 
-        let description = first_descendant_text_and_codespace(desc, "description").map(|(c, cs)| {
-            codelists
-                .and_then(|cl| cl.resolve(cs.as_deref(), "RiverFloodingRiskAttribute_description", &c))
-                .map(str::to_owned)
-                .unwrap_or(c)
-        });
+        let description =
+            first_descendant_text_and_codespace(desc, "description").map(|(c, cs)| {
+                codelists
+                    .and_then(|cl| {
+                        cl.resolve(cs.as_deref(), "RiverFloodingRiskAttribute_description", &c)
+                    })
+                    .map(str::to_owned)
+                    .unwrap_or(c)
+            });
         let rank = first_descendant_text_and_codespace(desc, "rank")
             .map(|(c, cs)| decode_flood_rank(&c, cs.as_deref(), codelists));
         let depth_m = first_descendant_text(desc, "depth")
@@ -1874,9 +1904,13 @@ fn decode_structure_type(
     codelists: Option<&PlateauCodelists>,
 ) -> String {
     let trimmed = code.trim();
-    if let Some(desc) = codelists
-        .and_then(|cl| cl.resolve(code_space, "BuildingDetailAttribute_buildingStructureType", trimmed))
-    {
+    if let Some(desc) = codelists.and_then(|cl| {
+        cl.resolve(
+            code_space,
+            "BuildingDetailAttribute_buildingStructureType",
+            trimmed,
+        )
+    }) {
         return desc.to_owned();
     }
     match trimmed {
@@ -1964,8 +1998,7 @@ fn decode_lod_type(
     codelists: Option<&PlateauCodelists>,
 ) -> String {
     let trimmed = code.trim();
-    if let Some(desc) =
-        codelists.and_then(|cl| cl.resolve(code_space, "Building_lodType", trimmed))
+    if let Some(desc) = codelists.and_then(|cl| cl.resolve(code_space, "Building_lodType", trimmed))
     {
         return desc.to_owned();
     }
@@ -2054,7 +2087,10 @@ fn direct_child_text(node: Node<'_, '_>, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn direct_child_text_and_codespace(node: Node<'_, '_>, name: &str) -> (Option<String>, Option<String>) {
+fn direct_child_text_and_codespace(
+    node: Node<'_, '_>,
+    name: &str,
+) -> (Option<String>, Option<String>) {
     let Some(el) = node
         .children()
         .find(|n| n.is_element() && n.tag_name().name() == name)
@@ -2090,7 +2126,11 @@ fn first_descendant_text_and_codespace(
     let el = node
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == name)?;
-    let text = el.text().map(str::trim).filter(|s| !s.is_empty())?.to_owned();
+    let text = el
+        .text()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_owned();
     let cs = el
         .attribute("codeSpace")
         .map(str::trim)
@@ -2232,11 +2272,15 @@ fn find_matching_close_tag(xml: &str, open_start: usize, qname: &str) -> Option<
     while pos < xml.len() {
         let next_lt = xml[pos..].find('<')? + pos;
         if xml[next_lt..].starts_with("<!--") {
-            pos = xml[next_lt + 4..].find("-->").map(|o| next_lt + 4 + o + 3)?;
+            pos = xml[next_lt + 4..]
+                .find("-->")
+                .map(|o| next_lt + 4 + o + 3)?;
             continue;
         }
         if xml[next_lt..].starts_with("<![CDATA[") {
-            pos = xml[next_lt + 9..].find("]]>").map(|o| next_lt + 9 + o + 3)?;
+            pos = xml[next_lt + 9..]
+                .find("]]>")
+                .map(|o| next_lt + 9 + o + 3)?;
             continue;
         }
         if xml[next_lt..].starts_with(&close_pat) {

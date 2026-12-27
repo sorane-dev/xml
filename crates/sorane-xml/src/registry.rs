@@ -764,6 +764,7 @@ impl FormatRegistry {
             ));
         }
 
+        #[cfg(feature = "jp-gov")]
         let is_default_limits = options.max_bytes >= DEFAULT_MAX_XML_BYTES
             && options.max_nodes >= crate::xml_util::DEFAULT_MAX_XML_NODES;
         #[cfg(feature = "jp-gov")]

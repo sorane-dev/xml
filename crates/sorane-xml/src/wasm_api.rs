@@ -543,7 +543,9 @@ pub fn render_plateau_isometric_svg(
 pub fn export_plateau_geojson(bytes: &[u8]) -> Result<String, JsValue> {
     let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    Ok(crate::formats::plateau_export::export_plateau_geojson(&model))
+    Ok(crate::formats::plateau_export::export_plateau_geojson(
+        &model,
+    ))
 }
 
 /// Export a PLATEAU CityGML document as a Wavefront OBJ 3D mesh string.

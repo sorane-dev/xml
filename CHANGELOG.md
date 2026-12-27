@@ -2,6 +2,11 @@
 
 All notable changes to `sorane-xml`, `@sorane/xml`, and the public document viewer are documented here.
 
+## 0.15.1 (2026-12-27)
+
+- **Fix `SUPPORTED_FENCE_LANGUAGES` Registry Parity**:
+  - Added the 20 new Markdown code-fence language tags (`crs-xml`, `cbcr-xml`, `oecd-tax-xml`, `cii-xml`, `xrechnung-cii`, `facturx-xml`, `eforms-xml`, `ted-eforms`, `e2b-r3`, `icsr-xml`, `pmda-icsr`, `akn-xml`, `akoma-ntoso`, `legaldocml`, `eegs-xml`, `ontai-xml`, `ghg-xml`, `dcndl`, `dcndl-xml`, `ndl-rdf`) to `sorane_xml::SUPPORTED_FENCE_LANGUAGES` so `sorane-mark` adapter parity tests pass cleanly.
+
 ## 0.15.0 (2026-12-27)
 
 - **7 New Domestic & International Public-Sector XML Readers**:

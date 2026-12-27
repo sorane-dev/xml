@@ -1499,7 +1499,7 @@ dependencies = [
 
 [[package]]
 name = "sorane-xml"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "base64",
  "bergshamra-c14n",

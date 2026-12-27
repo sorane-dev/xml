@@ -686,6 +686,12 @@ impl FormatRegistry {
             return None;
         }
         if bytes.len() > DEFAULT_MAX_XML_BYTES {
+            #[cfg(feature = "jp-gov")]
+            if bytes.len() <= formats::plateau_citygml::MAX_STREAMING_PLATEAU_BYTES
+                && formats::plateau_citygml::is_plateau_citygml_xml(bytes)
+            {
+                return Some(DocKind::PlateauCityGml);
+            }
             return None;
         }
         if !self.has_dom_matchers {
@@ -758,8 +764,27 @@ impl FormatRegistry {
             ));
         }
 
+        let is_default_limits = options.max_bytes >= DEFAULT_MAX_XML_BYTES
+            && options.max_nodes >= crate::xml_util::DEFAULT_MAX_XML_NODES;
+        #[cfg(feature = "jp-gov")]
+        if is_default_limits
+            && bytes.len() > options.max_bytes
+            && formats::plateau_citygml::is_plateau_citygml_xml(bytes)
+        {
+            return formats::plateau_citygml::inspect_streaming(bytes, None);
+        }
+
         let prepared = PreparedXml::from_bytes_with_options(bytes, options)?;
-        let parsed = prepared.parse_with_options(bytes, options)?;
+        let parsed = match prepared.parse_with_options(bytes, options) {
+            Ok(p) => p,
+            #[cfg(feature = "jp-gov")]
+            Err(GovXmlError::SizeLimit(_))
+                if is_default_limits && formats::plateau_citygml::is_plateau_citygml_xml(bytes) =>
+            {
+                return formats::plateau_citygml::inspect_streaming(bytes, None);
+            }
+            Err(err) => return Err(err),
+        };
         let entry = self
             .handlers
             .iter()

@@ -173,6 +173,3553 @@ const SAMPLE_LAW_AFTER_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <Law Era="Reiwa" Lang="ja" LawType="Act" Num="036" PromulgateDay="19" PromulgateMonth="05" Year="03"><LawNum>令和三年法律第三十六号</LawNum><LawBody><LawTitle Abbrev="" AbbrevKana="" Kana="でじたるちょうせっちほう">デジタル庁設置法</LawTitle><TOC><TOCLabel>目次</TOCLabel><TOCChapter Num="1"><ChapterTitle>第一章　総則</ChapterTitle><ArticleRange>（第一条）</ArticleRange></TOCChapter><TOCChapter Num="2"><ChapterTitle>第二章　デジタル庁の設置並びに任務及び所掌事務</ChapterTitle><ArticleRange>（第二条―第四条）</ArticleRange></TOCChapter><TOCChapter Num="3"><ChapterTitle>第三章　組織</ChapterTitle><TOCSection Num="1"><SectionTitle>第一節　通則</SectionTitle><ArticleRange>（第五条）</ArticleRange></TOCSection><TOCSection Num="2"><SectionTitle>第二節　デジタル庁の長及びデジタル庁に置かれる特別な職</SectionTitle><ArticleRange>（第六条―第十二条）</ArticleRange></TOCSection><TOCSection Num="3"><SectionTitle>第三節　デジタル庁に置かれる職</SectionTitle><ArticleRange>（第十三条）</ArticleRange></TOCSection><TOCSection Num="4"><SectionTitle>第四節　デジタル社会推進会議</SectionTitle><ArticleRange>（第十四条・第十五条）</ArticleRange></TOCSection><TOCSection Num="5"><SectionTitle>第五節　雑則</SectionTitle><ArticleRange>（第十六条）</ArticleRange></TOCSection></TOCChapter><TOCChapter Num="4"><ChapterTitle>第四章　雑則</ChapterTitle><ArticleRange>（第十七条・第十八条）</ArticleRange></TOCChapter><TOCSupplProvision><SupplProvisionLabel>附則</SupplProvisionLabel></TOCSupplProvision></TOC><MainProvision><Chapter Num="1"><ChapterTitle>第一章　総則</ChapterTitle><Article Num="1"><ArticleCaption>（目的）</ArticleCaption><ArticleTitle>第一条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">この法律は、デジタル庁の設置並びに任務及びこれを達成するため必要となる明確な範囲の所掌事務を定めるとともに、その所掌する行政事務を能率的に遂行するため必要な組織に関する事項を定めることを目的とする。</Sentence></ParagraphSentence></Paragraph></Article></Chapter><Chapter Num="2"><ChapterTitle>第二章　デジタル庁の設置並びに任務及び所掌事務</ChapterTitle><Article Num="2"><ArticleCaption>（設置）</ArticleCaption><ArticleTitle>第二条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">内閣に、デジタル庁を置く。</Sentence></ParagraphSentence></Paragraph></Article><Article Num="3"><ArticleCaption>（任務）</ArticleCaption><ArticleTitle>第三条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁は、次に掲げることを任務とする。</Sentence></ParagraphSentence><Item Num="1"><ItemTitle>一</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">デジタル社会形成基本法（令和三年法律第三十五号）第二章に定めるデジタル社会（同法第二条に規定するデジタル社会をいう。以下同じ。）の形成についての基本理念（次号において「基本理念」という。）にのっとり、デジタル社会の形成に関する内閣の事務を内閣官房と共に助けること。</Sentence></ItemSentence></Item><Item Num="2"><ItemTitle>二</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">基本理念にのっとり、デジタル社会の形成に関する行政事務の迅速かつ重点的な遂行を図ること。</Sentence></ItemSentence></Item></Paragraph></Article><Article Num="4"><ArticleCaption>（所掌事務）</ArticleCaption><ArticleTitle>第四条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁は、前条第一号の任務を達成するため、行政各部の施策の統一を図るために必要となる次に掲げる事務をつかさどる。</Sentence></ParagraphSentence><Item Num="1"><ItemTitle>一</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">デジタル社会の形成のための施策に関する基本的な方針に関する企画及び立案並びに総合調整に関すること。</Sentence></ItemSentence></Item><Item Num="2"><ItemTitle>二</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">関係行政機関が講ずるデジタル社会の形成のための施策の実施の推進に関すること（サイバーセキュリティ基本法（平成二十六年法律第百四号）第二十五条第一項に掲げる事務のうちサイバーセキュリティに関する施策で重要なものの実施の推進に関するものを除く。）。</Sentence></ItemSentence></Item><Item Num="3"><ItemTitle>三</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">前二号に掲げるもののほか、デジタル社会の形成のための施策に関する企画及び立案並びに総合調整に関すること。</Sentence></ItemSentence></Item></Paragraph><Paragraph Num="2"><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁は、前条第二号の任務を達成するため、次に掲げる事務をつかさどる。</Sentence></ParagraphSentence><Item Num="1"><ItemTitle>一</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">デジタル社会の形成に関する重点計画（デジタル社会形成基本法第三十九条第一項に規定する重点計画をいう。）の作成及び推進に関すること。</Sentence></ItemSentence></Item><Item Num="2"><ItemTitle>二</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">官民データ活用推進基本計画（官民データ活用推進基本法（平成二十八年法律第百三号）第八条第一項に規定する官民データ活用推進基本計画をいう。）の作成及び推進に関すること。</Sentence></ItemSentence></Item><Item Num="3"><ItemTitle>三</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">行政手続における特定の個人又は法人その他の団体を識別するための番号、記号その他の符号の利用に関する総合的かつ基本的な政策の企画及び立案並びに推進に関すること。</Sentence></ItemSentence></Item><Item Num="4"><ItemTitle>四</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">行政手続における特定の個人を識別するための番号の利用等に関する法律（平成二十五年法律第二十七号）第二条第五項に規定する個人番号、同条第七項に規定する個人番号カード、同条第八項に規定するカード代替電磁的記録及び同条第十六項に規定する法人番号の利用並びに同法第二十一条第一項の規定による情報提供ネットワークシステムの設置及び管理に関すること（他の府省の所掌に属するものを除く。）。</Sentence></ItemSentence></Item><Item Num="5"><ItemTitle>五</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">公的給付の支給等の迅速かつ確実な実施のための預貯金口座の登録等に関する法律（令和三年法律第三十八号）の規定による公的給付支給等口座登録簿への登録及び特定公的給付の指定に関すること。</Sentence></ItemSentence></Item><Item Num="6"><ItemTitle>六</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">預貯金者の意思に基づく個人番号の利用による預貯金口座の管理等に関する法律（令和三年法律第三十九号）の規定による預貯金者の意思に基づく個人番号の利用による預貯金口座の管理及び災害時又は相続時における預貯金口座に関する情報の提供に関する制度に関すること（他の府省の所掌に属するものを除く。）。</Sentence></ItemSentence></Item><Item Num="7"><ItemTitle>七</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">情報通信技術を用いた本人確認に関する総合的かつ基本的な政策の企画及び立案並びに推進に関すること。</Sentence></ItemSentence></Item><Item Num="8"><ItemTitle>八</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">情報通信技術を用いた本人確認の信頼性の確保及び利用の促進を図る観点からの、商業登記法（昭和三十八年法律第百二十五号）第十二条の二第一項、第三項及び第八項の規定による証明に関すること。</Sentence></ItemSentence></Item><Item Num="9"><ItemTitle>九</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">電子署名及び認証業務に関する法律（平成十二年法律第百二号）第二条第一項に規定する電子署名に関すること（法務省の所掌に属するものを除く。）。</Sentence></ItemSentence></Item><Item Num="10"><ItemTitle>十</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">電子署名等に係る地方公共団体情報システム機構の認証業務に関する法律（平成十四年法律第百五十三号）第十七条第四項に規定する署名検証者及び同法第三十六条第二項に規定する利用者証明検証者に関すること（総務省の所掌に属するものを除く。）。</Sentence></ItemSentence></Item><Item Num="11"><ItemTitle>十一</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">電子委任状の普及の促進に関する法律（平成二十九年法律第六十四号）第二条第一項に規定する電子委任状に関すること（総務省の所掌に属するものを除く。）。</Sentence></ItemSentence></Item><Item Num="12"><ItemTitle>十二</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">複数の国の行政機関、地方公共団体その他の公共機関及び民間事業者が利用する官民データ（官民データ活用推進基本法第二条第一項に規定する官民データをいう。）に係るデータの標準化（情報通信技術を活用した行政の推進等に関する法律（平成十四年法律第百五十一号）第四条第二項第五号イに規定するデータの標準化をいう。）に係る総合的かつ基本的な政策の企画及び立案並びに推進に関すること。</Sentence></ItemSentence></Item><Item Num="13"><ItemTitle>十三</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">外部連携機能（情報通信技術を活用した行政の推進等に関する法律第四条第二項第五号ハに規定する外部連携機能をいう。）に関する総合的かつ基本的な政策の企画及び立案並びに推進に関すること。</Sentence></ItemSentence></Item><Item Num="14"><ItemTitle>十四</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">公的基礎情報データベース（デジタル社会形成基本法第三十一条に規定する公的基礎情報データベースをいう。）の整備及び利用に関する総合的かつ基本的な政策の企画及び立案並びに推進に関すること。</Sentence></ItemSentence></Item><Item Num="15"><ItemTitle>十五</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">国の行政機関、地方公共団体その他の公共機関及び公共分野の民間事業者の情報システムの整備及び管理の基本的な方針の作成及び推進に関すること。</Sentence></ItemSentence></Item><Item Num="16"><ItemTitle>十六</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">情報システム整備計画（情報通信技術を活用した行政の推進等に関する法律第四条第一項に規定する情報システム整備計画をいう。第十八号イ及びハにおいて同じ。）の作成及び推進に関すること。</Sentence></ItemSentence></Item><Item Num="17"><ItemTitle>十七</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">国の行政機関が行う情報システムの整備及び管理に関する行政各部の事業を統括し及び監理すること。</Sentence></ItemSentence></Item><Item Num="18"><ItemTitle>十八</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">国の行政機関が行う情報システム（国の安全等に関するものその他の政令で定めるものを除く。以下この号において同じ。）の整備及び管理に関する事業を、次に定めるところにより、実施すること。</Sentence></ItemSentence><Subitem1 Num="1"><Subitem1Title>イ</Subitem1Title><Subitem1Sentence><Sentence Num="1" WritingMode="vertical">国の行政機関が行う情報システムの整備及び管理に関する事業に必要な予算を、第十五号の方針及び情報システム整備計画に基づき、一括して要求し、確保すること。</Sentence></Subitem1Sentence></Subitem1><Subitem1 Num="2"><Subitem1Title>ロ</Subitem1Title><Subitem1Sentence><Sentence Num="1" WritingMode="vertical">国の行政機関が行う情報システムの整備及び管理に関する事業の実施に関する計画を定めること。</Sentence></Subitem1Sentence></Subitem1><Subitem1 Num="3"><Subitem1Title>ハ</Subitem1Title><Subitem1Sentence><Sentence Num="1" WritingMode="vertical">国の行政機関が行う情報システムの整備及び管理に関する事業について、第十五号の方針及び情報システム整備計画に基づき当該事業の全部若しくは一部を自ら執行し、又は関係行政機関に、予算を配分するとともに、同号の方針及び情報システム整備計画並びにロの計画その他必要な事項を通知することにより、当該通知の内容に基づき当該事業の全部若しくは一部を当該事業に係る支出負担行為の実施計画に関する書類の作製を含め執行させること。</Sentence></Subitem1Sentence></Subitem1></Item><Item Num="19"><ItemTitle>十九</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">国の行政機関が共用する情報システムの整備及び管理に関すること。</Sentence></ItemSentence></Item><Item Num="20"><ItemTitle>二十</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">情報通信技術を活用した行政の推進等に関する法律第十三条第三項の規定による情報交換システムの整備及び管理に関すること。</Sentence></ItemSentence></Item><Item Num="21"><ItemTitle>二十一</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">情報通信技術を活用した行政の推進等に関する法律第二十三条第二項に規定する共同利用クラウド・コンピューティング・サービスの共同利用に関すること。</Sentence></ItemSentence></Item><Item Num="22"><ItemTitle>二十二</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">デジタル社会の形成に関する関係行政機関の事務の調整に関すること。</Sentence></ItemSentence></Item><Item Num="23"><ItemTitle>二十三</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">所掌事務に係る国際協力に関すること。</Sentence></ItemSentence></Item><Item Num="24"><ItemTitle>二十四</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">前各号に掲げるもののほか、専らデジタル社会の形成を目的とする事務及び事業に関すること。</Sentence></ItemSentence></Item><Item Num="25"><ItemTitle>二十五</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">前各号に掲げるもののほか、法律（法律に基づく命令を含む。）に基づきデジタル庁に属させられた事務</Sentence></ItemSentence></Item></Paragraph></Article></Chapter><Chapter Num="3"><ChapterTitle>第三章　組織</ChapterTitle><Section Num="1"><SectionTitle>第一節　通則</SectionTitle><Article Num="5"><ArticleCaption>（組織の構成）</ArticleCaption><ArticleTitle>第五条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁の組織は、任務及びこれを達成するため必要となる明確な範囲の所掌事務を有する行政機関により系統的に構成され、かつ、デジタル社会の形成に関する内閣の課題に弾力的に対応できるものとしなければならない。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="2"><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁は、内閣の統轄の下に、その政策について、自ら評価し、企画及び立案を行い、並びに内閣府、防災庁及び国家行政組織法（昭和二十三年法律第百二十号）第一条の国の行政機関と相互の調整を図るとともに、その相互の連絡を図り、全て、一体として、行政機能を発揮しなければならない。</Sentence></ParagraphSentence></Paragraph></Article></Section><Section Num="2"><SectionTitle>第二節　デジタル庁の長及びデジタル庁に置かれる特別な職</SectionTitle><Article Num="6"><ArticleCaption>（デジタル庁の長）</ArticleCaption><ArticleTitle>第六条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁の長は、内閣総理大臣とする。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="2"><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">内閣総理大臣は、デジタル庁に係る事項についての内閣法（昭和二十二年法律第五号）にいう主任の大臣とし、第四条第二項に規定する事務を分担管理する。</Sentence></ParagraphSentence></Paragraph></Article><Article Num="7"><ArticleCaption>（内閣総理大臣の権限）</ArticleCaption><ArticleTitle>第七条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">内閣総理大臣は、デジタル庁の事務を統括し、職員の服務について統督する。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="2"><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">内閣総理大臣は、デジタル庁に係る主任の行政事務について、法律又は政令の制定、改正又は廃止を必要と認めるときは、案をそなえて、閣議を求めなければならない。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="3"><ParagraphNum>３</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">内閣総理大臣は、デジタル庁に係る主任の行政事務について、法律若しくは政令を施行するため、又は法律若しくは政令の特別の委任に基づいて、デジタル庁の命令としてデジタル庁令を発することができる。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="4"><ParagraphNum>４</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁令には、法律の委任がなければ、罰則を設け、又は義務を課し、若しくは国民の権利を制限する規定を設けることができない。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="5"><ParagraphNum>５</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">内閣総理大臣は、デジタル庁の所掌事務について、公示を必要とする場合においては、告示を発することができる。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="6"><ParagraphNum>６</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">内閣総理大臣は、デジタル庁の所掌事務について、命令又は示達をするため、所管の諸機関及び職員に対し、訓令又は通達を発することができる。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="7"><ParagraphNum>７</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">内閣総理大臣は、第三条第二号の任務を遂行するため政策について行政機関相互の調整を図る必要があると認めるときは、その必要性を明らかにした上で、関係行政機関の長に対し、必要な資料の提出及び説明を求め、並びに当該関係行政機関の政策に関し意見を述べることができる。</Sentence></ParagraphSentence></Paragraph></Article><Article Num="8"><ArticleCaption>（デジタル大臣）</ArticleCaption><ArticleTitle>第八条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁に、デジタル大臣を置く。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="2"><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル大臣は、国務大臣をもって充てる。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="3"><ParagraphNum>３</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル大臣は、内閣総理大臣を助け、デジタル庁の事務を統括し、職員の服務について統督する。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="4"><ParagraphNum>４</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル大臣は、第四条第一項に規定する事務の遂行のため必要があると認めるときは、関係行政機関の長に対し、必要な資料の提出及び説明を求めることができる。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="5"><ParagraphNum>５</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル大臣は、第四条第一項に規定する事務の遂行のため特に必要があると認めるときは、関係行政機関の長に対し、勧告することができる。</Sentence><Sentence Num="2" WritingMode="vertical">この場合において、関係行政機関の長は、当該勧告を十分に尊重しなければならない。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="6"><ParagraphNum>６</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル大臣は、前項の規定により関係行政機関の長に対し勧告したときは、当該関係行政機関の長に対し、その勧告に基づいてとった措置について報告を求めることができる。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="7"><ParagraphNum>７</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル大臣は、第五項の規定により勧告した事項に関し特に必要があると認めるときは、内閣総理大臣に対し、当該事項について内閣法第六条の規定による措置がとられるよう意見を具申することができる。</Sentence></ParagraphSentence></Paragraph></Article><Article Num="9"><ArticleCaption>（副大臣）</ArticleCaption><ArticleTitle>第九条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁に、副大臣一人を置く。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="2"><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁に、前項の副大臣のほか、防災庁又は他省の副大臣の職を占める者をもって充てられる副大臣を置くことができる。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="3"><ParagraphNum>３</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">副大臣は、デジタル大臣の命を受け、政策及び企画をつかさどり、政務を処理する。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="4"><ParagraphNum>４</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">各副大臣の行う前項の職務の範囲については、デジタル大臣の定めるところによる。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="5"><ParagraphNum>５</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">副大臣の任免は、内閣総理大臣の申出により内閣が行い、天皇がこれを認証する。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="6"><ParagraphNum>６</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">副大臣は、内閣総辞職の場合においては、内閣総理大臣その他の国務大臣が全てその地位を失ったときに、これと同時にその地位を失う。</Sentence></ParagraphSentence></Paragraph></Article><Article Num="10"><ArticleCaption>（大臣政務官）</ArticleCaption><ArticleTitle>第十条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁に、大臣政務官一人を置く。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="2"><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁に、前項の大臣政務官のほか、防災庁又は他省の大臣政務官の職を占める者をもって充てられる大臣政務官を置くことができる。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="3"><ParagraphNum>３</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">大臣政務官は、デジタル大臣を助け、特定の政策及び企画に参画し、政務を処理する。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="4"><ParagraphNum>４</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">各大臣政務官の行う前項の職務の範囲については、デジタル大臣の定めるところによる。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="5"><ParagraphNum>５</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">大臣政務官の任免は、内閣総理大臣の申出により、内閣が行う。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="6"><ParagraphNum>６</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">前条第六項の規定は、大臣政務官について準用する。</Sentence></ParagraphSentence></Paragraph></Article><Article Num="11"><ArticleCaption>（デジタル監）</ArticleCaption><ArticleTitle>第十一条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁に、デジタル監一人を置く。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="2"><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル監は、次に掲げる職務を行う。</Sentence></ParagraphSentence><Item Num="1"><ItemTitle>一</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">デジタル庁の所掌事務に関する重要事項に関し、デジタル大臣に進言し、及びデジタル大臣の命を受けて、デジタル大臣に意見を具申すること。</Sentence></ItemSentence></Item><Item Num="2"><ItemTitle>二</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">デジタル大臣を助け、庁務を整理し、デジタル庁の各部局及び機関の事務を監督すること。</Sentence></ItemSentence></Item></Paragraph><Paragraph Num="3"><ParagraphNum>３</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル監の任免は、内閣総理大臣の申出により、内閣が行う。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="4"><ParagraphNum>４</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">国家公務員法（昭和二十二年法律第百二十号）第九十六条第一項、第九十八条第一項、第九十九条並びに第百条第一項及び第二項の規定は、デジタル監の服務について準用する。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="5"><ParagraphNum>５</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル監は、在任中、内閣総理大臣の許可がある場合を除き、報酬を得て他の職務に従事し、又は営利事業を営み、その他金銭上の利益を目的とする業務を行ってはならない。</Sentence></ParagraphSentence></Paragraph></Article><Article Num="12"><ArticleCaption>（デジタル審議官）</ArticleCaption><ArticleTitle>第十二条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁に、デジタル審議官一人を置く。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="2"><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル審議官は、命を受け、デジタル庁の所掌事務に係る重要な政策に関する事務を総括整理する。</Sentence></ParagraphSentence></Paragraph></Article></Section><Section Num="3"><SectionTitle>第三節　デジタル庁に置かれる職</SectionTitle><Article Num="13"><ArticleTitle>第十三条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁には、その所掌事務の能率的な遂行のためその一部を所掌する職を置く。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="2"><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁には、前項の職のつかさどる職務の全部又は一部を助ける職を置くことができる。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="3"><ParagraphNum>３</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">前二項の職の設置、職務及び定数は、政令で定める。</Sentence></ParagraphSentence></Paragraph></Article></Section><Section Num="4"><SectionTitle>第四節　デジタル社会推進会議</SectionTitle><Article Num="14"><ArticleCaption>（設置及び所掌事務）</ArticleCaption><ArticleTitle>第十四条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁に、デジタル社会推進会議（以下この節において「会議」という。）を置く。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="2"><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">会議は、次に掲げる事務をつかさどる。</Sentence></ParagraphSentence><Item Num="1"><ItemTitle>一</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">デジタル社会の形成のための施策の実施を推進すること。</Sentence></ItemSentence></Item><Item Num="2"><ItemTitle>二</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">デジタル社会の形成のための施策について必要な関係行政機関相互の調整をすること。</Sentence></ItemSentence></Item></Paragraph></Article><Article Num="15"><ArticleCaption>（組織）</ArticleCaption><ArticleTitle>第十五条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">会議は、議長、副議長及び議員をもって組織する。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="2"><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">議長は、内閣総理大臣をもって充てる。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="3"><ParagraphNum>３</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">副議長は、内閣官房長官及びデジタル大臣をもって充てる。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="4"><ParagraphNum>４</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">議員は、次に掲げる者をもって充てる。</Sentence></ParagraphSentence><Item Num="1"><ItemTitle>一</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">議長及び副議長以外の全ての国務大臣</Sentence></ItemSentence></Item><Item Num="2"><ItemTitle>二</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">内閣官房副長官、デジタル副大臣若しくは関係府省の副大臣（防災副大臣を含む。）、デジタル大臣政務官若しくは関係府省の大臣政務官（防災大臣政務官を含む。）又は国務大臣以外の関係行政機関の長のうちから、内閣総理大臣が任命する者</Sentence></ItemSentence></Item></Paragraph><Paragraph Num="5"><ParagraphNum>５</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">会議に、幹事を置く。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="6"><ParagraphNum>６</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">幹事は、関係行政機関の職員のうちから、内閣総理大臣が任命する。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="7"><ParagraphNum>７</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">幹事は、会議の所掌事務について、議長、副議長及び議員を助ける。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="8"><ParagraphNum>８</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">前各項に定めるもののほか、会議の組織及び運営に関し必要な事項は、政令で定める。</Sentence></ParagraphSentence></Paragraph></Article></Section><Section Num="5"><SectionTitle>第五節　雑則</SectionTitle><Article Num="16"><ArticleCaption>（政令への委任）</ArticleCaption><ArticleTitle>第十六条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">前各節に定めるもののほか、デジタル庁の組織に関し必要な事項は、政令で定める。</Sentence></ParagraphSentence></Paragraph></Article></Section></Chapter><Chapter Num="4"><ChapterTitle>第四章　雑則</ChapterTitle><Article Num="17"><ArticleCaption>（職員）</ArticleCaption><ArticleTitle>第十七条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル庁に、デジタル事務官、デジタル技官その他所要の職員を置く。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="2"><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル事務官は、命を受け、事務をつかさどる。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="3"><ParagraphNum>３</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">デジタル技官は、命を受け、技術をつかさどる。</Sentence></ParagraphSentence></Paragraph></Article><Article Num="18"><ArticleCaption>（国会への報告等）</ArticleCaption><ArticleTitle>第十八条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">政府は、第十三条第三項の規定により政令で設置される同条第一項の職につき、その新設、改正及び廃止をしたときは、その状況を次の国会に報告しなければならない。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="2"><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">政府は、少なくとも毎年一回デジタル庁の組織の一覧表を官報で公示するものとする。</Sentence></ParagraphSentence></Paragraph></Article></Chapter></MainProvision><SupplProvision Extract="true"><SupplProvisionLabel>附　則</SupplProvisionLabel><Article Num="1"><ArticleCaption>（施行期日）</ArticleCaption><ArticleTitle>第一条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Function="main" Num="1" WritingMode="vertical">この法律は、令和三年九月一日から施行する。</Sentence><Sentence Function="proviso" Num="2" WritingMode="vertical">ただし、附則第六十条の規定は、公布の日から施行する。</Sentence></ParagraphSentence></Paragraph></Article><Article Num="59"><ArticleCaption>（罰則の適用に関する経過措置）</ArticleCaption><ArticleTitle>第五十九条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">この法律の施行前にした行為に対する罰則の適用については、なお従前の例による。</Sentence></ParagraphSentence></Paragraph></Article><Article Num="60"><ArticleCaption>（政令への委任）</ArticleCaption><ArticleTitle>第六十条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">附則第十五条、第十六条、第五十一条及び前三条に定めるもののほか、この法律の施行に関し必要な経過措置（罰則に関する経過措置を含む。）は、政令で定める。</Sentence></ParagraphSentence></Paragraph></Article><Article Num="61"><ArticleCaption>（検討）</ArticleCaption><ArticleTitle>第六十一条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">政府は、この法律の施行後十年を経過した場合において、この法律の施行の状況及びデジタル社会の形成の状況を勘案し、デジタル庁の在り方について検討を加え、必要があると認めるときは、その結果に基づいて必要な措置を講ずるものとする。</Sentence></ParagraphSentence></Paragraph></Article></SupplProvision><SupplProvision AmendLawNum="令和三年五月一九日法律第三八号" Extract="true"><SupplProvisionLabel>附　則</SupplProvisionLabel><Article Num="1"><ArticleCaption>（施行期日）</ArticleCaption><ArticleTitle>第一条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Function="main" Num="1" WritingMode="vertical">この法律は、公布の日から施行する。</Sentence><Sentence Function="proviso" Num="2" WritingMode="vertical">ただし、次の各号に掲げる規定は、当該各号に定める日から施行する。</Sentence></ParagraphSentence><Item Num="1"><ItemTitle>一</ItemTitle><ItemSentence><Column Num="1"><Sentence Num="1" WritingMode="vertical">附則第十三条及び第十四条の規定</Sentence></Column><Column Num="2"><Sentence Num="1" WritingMode="vertical">令和三年九月一日</Sentence></Column></ItemSentence></Item><Item Num="2"><ItemTitle>二</ItemTitle><ItemSentence><Column Num="1"><Sentence Num="1" WritingMode="vertical">第二章（第八条を除く。）並びに附則第七条（住民基本台帳法（昭和四十二年法律第八十一号）別表第一の十三の項の次に次のように加える改正規定を除く。）、第九条及び第十五条の規定</Sentence></Column><Column Num="2"><Sentence Num="1" WritingMode="vertical">公布の日から起算して二年を超えない範囲内において政令で定める日</Sentence></Column></ItemSentence></Item></Paragraph></Article></SupplProvision><SupplProvision AmendLawNum="令和三年五月一九日法律第三九号" Extract="true"><SupplProvisionLabel>附　則</SupplProvisionLabel><Article Num="1"><ArticleCaption>（施行期日）</ArticleCaption><ArticleTitle>第一条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Function="main" Num="1" WritingMode="vertical">この法律は、公布の日から起算して三年を超えない範囲内において政令で定める日から施行する。</Sentence><Sentence Function="proviso" Num="2" WritingMode="vertical">ただし、次の各号に掲げる規定は、当該各号に定める日から施行する。</Sentence></ParagraphSentence><Item Num="1"><ItemTitle>一</ItemTitle><ItemSentence><Sentence Num="1" WritingMode="vertical">略</Sentence></ItemSentence></Item><Item Num="2"><ItemTitle>二</ItemTitle><ItemSentence><Column Num="1"><Sentence Num="1" WritingMode="vertical">附則第十一条及び第十二条の規定</Sentence></Column><Column Num="2"><Sentence Num="1" WritingMode="vertical">令和三年九月一日</Sentence></Column></ItemSentence></Item></Paragraph></Article></SupplProvision><SupplProvision AmendLawNum="令和五年六月一六日法律第六三号" Extract="true"><SupplProvisionLabel>附　則</SupplProvisionLabel><Article Num="1"><ArticleCaption>（施行期日）</ArticleCaption><ArticleTitle>第一条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Function="main" Num="1" WritingMode="vertical">この法律は、公布の日から起算して一年を超えない範囲内において政令で定める日から施行する。</Sentence><Sentence Function="proviso" Num="2" WritingMode="vertical">ただし、次の各号に掲げる規定は、当該各号に定める日から施行する。</Sentence></ParagraphSentence><Item Num="1"><ItemTitle>一</ItemTitle><ItemSentence><Column Num="1"><Sentence Num="1" WritingMode="vertical">第一条及び第二条の規定並びに附則第七条、第十九条及び第二十条の規定</Sentence></Column><Column Num="2"><Sentence Num="1" WritingMode="vertical">公布の日</Sentence></Column></ItemSentence></Item></Paragraph></Article></SupplProvision><SupplProvision AmendLawNum="令和六年六月七日法律第四六号" Extract="true"><SupplProvisionLabel>附　則</SupplProvisionLabel><Article Num="1"><ArticleCaption>（施行期日）</ArticleCaption><ArticleTitle>第一条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Function="main" Num="1" WritingMode="vertical">この法律は、公布の日から起算して一年三月を超えない範囲内において政令で定める日から施行する。</Sentence><Sentence Function="proviso" Num="2" WritingMode="vertical">ただし、次の各号に掲げる規定は、当該各号に定める日から施行する。</Sentence></ParagraphSentence><Item Num="1"><ItemTitle>一</ItemTitle><ItemSentence><Column Num="1"><Sentence Num="1" WritingMode="vertical">第一条の規定（デジタル社会形成基本法第二十二条の改正規定を除く。）並びに第三条中行政手続における特定の個人を識別するための番号の利用等に関する法律の目次の改正規定（「第六条」を「第六条の二」に改める部分に限る。次号において同じ。）及び同法第一章に一条を加える改正規定並びに附則第四条、第六条、第七条及び第十二条の規定並びに附則第十三条中デジタル庁設置法（令和三年法律第三十六号）第四条第二項第一号の改正規定</Sentence></Column><Column Num="2"><Sentence Num="1" WritingMode="vertical">公布の日</Sentence></Column></ItemSentence></Item><Item Num="2"><ItemTitle>二</ItemTitle><ItemSentence><Column Num="1"><Sentence Num="1" WritingMode="vertical">第三条の規定（行政手続における特定の個人を識別するための番号の利用等に関する法律の目次の改正規定、同法第二条第七項の改正規定、同法第一章に一条を加える改正規定並びに同法第十六条にただし書及び各号を加える改正規定（同条ただし書に係る部分に限る。次号において同じ。）を除く。）並びに附則第八条から第十一条までの規定、附則第十三条中デジタル庁設置法第四条第二項第四号の改正規定及び附則第十五条の規定</Sentence></Column><Column Num="2"><Sentence Num="1" WritingMode="vertical">公布の日から起算して一年を超えない範囲内において政令で定める日</Sentence></Column></ItemSentence></Item></Paragraph></Article></SupplProvision><SupplProvision AmendLawNum="令和七年一月八日法律第四号" Extract="true"><SupplProvisionLabel>附　則</SupplProvisionLabel><Article Num="1"><ArticleCaption>（施行期日）</ArticleCaption><ArticleTitle>第一条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Function="main" Num="1" WritingMode="vertical">この法律は、公布の日から起算して二月を経過した日から施行する。</Sentence><Sentence Function="proviso" Num="2" WritingMode="vertical">ただし、次条の規定は、公布の日から施行する。</Sentence></ParagraphSentence></Paragraph></Article></SupplProvision><SupplProvision AmendLawNum="令和七年五月二三日法律第四三号" Extract="true"><SupplProvisionLabel>附　則</SupplProvisionLabel><Article Num="1"><ArticleCaption>（施行期日）</ArticleCaption><ArticleTitle>第一条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">この法律は、重要電子計算機に対する不正な行為による被害の防止に関する法律（令和七年法律第四十二号）の施行の日から施行する。</Sentence></ParagraphSentence></Paragraph></Article></SupplProvision><SupplProvision AmendLawNum="令和八年七月一七日法律第六二号" Extract="true"><SupplProvisionLabel>附　則</SupplProvisionLabel><Article Num="1"><ArticleCaption>（施行期日）</ArticleCaption><ArticleTitle>第一条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Function="main" Num="1" WritingMode="vertical">この法律は、防災庁設置法（令和八年法律第六十一号）の施行の日から施行する。</Sentence><Sentence Function="proviso" Num="2" WritingMode="vertical">ただし、次の各号に掲げる規定は、当該各号に定める日から施行する。</Sentence></ParagraphSentence><Item Num="1"><ItemTitle>一</ItemTitle><ItemSentence><Column Num="1"><Sentence Num="1" WritingMode="vertical">附則第八条の規定</Sentence></Column><Column Num="2"><Sentence Num="1" WritingMode="vertical">公布の日</Sentence></Column></ItemSentence></Item></Paragraph></Article><Article Num="2"><ArticleCaption>（処分等に関する経過措置）</ArticleCaption><ArticleTitle>第二条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">この法律の施行前にこの法律による改正前のそれぞれの法律（これに基づく命令を含む。以下この条及び次条において「旧法令」という。）の規定により従前の国の機関がした認定等の処分又は通知その他の行為は、この法律の施行後は、この法律による改正後のそれぞれの法律（これに基づく命令を含む。以下この条及び次条において「新法令」という。）の相当規定により相当の国の機関がした認定等の処分又は通知その他の行為とみなす。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="2"><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">この法律の施行の際現に旧法令の規定により従前の国の機関に対してされている申請、届出その他の行為は、この法律の施行後は、新法令の相当規定により相当の国の機関に対してされた申請、届出その他の行為とみなす。</Sentence></ParagraphSentence></Paragraph><Paragraph Num="3"><ParagraphNum>３</ParagraphNum><ParagraphSentence><Sentence Num="1" WritingMode="vertical">この法律の施行前に旧法令の規定により従前の国の機関に対して申請、届出その他の手続をしなければならない事項で、この法律の施行前に従前の国の機関に対してその手続がされていないものについては、この法律の施行後は、これを、新法令の相当規定により相当の国の機関に対してその手続がされていないものとみなして、新法令の規定を適用する。</Sentence></ParagraphSentence></Paragraph></Article><Article Num="3"><ArticleCaption>（命令の効力に関する経過措置）</ArticleCaption><ArticleTitle>第三条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">旧法令の規定により発せられた内閣府設置法第七条第三項の内閣府令又は国家行政組織法第十二条第一項の省令は、この法律の施行後は、新法令の相当規定に基づいて発せられた相当の内閣府設置法第七条第三項の内閣府令、防災庁設置法第七条第三項の防災庁令又は国家行政組織法第十二条第一項の省令としての効力を有するものとする。</Sentence></ParagraphSentence></Paragraph></Article><Article Num="8"><ArticleCaption>（政令への委任）</ArticleCaption><ArticleTitle>第八条</ArticleTitle><Paragraph Num="1"><ParagraphNum /><ParagraphSentence><Sentence Num="1" WritingMode="vertical">附則第二条から前条までに定めるもののほか、この法律の施行に関し必要な経過措置（罰則に関する経過措置を含む。）は、政令で定める。</Sentence></ParagraphSentence></Paragraph></Article></SupplProvision></LawBody></Law>
 `;
 
+
+const SAMPLE_PLATEAU_KIOICHO_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  出典: 国土交通省 Project PLATEAU「3D都市モデル（千代田区・2023年度 CityGML v4）」
+  原データ: 13101_chiyoda-ku_pref_2023_citygml_2_op.zip / udx/bldg/53394518_bldg_6697_op.gml
+  加工内容: 東京都千代田区紀尾井町および隣接する赤坂見附エリアの主要建築物 14 棟（LOD1/LOD2・地盤標高 10m〜30m・河川浸水/土砂災害リスク属性含む）を抜粋。
+  利用条件: PLATEAU Site Policy「3. 著作権について」（CC BY 4.0 互換）に基づき出典を表示。
+-->
+<core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0" xmlns:bldg="http://www.opengis.net/citygml/building/2.0" xmlns:gml="http://www.opengis.net/gml" xmlns:gen="http://www.opengis.net/citygml/generics/2.0" xmlns:xAL="urn:oasis:names:tc:ciq:xsdschema:xAL:2.0" xmlns:uro="https://www.geospatial.jp/iur/uro/3.1" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<gml:name>東京都千代田区紀尾井町・赤坂見附周辺 3D都市モデル（PLATEAU 53394518 抜粋）</gml:name>
+<gml:boundedBy>
+<gml:Envelope srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:lowerCorner>35.677086 139.734541 10.02</gml:lowerCorner>
+<gml:upperCorner>35.682737 139.737648 169.80</gml:upperCorner>
+</gml:Envelope>
+</gml:boundedBy>
+<core:cityObjectMember>
+<bldg:Building gml:id="bldg_19a0e08a-b378-4047-95d7-6ade98d18c66">
+<core:creationDate>2024-03-15</core:creationDate>
+<gen:stringAttribute name="延べ面積換算係数">
+<gen:value>1.00</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="大字・町コード">
+<gen:value>1</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="町・丁目コード">
+<gen:value>3</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="13+区市町村コード+大字・町コード+町・丁目コード">
+<gen:value>13103001003</gen:value>
+</gen:stringAttribute>
+<bldg:class codeSpace="../../codelists/Building_class.xml">3002</bldg:class>
+<bldg:usage codeSpace="../../codelists/Building_usage.xml">402</bldg:usage>
+<bldg:measuredHeight uom="m">19.2</bldg:measuredHeight>
+<bldg:storeysAboveGround>9</bldg:storeysAboveGround>
+<bldg:storeysBelowGround>1</bldg:storeysBelowGround>
+<bldg:lod0RoofEdge>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.6770860260361 139.7363461064162 0 35.67711630663934 139.73645123900047 0 35.67720343900065 139.73641357321065 0 35.6771731584538 139.73630855099833 0 35.6770860260361 139.7363461064162 0</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod0RoofEdge>
+<bldg:lod1Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.6770860260361 139.7363461064162 10.016 35.6771731584538 139.73630855099833 10.016 35.67720343900065 139.73641357321065 10.016 35.67711630663934 139.73645123900047 10.016 35.6770860260361 139.7363461064162 10.016</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.6770860260361 139.7363461064162 10.016 35.67711630663934 139.73645123900047 10.016 35.67711630663934 139.73645123900047 29.259999999999998 35.6770860260361 139.7363461064162 29.259999999999998 35.6770860260361 139.7363461064162 10.016</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.67711630663934 139.73645123900047 10.016 35.67720343900065 139.73641357321065 10.016 35.67720343900065 139.73641357321065 29.259999999999998 35.67711630663934 139.73645123900047 29.259999999999998 35.67711630663934 139.73645123900047 10.016</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.67720343900065 139.73641357321065 10.016 35.6771731584538 139.73630855099833 10.016 35.6771731584538 139.73630855099833 29.259999999999998 35.67720343900065 139.73641357321065 29.259999999999998 35.67720343900065 139.73641357321065 10.016</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.6771731584538 139.73630855099833 10.016 35.6770860260361 139.7363461064162 10.016 35.6770860260361 139.7363461064162 29.259999999999998 35.6771731584538 139.73630855099833 29.259999999999998 35.6771731584538 139.73630855099833 10.016</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.6770860260361 139.7363461064162 29.259999999999998 35.67711630663934 139.73645123900047 29.259999999999998 35.67720343900065 139.73641357321065 29.259999999999998 35.6771731584538 139.73630855099833 29.259999999999998 35.6770860260361 139.7363461064162 29.259999999999998</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod1Solid>
+<bldg:lod2Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember xlink:href="#poly-f54d961b-3d26-45a4-b497-4cf18bcdca56"/>
+<gml:surfaceMember xlink:href="#poly-595bd403-711f-456a-869b-943e51a6142e"/>
+<gml:surfaceMember xlink:href="#poly-2becd653-9ce6-4c95-8455-d15c135d7f36"/>
+<gml:surfaceMember xlink:href="#poly-2c1162a7-a473-40dc-a021-7e5fda81e426"/>
+<gml:surfaceMember xlink:href="#poly-732897d7-953d-4f71-ae53-09287ccbd7e2"/>
+<gml:surfaceMember xlink:href="#poly-3f169fdd-67a2-4822-a66d-e073b1589145"/>
+<gml:surfaceMember xlink:href="#poly-791e39e9-6347-47cc-b73d-64303f3bcf1c"/>
+<gml:surfaceMember xlink:href="#poly-494d8906-ffd7-462b-ad34-7d1e6cad4306"/>
+<gml:surfaceMember xlink:href="#poly-de8b5197-e814-4a04-a7f0-4cdb018cf399"/>
+<gml:surfaceMember xlink:href="#poly-ef739cff-9b7b-4a0c-9795-92de5779324e"/>
+<gml:surfaceMember xlink:href="#poly-d3e5c43c-0867-4f0b-a8f5-ce1f94bb0d38"/>
+<gml:surfaceMember xlink:href="#poly-87d869d4-aa4f-4cec-a7bc-3b5c33af5577"/>
+<gml:surfaceMember xlink:href="#poly-c07e7ed7-9fff-4fb1-87a0-02bc549e65e7"/>
+<gml:surfaceMember xlink:href="#poly-d3d3f3e8-da6c-42c2-85d3-d625d9424704"/>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod2Solid>
+<bldg:boundedBy>
+<bldg:GroundSurface gml:id="surface-f54d961b-3d26-45a4-b497-4cf18bcdca56">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-f54d961b-3d26-45a4-b497-4cf18bcdca56">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-f54d961b-3d26-45a4-b497-4cf18bcdca56">
+<gml:posList>35.67708602603608 139.73634610641622 10.016 35.677173158453776 139.73630855099833 10.016 35.677203439000635 139.73641357321063 10.016 35.67711630663935 139.73645123900044 10.016 35.67708602603608 139.73634610641622 10.016</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:GroundSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:RoofSurface gml:id="surface-595bd403-711f-456a-869b-943e51a6142e">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-595bd403-711f-456a-869b-943e51a6142e">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-595bd403-711f-456a-869b-943e51a6142e">
+<gml:posList>35.67711630663935 139.73645123900044 31.186 35.67711953592139 139.7364429828482 31.186 35.677092762473166 139.73635006420446 31.186 35.67708602603608 139.73634610641622 31.186 35.67711630663935 139.73645123900044 31.186</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:RoofSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:RoofSurface gml:id="surface-2becd653-9ce6-4c95-8455-d15c135d7f36">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-2becd653-9ce6-4c95-8455-d15c135d7f36">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-2becd653-9ce6-4c95-8455-d15c135d7f36">
+<gml:posList>35.67708602603608 139.73634610641622 31.186 35.677092762473166 139.73635006420446 31.186 35.67716993818581 139.7363167961034 31.186 35.677173158453776 139.73630855099833 31.186 35.67708602603608 139.73634610641622 31.186</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:RoofSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:RoofSurface gml:id="surface-2c1162a7-a473-40dc-a021-7e5fda81e426">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-2c1162a7-a473-40dc-a021-7e5fda81e426">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-2c1162a7-a473-40dc-a021-7e5fda81e426">
+<gml:posList>35.67719669355201 139.73640961542247 30.027 35.67716993818581 139.7363167961034 30.027 35.677092762473166 139.73635006420446 30.027 35.67711953592139 139.7364429828482 30.027 35.67719669355201 139.73640961542247 30.027</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:RoofSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:RoofSurface gml:id="surface-732897d7-953d-4f71-ae53-09287ccbd7e2">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-732897d7-953d-4f71-ae53-09287ccbd7e2">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-732897d7-953d-4f71-ae53-09287ccbd7e2">
+<gml:posList>35.677203439000635 139.73641357321063 31.186 35.67719669355201 139.73640961542247 31.186 35.67711953592139 139.7364429828482 31.186 35.67711630663935 139.73645123900044 31.186 35.677203439000635 139.73641357321063 31.186</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:RoofSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:RoofSurface gml:id="surface-3f169fdd-67a2-4822-a66d-e073b1589145">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-3f169fdd-67a2-4822-a66d-e073b1589145">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-3f169fdd-67a2-4822-a66d-e073b1589145">
+<gml:posList>35.677173158453776 139.73630855099833 31.186 35.67716993818581 139.7363167961034 31.186 35.67719669355201 139.73640961542247 31.186 35.677203439000635 139.73641357321063 31.186 35.677173158453776 139.73630855099833 31.186</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:RoofSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:WallSurface gml:id="surface-791e39e9-6347-47cc-b73d-64303f3bcf1c">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-791e39e9-6347-47cc-b73d-64303f3bcf1c">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-791e39e9-6347-47cc-b73d-64303f3bcf1c">
+<gml:posList>35.67708602603608 139.73634610641622 10.016 35.67711630663935 139.73645123900044 10.016 35.67711630663935 139.73645123900044 31.186 35.67708602603608 139.73634610641622 31.186 35.67708602603608 139.73634610641622 10.016</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:WallSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:WallSurface gml:id="surface-494d8906-ffd7-462b-ad34-7d1e6cad4306">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-494d8906-ffd7-462b-ad34-7d1e6cad4306">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-494d8906-ffd7-462b-ad34-7d1e6cad4306">
+<gml:posList>35.67711953592139 139.7364429828482 31.186 35.67711953592139 139.7364429828482 30.027 35.677092762473166 139.73635006420446 30.027 35.677092762473166 139.73635006420446 31.186 35.67711953592139 139.7364429828482 31.186</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:WallSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:WallSurface gml:id="surface-de8b5197-e814-4a04-a7f0-4cdb018cf399">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-de8b5197-e814-4a04-a7f0-4cdb018cf399">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-de8b5197-e814-4a04-a7f0-4cdb018cf399">
+<gml:posList>35.677173158453776 139.73630855099833 10.016 35.67708602603608 139.73634610641622 10.016 35.67708602603608 139.73634610641622 31.186 35.677173158453776 139.73630855099833 31.186 35.677173158453776 139.73630855099833 10.016</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:WallSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:WallSurface gml:id="surface-ef739cff-9b7b-4a0c-9795-92de5779324e">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-ef739cff-9b7b-4a0c-9795-92de5779324e">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-ef739cff-9b7b-4a0c-9795-92de5779324e">
+<gml:posList>35.677092762473166 139.73635006420446 31.186 35.677092762473166 139.73635006420446 30.027 35.67716993818581 139.7363167961034 30.027 35.67716993818581 139.7363167961034 31.186 35.677092762473166 139.73635006420446 31.186</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:WallSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:WallSurface gml:id="surface-d3e5c43c-0867-4f0b-a8f5-ce1f94bb0d38">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-d3e5c43c-0867-4f0b-a8f5-ce1f94bb0d38">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-d3e5c43c-0867-4f0b-a8f5-ce1f94bb0d38">
+<gml:posList>35.67719669355201 139.73640961542247 31.186 35.67719669355201 139.73640961542247 30.027 35.67711953592139 139.7364429828482 30.027 35.67711953592139 139.7364429828482 31.186 35.67719669355201 139.73640961542247 31.186</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:WallSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:WallSurface gml:id="surface-87d869d4-aa4f-4cec-a7bc-3b5c33af5577">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-87d869d4-aa4f-4cec-a7bc-3b5c33af5577">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-87d869d4-aa4f-4cec-a7bc-3b5c33af5577">
+<gml:posList>35.67711630663935 139.73645123900044 10.016 35.677203439000635 139.73641357321063 10.016 35.677203439000635 139.73641357321063 31.186 35.67711630663935 139.73645123900044 31.186 35.67711630663935 139.73645123900044 10.016</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:WallSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:WallSurface gml:id="surface-c07e7ed7-9fff-4fb1-87a0-02bc549e65e7">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-c07e7ed7-9fff-4fb1-87a0-02bc549e65e7">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-c07e7ed7-9fff-4fb1-87a0-02bc549e65e7">
+<gml:posList>35.67716993818581 139.7363167961034 31.186 35.67716993818581 139.7363167961034 30.027 35.67719669355201 139.73640961542247 30.027 35.67719669355201 139.73640961542247 31.186 35.67716993818581 139.7363167961034 31.186</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:WallSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:WallSurface gml:id="surface-d3d3f3e8-da6c-42c2-85d3-d625d9424704">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-d3d3f3e8-da6c-42c2-85d3-d625d9424704">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-d3d3f3e8-da6c-42c2-85d3-d625d9424704">
+<gml:posList>35.677203439000635 139.73641357321063 10.016 35.677173158453776 139.73630855099833 10.016 35.677173158453776 139.73630855099833 31.186 35.677203439000635 139.73641357321063 31.186 35.677203439000635 139.73641357321063 10.016</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:WallSurface>
+</bldg:boundedBy>
+<bldg:address>
+<core:Address>
+<core:xalAddress>
+<xAL:AddressDetails>
+<xAL:Country>
+<xAL:CountryName>日本</xAL:CountryName>
+<xAL:Locality>
+<xAL:LocalityName Type="Town">東京都港区赤坂三丁目</xAL:LocalityName>
+</xAL:Locality>
+</xAL:Country>
+</xAL:AddressDetails>
+</core:xalAddress>
+</core:Address>
+</bldg:address>
+<uro:buildingIDAttribute>
+<uro:BuildingIDAttribute>
+<uro:buildingID>13103-bldg-848</uro:buildingID>
+<uro:prefecture codeSpace="../../codelists/Common_localPublicAuthorities.xml">13</uro:prefecture>
+<uro:city codeSpace="../../codelists/Common_localPublicAuthorities.xml">13103</uro:city>
+</uro:BuildingIDAttribute>
+</uro:buildingIDAttribute>
+<uro:buildingDetailAttribute>
+<uro:BuildingDetailAttribute>
+<uro:buildingRoofEdgeArea uom="m2">103.3833</uro:buildingRoofEdgeArea>
+<uro:fireproofStructureType codeSpace="../../codelists/BuildingDetailAttribute_fireproofStructureType.xml">1001</uro:fireproofStructureType>
+<uro:urbanPlanType codeSpace="../../codelists/Common_urbanPlanType.xml">21</uro:urbanPlanType>
+<uro:areaClassificationType codeSpace="../../codelists/Common_areaClassificationType.xml">22</uro:areaClassificationType>
+<uro:districtsAndZonesType codeSpace="../../codelists/Common_districtsAndZonesType.xml">10</uro:districtsAndZonesType>
+<uro:landUseType codeSpace="../../codelists/Common_landUseType.xml">212</uro:landUseType>
+<uro:detailedUsage codeSpace="../../codelists/BuildingDetailAttribute_detailedUsage.xml">1242</uro:detailedUsage>
+<uro:specifiedBuildingCoverageRate>80</uro:specifiedBuildingCoverageRate>
+<uro:specifiedFloorAreaRate>500</uro:specifiedFloorAreaRate>
+<uro:surveyYear>2021</uro:surveyYear>
+</uro:BuildingDetailAttribute>
+</uro:buildingDetailAttribute>
+<uro:bldgDisasterRiskAttribute>
+<uro:RiverFloodingRiskAttribute>
+<uro:description codeSpace="../../codelists/RiverFloodingRiskAttribute_description.xml">10</uro:description>
+<uro:rank codeSpace="../../codelists/RiverFloodingRiskAttribute_rank.xml">1</uro:rank>
+<uro:depth uom="m">0.04</uro:depth>
+<uro:adminType codeSpace="../../codelists/RiverFloodingRiskAttribute_adminType.xml">2</uro:adminType>
+<uro:scale codeSpace="../../codelists/RiverFloodingRiskAttribute_scale.xml">2</uro:scale>
+</uro:RiverFloodingRiskAttribute>
+</uro:bldgDisasterRiskAttribute>
+<uro:bldgDataQualityAttribute>
+<uro:DataQualityAttribute>
+<uro:geometrySrcDescLod0 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod0>
+<uro:geometrySrcDescLod1 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod1>
+<uro:geometrySrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod2>
+<uro:geometrySrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod3>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">201</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">000</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">023</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">400</uro:thematicSrcDesc>
+<uro:appearanceSrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">1</uro:appearanceSrcDescLod2>
+<uro:appearanceSrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod3>
+<uro:lodType codeSpace="../../codelists/Building_lodType.xml">2.2</uro:lodType>
+<uro:lod1HeightType codeSpace="../../codelists/DataQualityAttribute_lod1HeightType.xml">2</uro:lod1HeightType>
+<uro:publicSurveyDataQualityAttribute>
+<uro:PublicSurveyDataQualityAttribute>
+<uro:srcScaleLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod0>
+<uro:srcScaleLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod1>
+<uro:srcScaleLod2 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod2>
+<uro:publicSurveySrcDescLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod0>
+<uro:publicSurveySrcDescLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod1>
+<uro:publicSurveySrcDescLod2 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">012</uro:publicSurveySrcDescLod2>
+</uro:PublicSurveyDataQualityAttribute>
+</uro:publicSurveyDataQualityAttribute>
+</uro:DataQualityAttribute>
+</uro:bldgDataQualityAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">100</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key100.xml">11</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">101</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key101.xml">1</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">102</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key102.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">103</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key103.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">104</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key104.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">105</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key105.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">106</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key106.xml">10</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+</bldg:Building>
+</core:cityObjectMember>
+<core:cityObjectMember>
+<bldg:Building gml:id="bldg_c7142eda-a0e4-4663-b47c-23c3819a170d">
+<core:creationDate>2024-03-15</core:creationDate>
+<gen:stringAttribute name="延べ面積換算係数">
+<gen:value>1.00</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="大字・町コード">
+<gen:value>27</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="町・丁目コード">
+<gen:value>1</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="13+区市町村コード+大字・町コード+町・丁目コード">
+<gen:value>13103027001</gen:value>
+</gen:stringAttribute>
+<bldg:class codeSpace="../../codelists/Building_class.xml">3002</bldg:class>
+<bldg:usage codeSpace="../../codelists/Building_usage.xml">412</bldg:usage>
+<bldg:measuredHeight uom="m">158.7</bldg:measuredHeight>
+<bldg:storeysAboveGround>30</bldg:storeysAboveGround>
+<bldg:storeysBelowGround>0</bldg:storeysBelowGround>
+<bldg:lod0RoofEdge>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.6776238077395 139.73526194073756 0 35.67796086096969 139.73496755960164 0 35.677712634087115 139.7345405558477 0 35.677375581798024 139.73483482739047 0 35.6776238077395 139.73526194073756 0</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod0RoofEdge>
+<bldg:lod1Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.6776238077395 139.73526194073756 11.11 35.677375581798024 139.73483482739047 11.11 35.677712634087115 139.7345405558477 11.11 35.67796086096969 139.73496755960164 11.11 35.6776238077395 139.73526194073756 11.11</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.6776238077395 139.73526194073756 11.11 35.67796086096969 139.73496755960164 11.11 35.67796086096969 139.73496755960164 161.587 35.6776238077395 139.73526194073756 161.587 35.6776238077395 139.73526194073756 11.11</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.67796086096969 139.73496755960164 11.11 35.677712634087115 139.7345405558477 11.11 35.677712634087115 139.7345405558477 161.587 35.67796086096969 139.73496755960164 161.587 35.67796086096969 139.73496755960164 11.11</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.677712634087115 139.7345405558477 11.11 35.677375581798024 139.73483482739047 11.11 35.677375581798024 139.73483482739047 161.587 35.677712634087115 139.7345405558477 161.587 35.677712634087115 139.7345405558477 11.11</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.677375581798024 139.73483482739047 11.11 35.6776238077395 139.73526194073756 11.11 35.6776238077395 139.73526194073756 161.587 35.677375581798024 139.73483482739047 161.587 35.677375581798024 139.73483482739047 11.11</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.6776238077395 139.73526194073756 161.587 35.67796086096969 139.73496755960164 161.587 35.677712634087115 139.7345405558477 161.587 35.677375581798024 139.73483482739047 161.587 35.6776238077395 139.73526194073756 161.587</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod1Solid>
+<bldg:lod2Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember xlink:href="#poly-48a93de3-f733-4f36-bcc6-de02c999fc41"/>
+<gml:surfaceMember xlink:href="#poly-dec5e81c-8b19-48e8-be0b-0391efa2b68d"/>
+<gml:surfaceMember xlink:href="#poly-da59f143-e89d-46f6-93c7-983e9cadd65e"/>
+<gml:surfaceMember xlink:href="#poly-002030f3-9c28-462d-acf8-b69915f025f4"/>
+<gml:surfaceMember xlink:href="#poly-d85f7733-7a6e-411e-8c79-cc6abae0de73"/>
+<gml:surfaceMember xlink:href="#poly-14e78689-02c7-4ef4-be0e-0ba10dc24e19"/>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod2Solid>
+<bldg:boundedBy>
+<bldg:GroundSurface gml:id="surface-48a93de3-f733-4f36-bcc6-de02c999fc41">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-48a93de3-f733-4f36-bcc6-de02c999fc41">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-48a93de3-f733-4f36-bcc6-de02c999fc41">
+<gml:posList>35.677712634087094 139.7345405558477 11.11 35.67796086096969 139.7349675596016 11.11 35.67762380773951 139.73526194073756 11.11 35.67737558179803 139.73483482739047 11.11 35.677712634087094 139.7345405558477 11.11</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:GroundSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:RoofSurface gml:id="surface-dec5e81c-8b19-48e8-be0b-0391efa2b68d">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-dec5e81c-8b19-48e8-be0b-0391efa2b68d">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-dec5e81c-8b19-48e8-be0b-0391efa2b68d">
+<gml:posList>35.67796086096969 139.7349675596016 169.8 35.677712634087094 139.7345405558477 169.8 35.67737558179803 139.73483482739047 169.8 35.67762380773951 139.73526194073756 169.8 35.67796086096969 139.7349675596016 169.8</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:RoofSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:WallSurface gml:id="surface-da59f143-e89d-46f6-93c7-983e9cadd65e">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-da59f143-e89d-46f6-93c7-983e9cadd65e">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-da59f143-e89d-46f6-93c7-983e9cadd65e">
+<gml:posList>35.677712634087094 139.7345405558477 11.11 35.67737558179803 139.73483482739047 11.11 35.67737558179803 139.73483482739047 169.8 35.677712634087094 139.7345405558477 169.8 35.677712634087094 139.7345405558477 11.11</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:WallSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:WallSurface gml:id="surface-002030f3-9c28-462d-acf8-b69915f025f4">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-002030f3-9c28-462d-acf8-b69915f025f4">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-002030f3-9c28-462d-acf8-b69915f025f4">
+<gml:posList>35.67796086096969 139.7349675596016 11.11 35.677712634087094 139.7345405558477 11.11 35.677712634087094 139.7345405558477 169.8 35.67796086096969 139.7349675596016 169.8 35.67796086096969 139.7349675596016 11.11</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:WallSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:WallSurface gml:id="surface-d85f7733-7a6e-411e-8c79-cc6abae0de73">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-d85f7733-7a6e-411e-8c79-cc6abae0de73">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-d85f7733-7a6e-411e-8c79-cc6abae0de73">
+<gml:posList>35.67737558179803 139.73483482739047 11.11 35.67762380773951 139.73526194073756 11.11 35.67762380773951 139.73526194073756 169.8 35.67737558179803 139.73483482739047 169.8 35.67737558179803 139.73483482739047 11.11</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:WallSurface>
+</bldg:boundedBy>
+<bldg:boundedBy>
+<bldg:WallSurface gml:id="surface-14e78689-02c7-4ef4-be0e-0ba10dc24e19">
+<bldg:lod2MultiSurface>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon gml:id="poly-14e78689-02c7-4ef4-be0e-0ba10dc24e19">
+<gml:exterior>
+<gml:LinearRing gml:id="linr-14e78689-02c7-4ef4-be0e-0ba10dc24e19">
+<gml:posList>35.67762380773951 139.73526194073756 11.11 35.67796086096969 139.7349675596016 11.11 35.67796086096969 139.7349675596016 169.8 35.67762380773951 139.73526194073756 169.8 35.67762380773951 139.73526194073756 11.11</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod2MultiSurface>
+</bldg:WallSurface>
+</bldg:boundedBy>
+<bldg:address>
+<core:Address>
+<core:xalAddress>
+<xAL:AddressDetails>
+<xAL:Country>
+<xAL:CountryName>日本</xAL:CountryName>
+<xAL:Locality>
+<xAL:LocalityName Type="Town">東京都港区元赤坂一丁目</xAL:LocalityName>
+</xAL:Locality>
+</xAL:Country>
+</xAL:AddressDetails>
+</core:xalAddress>
+</core:Address>
+</bldg:address>
+<uro:buildingIDAttribute>
+<uro:BuildingIDAttribute>
+<uro:buildingID>13103-bldg-32045</uro:buildingID>
+<uro:prefecture codeSpace="../../codelists/Common_localPublicAuthorities.xml">13</uro:prefecture>
+<uro:city codeSpace="../../codelists/Common_localPublicAuthorities.xml">13103</uro:city>
+</uro:BuildingIDAttribute>
+</uro:buildingIDAttribute>
+<uro:buildingDetailAttribute>
+<uro:BuildingDetailAttribute>
+<uro:buildingRoofEdgeArea uom="m2">1809.84755</uro:buildingRoofEdgeArea>
+<uro:fireproofStructureType codeSpace="../../codelists/BuildingDetailAttribute_fireproofStructureType.xml">1001</uro:fireproofStructureType>
+<uro:urbanPlanType codeSpace="../../codelists/Common_urbanPlanType.xml">21</uro:urbanPlanType>
+<uro:areaClassificationType codeSpace="../../codelists/Common_areaClassificationType.xml">22</uro:areaClassificationType>
+<uro:districtsAndZonesType codeSpace="../../codelists/Common_districtsAndZonesType.xml">10</uro:districtsAndZonesType>
+<uro:landUseType codeSpace="../../codelists/Common_landUseType.xml">211</uro:landUseType>
+<uro:detailedUsage codeSpace="../../codelists/BuildingDetailAttribute_detailedUsage.xml">1320</uro:detailedUsage>
+<uro:specifiedBuildingCoverageRate>80</uro:specifiedBuildingCoverageRate>
+<uro:specifiedFloorAreaRate>700</uro:specifiedFloorAreaRate>
+<uro:surveyYear>2021</uro:surveyYear>
+</uro:BuildingDetailAttribute>
+</uro:buildingDetailAttribute>
+<uro:bldgDisasterRiskAttribute>
+<uro:RiverFloodingRiskAttribute>
+<uro:description codeSpace="../../codelists/RiverFloodingRiskAttribute_description.xml">10</uro:description>
+<uro:rank codeSpace="../../codelists/RiverFloodingRiskAttribute_rank.xml">1</uro:rank>
+<uro:depth uom="m">0.03</uro:depth>
+<uro:adminType codeSpace="../../codelists/RiverFloodingRiskAttribute_adminType.xml">2</uro:adminType>
+<uro:scale codeSpace="../../codelists/RiverFloodingRiskAttribute_scale.xml">2</uro:scale>
+</uro:RiverFloodingRiskAttribute>
+</uro:bldgDisasterRiskAttribute>
+<uro:bldgDataQualityAttribute>
+<uro:DataQualityAttribute>
+<uro:geometrySrcDescLod0 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod0>
+<uro:geometrySrcDescLod1 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod1>
+<uro:geometrySrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod2>
+<uro:geometrySrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod3>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">201</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">000</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">023</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">400</uro:thematicSrcDesc>
+<uro:appearanceSrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">1</uro:appearanceSrcDescLod2>
+<uro:appearanceSrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod3>
+<uro:lodType codeSpace="../../codelists/Building_lodType.xml">2.0</uro:lodType>
+<uro:lod1HeightType codeSpace="../../codelists/DataQualityAttribute_lod1HeightType.xml">2</uro:lod1HeightType>
+<uro:publicSurveyDataQualityAttribute>
+<uro:PublicSurveyDataQualityAttribute>
+<uro:srcScaleLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod0>
+<uro:srcScaleLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod1>
+<uro:srcScaleLod2 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod2>
+<uro:publicSurveySrcDescLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod0>
+<uro:publicSurveySrcDescLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod1>
+<uro:publicSurveySrcDescLod2 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">012</uro:publicSurveySrcDescLod2>
+</uro:PublicSurveyDataQualityAttribute>
+</uro:publicSurveyDataQualityAttribute>
+</uro:DataQualityAttribute>
+</uro:bldgDataQualityAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">100</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key100.xml">11</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">101</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key101.xml">1</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">102</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key102.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">103</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key103.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">104</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key104.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">105</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key105.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">106</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key106.xml">10</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+</bldg:Building>
+</core:cityObjectMember>
+<core:cityObjectMember>
+<bldg:Building gml:id="bldg_fb14be3f-f9c9-4505-8d78-a821d26d09f3">
+<core:creationDate>2024-03-15</core:creationDate>
+<gen:stringAttribute name="延べ面積換算係数">
+<gen:value>1.00</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="大字・町コード">
+<gen:value>35</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="13+区市町村コード+大字・町コード+町・丁目コード">
+<gen:value>13101035000</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="地区計画">
+<gen:value>紀尾井町地区</gen:value>
+</gen:stringAttribute>
+<bldg:class codeSpace="../../codelists/Building_class.xml">3002</bldg:class>
+<bldg:usage codeSpace="../../codelists/Building_usage.xml">401</bldg:usage>
+<bldg:measuredHeight uom="m">48.3</bldg:measuredHeight>
+<bldg:storeysAboveGround>9</bldg:storeysAboveGround>
+<bldg:storeysBelowGround>0</bldg:storeysBelowGround>
+<bldg:lod0RoofEdge>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68246284413516 139.73764292346257 0 35.68256938505984 139.73764147049812 0 35.68272090330927 139.7376386380686 0 35.682717668366415 139.73742464295717 0 35.68273686720259 139.73742417806247 0 35.68273601168758 139.7373686078377 0 35.68271708326276 139.73736907242193 0 35.6827166117045 139.73734288932312 0 35.68264297098059 139.73734452424046 0 35.6826424932493 139.73731060760912 0 35.68235018394867 139.73731736562968 0 35.68235066114947 139.73735061926348 0 35.68228396088497 139.73735213537432 0 35.68228377303609 139.73734263440565 0 35.68225529017173 139.73734322091588 0 35.68225671899713 139.73743955685654 0 35.6822796133655 139.73743897706746 0 35.6822827544566 139.7376483310041 0 35.68246284413516 139.73764292346257 0</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod0RoofEdge>
+<bldg:lod1Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68246284413516 139.73764292346257 28.518156 35.6822827544566 139.7376483310041 28.518156 35.6822796133655 139.73743897706746 28.518156 35.68225671899713 139.73743955685654 28.518156 35.68225529017173 139.73734322091588 28.518156 35.68228377303609 139.73734263440565 28.518156 35.68228396088497 139.73735213537432 28.518156 35.68235066114947 139.73735061926348 28.518156 35.68235018394867 139.73731736562968 28.518156 35.6826424932493 139.73731060760912 28.518156 35.68264297098059 139.73734452424046 28.518156 35.6827166117045 139.73734288932312 28.518156 35.68271708326276 139.73736907242193 28.518156 35.68273601168758 139.7373686078377 28.518156 35.68273686720259 139.73742417806247 28.518156 35.682717668366415 139.73742464295717 28.518156 35.68272090330927 139.7376386380686 28.518156 35.68256938505984 139.73764147049812 28.518156 35.68246284413516 139.73764292346257 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68246284413516 139.73764292346257 28.518156 35.68256938505984 139.73764147049812 28.518156 35.68256938505984 139.73764147049812 61.83 35.68246284413516 139.73764292346257 61.83 35.68246284413516 139.73764292346257 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68256938505984 139.73764147049812 28.518156 35.68272090330927 139.7376386380686 28.518156 35.68272090330927 139.7376386380686 61.83 35.68256938505984 139.73764147049812 61.83 35.68256938505984 139.73764147049812 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68272090330927 139.7376386380686 28.518156 35.682717668366415 139.73742464295717 28.518156 35.682717668366415 139.73742464295717 61.83 35.68272090330927 139.7376386380686 61.83 35.68272090330927 139.7376386380686 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.682717668366415 139.73742464295717 28.518156 35.68273686720259 139.73742417806247 28.518156 35.68273686720259 139.73742417806247 61.83 35.682717668366415 139.73742464295717 61.83 35.682717668366415 139.73742464295717 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68273686720259 139.73742417806247 28.518156 35.68273601168758 139.7373686078377 28.518156 35.68273601168758 139.7373686078377 61.83 35.68273686720259 139.73742417806247 61.83 35.68273686720259 139.73742417806247 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68273601168758 139.7373686078377 28.518156 35.68271708326276 139.73736907242193 28.518156 35.68271708326276 139.73736907242193 61.83 35.68273601168758 139.7373686078377 61.83 35.68273601168758 139.7373686078377 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68271708326276 139.73736907242193 28.518156 35.6827166117045 139.73734288932312 28.518156 35.6827166117045 139.73734288932312 61.83 35.68271708326276 139.73736907242193 61.83 35.68271708326276 139.73736907242193 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.6827166117045 139.73734288932312 28.518156 35.68264297098059 139.73734452424046 28.518156 35.68264297098059 139.73734452424046 61.83 35.6827166117045 139.73734288932312 61.83 35.6827166117045 139.73734288932312 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68264297098059 139.73734452424046 28.518156 35.6826424932493 139.73731060760912 28.518156 35.6826424932493 139.73731060760912 61.83 35.68264297098059 139.73734452424046 61.83 35.68264297098059 139.73734452424046 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.6826424932493 139.73731060760912 28.518156 35.68235018394867 139.73731736562968 28.518156 35.68235018394867 139.73731736562968 61.83 35.6826424932493 139.73731060760912 61.83 35.6826424932493 139.73731060760912 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68235018394867 139.73731736562968 28.518156 35.68235066114947 139.73735061926348 28.518156 35.68235066114947 139.73735061926348 61.83 35.68235018394867 139.73731736562968 61.83 35.68235018394867 139.73731736562968 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68235066114947 139.73735061926348 28.518156 35.68228396088497 139.73735213537432 28.518156 35.68228396088497 139.73735213537432 61.83 35.68235066114947 139.73735061926348 61.83 35.68235066114947 139.73735061926348 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68228396088497 139.73735213537432 28.518156 35.68228377303609 139.73734263440565 28.518156 35.68228377303609 139.73734263440565 61.83 35.68228396088497 139.73735213537432 61.83 35.68228396088497 139.73735213537432 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68228377303609 139.73734263440565 28.518156 35.68225529017173 139.73734322091588 28.518156 35.68225529017173 139.73734322091588 61.83 35.68228377303609 139.73734263440565 61.83 35.68228377303609 139.73734263440565 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68225529017173 139.73734322091588 28.518156 35.68225671899713 139.73743955685654 28.518156 35.68225671899713 139.73743955685654 61.83 35.68225529017173 139.73734322091588 61.83 35.68225529017173 139.73734322091588 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68225671899713 139.73743955685654 28.518156 35.6822796133655 139.73743897706746 28.518156 35.6822796133655 139.73743897706746 61.83 35.68225671899713 139.73743955685654 61.83 35.68225671899713 139.73743955685654 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.6822796133655 139.73743897706746 28.518156 35.6822827544566 139.7376483310041 28.518156 35.6822827544566 139.7376483310041 61.83 35.6822796133655 139.73743897706746 61.83 35.6822796133655 139.73743897706746 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.6822827544566 139.7376483310041 28.518156 35.68246284413516 139.73764292346257 28.518156 35.68246284413516 139.73764292346257 61.83 35.6822827544566 139.7376483310041 61.83 35.6822827544566 139.7376483310041 28.518156</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68246284413516 139.73764292346257 61.83 35.68256938505984 139.73764147049812 61.83 35.68272090330927 139.7376386380686 61.83 35.682717668366415 139.73742464295717 61.83 35.68273686720259 139.73742417806247 61.83 35.68273601168758 139.7373686078377 61.83 35.68271708326276 139.73736907242193 61.83 35.6827166117045 139.73734288932312 61.83 35.68264297098059 139.73734452424046 61.83 35.6826424932493 139.73731060760912 61.83 35.68235018394867 139.73731736562968 61.83 35.68235066114947 139.73735061926348 61.83 35.68228396088497 139.73735213537432 61.83 35.68228377303609 139.73734263440565 61.83 35.68225529017173 139.73734322091588 61.83 35.68225671899713 139.73743955685654 61.83 35.6822796133655 139.73743897706746 61.83 35.6822827544566 139.7376483310041 61.83 35.68246284413516 139.73764292346257 61.83</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod1Solid>
+<bldg:address>
+<core:Address>
+<core:xalAddress>
+<xAL:AddressDetails>
+<xAL:Country>
+<xAL:CountryName>日本</xAL:CountryName>
+<xAL:Locality>
+<xAL:LocalityName Type="Town">東京都千代田区紀尾井町</xAL:LocalityName>
+</xAL:Locality>
+</xAL:Country>
+</xAL:AddressDetails>
+</core:xalAddress>
+</core:Address>
+</bldg:address>
+<uro:buildingIDAttribute>
+<uro:BuildingIDAttribute>
+<uro:buildingID>13101-bldg-5078</uro:buildingID>
+<uro:prefecture codeSpace="../../codelists/Common_localPublicAuthorities.xml">13</uro:prefecture>
+<uro:city codeSpace="../../codelists/Common_localPublicAuthorities.xml">13101</uro:city>
+</uro:BuildingIDAttribute>
+</uro:buildingIDAttribute>
+<uro:buildingDetailAttribute>
+<uro:BuildingDetailAttribute>
+<uro:buildingRoofEdgeArea uom="m2">1431.72875</uro:buildingRoofEdgeArea>
+<uro:fireproofStructureType codeSpace="../../codelists/BuildingDetailAttribute_fireproofStructureType.xml">1001</uro:fireproofStructureType>
+<uro:urbanPlanType codeSpace="../../codelists/Common_urbanPlanType.xml">21</uro:urbanPlanType>
+<uro:areaClassificationType codeSpace="../../codelists/Common_areaClassificationType.xml">22</uro:areaClassificationType>
+<uro:districtsAndZonesType codeSpace="../../codelists/Common_districtsAndZonesType.xml">6</uro:districtsAndZonesType>
+<uro:landUseType codeSpace="../../codelists/Common_landUseType.xml">212</uro:landUseType>
+<uro:detailedUsage codeSpace="../../codelists/BuildingDetailAttribute_detailedUsage.xml">1210</uro:detailedUsage>
+<uro:specifiedBuildingCoverageRate>60</uro:specifiedBuildingCoverageRate>
+<uro:specifiedFloorAreaRate>400</uro:specifiedFloorAreaRate>
+<uro:surveyYear>2021</uro:surveyYear>
+</uro:BuildingDetailAttribute>
+</uro:buildingDetailAttribute>
+<uro:bldgDisasterRiskAttribute>
+<uro:RiverFloodingRiskAttribute>
+<uro:description codeSpace="../../codelists/RiverFloodingRiskAttribute_description.xml">10</uro:description>
+<uro:rank codeSpace="../../codelists/RiverFloodingRiskAttribute_rank.xml">1</uro:rank>
+<uro:depth uom="m">0.01</uro:depth>
+<uro:adminType codeSpace="../../codelists/RiverFloodingRiskAttribute_adminType.xml">2</uro:adminType>
+<uro:scale codeSpace="../../codelists/RiverFloodingRiskAttribute_scale.xml">2</uro:scale>
+</uro:RiverFloodingRiskAttribute>
+</uro:bldgDisasterRiskAttribute>
+<uro:bldgDataQualityAttribute>
+<uro:DataQualityAttribute>
+<uro:geometrySrcDescLod0 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod0>
+<uro:geometrySrcDescLod1 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod1>
+<uro:geometrySrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod2>
+<uro:geometrySrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod3>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">201</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">000</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">023</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">400</uro:thematicSrcDesc>
+<uro:appearanceSrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod2>
+<uro:appearanceSrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod3>
+<uro:lod1HeightType codeSpace="../../codelists/DataQualityAttribute_lod1HeightType.xml">2</uro:lod1HeightType>
+<uro:publicSurveyDataQualityAttribute>
+<uro:PublicSurveyDataQualityAttribute>
+<uro:srcScaleLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod0>
+<uro:srcScaleLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod1>
+<uro:publicSurveySrcDescLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod0>
+<uro:publicSurveySrcDescLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod1>
+</uro:PublicSurveyDataQualityAttribute>
+</uro:publicSurveyDataQualityAttribute>
+</uro:DataQualityAttribute>
+</uro:bldgDataQualityAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">100</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key100.xml">11</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">101</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key101.xml">1</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">102</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key102.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">103</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key103.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">104</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key104.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">105</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key105.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">106</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key106.xml">10</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+</bldg:Building>
+</core:cityObjectMember>
+<core:cityObjectMember>
+<bldg:Building gml:id="bldg_240e3056-ce3a-4646-958f-47688a8f9887">
+<core:creationDate>2024-03-15</core:creationDate>
+<gen:stringAttribute name="延べ面積換算係数">
+<gen:value>1.00</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="大字・町コード">
+<gen:value>35</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="13+区市町村コード+大字・町コード+町・丁目コード">
+<gen:value>13101035000</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="地区計画">
+<gen:value>紀尾井町地区</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="再開発等促進区を定める地区計画">
+<gen:value>紀尾井町南地区</gen:value>
+</gen:stringAttribute>
+<bldg:class codeSpace="../../codelists/Building_class.xml">3002</bldg:class>
+<bldg:usage codeSpace="../../codelists/Building_usage.xml">401</bldg:usage>
+<bldg:measuredHeight uom="m">24.3</bldg:measuredHeight>
+<bldg:storeysAboveGround>5</bldg:storeysAboveGround>
+<bldg:storeysBelowGround>1</bldg:storeysBelowGround>
+<bldg:lod0RoofEdge>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.680093094323105 139.73679696588874 0 35.68019670304314 139.73673585827797 0 35.68012688389762 139.7365576341265 0 35.68002318513011 139.73661874202276 0 35.680093094323105 139.73679696588874 0</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod0RoofEdge>
+<bldg:lod1Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.680093094323105 139.73679696588874 14.899957 35.68002318513011 139.73661874202276 14.899957 35.68012688389762 139.7365576341265 14.899957 35.68019670304314 139.73673585827797 14.899957 35.680093094323105 139.73679696588874 14.899957</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.680093094323105 139.73679696588874 14.899957 35.68019670304314 139.73673585827797 14.899957 35.68019670304314 139.73673585827797 33.19 35.680093094323105 139.73679696588874 33.19 35.680093094323105 139.73679696588874 14.899957</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68019670304314 139.73673585827797 14.899957 35.68012688389762 139.7365576341265 14.899957 35.68012688389762 139.7365576341265 33.19 35.68019670304314 139.73673585827797 33.19 35.68019670304314 139.73673585827797 14.899957</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68012688389762 139.7365576341265 14.899957 35.68002318513011 139.73661874202276 14.899957 35.68002318513011 139.73661874202276 33.19 35.68012688389762 139.7365576341265 33.19 35.68012688389762 139.7365576341265 14.899957</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68002318513011 139.73661874202276 14.899957 35.680093094323105 139.73679696588874 14.899957 35.680093094323105 139.73679696588874 33.19 35.68002318513011 139.73661874202276 33.19 35.68002318513011 139.73661874202276 14.899957</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.680093094323105 139.73679696588874 33.19 35.68019670304314 139.73673585827797 33.19 35.68012688389762 139.7365576341265 33.19 35.68002318513011 139.73661874202276 33.19 35.680093094323105 139.73679696588874 33.19</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod1Solid>
+<bldg:address>
+<core:Address>
+<core:xalAddress>
+<xAL:AddressDetails>
+<xAL:Country>
+<xAL:CountryName>日本</xAL:CountryName>
+<xAL:Locality>
+<xAL:LocalityName Type="Town">東京都千代田区紀尾井町</xAL:LocalityName>
+</xAL:Locality>
+</xAL:Country>
+</xAL:AddressDetails>
+</core:xalAddress>
+</core:Address>
+</bldg:address>
+<uro:buildingIDAttribute>
+<uro:BuildingIDAttribute>
+<uro:buildingID>13101-bldg-4832</uro:buildingID>
+<uro:prefecture codeSpace="../../codelists/Common_localPublicAuthorities.xml">13</uro:prefecture>
+<uro:city codeSpace="../../codelists/Common_localPublicAuthorities.xml">13101</uro:city>
+</uro:BuildingIDAttribute>
+</uro:buildingIDAttribute>
+<uro:buildingDetailAttribute>
+<uro:BuildingDetailAttribute>
+<uro:buildingRoofEdgeArea uom="m2">228.3879</uro:buildingRoofEdgeArea>
+<uro:fireproofStructureType codeSpace="../../codelists/BuildingDetailAttribute_fireproofStructureType.xml">1001</uro:fireproofStructureType>
+<uro:urbanPlanType codeSpace="../../codelists/Common_urbanPlanType.xml">21</uro:urbanPlanType>
+<uro:areaClassificationType codeSpace="../../codelists/Common_areaClassificationType.xml">22</uro:areaClassificationType>
+<uro:districtsAndZonesType codeSpace="../../codelists/Common_districtsAndZonesType.xml">6</uro:districtsAndZonesType>
+<uro:landUseType codeSpace="../../codelists/Common_landUseType.xml">212</uro:landUseType>
+<uro:detailedUsage codeSpace="../../codelists/BuildingDetailAttribute_detailedUsage.xml">1210</uro:detailedUsage>
+<uro:specifiedBuildingCoverageRate>60</uro:specifiedBuildingCoverageRate>
+<uro:specifiedFloorAreaRate>300</uro:specifiedFloorAreaRate>
+<uro:surveyYear>2021</uro:surveyYear>
+</uro:BuildingDetailAttribute>
+</uro:buildingDetailAttribute>
+<uro:bldgDataQualityAttribute>
+<uro:DataQualityAttribute>
+<uro:geometrySrcDescLod0 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod0>
+<uro:geometrySrcDescLod1 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod1>
+<uro:geometrySrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod2>
+<uro:geometrySrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod3>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">201</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">000</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">023</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">400</uro:thematicSrcDesc>
+<uro:appearanceSrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod2>
+<uro:appearanceSrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod3>
+<uro:lod1HeightType codeSpace="../../codelists/DataQualityAttribute_lod1HeightType.xml">2</uro:lod1HeightType>
+<uro:publicSurveyDataQualityAttribute>
+<uro:PublicSurveyDataQualityAttribute>
+<uro:srcScaleLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod0>
+<uro:srcScaleLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod1>
+<uro:publicSurveySrcDescLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod0>
+<uro:publicSurveySrcDescLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod1>
+</uro:PublicSurveyDataQualityAttribute>
+</uro:publicSurveyDataQualityAttribute>
+</uro:DataQualityAttribute>
+</uro:bldgDataQualityAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">100</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key100.xml">11</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">101</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key101.xml">1</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">102</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key102.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">103</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key103.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">104</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key104.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">105</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key105.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">106</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key106.xml">20</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+</bldg:Building>
+</core:cityObjectMember>
+<core:cityObjectMember>
+<bldg:Building gml:id="bldg_dc3e37c3-dd1b-41b8-ae6f-856913179552">
+<core:creationDate>2024-03-15</core:creationDate>
+<gen:stringAttribute name="延べ面積換算係数">
+<gen:value>1.00</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="大字・町コード">
+<gen:value>35</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="13+区市町村コード+大字・町コード+町・丁目コード">
+<gen:value>13101035000</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="地区計画">
+<gen:value>紀尾井町地区</gen:value>
+</gen:stringAttribute>
+<bldg:class codeSpace="../../codelists/Building_class.xml">3002</bldg:class>
+<bldg:usage codeSpace="../../codelists/Building_usage.xml">401</bldg:usage>
+<bldg:measuredHeight uom="m">44</bldg:measuredHeight>
+<bldg:storeysAboveGround>9</bldg:storeysAboveGround>
+<bldg:storeysBelowGround>1</bldg:storeysBelowGround>
+<bldg:lod0RoofEdge>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68243399724842 139.73606443106002 0 35.68229911076021 139.73579049633472 0 35.682276900432164 139.7357453374626 0 35.68181927754498 139.73608362702512 0 35.68193032829912 139.73630931034043 0 35.68213614845969 139.7363553517804 0 35.682459547968705 139.7361163252902 0 35.68243399724842 139.73606443106002 0</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod0RoofEdge>
+<bldg:lod1Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68243399724842 139.73606443106002 17.029957 35.682459547968705 139.7361163252902 17.029957 35.68213614845969 139.7363553517804 17.029957 35.68193032829912 139.73630931034043 17.029957 35.68181927754498 139.73608362702512 17.029957 35.682276900432164 139.7357453374626 17.029957 35.68229911076021 139.73579049633472 17.029957 35.68243399724842 139.73606443106002 17.029957</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68243399724842 139.73606443106002 17.029957 35.68229911076021 139.73579049633472 17.029957 35.68229911076021 139.73579049633472 48.46 35.68243399724842 139.73606443106002 48.46 35.68243399724842 139.73606443106002 17.029957</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68229911076021 139.73579049633472 17.029957 35.682276900432164 139.7357453374626 17.029957 35.682276900432164 139.7357453374626 48.46 35.68229911076021 139.73579049633472 48.46 35.68229911076021 139.73579049633472 17.029957</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.682276900432164 139.7357453374626 17.029957 35.68181927754498 139.73608362702512 17.029957 35.68181927754498 139.73608362702512 48.46 35.682276900432164 139.7357453374626 48.46 35.682276900432164 139.7357453374626 17.029957</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68181927754498 139.73608362702512 17.029957 35.68193032829912 139.73630931034043 17.029957 35.68193032829912 139.73630931034043 48.46 35.68181927754498 139.73608362702512 48.46 35.68181927754498 139.73608362702512 17.029957</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68193032829912 139.73630931034043 17.029957 35.68213614845969 139.7363553517804 17.029957 35.68213614845969 139.7363553517804 48.46 35.68193032829912 139.73630931034043 48.46 35.68193032829912 139.73630931034043 17.029957</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68213614845969 139.7363553517804 17.029957 35.682459547968705 139.7361163252902 17.029957 35.682459547968705 139.7361163252902 48.46 35.68213614845969 139.7363553517804 48.46 35.68213614845969 139.7363553517804 17.029957</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.682459547968705 139.7361163252902 17.029957 35.68243399724842 139.73606443106002 17.029957 35.68243399724842 139.73606443106002 48.46 35.682459547968705 139.7361163252902 48.46 35.682459547968705 139.7361163252902 17.029957</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68243399724842 139.73606443106002 48.46 35.68229911076021 139.73579049633472 48.46 35.682276900432164 139.7357453374626 48.46 35.68181927754498 139.73608362702512 48.46 35.68193032829912 139.73630931034043 48.46 35.68213614845969 139.7363553517804 48.46 35.682459547968705 139.7361163252902 48.46 35.68243399724842 139.73606443106002 48.46</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod1Solid>
+<bldg:address>
+<core:Address>
+<core:xalAddress>
+<xAL:AddressDetails>
+<xAL:Country>
+<xAL:CountryName>日本</xAL:CountryName>
+<xAL:Locality>
+<xAL:LocalityName Type="Town">東京都千代田区紀尾井町</xAL:LocalityName>
+</xAL:Locality>
+</xAL:Country>
+</xAL:AddressDetails>
+</core:xalAddress>
+</core:Address>
+</bldg:address>
+<uro:buildingIDAttribute>
+<uro:BuildingIDAttribute>
+<uro:buildingID>13101-bldg-5014</uro:buildingID>
+<uro:prefecture codeSpace="../../codelists/Common_localPublicAuthorities.xml">13</uro:prefecture>
+<uro:city codeSpace="../../codelists/Common_localPublicAuthorities.xml">13101</uro:city>
+</uro:BuildingIDAttribute>
+</uro:buildingIDAttribute>
+<uro:buildingDetailAttribute>
+<uro:BuildingDetailAttribute>
+<uro:buildingRoofEdgeArea uom="m2">2191.68265</uro:buildingRoofEdgeArea>
+<uro:fireproofStructureType codeSpace="../../codelists/BuildingDetailAttribute_fireproofStructureType.xml">1001</uro:fireproofStructureType>
+<uro:urbanPlanType codeSpace="../../codelists/Common_urbanPlanType.xml">21</uro:urbanPlanType>
+<uro:areaClassificationType codeSpace="../../codelists/Common_areaClassificationType.xml">22</uro:areaClassificationType>
+<uro:districtsAndZonesType codeSpace="../../codelists/Common_districtsAndZonesType.xml">6</uro:districtsAndZonesType>
+<uro:landUseType codeSpace="../../codelists/Common_landUseType.xml">212</uro:landUseType>
+<uro:detailedUsage codeSpace="../../codelists/BuildingDetailAttribute_detailedUsage.xml">1210</uro:detailedUsage>
+<uro:specifiedBuildingCoverageRate>60</uro:specifiedBuildingCoverageRate>
+<uro:specifiedFloorAreaRate>400</uro:specifiedFloorAreaRate>
+<uro:surveyYear>2021</uro:surveyYear>
+</uro:BuildingDetailAttribute>
+</uro:buildingDetailAttribute>
+<uro:bldgDisasterRiskAttribute>
+<uro:RiverFloodingRiskAttribute>
+<uro:description codeSpace="../../codelists/RiverFloodingRiskAttribute_description.xml">10</uro:description>
+<uro:rank codeSpace="../../codelists/RiverFloodingRiskAttribute_rank.xml">2</uro:rank>
+<uro:depth uom="m">1.83</uro:depth>
+<uro:adminType codeSpace="../../codelists/RiverFloodingRiskAttribute_adminType.xml">2</uro:adminType>
+<uro:scale codeSpace="../../codelists/RiverFloodingRiskAttribute_scale.xml">2</uro:scale>
+</uro:RiverFloodingRiskAttribute>
+</uro:bldgDisasterRiskAttribute>
+<uro:bldgDisasterRiskAttribute>
+<uro:LandSlideRiskAttribute>
+<uro:description codeSpace="../../codelists/LandSlideRiskAttribute_description.xml">1</uro:description>
+<uro:areaType codeSpace="../../codelists/LandSlideRiskAttribute_areaType.xml">2</uro:areaType>
+</uro:LandSlideRiskAttribute>
+</uro:bldgDisasterRiskAttribute>
+<uro:bldgDataQualityAttribute>
+<uro:DataQualityAttribute>
+<uro:geometrySrcDescLod0 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod0>
+<uro:geometrySrcDescLod1 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod1>
+<uro:geometrySrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod2>
+<uro:geometrySrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod3>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">201</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">000</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">023</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">400</uro:thematicSrcDesc>
+<uro:appearanceSrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod2>
+<uro:appearanceSrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod3>
+<uro:lod1HeightType codeSpace="../../codelists/DataQualityAttribute_lod1HeightType.xml">2</uro:lod1HeightType>
+<uro:publicSurveyDataQualityAttribute>
+<uro:PublicSurveyDataQualityAttribute>
+<uro:srcScaleLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod0>
+<uro:srcScaleLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod1>
+<uro:publicSurveySrcDescLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod0>
+<uro:publicSurveySrcDescLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod1>
+</uro:PublicSurveyDataQualityAttribute>
+</uro:publicSurveyDataQualityAttribute>
+</uro:DataQualityAttribute>
+</uro:bldgDataQualityAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">100</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key100.xml">11</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">101</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key101.xml">1</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">102</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key102.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">103</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key103.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">104</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key104.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">105</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key105.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">106</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key106.xml">10</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+</bldg:Building>
+</core:cityObjectMember>
+<core:cityObjectMember>
+<bldg:Building gml:id="bldg_8f26eb43-d100-48f3-8eec-bfde2cc6898d">
+<core:creationDate>2024-03-15</core:creationDate>
+<gen:stringAttribute name="延べ面積換算係数">
+<gen:value>1.00</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="大字・町コード">
+<gen:value>35</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="13+区市町村コード+大字・町コード+町・丁目コード">
+<gen:value>13101035000</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="地区計画">
+<gen:value>紀尾井町地区</gen:value>
+</gen:stringAttribute>
+<bldg:class codeSpace="../../codelists/Building_class.xml">3002</bldg:class>
+<bldg:usage codeSpace="../../codelists/Building_usage.xml">401</bldg:usage>
+<bldg:measuredHeight uom="m">122.9</bldg:measuredHeight>
+<bldg:storeysAboveGround>26</bldg:storeysAboveGround>
+<bldg:storeysBelowGround>4</bldg:storeysBelowGround>
+<bldg:lod0RoofEdge>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68246455102375 139.73695772914613 0 35.68247116569441 139.7368884506994 0 35.68246949802794 139.73660739349077 0 35.6820260264594 139.736611243086 0 35.68202833496125 139.73701724931408 0 35.68246486608266 139.73701352078612 0 35.68246455102375 139.73695772914613 0</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod0RoofEdge>
+<bldg:lod1Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68246455102375 139.73695772914613 21.976657 35.68246486608266 139.73701352078612 21.976657 35.68202833496125 139.73701724931408 21.976657 35.6820260264594 139.736611243086 21.976657 35.68246949802794 139.73660739349077 21.976657 35.68247116569441 139.7368884506994 21.976657 35.68246455102375 139.73695772914613 21.976657</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68246455102375 139.73695772914613 21.976657 35.68247116569441 139.7368884506994 21.976657 35.68247116569441 139.7368884506994 134.58 35.68246455102375 139.73695772914613 134.58 35.68246455102375 139.73695772914613 21.976657</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68247116569441 139.7368884506994 21.976657 35.68246949802794 139.73660739349077 21.976657 35.68246949802794 139.73660739349077 134.58 35.68247116569441 139.7368884506994 134.58 35.68247116569441 139.7368884506994 21.976657</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68246949802794 139.73660739349077 21.976657 35.6820260264594 139.736611243086 21.976657 35.6820260264594 139.736611243086 134.58 35.68246949802794 139.73660739349077 134.58 35.68246949802794 139.73660739349077 21.976657</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.6820260264594 139.736611243086 21.976657 35.68202833496125 139.73701724931408 21.976657 35.68202833496125 139.73701724931408 134.58 35.6820260264594 139.736611243086 134.58 35.6820260264594 139.736611243086 21.976657</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68202833496125 139.73701724931408 21.976657 35.68246486608266 139.73701352078612 21.976657 35.68246486608266 139.73701352078612 134.58 35.68202833496125 139.73701724931408 134.58 35.68202833496125 139.73701724931408 21.976657</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68246486608266 139.73701352078612 21.976657 35.68246455102375 139.73695772914613 21.976657 35.68246455102375 139.73695772914613 134.58 35.68246486608266 139.73701352078612 134.58 35.68246486608266 139.73701352078612 21.976657</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68246455102375 139.73695772914613 134.58 35.68247116569441 139.7368884506994 134.58 35.68246949802794 139.73660739349077 134.58 35.6820260264594 139.736611243086 134.58 35.68202833496125 139.73701724931408 134.58 35.68246486608266 139.73701352078612 134.58 35.68246455102375 139.73695772914613 134.58</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod1Solid>
+<bldg:address>
+<core:Address>
+<core:xalAddress>
+<xAL:AddressDetails>
+<xAL:Country>
+<xAL:CountryName>日本</xAL:CountryName>
+<xAL:Locality>
+<xAL:LocalityName Type="Town">東京都千代田区紀尾井町</xAL:LocalityName>
+</xAL:Locality>
+</xAL:Country>
+</xAL:AddressDetails>
+</core:xalAddress>
+</core:Address>
+</bldg:address>
+<uro:buildingIDAttribute>
+<uro:BuildingIDAttribute>
+<uro:buildingID>13101-bldg-5046</uro:buildingID>
+<uro:prefecture codeSpace="../../codelists/Common_localPublicAuthorities.xml">13</uro:prefecture>
+<uro:city codeSpace="../../codelists/Common_localPublicAuthorities.xml">13101</uro:city>
+</uro:BuildingIDAttribute>
+</uro:buildingIDAttribute>
+<uro:buildingDetailAttribute>
+<uro:BuildingDetailAttribute>
+<uro:buildingRoofEdgeArea uom="m2">1802.1209</uro:buildingRoofEdgeArea>
+<uro:fireproofStructureType codeSpace="../../codelists/BuildingDetailAttribute_fireproofStructureType.xml">1001</uro:fireproofStructureType>
+<uro:urbanPlanType codeSpace="../../codelists/Common_urbanPlanType.xml">21</uro:urbanPlanType>
+<uro:areaClassificationType codeSpace="../../codelists/Common_areaClassificationType.xml">22</uro:areaClassificationType>
+<uro:districtsAndZonesType codeSpace="../../codelists/Common_districtsAndZonesType.xml">6</uro:districtsAndZonesType>
+<uro:landUseType codeSpace="../../codelists/Common_landUseType.xml">212</uro:landUseType>
+<uro:detailedUsage codeSpace="../../codelists/BuildingDetailAttribute_detailedUsage.xml">1210</uro:detailedUsage>
+<uro:specifiedBuildingCoverageRate>60</uro:specifiedBuildingCoverageRate>
+<uro:specifiedFloorAreaRate>400</uro:specifiedFloorAreaRate>
+<uro:surveyYear>2021</uro:surveyYear>
+</uro:BuildingDetailAttribute>
+</uro:buildingDetailAttribute>
+<uro:bldgDisasterRiskAttribute>
+<uro:RiverFloodingRiskAttribute>
+<uro:description codeSpace="../../codelists/RiverFloodingRiskAttribute_description.xml">10</uro:description>
+<uro:rank codeSpace="../../codelists/RiverFloodingRiskAttribute_rank.xml">2</uro:rank>
+<uro:depth uom="m">2.2</uro:depth>
+<uro:adminType codeSpace="../../codelists/RiverFloodingRiskAttribute_adminType.xml">2</uro:adminType>
+<uro:scale codeSpace="../../codelists/RiverFloodingRiskAttribute_scale.xml">2</uro:scale>
+</uro:RiverFloodingRiskAttribute>
+</uro:bldgDisasterRiskAttribute>
+<uro:bldgDataQualityAttribute>
+<uro:DataQualityAttribute>
+<uro:geometrySrcDescLod0 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod0>
+<uro:geometrySrcDescLod1 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod1>
+<uro:geometrySrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod2>
+<uro:geometrySrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod3>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">201</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">000</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">023</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">400</uro:thematicSrcDesc>
+<uro:appearanceSrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod2>
+<uro:appearanceSrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod3>
+<uro:lod1HeightType codeSpace="../../codelists/DataQualityAttribute_lod1HeightType.xml">2</uro:lod1HeightType>
+<uro:publicSurveyDataQualityAttribute>
+<uro:PublicSurveyDataQualityAttribute>
+<uro:srcScaleLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod0>
+<uro:srcScaleLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod1>
+<uro:publicSurveySrcDescLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod0>
+<uro:publicSurveySrcDescLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod1>
+</uro:PublicSurveyDataQualityAttribute>
+</uro:publicSurveyDataQualityAttribute>
+</uro:DataQualityAttribute>
+</uro:bldgDataQualityAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">100</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key100.xml">11</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">101</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key101.xml">1</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">102</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key102.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">103</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key103.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">104</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key104.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">105</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key105.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">106</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key106.xml">10</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+</bldg:Building>
+</core:cityObjectMember>
+<core:cityObjectMember>
+<bldg:Building gml:id="bldg_7c9042bf-dec3-42a9-a77e-05d2c187c1a3">
+<core:creationDate>2024-03-15</core:creationDate>
+<gen:stringAttribute name="延べ面積換算係数">
+<gen:value>1.00</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="大字・町コード">
+<gen:value>35</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="13+区市町村コード+大字・町コード+町・丁目コード">
+<gen:value>13101035000</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="地区計画">
+<gen:value>紀尾井町地区</gen:value>
+</gen:stringAttribute>
+<bldg:class codeSpace="../../codelists/Building_class.xml">3002</bldg:class>
+<bldg:usage codeSpace="../../codelists/Building_usage.xml">401</bldg:usage>
+<bldg:measuredHeight uom="m">15.3</bldg:measuredHeight>
+<bldg:storeysAboveGround>3</bldg:storeysAboveGround>
+<bldg:storeysBelowGround>0</bldg:storeysBelowGround>
+<bldg:lod0RoofEdge>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681074929083024 139.737211067555 0 35.68115280167914 139.73720368264816 0 35.681149514216756 139.7371504364689 0 35.681071641623944 139.73715782142722 0 35.681074929083024 139.737211067555 0</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod0RoofEdge>
+<bldg:lod1Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681074929083024 139.737211067555 29.919356 35.681071641623944 139.73715782142722 29.919356 35.681149514216756 139.7371504364689 29.919356 35.68115280167914 139.73720368264816 29.919356 35.681074929083024 139.737211067555 29.919356</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681074929083024 139.737211067555 29.919356 35.68115280167914 139.73720368264816 29.919356 35.68115280167914 139.73720368264816 42.06 35.681074929083024 139.737211067555 42.06 35.681074929083024 139.737211067555 29.919356</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68115280167914 139.73720368264816 29.919356 35.681149514216756 139.7371504364689 29.919356 35.681149514216756 139.7371504364689 42.06 35.68115280167914 139.73720368264816 42.06 35.68115280167914 139.73720368264816 29.919356</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681149514216756 139.7371504364689 29.919356 35.681071641623944 139.73715782142722 29.919356 35.681071641623944 139.73715782142722 42.06 35.681149514216756 139.7371504364689 42.06 35.681149514216756 139.7371504364689 29.919356</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681071641623944 139.73715782142722 29.919356 35.681074929083024 139.737211067555 29.919356 35.681074929083024 139.737211067555 42.06 35.681071641623944 139.73715782142722 42.06 35.681071641623944 139.73715782142722 29.919356</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681074929083024 139.737211067555 42.06 35.68115280167914 139.73720368264816 42.06 35.681149514216756 139.7371504364689 42.06 35.681071641623944 139.73715782142722 42.06 35.681074929083024 139.737211067555 42.06</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod1Solid>
+<bldg:address>
+<core:Address>
+<core:xalAddress>
+<xAL:AddressDetails>
+<xAL:Country>
+<xAL:CountryName>日本</xAL:CountryName>
+<xAL:Locality>
+<xAL:LocalityName Type="Town">東京都千代田区紀尾井町</xAL:LocalityName>
+</xAL:Locality>
+</xAL:Country>
+</xAL:AddressDetails>
+</core:xalAddress>
+</core:Address>
+</bldg:address>
+<uro:buildingIDAttribute>
+<uro:BuildingIDAttribute>
+<uro:buildingID>13101-bldg-4903</uro:buildingID>
+<uro:prefecture codeSpace="../../codelists/Common_localPublicAuthorities.xml">13</uro:prefecture>
+<uro:city codeSpace="../../codelists/Common_localPublicAuthorities.xml">13101</uro:city>
+</uro:BuildingIDAttribute>
+</uro:buildingIDAttribute>
+<uro:buildingDetailAttribute>
+<uro:BuildingDetailAttribute>
+<uro:buildingRoofEdgeArea uom="m2">223.04751</uro:buildingRoofEdgeArea>
+<uro:fireproofStructureType codeSpace="../../codelists/BuildingDetailAttribute_fireproofStructureType.xml">1001</uro:fireproofStructureType>
+<uro:urbanPlanType codeSpace="../../codelists/Common_urbanPlanType.xml">21</uro:urbanPlanType>
+<uro:areaClassificationType codeSpace="../../codelists/Common_areaClassificationType.xml">22</uro:areaClassificationType>
+<uro:districtsAndZonesType codeSpace="../../codelists/Common_districtsAndZonesType.xml">6</uro:districtsAndZonesType>
+<uro:landUseType codeSpace="../../codelists/Common_landUseType.xml">212</uro:landUseType>
+<uro:detailedUsage codeSpace="../../codelists/BuildingDetailAttribute_detailedUsage.xml">1210</uro:detailedUsage>
+<uro:specifiedBuildingCoverageRate>60</uro:specifiedBuildingCoverageRate>
+<uro:specifiedFloorAreaRate>400</uro:specifiedFloorAreaRate>
+<uro:surveyYear>2021</uro:surveyYear>
+</uro:BuildingDetailAttribute>
+</uro:buildingDetailAttribute>
+<uro:bldgDisasterRiskAttribute>
+<uro:RiverFloodingRiskAttribute>
+<uro:description codeSpace="../../codelists/RiverFloodingRiskAttribute_description.xml">10</uro:description>
+<uro:rank codeSpace="../../codelists/RiverFloodingRiskAttribute_rank.xml">1</uro:rank>
+<uro:depth uom="m">0.08</uro:depth>
+<uro:adminType codeSpace="../../codelists/RiverFloodingRiskAttribute_adminType.xml">2</uro:adminType>
+<uro:scale codeSpace="../../codelists/RiverFloodingRiskAttribute_scale.xml">2</uro:scale>
+</uro:RiverFloodingRiskAttribute>
+</uro:bldgDisasterRiskAttribute>
+<uro:bldgDataQualityAttribute>
+<uro:DataQualityAttribute>
+<uro:geometrySrcDescLod0 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod0>
+<uro:geometrySrcDescLod1 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod1>
+<uro:geometrySrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod2>
+<uro:geometrySrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod3>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">201</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">000</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">023</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">400</uro:thematicSrcDesc>
+<uro:appearanceSrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod2>
+<uro:appearanceSrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod3>
+<uro:lod1HeightType codeSpace="../../codelists/DataQualityAttribute_lod1HeightType.xml">2</uro:lod1HeightType>
+<uro:publicSurveyDataQualityAttribute>
+<uro:PublicSurveyDataQualityAttribute>
+<uro:srcScaleLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod0>
+<uro:srcScaleLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod1>
+<uro:publicSurveySrcDescLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod0>
+<uro:publicSurveySrcDescLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod1>
+</uro:PublicSurveyDataQualityAttribute>
+</uro:publicSurveyDataQualityAttribute>
+</uro:DataQualityAttribute>
+</uro:bldgDataQualityAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">100</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key100.xml">11</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">101</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key101.xml">1</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">102</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key102.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">103</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key103.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">104</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key104.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">105</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key105.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">106</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key106.xml">10</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+</bldg:Building>
+</core:cityObjectMember>
+<core:cityObjectMember>
+<bldg:Building gml:id="bldg_6753887e-292e-4a1c-87d7-b8cc0cc7cfbd">
+<core:creationDate>2024-03-15</core:creationDate>
+<gen:stringAttribute name="延べ面積換算係数">
+<gen:value>1.00</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="説明注記">
+<gen:value>トイレ</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="大字・町コード">
+<gen:value>35</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="13+区市町村コード+大字・町コード+町・丁目コード">
+<gen:value>13101035000</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="地区計画">
+<gen:value>紀尾井町地区</gen:value>
+</gen:stringAttribute>
+<bldg:class codeSpace="../../codelists/Building_class.xml">3001</bldg:class>
+<bldg:usage codeSpace="../../codelists/Building_usage.xml">461</bldg:usage>
+<bldg:measuredHeight uom="m">6.4</bldg:measuredHeight>
+<bldg:storeysAboveGround>1</bldg:storeysAboveGround>
+<bldg:storeysBelowGround>0</bldg:storeysBelowGround>
+<bldg:lod0RoofEdge>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68094401260879 139.73593090489626 0 35.68095320533729 139.735929347044 0 35.68094258427824 139.7358366696269 0 35.68088887001743 139.73584590456633 0 35.68090384373951 139.73597083594413 0 35.68094791432768 139.7359628280517 0 35.68094401260879 139.73593090489626 0</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod0RoofEdge>
+<bldg:lod1Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68094401260879 139.73593090489626 13.359856 35.68094791432768 139.7359628280517 13.359856 35.68090384373951 139.73597083594413 13.359856 35.68088887001743 139.73584590456633 13.359856 35.68094258427824 139.7358366696269 13.359856 35.68095320533729 139.735929347044 13.359856 35.68094401260879 139.73593090489626 13.359856</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68094401260879 139.73593090489626 13.359856 35.68095320533729 139.735929347044 13.359856 35.68095320533729 139.735929347044 16.53 35.68094401260879 139.73593090489626 16.53 35.68094401260879 139.73593090489626 13.359856</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68095320533729 139.735929347044 13.359856 35.68094258427824 139.7358366696269 13.359856 35.68094258427824 139.7358366696269 16.53 35.68095320533729 139.735929347044 16.53 35.68095320533729 139.735929347044 13.359856</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68094258427824 139.7358366696269 13.359856 35.68088887001743 139.73584590456633 13.359856 35.68088887001743 139.73584590456633 16.53 35.68094258427824 139.7358366696269 16.53 35.68094258427824 139.7358366696269 13.359856</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68088887001743 139.73584590456633 13.359856 35.68090384373951 139.73597083594413 13.359856 35.68090384373951 139.73597083594413 16.53 35.68088887001743 139.73584590456633 16.53 35.68088887001743 139.73584590456633 13.359856</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68090384373951 139.73597083594413 13.359856 35.68094791432768 139.7359628280517 13.359856 35.68094791432768 139.7359628280517 16.53 35.68090384373951 139.73597083594413 16.53 35.68090384373951 139.73597083594413 13.359856</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68094791432768 139.7359628280517 13.359856 35.68094401260879 139.73593090489626 13.359856 35.68094401260879 139.73593090489626 16.53 35.68094791432768 139.7359628280517 16.53 35.68094791432768 139.7359628280517 13.359856</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68094401260879 139.73593090489626 16.53 35.68095320533729 139.735929347044 16.53 35.68094258427824 139.7358366696269 16.53 35.68088887001743 139.73584590456633 16.53 35.68090384373951 139.73597083594413 16.53 35.68094791432768 139.7359628280517 16.53 35.68094401260879 139.73593090489626 16.53</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod1Solid>
+<bldg:address>
+<core:Address>
+<core:xalAddress>
+<xAL:AddressDetails>
+<xAL:Country>
+<xAL:CountryName>日本</xAL:CountryName>
+<xAL:Locality>
+<xAL:LocalityName Type="Town">東京都千代田区紀尾井町</xAL:LocalityName>
+</xAL:Locality>
+</xAL:Country>
+</xAL:AddressDetails>
+</core:xalAddress>
+</core:Address>
+</bldg:address>
+<uro:buildingIDAttribute>
+<uro:BuildingIDAttribute>
+<uro:buildingID>13101-bldg-4880</uro:buildingID>
+<uro:prefecture codeSpace="../../codelists/Common_localPublicAuthorities.xml">13</uro:prefecture>
+<uro:city codeSpace="../../codelists/Common_localPublicAuthorities.xml">13101</uro:city>
+</uro:BuildingIDAttribute>
+</uro:buildingIDAttribute>
+<uro:buildingDetailAttribute>
+<uro:BuildingDetailAttribute>
+<uro:buildingRoofEdgeArea uom="m2">65.26285</uro:buildingRoofEdgeArea>
+<uro:fireproofStructureType codeSpace="../../codelists/BuildingDetailAttribute_fireproofStructureType.xml">1001</uro:fireproofStructureType>
+<uro:urbanPlanType codeSpace="../../codelists/Common_urbanPlanType.xml">21</uro:urbanPlanType>
+<uro:areaClassificationType codeSpace="../../codelists/Common_areaClassificationType.xml">22</uro:areaClassificationType>
+<uro:districtsAndZonesType codeSpace="../../codelists/Common_districtsAndZonesType.xml">6</uro:districtsAndZonesType>
+<uro:landUseType codeSpace="../../codelists/Common_landUseType.xml">217</uro:landUseType>
+<uro:detailedUsage codeSpace="../../codelists/BuildingDetailAttribute_detailedUsage.xml">0</uro:detailedUsage>
+<uro:specifiedBuildingCoverageRate>60</uro:specifiedBuildingCoverageRate>
+<uro:specifiedFloorAreaRate>300</uro:specifiedFloorAreaRate>
+<uro:surveyYear>2021</uro:surveyYear>
+</uro:BuildingDetailAttribute>
+</uro:buildingDetailAttribute>
+<uro:bldgDisasterRiskAttribute>
+<uro:RiverFloodingRiskAttribute>
+<uro:description codeSpace="../../codelists/RiverFloodingRiskAttribute_description.xml">10</uro:description>
+<uro:rank codeSpace="../../codelists/RiverFloodingRiskAttribute_rank.xml">1</uro:rank>
+<uro:depth uom="m">0.08</uro:depth>
+<uro:adminType codeSpace="../../codelists/RiverFloodingRiskAttribute_adminType.xml">2</uro:adminType>
+<uro:scale codeSpace="../../codelists/RiverFloodingRiskAttribute_scale.xml">2</uro:scale>
+</uro:RiverFloodingRiskAttribute>
+</uro:bldgDisasterRiskAttribute>
+<uro:bldgDataQualityAttribute>
+<uro:DataQualityAttribute>
+<uro:geometrySrcDescLod0 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod0>
+<uro:geometrySrcDescLod1 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod1>
+<uro:geometrySrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod2>
+<uro:geometrySrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod3>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">201</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">000</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">023</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">400</uro:thematicSrcDesc>
+<uro:appearanceSrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod2>
+<uro:appearanceSrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod3>
+<uro:lod1HeightType codeSpace="../../codelists/DataQualityAttribute_lod1HeightType.xml">2</uro:lod1HeightType>
+<uro:publicSurveyDataQualityAttribute>
+<uro:PublicSurveyDataQualityAttribute>
+<uro:srcScaleLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod0>
+<uro:srcScaleLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod1>
+<uro:publicSurveySrcDescLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod0>
+<uro:publicSurveySrcDescLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod1>
+</uro:PublicSurveyDataQualityAttribute>
+</uro:publicSurveyDataQualityAttribute>
+</uro:DataQualityAttribute>
+</uro:bldgDataQualityAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">100</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key100.xml">11</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">101</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key101.xml">1</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">102</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key102.xml">3</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">103</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key103.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">104</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key104.xml">2</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">105</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key105.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">106</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key106.xml">20</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+</bldg:Building>
+</core:cityObjectMember>
+<core:cityObjectMember>
+<bldg:Building gml:id="bldg_e6a125c2-19ba-4cb8-93e2-3bbb75b30141">
+<core:creationDate>2024-03-15</core:creationDate>
+<gen:stringAttribute name="延べ面積換算係数">
+<gen:value>1.00</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="大字・町コード">
+<gen:value>35</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="13+区市町村コード+大字・町コード+町・丁目コード">
+<gen:value>13101035000</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="地区計画">
+<gen:value>紀尾井町地区</gen:value>
+</gen:stringAttribute>
+<bldg:class codeSpace="../../codelists/Building_class.xml">3002</bldg:class>
+<bldg:usage codeSpace="../../codelists/Building_usage.xml">412</bldg:usage>
+<bldg:measuredHeight uom="m">19.2</bldg:measuredHeight>
+<bldg:storeysAboveGround>6</bldg:storeysAboveGround>
+<bldg:storeysBelowGround>0</bldg:storeysBelowGround>
+<bldg:lod0RoofEdge>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681865002585965 139.73735097995205 0 35.68189753985777 139.7373481790228 0 35.681892421071566 139.73725902903905 0 35.68172703087352 139.7372733685179 0 35.68173516555055 139.7374144394798 0 35.68186801858057 139.7374030116772 0 35.681865002585965 139.73735097995205 0</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod0RoofEdge>
+<bldg:lod1Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681865002585965 139.73735097995205 29.749956 35.68186801858057 139.7374030116772 29.749956 35.68173516555055 139.7374144394798 29.749956 35.68172703087352 139.7372733685179 29.749956 35.681892421071566 139.73725902903905 29.749956 35.68189753985777 139.7373481790228 29.749956 35.681865002585965 139.73735097995205 29.749956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681865002585965 139.73735097995205 29.749956 35.68189753985777 139.7373481790228 29.749956 35.68189753985777 139.7373481790228 46.09 35.681865002585965 139.73735097995205 46.09 35.681865002585965 139.73735097995205 29.749956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68189753985777 139.7373481790228 29.749956 35.681892421071566 139.73725902903905 29.749956 35.681892421071566 139.73725902903905 46.09 35.68189753985777 139.7373481790228 46.09 35.68189753985777 139.7373481790228 29.749956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681892421071566 139.73725902903905 29.749956 35.68172703087352 139.7372733685179 29.749956 35.68172703087352 139.7372733685179 46.09 35.681892421071566 139.73725902903905 46.09 35.681892421071566 139.73725902903905 29.749956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68172703087352 139.7372733685179 29.749956 35.68173516555055 139.7374144394798 29.749956 35.68173516555055 139.7374144394798 46.09 35.68172703087352 139.7372733685179 46.09 35.68172703087352 139.7372733685179 29.749956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68173516555055 139.7374144394798 29.749956 35.68186801858057 139.7374030116772 29.749956 35.68186801858057 139.7374030116772 46.09 35.68173516555055 139.7374144394798 46.09 35.68173516555055 139.7374144394798 29.749956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68186801858057 139.7374030116772 29.749956 35.681865002585965 139.73735097995205 29.749956 35.681865002585965 139.73735097995205 46.09 35.68186801858057 139.7374030116772 46.09 35.68186801858057 139.7374030116772 29.749956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681865002585965 139.73735097995205 46.09 35.68189753985777 139.7373481790228 46.09 35.681892421071566 139.73725902903905 46.09 35.68172703087352 139.7372733685179 46.09 35.68173516555055 139.7374144394798 46.09 35.68186801858057 139.7374030116772 46.09 35.681865002585965 139.73735097995205 46.09</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod1Solid>
+<bldg:address>
+<core:Address>
+<core:xalAddress>
+<xAL:AddressDetails>
+<xAL:Country>
+<xAL:CountryName>日本</xAL:CountryName>
+<xAL:Locality>
+<xAL:LocalityName Type="Town">東京都千代田区紀尾井町</xAL:LocalityName>
+</xAL:Locality>
+</xAL:Country>
+</xAL:AddressDetails>
+</core:xalAddress>
+</core:Address>
+</bldg:address>
+<uro:buildingIDAttribute>
+<uro:BuildingIDAttribute>
+<uro:buildingID>13101-bldg-5005</uro:buildingID>
+<uro:prefecture codeSpace="../../codelists/Common_localPublicAuthorities.xml">13</uro:prefecture>
+<uro:city codeSpace="../../codelists/Common_localPublicAuthorities.xml">13101</uro:city>
+</uro:BuildingIDAttribute>
+</uro:buildingIDAttribute>
+<uro:buildingDetailAttribute>
+<uro:BuildingDetailAttribute>
+<uro:buildingRoofEdgeArea uom="m2">206.88261</uro:buildingRoofEdgeArea>
+<uro:fireproofStructureType codeSpace="../../codelists/BuildingDetailAttribute_fireproofStructureType.xml">1001</uro:fireproofStructureType>
+<uro:urbanPlanType codeSpace="../../codelists/Common_urbanPlanType.xml">21</uro:urbanPlanType>
+<uro:areaClassificationType codeSpace="../../codelists/Common_areaClassificationType.xml">22</uro:areaClassificationType>
+<uro:districtsAndZonesType codeSpace="../../codelists/Common_districtsAndZonesType.xml">6</uro:districtsAndZonesType>
+<uro:landUseType codeSpace="../../codelists/Common_landUseType.xml">211</uro:landUseType>
+<uro:detailedUsage codeSpace="../../codelists/BuildingDetailAttribute_detailedUsage.xml">1320</uro:detailedUsage>
+<uro:specifiedBuildingCoverageRate>60</uro:specifiedBuildingCoverageRate>
+<uro:specifiedFloorAreaRate>400</uro:specifiedFloorAreaRate>
+<uro:surveyYear>2021</uro:surveyYear>
+</uro:BuildingDetailAttribute>
+</uro:buildingDetailAttribute>
+<uro:bldgDisasterRiskAttribute>
+<uro:RiverFloodingRiskAttribute>
+<uro:description codeSpace="../../codelists/RiverFloodingRiskAttribute_description.xml">10</uro:description>
+<uro:rank codeSpace="../../codelists/RiverFloodingRiskAttribute_rank.xml">1</uro:rank>
+<uro:depth uom="m">0.07</uro:depth>
+<uro:adminType codeSpace="../../codelists/RiverFloodingRiskAttribute_adminType.xml">2</uro:adminType>
+<uro:scale codeSpace="../../codelists/RiverFloodingRiskAttribute_scale.xml">2</uro:scale>
+</uro:RiverFloodingRiskAttribute>
+</uro:bldgDisasterRiskAttribute>
+<uro:bldgDataQualityAttribute>
+<uro:DataQualityAttribute>
+<uro:geometrySrcDescLod0 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod0>
+<uro:geometrySrcDescLod1 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod1>
+<uro:geometrySrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod2>
+<uro:geometrySrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod3>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">201</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">000</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">023</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">400</uro:thematicSrcDesc>
+<uro:appearanceSrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod2>
+<uro:appearanceSrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod3>
+<uro:lod1HeightType codeSpace="../../codelists/DataQualityAttribute_lod1HeightType.xml">2</uro:lod1HeightType>
+<uro:publicSurveyDataQualityAttribute>
+<uro:PublicSurveyDataQualityAttribute>
+<uro:srcScaleLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod0>
+<uro:srcScaleLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod1>
+<uro:publicSurveySrcDescLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod0>
+<uro:publicSurveySrcDescLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod1>
+</uro:PublicSurveyDataQualityAttribute>
+</uro:publicSurveyDataQualityAttribute>
+</uro:DataQualityAttribute>
+</uro:bldgDataQualityAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">100</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key100.xml">11</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">101</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key101.xml">1</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">102</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key102.xml">2</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">103</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key103.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">104</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key104.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">105</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key105.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">106</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key106.xml">10</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+</bldg:Building>
+</core:cityObjectMember>
+<core:cityObjectMember>
+<bldg:Building gml:id="bldg_15b339d1-24fc-410f-988c-235a1dda20b8">
+<core:creationDate>2024-03-15</core:creationDate>
+<gen:stringAttribute name="延べ面積換算係数">
+<gen:value>1.00</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="大字・町コード">
+<gen:value>35</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="13+区市町村コード+大字・町コード+町・丁目コード">
+<gen:value>13101035000</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="地区計画">
+<gen:value>紀尾井町地区</gen:value>
+</gen:stringAttribute>
+<bldg:class codeSpace="../../codelists/Building_class.xml">3002</bldg:class>
+<bldg:usage codeSpace="../../codelists/Building_usage.xml">412</bldg:usage>
+<bldg:measuredHeight uom="m">28.5</bldg:measuredHeight>
+<bldg:storeysAboveGround>7</bldg:storeysAboveGround>
+<bldg:storeysBelowGround>0</bldg:storeysBelowGround>
+<bldg:lod0RoofEdge>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68111711308793 139.73687273520164 0 35.681607754472935 139.73679138521115 0 35.681584510178205 139.73658062112744 0 35.681093868935655 139.73666197238396 0 35.68111711308793 139.73687273520164 0</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod0RoofEdge>
+<bldg:lod1Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68111711308793 139.73687273520164 29.749956 35.681093868935655 139.73666197238396 29.749956 35.681584510178205 139.73658062112744 29.749956 35.681607754472935 139.73679138521115 29.749956 35.68111711308793 139.73687273520164 29.749956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68111711308793 139.73687273520164 29.749956 35.681607754472935 139.73679138521115 29.749956 35.681607754472935 139.73679138521115 51.35 35.68111711308793 139.73687273520164 51.35 35.68111711308793 139.73687273520164 29.749956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681607754472935 139.73679138521115 29.749956 35.681584510178205 139.73658062112744 29.749956 35.681584510178205 139.73658062112744 51.35 35.681607754472935 139.73679138521115 51.35 35.681607754472935 139.73679138521115 29.749956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681584510178205 139.73658062112744 29.749956 35.681093868935655 139.73666197238396 29.749956 35.681093868935655 139.73666197238396 51.35 35.681584510178205 139.73658062112744 51.35 35.681584510178205 139.73658062112744 29.749956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681093868935655 139.73666197238396 29.749956 35.68111711308793 139.73687273520164 29.749956 35.68111711308793 139.73687273520164 51.35 35.681093868935655 139.73666197238396 51.35 35.681093868935655 139.73666197238396 29.749956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68111711308793 139.73687273520164 51.35 35.681607754472935 139.73679138521115 51.35 35.681584510178205 139.73658062112744 51.35 35.681093868935655 139.73666197238396 51.35 35.68111711308793 139.73687273520164 51.35</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod1Solid>
+<bldg:address>
+<core:Address>
+<core:xalAddress>
+<xAL:AddressDetails>
+<xAL:Country>
+<xAL:CountryName>日本</xAL:CountryName>
+<xAL:Locality>
+<xAL:LocalityName Type="Town">東京都千代田区紀尾井町</xAL:LocalityName>
+</xAL:Locality>
+</xAL:Country>
+</xAL:AddressDetails>
+</core:xalAddress>
+</core:Address>
+</bldg:address>
+<uro:buildingIDAttribute>
+<uro:BuildingIDAttribute>
+<uro:buildingID>13101-bldg-4910</uro:buildingID>
+<uro:prefecture codeSpace="../../codelists/Common_localPublicAuthorities.xml">13</uro:prefecture>
+<uro:city codeSpace="../../codelists/Common_localPublicAuthorities.xml">13101</uro:city>
+</uro:BuildingIDAttribute>
+</uro:buildingIDAttribute>
+<uro:buildingDetailAttribute>
+<uro:BuildingDetailAttribute>
+<uro:buildingRoofEdgeArea uom="m2">1057.4288</uro:buildingRoofEdgeArea>
+<uro:fireproofStructureType codeSpace="../../codelists/BuildingDetailAttribute_fireproofStructureType.xml">1001</uro:fireproofStructureType>
+<uro:urbanPlanType codeSpace="../../codelists/Common_urbanPlanType.xml">21</uro:urbanPlanType>
+<uro:areaClassificationType codeSpace="../../codelists/Common_areaClassificationType.xml">22</uro:areaClassificationType>
+<uro:districtsAndZonesType codeSpace="../../codelists/Common_districtsAndZonesType.xml">6</uro:districtsAndZonesType>
+<uro:landUseType codeSpace="../../codelists/Common_landUseType.xml">211</uro:landUseType>
+<uro:detailedUsage codeSpace="../../codelists/BuildingDetailAttribute_detailedUsage.xml">1320</uro:detailedUsage>
+<uro:specifiedBuildingCoverageRate>60</uro:specifiedBuildingCoverageRate>
+<uro:specifiedFloorAreaRate>300</uro:specifiedFloorAreaRate>
+<uro:surveyYear>2021</uro:surveyYear>
+</uro:BuildingDetailAttribute>
+</uro:buildingDetailAttribute>
+<uro:bldgDisasterRiskAttribute>
+<uro:RiverFloodingRiskAttribute>
+<uro:description codeSpace="../../codelists/RiverFloodingRiskAttribute_description.xml">10</uro:description>
+<uro:rank codeSpace="../../codelists/RiverFloodingRiskAttribute_rank.xml">1</uro:rank>
+<uro:depth uom="m">0.11</uro:depth>
+<uro:adminType codeSpace="../../codelists/RiverFloodingRiskAttribute_adminType.xml">2</uro:adminType>
+<uro:scale codeSpace="../../codelists/RiverFloodingRiskAttribute_scale.xml">2</uro:scale>
+</uro:RiverFloodingRiskAttribute>
+</uro:bldgDisasterRiskAttribute>
+<uro:bldgDisasterRiskAttribute>
+<uro:LandSlideRiskAttribute>
+<uro:description codeSpace="../../codelists/LandSlideRiskAttribute_description.xml">1</uro:description>
+<uro:areaType codeSpace="../../codelists/LandSlideRiskAttribute_areaType.xml">1</uro:areaType>
+</uro:LandSlideRiskAttribute>
+</uro:bldgDisasterRiskAttribute>
+<uro:bldgDataQualityAttribute>
+<uro:DataQualityAttribute>
+<uro:geometrySrcDescLod0 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod0>
+<uro:geometrySrcDescLod1 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod1>
+<uro:geometrySrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod2>
+<uro:geometrySrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod3>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">201</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">000</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">023</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">400</uro:thematicSrcDesc>
+<uro:appearanceSrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod2>
+<uro:appearanceSrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod3>
+<uro:lod1HeightType codeSpace="../../codelists/DataQualityAttribute_lod1HeightType.xml">2</uro:lod1HeightType>
+<uro:publicSurveyDataQualityAttribute>
+<uro:PublicSurveyDataQualityAttribute>
+<uro:srcScaleLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod0>
+<uro:srcScaleLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod1>
+<uro:publicSurveySrcDescLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod0>
+<uro:publicSurveySrcDescLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod1>
+</uro:PublicSurveyDataQualityAttribute>
+</uro:publicSurveyDataQualityAttribute>
+</uro:DataQualityAttribute>
+</uro:bldgDataQualityAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">100</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key100.xml">11</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">101</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key101.xml">1</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">102</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key102.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">103</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key103.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">104</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key104.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">105</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key105.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">106</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key106.xml">20</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+</bldg:Building>
+</core:cityObjectMember>
+<core:cityObjectMember>
+<bldg:Building gml:id="bldg_2e3d0729-9972-4a42-b627-53710270e036">
+<core:creationDate>2024-03-15</core:creationDate>
+<gen:stringAttribute name="地区計画">
+<gen:value>紀尾井町地区</gen:value>
+</gen:stringAttribute>
+<bldg:class codeSpace="../../codelists/Building_class.xml">3001</bldg:class>
+<bldg:usage codeSpace="../../codelists/Building_usage.xml">461</bldg:usage>
+<bldg:measuredHeight uom="m">57.1</bldg:measuredHeight>
+<bldg:storeysAboveGround>9999</bldg:storeysAboveGround>
+<bldg:storeysBelowGround>9999</bldg:storeysBelowGround>
+<bldg:lod0RoofEdge>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.679224231135926 139.7358633957636 0 35.679276312390876 139.73584112698427 0 35.67918853877294 139.73553234640931 0 35.67913645757465 139.73555461536463 0 35.679224231135926 139.7358633957636 0</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod0RoofEdge>
+<bldg:lod1Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.679224231135926 139.7358633957636 13.211256 35.67913645757465 139.73555461536463 13.211256 35.67918853877294 139.73553234640931 13.211256 35.679276312390876 139.73584112698427 13.211256 35.679224231135926 139.7358633957636 13.211256</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.679224231135926 139.7358633957636 13.211256 35.679276312390876 139.73584112698427 13.211256 35.679276312390876 139.73584112698427 22.9 35.679224231135926 139.7358633957636 22.9 35.679224231135926 139.7358633957636 13.211256</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.679276312390876 139.73584112698427 13.211256 35.67918853877294 139.73553234640931 13.211256 35.67918853877294 139.73553234640931 22.9 35.679276312390876 139.73584112698427 22.9 35.679276312390876 139.73584112698427 13.211256</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.67918853877294 139.73553234640931 13.211256 35.67913645757465 139.73555461536463 13.211256 35.67913645757465 139.73555461536463 22.9 35.67918853877294 139.73553234640931 22.9 35.67918853877294 139.73553234640931 13.211256</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.67913645757465 139.73555461536463 13.211256 35.679224231135926 139.7358633957636 13.211256 35.679224231135926 139.7358633957636 22.9 35.67913645757465 139.73555461536463 22.9 35.67913645757465 139.73555461536463 13.211256</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.679224231135926 139.7358633957636 22.9 35.679276312390876 139.73584112698427 22.9 35.67918853877294 139.73553234640931 22.9 35.67913645757465 139.73555461536463 22.9 35.679224231135926 139.7358633957636 22.9</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod1Solid>
+<uro:buildingIDAttribute>
+<uro:BuildingIDAttribute>
+<uro:buildingID>13101-bldg-4789</uro:buildingID>
+<uro:prefecture codeSpace="../../codelists/Common_localPublicAuthorities.xml">13</uro:prefecture>
+<uro:city codeSpace="../../codelists/Common_localPublicAuthorities.xml">13101</uro:city>
+</uro:BuildingIDAttribute>
+</uro:buildingIDAttribute>
+<uro:buildingDetailAttribute>
+<uro:BuildingDetailAttribute>
+<uro:buildingRoofEdgeArea uom="m2">-9999</uro:buildingRoofEdgeArea>
+<uro:fireproofStructureType codeSpace="../../codelists/BuildingDetailAttribute_fireproofStructureType.xml">1011</uro:fireproofStructureType>
+<uro:urbanPlanType codeSpace="../../codelists/Common_urbanPlanType.xml">21</uro:urbanPlanType>
+<uro:areaClassificationType codeSpace="../../codelists/Common_areaClassificationType.xml">22</uro:areaClassificationType>
+<uro:districtsAndZonesType codeSpace="../../codelists/Common_districtsAndZonesType.xml">6</uro:districtsAndZonesType>
+<uro:landUseType codeSpace="../../codelists/Common_landUseType.xml">212</uro:landUseType>
+<uro:detailedUsage codeSpace="../../codelists/BuildingDetailAttribute_detailedUsage.xml">0</uro:detailedUsage>
+<uro:specifiedBuildingCoverageRate>60</uro:specifiedBuildingCoverageRate>
+<uro:specifiedFloorAreaRate>300</uro:specifiedFloorAreaRate>
+<uro:surveyYear>0001</uro:surveyYear>
+</uro:BuildingDetailAttribute>
+</uro:buildingDetailAttribute>
+<uro:bldgDisasterRiskAttribute>
+<uro:LandSlideRiskAttribute>
+<uro:description codeSpace="../../codelists/LandSlideRiskAttribute_description.xml">1</uro:description>
+<uro:areaType codeSpace="../../codelists/LandSlideRiskAttribute_areaType.xml">1</uro:areaType>
+</uro:LandSlideRiskAttribute>
+</uro:bldgDisasterRiskAttribute>
+<uro:bldgDataQualityAttribute>
+<uro:DataQualityAttribute>
+<uro:geometrySrcDescLod0 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod0>
+<uro:geometrySrcDescLod1 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod1>
+<uro:geometrySrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod2>
+<uro:geometrySrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod3>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">201</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">000</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">023</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">400</uro:thematicSrcDesc>
+<uro:appearanceSrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod2>
+<uro:appearanceSrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod3>
+<uro:lod1HeightType codeSpace="../../codelists/DataQualityAttribute_lod1HeightType.xml">2</uro:lod1HeightType>
+<uro:publicSurveyDataQualityAttribute>
+<uro:PublicSurveyDataQualityAttribute>
+<uro:srcScaleLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod0>
+<uro:srcScaleLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod1>
+<uro:publicSurveySrcDescLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod0>
+<uro:publicSurveySrcDescLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod1>
+</uro:PublicSurveyDataQualityAttribute>
+</uro:publicSurveyDataQualityAttribute>
+</uro:DataQualityAttribute>
+</uro:bldgDataQualityAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">100</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key100.xml">99</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">101</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key101.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">102</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key102.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">103</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key103.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">104</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key104.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">105</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key105.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">106</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key106.xml">20</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+</bldg:Building>
+</core:cityObjectMember>
+<core:cityObjectMember>
+<bldg:Building gml:id="bldg_b87cd978-185c-40e3-8bce-6ede207bda1b">
+<core:creationDate>2024-03-15</core:creationDate>
+<gen:stringAttribute name="延べ面積換算係数">
+<gen:value>1.00</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="大字・町コード">
+<gen:value>35</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="13+区市町村コード+大字・町コード+町・丁目コード">
+<gen:value>13101035000</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="地区計画">
+<gen:value>紀尾井町地区</gen:value>
+</gen:stringAttribute>
+<bldg:class codeSpace="../../codelists/Building_class.xml">3002</bldg:class>
+<bldg:usage codeSpace="../../codelists/Building_usage.xml">401</bldg:usage>
+<bldg:measuredHeight uom="m">22.6</bldg:measuredHeight>
+<bldg:storeysAboveGround>4</bldg:storeysAboveGround>
+<bldg:storeysBelowGround>0</bldg:storeysBelowGround>
+<bldg:lod0RoofEdge>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68168330056472 139.73725607586027 0 35.681731161662455 139.73725391939755 0 35.68172310829634 139.73698933370844 0 35.681539776080164 139.73699772946773 0 35.68154597880268 139.73720232722837 0 35.68168145002519 139.73719619891298 0 35.68168330056472 139.73725607586027 0</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod0RoofEdge>
+<bldg:lod1Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68168330056472 139.73725607586027 29.949956 35.68168145002519 139.73719619891298 29.949956 35.68154597880268 139.73720232722837 29.949956 35.681539776080164 139.73699772946773 29.949956 35.68172310829634 139.73698933370844 29.949956 35.681731161662455 139.73725391939755 29.949956 35.68168330056472 139.73725607586027 29.949956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68168330056472 139.73725607586027 29.949956 35.681731161662455 139.73725391939755 29.949956 35.681731161662455 139.73725391939755 43.28 35.68168330056472 139.73725607586027 43.28 35.68168330056472 139.73725607586027 29.949956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681731161662455 139.73725391939755 29.949956 35.68172310829634 139.73698933370844 29.949956 35.68172310829634 139.73698933370844 43.28 35.681731161662455 139.73725391939755 43.28 35.681731161662455 139.73725391939755 29.949956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68172310829634 139.73698933370844 29.949956 35.681539776080164 139.73699772946773 29.949956 35.681539776080164 139.73699772946773 43.28 35.68172310829634 139.73698933370844 43.28 35.68172310829634 139.73698933370844 29.949956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681539776080164 139.73699772946773 29.949956 35.68154597880268 139.73720232722837 29.949956 35.68154597880268 139.73720232722837 43.28 35.681539776080164 139.73699772946773 43.28 35.681539776080164 139.73699772946773 29.949956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68154597880268 139.73720232722837 29.949956 35.68168145002519 139.73719619891298 29.949956 35.68168145002519 139.73719619891298 43.28 35.68154597880268 139.73720232722837 43.28 35.68154597880268 139.73720232722837 29.949956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68168145002519 139.73719619891298 29.949956 35.68168330056472 139.73725607586027 29.949956 35.68168330056472 139.73725607586027 43.28 35.68168145002519 139.73719619891298 43.28 35.68168145002519 139.73719619891298 29.949956</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68168330056472 139.73725607586027 43.28 35.681731161662455 139.73725391939755 43.28 35.68172310829634 139.73698933370844 43.28 35.681539776080164 139.73699772946773 43.28 35.68154597880268 139.73720232722837 43.28 35.68168145002519 139.73719619891298 43.28 35.68168330056472 139.73725607586027 43.28</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod1Solid>
+<bldg:address>
+<core:Address>
+<core:xalAddress>
+<xAL:AddressDetails>
+<xAL:Country>
+<xAL:CountryName>日本</xAL:CountryName>
+<xAL:Locality>
+<xAL:LocalityName Type="Town">東京都千代田区紀尾井町</xAL:LocalityName>
+</xAL:Locality>
+</xAL:Country>
+</xAL:AddressDetails>
+</core:xalAddress>
+</core:Address>
+</bldg:address>
+<uro:buildingIDAttribute>
+<uro:BuildingIDAttribute>
+<uro:buildingID>13101-bldg-4980</uro:buildingID>
+<uro:prefecture codeSpace="../../codelists/Common_localPublicAuthorities.xml">13</uro:prefecture>
+<uro:city codeSpace="../../codelists/Common_localPublicAuthorities.xml">13101</uro:city>
+</uro:BuildingIDAttribute>
+</uro:buildingIDAttribute>
+<uro:buildingDetailAttribute>
+<uro:BuildingDetailAttribute>
+<uro:buildingRoofEdgeArea uom="m2">406.1406</uro:buildingRoofEdgeArea>
+<uro:fireproofStructureType codeSpace="../../codelists/BuildingDetailAttribute_fireproofStructureType.xml">1001</uro:fireproofStructureType>
+<uro:urbanPlanType codeSpace="../../codelists/Common_urbanPlanType.xml">21</uro:urbanPlanType>
+<uro:areaClassificationType codeSpace="../../codelists/Common_areaClassificationType.xml">22</uro:areaClassificationType>
+<uro:districtsAndZonesType codeSpace="../../codelists/Common_districtsAndZonesType.xml">6</uro:districtsAndZonesType>
+<uro:landUseType codeSpace="../../codelists/Common_landUseType.xml">212</uro:landUseType>
+<uro:detailedUsage codeSpace="../../codelists/BuildingDetailAttribute_detailedUsage.xml">1210</uro:detailedUsage>
+<uro:specifiedBuildingCoverageRate>60</uro:specifiedBuildingCoverageRate>
+<uro:specifiedFloorAreaRate>400</uro:specifiedFloorAreaRate>
+<uro:surveyYear>2021</uro:surveyYear>
+</uro:BuildingDetailAttribute>
+</uro:buildingDetailAttribute>
+<uro:bldgDisasterRiskAttribute>
+<uro:RiverFloodingRiskAttribute>
+<uro:description codeSpace="../../codelists/RiverFloodingRiskAttribute_description.xml">10</uro:description>
+<uro:rank codeSpace="../../codelists/RiverFloodingRiskAttribute_rank.xml">1</uro:rank>
+<uro:depth uom="m">0.11</uro:depth>
+<uro:adminType codeSpace="../../codelists/RiverFloodingRiskAttribute_adminType.xml">2</uro:adminType>
+<uro:scale codeSpace="../../codelists/RiverFloodingRiskAttribute_scale.xml">2</uro:scale>
+</uro:RiverFloodingRiskAttribute>
+</uro:bldgDisasterRiskAttribute>
+<uro:bldgDataQualityAttribute>
+<uro:DataQualityAttribute>
+<uro:geometrySrcDescLod0 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod0>
+<uro:geometrySrcDescLod1 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod1>
+<uro:geometrySrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod2>
+<uro:geometrySrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod3>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">201</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">000</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">023</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">400</uro:thematicSrcDesc>
+<uro:appearanceSrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod2>
+<uro:appearanceSrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod3>
+<uro:lod1HeightType codeSpace="../../codelists/DataQualityAttribute_lod1HeightType.xml">2</uro:lod1HeightType>
+<uro:publicSurveyDataQualityAttribute>
+<uro:PublicSurveyDataQualityAttribute>
+<uro:srcScaleLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod0>
+<uro:srcScaleLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod1>
+<uro:publicSurveySrcDescLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod0>
+<uro:publicSurveySrcDescLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod1>
+</uro:PublicSurveyDataQualityAttribute>
+</uro:publicSurveyDataQualityAttribute>
+</uro:DataQualityAttribute>
+</uro:bldgDataQualityAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">100</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key100.xml">11</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">101</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key101.xml">1</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">102</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key102.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">103</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key103.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">104</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key104.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">105</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key105.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">106</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key106.xml">10</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+</bldg:Building>
+</core:cityObjectMember>
+<core:cityObjectMember>
+<bldg:Building gml:id="bldg_c09e96c6-3658-43c2-b9e9-ca74f44f4d2d">
+<core:creationDate>2024-03-15</core:creationDate>
+<gen:stringAttribute name="延べ面積換算係数">
+<gen:value>1.00</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="大字・町コード">
+<gen:value>35</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="13+区市町村コード+大字・町コード+町・丁目コード">
+<gen:value>13101035000</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="地区計画">
+<gen:value>紀尾井町地区</gen:value>
+</gen:stringAttribute>
+<bldg:class codeSpace="../../codelists/Building_class.xml">3002</bldg:class>
+<bldg:usage codeSpace="../../codelists/Building_usage.xml">411</bldg:usage>
+<bldg:measuredHeight uom="m">19.9</bldg:measuredHeight>
+<bldg:storeysAboveGround>4</bldg:storeysAboveGround>
+<bldg:storeysBelowGround>0</bldg:storeysBelowGround>
+<bldg:lod0RoofEdge>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68126440211525 139.7372170270561 0 35.68131054814198 139.73721177926447 0 35.681297520648734 139.73703922882117 0 35.68122857198675 139.73704704509043 0 35.68123330954645 139.73711012207846 0 35.68122096182935 139.7371114626336 0 35.681231529249736 139.73725109356366 0 35.681266679527404 139.73724707423037 0 35.68126440211525 139.7372170270561 0</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod0RoofEdge>
+<bldg:lod1Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68126440211525 139.7372170270561 30.027456 35.681266679527404 139.73724707423037 30.027456 35.681231529249736 139.73725109356366 30.027456 35.68122096182935 139.7371114626336 30.027456 35.68123330954645 139.73711012207846 30.027456 35.68122857198675 139.73704704509043 30.027456 35.681297520648734 139.73703922882117 30.027456 35.68131054814198 139.73721177926447 30.027456 35.68126440211525 139.7372170270561 30.027456</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68126440211525 139.7372170270561 30.027456 35.68131054814198 139.73721177926447 30.027456 35.68131054814198 139.73721177926447 44.09 35.68126440211525 139.7372170270561 44.09 35.68126440211525 139.7372170270561 30.027456</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68131054814198 139.73721177926447 30.027456 35.681297520648734 139.73703922882117 30.027456 35.681297520648734 139.73703922882117 44.09 35.68131054814198 139.73721177926447 44.09 35.68131054814198 139.73721177926447 30.027456</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681297520648734 139.73703922882117 30.027456 35.68122857198675 139.73704704509043 30.027456 35.68122857198675 139.73704704509043 44.09 35.681297520648734 139.73703922882117 44.09 35.681297520648734 139.73703922882117 30.027456</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68122857198675 139.73704704509043 30.027456 35.68123330954645 139.73711012207846 30.027456 35.68123330954645 139.73711012207846 44.09 35.68122857198675 139.73704704509043 44.09 35.68122857198675 139.73704704509043 30.027456</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68123330954645 139.73711012207846 30.027456 35.68122096182935 139.7371114626336 30.027456 35.68122096182935 139.7371114626336 44.09 35.68123330954645 139.73711012207846 44.09 35.68123330954645 139.73711012207846 30.027456</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68122096182935 139.7371114626336 30.027456 35.681231529249736 139.73725109356366 30.027456 35.681231529249736 139.73725109356366 44.09 35.68122096182935 139.7371114626336 44.09 35.68122096182935 139.7371114626336 30.027456</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681231529249736 139.73725109356366 30.027456 35.681266679527404 139.73724707423037 30.027456 35.681266679527404 139.73724707423037 44.09 35.681231529249736 139.73725109356366 44.09 35.681231529249736 139.73725109356366 30.027456</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681266679527404 139.73724707423037 30.027456 35.68126440211525 139.7372170270561 30.027456 35.68126440211525 139.7372170270561 44.09 35.681266679527404 139.73724707423037 44.09 35.681266679527404 139.73724707423037 30.027456</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68126440211525 139.7372170270561 44.09 35.68131054814198 139.73721177926447 44.09 35.681297520648734 139.73703922882117 44.09 35.68122857198675 139.73704704509043 44.09 35.68123330954645 139.73711012207846 44.09 35.68122096182935 139.7371114626336 44.09 35.681231529249736 139.73725109356366 44.09 35.681266679527404 139.73724707423037 44.09 35.68126440211525 139.7372170270561 44.09</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod1Solid>
+<bldg:address>
+<core:Address>
+<core:xalAddress>
+<xAL:AddressDetails>
+<xAL:Country>
+<xAL:CountryName>日本</xAL:CountryName>
+<xAL:Locality>
+<xAL:LocalityName Type="Town">東京都千代田区紀尾井町</xAL:LocalityName>
+</xAL:Locality>
+</xAL:Country>
+</xAL:AddressDetails>
+</core:xalAddress>
+</core:Address>
+</bldg:address>
+<uro:buildingIDAttribute>
+<uro:BuildingIDAttribute>
+<uro:buildingID>13101-bldg-4935</uro:buildingID>
+<uro:prefecture codeSpace="../../codelists/Common_localPublicAuthorities.xml">13</uro:prefecture>
+<uro:city codeSpace="../../codelists/Common_localPublicAuthorities.xml">13101</uro:city>
+</uro:BuildingIDAttribute>
+</uro:buildingIDAttribute>
+<uro:buildingDetailAttribute>
+<uro:BuildingDetailAttribute>
+<uro:buildingRoofEdgeArea uom="m2">144.921</uro:buildingRoofEdgeArea>
+<uro:fireproofStructureType codeSpace="../../codelists/BuildingDetailAttribute_fireproofStructureType.xml">1001</uro:fireproofStructureType>
+<uro:urbanPlanType codeSpace="../../codelists/Common_urbanPlanType.xml">21</uro:urbanPlanType>
+<uro:areaClassificationType codeSpace="../../codelists/Common_areaClassificationType.xml">22</uro:areaClassificationType>
+<uro:districtsAndZonesType codeSpace="../../codelists/Common_districtsAndZonesType.xml">6</uro:districtsAndZonesType>
+<uro:landUseType codeSpace="../../codelists/Common_landUseType.xml">211</uro:landUseType>
+<uro:detailedUsage codeSpace="../../codelists/BuildingDetailAttribute_detailedUsage.xml">1310</uro:detailedUsage>
+<uro:specifiedBuildingCoverageRate>60</uro:specifiedBuildingCoverageRate>
+<uro:specifiedFloorAreaRate>400</uro:specifiedFloorAreaRate>
+<uro:surveyYear>2021</uro:surveyYear>
+</uro:BuildingDetailAttribute>
+</uro:buildingDetailAttribute>
+<uro:bldgDisasterRiskAttribute>
+<uro:RiverFloodingRiskAttribute>
+<uro:description codeSpace="../../codelists/RiverFloodingRiskAttribute_description.xml">10</uro:description>
+<uro:rank codeSpace="../../codelists/RiverFloodingRiskAttribute_rank.xml">1</uro:rank>
+<uro:depth uom="m">0.07</uro:depth>
+<uro:adminType codeSpace="../../codelists/RiverFloodingRiskAttribute_adminType.xml">2</uro:adminType>
+<uro:scale codeSpace="../../codelists/RiverFloodingRiskAttribute_scale.xml">2</uro:scale>
+</uro:RiverFloodingRiskAttribute>
+</uro:bldgDisasterRiskAttribute>
+<uro:bldgDataQualityAttribute>
+<uro:DataQualityAttribute>
+<uro:geometrySrcDescLod0 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod0>
+<uro:geometrySrcDescLod1 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod1>
+<uro:geometrySrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod2>
+<uro:geometrySrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod3>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">201</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">000</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">023</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">400</uro:thematicSrcDesc>
+<uro:appearanceSrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod2>
+<uro:appearanceSrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod3>
+<uro:lod1HeightType codeSpace="../../codelists/DataQualityAttribute_lod1HeightType.xml">2</uro:lod1HeightType>
+<uro:publicSurveyDataQualityAttribute>
+<uro:PublicSurveyDataQualityAttribute>
+<uro:srcScaleLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod0>
+<uro:srcScaleLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod1>
+<uro:publicSurveySrcDescLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod0>
+<uro:publicSurveySrcDescLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod1>
+</uro:PublicSurveyDataQualityAttribute>
+</uro:publicSurveyDataQualityAttribute>
+</uro:DataQualityAttribute>
+</uro:bldgDataQualityAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">100</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key100.xml">11</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">101</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key101.xml">1</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">102</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key102.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">103</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key103.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">104</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key104.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">105</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key105.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">106</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key106.xml">10</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+</bldg:Building>
+</core:cityObjectMember>
+<core:cityObjectMember>
+<bldg:Building gml:id="bldg_350e7668-34f5-464c-94c6-7804d4242859">
+<core:creationDate>2024-03-15</core:creationDate>
+<gen:stringAttribute name="延べ面積換算係数">
+<gen:value>1.00</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="大字・町コード">
+<gen:value>35</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="13+区市町村コード+大字・町コード+町・丁目コード">
+<gen:value>13101035000</gen:value>
+</gen:stringAttribute>
+<gen:stringAttribute name="地区計画">
+<gen:value>紀尾井町地区</gen:value>
+</gen:stringAttribute>
+<bldg:class codeSpace="../../codelists/Building_class.xml">3002</bldg:class>
+<bldg:usage codeSpace="../../codelists/Building_usage.xml">401</bldg:usage>
+<bldg:measuredHeight uom="m">27.9</bldg:measuredHeight>
+<bldg:storeysAboveGround>6</bldg:storeysAboveGround>
+<bldg:storeysBelowGround>0</bldg:storeysBelowGround>
+<bldg:lod0RoofEdge>
+<gml:MultiSurface srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681164671266686 139.73728089215112 0 35.68118341889309 139.73727976490775 0 35.68118084294774 139.73721447580698 0 35.681071692086675 139.73722101439654 0 35.6810784987177 139.73739213562502 0 35.68116908223495 139.73738672427072 0 35.681164671266686 139.73728089215112 0</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:MultiSurface>
+</bldg:lod0RoofEdge>
+<bldg:lod1Solid>
+<gml:Solid srsName="http://www.opengis.net/def/crs/EPSG/0/6697" srsDimension="3">
+<gml:exterior>
+<gml:CompositeSurface>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681164671266686 139.73728089215112 29.956457 35.68116908223495 139.73738672427072 29.956457 35.6810784987177 139.73739213562502 29.956457 35.681071692086675 139.73722101439654 29.956457 35.68118084294774 139.73721447580698 29.956457 35.68118341889309 139.73727976490775 29.956457 35.681164671266686 139.73728089215112 29.956457</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681164671266686 139.73728089215112 29.956457 35.68118341889309 139.73727976490775 29.956457 35.68118341889309 139.73727976490775 50.91 35.681164671266686 139.73728089215112 50.91 35.681164671266686 139.73728089215112 29.956457</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68118341889309 139.73727976490775 29.956457 35.68118084294774 139.73721447580698 29.956457 35.68118084294774 139.73721447580698 50.91 35.68118341889309 139.73727976490775 50.91 35.68118341889309 139.73727976490775 29.956457</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68118084294774 139.73721447580698 29.956457 35.681071692086675 139.73722101439654 29.956457 35.681071692086675 139.73722101439654 50.91 35.68118084294774 139.73721447580698 50.91 35.68118084294774 139.73721447580698 29.956457</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681071692086675 139.73722101439654 29.956457 35.6810784987177 139.73739213562502 29.956457 35.6810784987177 139.73739213562502 50.91 35.681071692086675 139.73722101439654 50.91 35.681071692086675 139.73722101439654 29.956457</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.6810784987177 139.73739213562502 29.956457 35.68116908223495 139.73738672427072 29.956457 35.68116908223495 139.73738672427072 50.91 35.6810784987177 139.73739213562502 50.91 35.6810784987177 139.73739213562502 29.956457</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.68116908223495 139.73738672427072 29.956457 35.681164671266686 139.73728089215112 29.956457 35.681164671266686 139.73728089215112 50.91 35.68116908223495 139.73738672427072 50.91 35.68116908223495 139.73738672427072 29.956457</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+<gml:surfaceMember>
+<gml:Polygon>
+<gml:exterior>
+<gml:LinearRing>
+<gml:posList>35.681164671266686 139.73728089215112 50.91 35.68118341889309 139.73727976490775 50.91 35.68118084294774 139.73721447580698 50.91 35.681071692086675 139.73722101439654 50.91 35.6810784987177 139.73739213562502 50.91 35.68116908223495 139.73738672427072 50.91 35.681164671266686 139.73728089215112 50.91</gml:posList>
+</gml:LinearRing>
+</gml:exterior>
+</gml:Polygon>
+</gml:surfaceMember>
+</gml:CompositeSurface>
+</gml:exterior>
+</gml:Solid>
+</bldg:lod1Solid>
+<bldg:address>
+<core:Address>
+<core:xalAddress>
+<xAL:AddressDetails>
+<xAL:Country>
+<xAL:CountryName>日本</xAL:CountryName>
+<xAL:Locality>
+<xAL:LocalityName Type="Town">東京都千代田区紀尾井町</xAL:LocalityName>
+</xAL:Locality>
+</xAL:Country>
+</xAL:AddressDetails>
+</core:xalAddress>
+</core:Address>
+</bldg:address>
+<uro:buildingIDAttribute>
+<uro:BuildingIDAttribute>
+<uro:buildingID>13101-bldg-4902</uro:buildingID>
+<uro:prefecture codeSpace="../../codelists/Common_localPublicAuthorities.xml">13</uro:prefecture>
+<uro:city codeSpace="../../codelists/Common_localPublicAuthorities.xml">13101</uro:city>
+</uro:BuildingIDAttribute>
+</uro:buildingIDAttribute>
+<uro:buildingDetailAttribute>
+<uro:BuildingDetailAttribute>
+<uro:buildingRoofEdgeArea uom="m2">168.1255</uro:buildingRoofEdgeArea>
+<uro:fireproofStructureType codeSpace="../../codelists/BuildingDetailAttribute_fireproofStructureType.xml">1001</uro:fireproofStructureType>
+<uro:urbanPlanType codeSpace="../../codelists/Common_urbanPlanType.xml">21</uro:urbanPlanType>
+<uro:areaClassificationType codeSpace="../../codelists/Common_areaClassificationType.xml">22</uro:areaClassificationType>
+<uro:districtsAndZonesType codeSpace="../../codelists/Common_districtsAndZonesType.xml">6</uro:districtsAndZonesType>
+<uro:landUseType codeSpace="../../codelists/Common_landUseType.xml">212</uro:landUseType>
+<uro:detailedUsage codeSpace="../../codelists/BuildingDetailAttribute_detailedUsage.xml">1210</uro:detailedUsage>
+<uro:specifiedBuildingCoverageRate>60</uro:specifiedBuildingCoverageRate>
+<uro:specifiedFloorAreaRate>400</uro:specifiedFloorAreaRate>
+<uro:surveyYear>2021</uro:surveyYear>
+</uro:BuildingDetailAttribute>
+</uro:buildingDetailAttribute>
+<uro:bldgDisasterRiskAttribute>
+<uro:RiverFloodingRiskAttribute>
+<uro:description codeSpace="../../codelists/RiverFloodingRiskAttribute_description.xml">10</uro:description>
+<uro:rank codeSpace="../../codelists/RiverFloodingRiskAttribute_rank.xml">1</uro:rank>
+<uro:depth uom="m">0.11</uro:depth>
+<uro:adminType codeSpace="../../codelists/RiverFloodingRiskAttribute_adminType.xml">2</uro:adminType>
+<uro:scale codeSpace="../../codelists/RiverFloodingRiskAttribute_scale.xml">2</uro:scale>
+</uro:RiverFloodingRiskAttribute>
+</uro:bldgDisasterRiskAttribute>
+<uro:bldgDataQualityAttribute>
+<uro:DataQualityAttribute>
+<uro:geometrySrcDescLod0 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod0>
+<uro:geometrySrcDescLod1 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">000</uro:geometrySrcDescLod1>
+<uro:geometrySrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod2>
+<uro:geometrySrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_geometrySrcDesc.xml">999</uro:geometrySrcDescLod3>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">201</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">000</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">023</uro:thematicSrcDesc>
+<uro:thematicSrcDesc codeSpace="../../codelists/DataQualityAttribute_thematicSrcDesc.xml">400</uro:thematicSrcDesc>
+<uro:appearanceSrcDescLod2 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod2>
+<uro:appearanceSrcDescLod3 codeSpace="../../codelists/DataQualityAttribute_appearanceSrcDesc.xml">99</uro:appearanceSrcDescLod3>
+<uro:lod1HeightType codeSpace="../../codelists/DataQualityAttribute_lod1HeightType.xml">2</uro:lod1HeightType>
+<uro:publicSurveyDataQualityAttribute>
+<uro:PublicSurveyDataQualityAttribute>
+<uro:srcScaleLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod0>
+<uro:srcScaleLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_srcScale.xml">1</uro:srcScaleLod1>
+<uro:publicSurveySrcDescLod0 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod0>
+<uro:publicSurveySrcDescLod1 codeSpace="../../codelists/PublicSurveyDataQualityAttribute_publicSurveySrcDesc.xml">023</uro:publicSurveySrcDescLod1>
+</uro:PublicSurveyDataQualityAttribute>
+</uro:publicSurveyDataQualityAttribute>
+</uro:DataQualityAttribute>
+</uro:bldgDataQualityAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">100</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key100.xml">11</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">101</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key101.xml">1</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">102</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key102.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">103</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key103.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">104</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key104.xml">0</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">105</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key105.xml">9</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+<uro:bldgKeyValuePairAttribute>
+<uro:KeyValuePairAttribute>
+<uro:key codeSpace="../../codelists/KeyValuePairAttribute_key.xml">106</uro:key>
+<uro:codeValue codeSpace="../../codelists/KeyValuePairAttribute_key106.xml">10</uro:codeValue>
+</uro:KeyValuePairAttribute>
+</uro:bldgKeyValuePairAttribute>
+</bldg:Building>
+</core:cityObjectMember>
+</core:CityModel>
+`;
+
 export const VIEWER_SAMPLE_DEMOS = [
   {
     id: "jma-disaster",
@@ -185,6 +3732,13 @@ export const VIEWER_SAMPLE_DEMOS = [
     label: "法務局地図 XML（紀尾井町1番）",
     filename: "13101-0100-6-kioicho1.xml",
     xml: SAMPLE_MOJ_MAP_XML,
+  },
+  {
+    id: "plateau-kioicho",
+    label: "PLATEAU 3D 都市モデル（紀尾井町）",
+    filename: "53394518-kioicho-plateau-excerpt.gml",
+    xml: SAMPLE_PLATEAU_KIOICHO_XML,
+    autoOpen3d: true,
   },
   {
     id: "pii-ivs-notice",

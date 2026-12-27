@@ -23,6 +23,7 @@ import {
 import { detailsStates, verificationStatus } from "./modules/status.mjs";
 import {
   FILE_SIZE_LIMITS,
+  PLATEAU_GML_LIMIT,
   activeTrustPresets,
   activeTsaTrustPresets,
   kindOf,
@@ -52,6 +53,7 @@ import {
   sendZeroContentAuditTelemetry,
   upgradeToLtvBundle,
 } from "./modules/server-bridge.mjs";
+import { createPlateau3dController } from "./modules/plateau-3d.mjs";
 
 const isStrictCspMode = document.documentElement?.dataset?.viewerMode === "strict-csp";
 const inlineTrustText = $("public-trust")?.textContent?.trim();
@@ -113,6 +115,121 @@ let printFitStyleUrl;
 let dragDepth = 0;
 let proxyRevocationEvidence = { crls: [], ocsp: [] };
 let ltvEvidence = { crls: [], ocsp: [], intermediates: [], bundle: null };
+let plateauSceneSeq = 0;
+let plateauSourceBytes = null;
+let autoOpenPlateau3d = false;
+
+const plateau3dController = createPlateau3dController(
+  {
+    panel: $("plateau-3d-panel"),
+    canvas: $("plateau-3d-canvas"),
+    azimuthInput: $("plateau-3d-azimuth"),
+    azimuthLabel: $("plateau-3d-azimuth-val"),
+    elevationInput: $("plateau-3d-elevation"),
+    elevationLabel: $("plateau-3d-elevation-val"),
+    colorSelect: $("plateau-3d-color"),
+    trueElevationCheck: $("plateau-3d-true-z"),
+    lod2Check: $("plateau-3d-lod2"),
+    resetButton: $("plateau-3d-reset"),
+    statsEl: $("plateau-3d-stats"),
+    inspectorEl: $("plateau-3d-inspector"),
+    legendEl: $("plateau-3d-legend"),
+    viewToggleBar: $("plateau-view-toggle"),
+    view2dButton: $("plateau-mode-2d"),
+    view3dButton: $("plateau-mode-3d"),
+    exportSvgButton: $("plateau-export-svg"),
+    exportGeojsonButton: $("plateau-export-geojson"),
+    exportGlbButton: $("plateau-export-glb"),
+    exportObjButton: $("plateau-export-obj"),
+    exportStatusEl: $("plateau-export-status"),
+  },
+  {
+    onViewChange: (mode) => {
+      const frame = $("preview-frame");
+      if (frame) frame.hidden = mode === "3d";
+    },
+    onExport: (format, options) => {
+      void exportPlateau3d(format, options);
+    },
+  },
+);
+
+function triggerLocalDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+async function loadPlateau3dForSelected(selected) {
+  const token = ++plateauSceneSeq;
+  plateauSourceBytes = null;
+  const isPlateau = selected && (
+    selected.doc_kind === "plateau-citygml"
+    || selected.doc_kind === "plateau-city-gml"
+    || selected.summary?.format_id === "plateau-citygml"
+  );
+  if (!isPlateau || !currentFile) {
+    plateau3dController.clear();
+    return;
+  }
+  try {
+    let rawBytes;
+    if (currentKind === "zip" && selected.path) {
+      rawBytes = await extractZipEntry(selected.path);
+    } else {
+      rawBytes = new Uint8Array(await currentFile.arrayBuffer());
+    }
+    if (token !== plateauSceneSeq || !rawBytes) return;
+    plateauSourceBytes = rawBytes;
+    const workerCopy = rawBytes.slice();
+    const res = await runAuxWorkerTask(
+      { mode: "plateau_3d_scene", bytes: workerCopy },
+      [workerCopy.buffer],
+    );
+    if (token !== plateauSceneSeq) return;
+    if (res.plateauError || !res.scene) {
+      plateau3dController.clear();
+      return;
+    }
+    const shouldAutoOpen = autoOpenPlateau3d;
+    autoOpenPlateau3d = false;
+    plateau3dController.setScene(res.scene, shouldAutoOpen);
+  } catch {
+    if (token === plateauSceneSeq) plateau3dController.clear();
+  }
+}
+
+async function exportPlateau3d(format, options) {
+  if (!plateauSourceBytes) return;
+  const labels = {
+    svg: { ext: "svg", mime: "image/svg+xml;charset=utf-8", name: "3D SVG" },
+    geojson: { ext: "geojson", mime: "application/geo+json;charset=utf-8", name: "GeoJSON" },
+    glb: { ext: "glb", mime: "model/gltf-binary", name: "glTF / GLB" },
+    obj: { ext: "obj", mime: "text/plain;charset=utf-8", name: "Wavefront OBJ" },
+  };
+  const spec = labels[format];
+  if (!spec) return;
+  plateau3dController.setExportStatus(`${spec.name} を生成しています…`);
+  try {
+    const workerCopy = plateauSourceBytes.slice();
+    const res = await runAuxWorkerTask(
+      { mode: "plateau_export", exportFormat: format, bytes: workerCopy, options },
+      [workerCopy.buffer],
+    );
+    if (res.exportError) throw new Error(res.exportError);
+    const stem = currentDocumentTitle();
+    const blob = format === "glb"
+      ? new Blob([res.bytes], { type: spec.mime })
+      : new Blob([res.text], { type: spec.mime });
+    triggerLocalDownload(blob, `${stem}.${spec.ext}`);
+    plateau3dController.setExportStatus(`${spec.name} を保存しました（${fmt.format(blob.size)} バイト）。`);
+  } catch (error) {
+    plateau3dController.setExportStatus(`出力に失敗しました: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
 
 function setDetailsStatus(status) {
   const button = $("toggle-details");
@@ -393,6 +510,9 @@ async function showSelectedPreview() {
   const selectVal = $("preview-select").value;
   updateMarkdownDownload();
   if (selectVal.startsWith("att:")) {
+    plateauSceneSeq++;
+    plateauSourceBytes = null;
+    plateau3dController.clear();
     showAttachmentPreview(attachments[Number(selectVal.slice(4))]);
     return;
   }
@@ -401,6 +521,7 @@ async function showSelectedPreview() {
   $("preview-message").replaceChildren();
   const selected = documents[Number(selectVal)];
   if (!selected?.html) return;
+  void loadPlateau3dForSelected(selected);
 
   const overrideXsltFonts = $("override-xslt-fonts")?.checked ?? false;
   const unifyBunsen = ($("unify-bunsen-font")?.checked ?? false)
@@ -633,6 +754,9 @@ function clearLtv() {
 function clearPreview() {
   closeExternalLink();
   previewRenderSeq++;
+  plateauSceneSeq++;
+  plateauSourceBytes = null;
+  plateau3dController.clear();
   clearDisarm();
   clearDiff();
   clearLtv();
@@ -724,9 +848,17 @@ async function verificationInput(file, time) {
   const activeTsaPresets = activeTsaTrustPresets(publicTrust);
   const tsaPresetAnchors = activeTsaPresets.flatMap((preset) => preset.anchors ?? []);
   const tsaPresetIntermediates = activeTsaPresets.flatMap((preset) => preset.intermediates ?? []);
-  const kind = kindOf(new Uint8Array(await file.slice(0, 1024).arrayBuffer()));
-  if (!file.size || file.size > FILE_SIZE_LIMITS[kind]) {
-    throw new Error(file.size ? `ファイルの上限は ${FILE_SIZE_LIMITS[kind] / VIEWER_MIB} MiB です。` : "ファイルが空です。");
+  const headBytes = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
+  const kind = kindOf(headBytes);
+  const headText = kind === "xml" ? new TextDecoder("utf-8").decode(headBytes) : "";
+  const isPlateauGml = kind === "xml" && (
+    /\.gml$/i.test(file.name || "")
+    || headText.includes("opengis.net/citygml/")
+    || headText.includes("geospatial.jp/iur/")
+  );
+  const sizeLimit = isPlateauGml ? PLATEAU_GML_LIMIT : FILE_SIZE_LIMITS[kind];
+  if (!file.size || file.size > sizeLimit) {
+    throw new Error(file.size ? `ファイルの上限は ${sizeLimit / VIEWER_MIB} MiB です。` : "ファイルが空です。");
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
   const input = {
@@ -1448,6 +1580,7 @@ $("sample-demos")?.addEventListener("click", async (event) => {
   if (!sample) return;
   if ($("redact-pii-preview")) $("redact-pii-preview").checked = Boolean(sample.enableRedaction);
   if ($("unify-bunsen-font")) $("unify-bunsen-font").checked = Boolean(sample.enableBunsenFont);
+  autoOpenPlateau3d = Boolean(sample.autoOpen3d);
   const primaryFile = createSampleXmlFile(sample.filename, sample.xml);
   openFile(primaryFile);
   if (sample.openDetails) setDetails(true);

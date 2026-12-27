@@ -148,6 +148,10 @@ pub fn render_official_package_with_registry(
     let mut resolver = MemoryResourceResolver::new();
     let mut xml_files = Vec::new();
     let mut link_targets = sandbox_opts.rewrite_package_links.clone();
+    #[cfg(feature = "jp-gov")]
+    let mut plateau_codelists = formats::plateau_citygml::PlateauCodelists::new();
+    #[cfg(feature = "jp-gov")]
+    let mut has_plateau_gml = false;
 
     for (path, bytes) in &expanded {
         let lower = path.to_ascii_lowercase();
@@ -170,6 +174,14 @@ pub fn render_official_package_with_registry(
                 resolver.insert(path.clone(), decode_xml_bytes(bytes));
             }
             "xml" => {
+                #[cfg(feature = "jp-gov")]
+                if formats::plateau_citygml::is_plateau_codelist_xml(bytes) {
+                    let _ = plateau_codelists.load_gml_dictionary(path, bytes);
+                }
+                #[cfg(feature = "jp-gov")]
+                if formats::plateau_citygml::is_plateau_citygml_xml(bytes) {
+                    has_plateau_gml = true;
+                }
                 xml_files.push((path.clone(), bytes));
             }
             _ => {}
@@ -180,9 +192,23 @@ pub fn render_official_package_with_registry(
     let mut pkg_diags = Vec::new();
 
     for (path, bytes) in xml_files {
+        #[cfg(feature = "jp-gov")]
+        if has_plateau_gml && formats::plateau_citygml::is_plateau_codelist_xml(bytes) {
+            continue;
+        }
         let base_dir = path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("");
         let xml_text = decode_xml_bytes(bytes);
-        let summary = match registry.inspect(bytes) {
+        #[cfg(feature = "jp-gov")]
+        let summary_res = if !plateau_codelists.is_empty()
+            && formats::plateau_citygml::is_plateau_citygml_xml(bytes)
+        {
+            formats::plateau_citygml::inspect_with_codelists(bytes, Some(&plateau_codelists))
+        } else {
+            registry.inspect(bytes)
+        };
+        #[cfg(not(feature = "jp-gov"))]
+        let summary_res = registry.inspect(bytes);
+        let summary = match summary_res {
             Ok(doc) => doc,
             Err(err) => {
                 pkg_diags.push(format!("'{path}' の解析に失敗しました: {err}"));

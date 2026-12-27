@@ -627,6 +627,22 @@ try {
   });
 
   await page.reload();
+  await page.waitForSelector('#sample-demos [data-sample-id="plateau-kioicho"]');
+  await page.click('#sample-demos [data-sample-id="plateau-kioicho"]');
+  await page.waitForFunction(() => document.getElementById("file-name")?.textContent === "53394518-kioicho-plateau-excerpt.gml");
+  await page.waitForFunction(() => {
+    const panel = document.getElementById("plateau-3d-panel");
+    const stats = document.getElementById("plateau-3d-stats")?.textContent ?? "";
+    return panel && !panel.hidden && stats.includes("14棟") && stats.includes("LOD2:");
+  });
+  await page.click("#plateau-mode-2d");
+  await page.waitForFunction(() => {
+    const frame = document.getElementById("preview-frame");
+    const text = frame?.contentDocument?.body?.textContent ?? "";
+    return frame && !frame.hidden && text.includes("紀尾井町");
+  });
+
+  await page.reload();
   await page.waitForSelector('#sample-demos [data-sample-id="law-diff"]');
   await page.click('#sample-demos [data-sample-id="law-diff"]');
   await page.waitForFunction(() => {

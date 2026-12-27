@@ -46,6 +46,8 @@ pub mod ndl_dcndl;
 pub mod oecd_tax;
 #[cfg(feature = "jp-gov")]
 pub mod plateau_citygml;
+#[cfg(feature = "jp-gov")]
+pub mod plateau_export;
 pub mod pmda_icsr;
 #[cfg(feature = "jp-gov")]
 pub mod pmda_packins;

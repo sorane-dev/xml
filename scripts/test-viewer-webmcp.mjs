@@ -946,8 +946,8 @@ async function testViewerSamples() {
   const { redactPiiText } = await import(
     "../crates/sorane-xml/wasm/viewer/modules/pii.mjs"
   );
-  assert.equal(VIEWER_SAMPLE_DEMOS.length, 4);
-  for (const id of ["jma-disaster", "moj-map", "pii-ivs-notice", "law-diff"]) {
+  assert.equal(VIEWER_SAMPLE_DEMOS.length, 5);
+  for (const id of ["jma-disaster", "moj-map", "plateau-kioicho", "pii-ivs-notice", "law-diff"]) {
     const sample = getViewerSampleDemo(id);
     assert.ok(sample, `missing sample demo: ${id}`);
     assert.ok(sample.xml.includes("<?xml"), `sample ${id} must be XML`);
@@ -957,6 +957,11 @@ async function testViewerSamples() {
   const moj = getViewerSampleDemo("moj-map");
   assert.ok(moj.xml.includes("紀尾井町"));
   assert.ok(moj.xml.includes("http://www.moj.go.jp/MINJI/tizuxml"));
+  const plateau = getViewerSampleDemo("plateau-kioicho");
+  assert.equal(plateau.autoOpen3d, true);
+  assert.ok(plateau.xml.includes("http://www.opengis.net/citygml/2.0"));
+  assert.ok(plateau.xml.includes("紀尾井町"));
+  assert.ok(plateau.xml.includes("RoofSurface"));
   const piiIvs = getViewerSampleDemo("pii-ivs-notice");
   assert.equal(piiIvs.enableRedaction, true);
   assert.equal(piiIvs.enableBunsenFont, true);

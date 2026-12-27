@@ -953,3 +953,110 @@ select:hover {
   border: 0;
   visibility: hidden;
 }
+
+.plateau-view-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 14px;
+  background: #f1f5f9;
+  border-bottom: 1px solid #cbd5e1;
+}
+.plateau-view-toggle[hidden] { display: none; }
+.plateau-view-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.plateau-3d-stats {
+  font-size: 12px;
+  color: #334155;
+  font-weight: 600;
+}
+.plateau-3d-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: #f8fafc;
+}
+.plateau-3d-panel[hidden] { display: none; }
+.plateau-3d-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 13px;
+}
+.plateau-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #1e293b;
+  font-weight: 500;
+}
+.plateau-control input[type="range"] {
+  width: 110px;
+}
+.plateau-control select {
+  padding: 4px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #ffffff;
+  font-size: 13px;
+}
+.plateau-check {
+  margin: 0;
+  font-size: 13px;
+}
+.plateau-3d-canvas-wrap {
+  flex: 1 1 auto;
+  min-height: 360px;
+  position: relative;
+  display: flex;
+  background: #eef2f6;
+}
+.plateau-3d-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+.plateau-3d-canvas:active {
+  cursor: grabbing;
+}
+.plateau-3d-legend {
+  padding: 6px 14px;
+  font-size: 12px;
+  color: #475569;
+  background: #f1f5f9;
+  border-top: 1px solid #e2e8f0;
+}
+.plateau-3d-inspector {
+  padding: 8px 14px;
+  font-size: 12.5px;
+  color: #0f172a;
+  background: #ffffff;
+  border-top: 1px solid #e2e8f0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.plateau-3d-exports {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: #f8fafc;
+  border-top: 1px solid #e2e8f0;
+}
+.plateau-export-status {
+  font-size: 12px;
+  color: #334155;
+}

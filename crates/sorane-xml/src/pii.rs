@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::ir::GovDocument;
 
 /// Category of detected PII / sensitive identifier.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PiiKind {
@@ -39,6 +40,7 @@ impl PiiKind {
 }
 
 /// Redaction strategy applied to detected PII.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RedactionMode {

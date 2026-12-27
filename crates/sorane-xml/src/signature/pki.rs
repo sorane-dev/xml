@@ -83,6 +83,7 @@ impl CertificateValidationOptions {
 }
 
 /// Result of finding and validating a path to an explicit trust anchor.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CertificatePathStatus {
@@ -95,6 +96,7 @@ pub enum CertificatePathStatus {
 }
 
 /// Revocation assessment of the selected certificate path below the anchor.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RevocationStatus {

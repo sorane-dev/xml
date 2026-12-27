@@ -28,6 +28,7 @@ const MAX_TABLE_ROWS: usize = 256;
 const DEFAULT_VIEW_PRIORITY: u16 = 50;
 
 /// Built-in display formatter applied to an extracted XML value.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ValueFormat {
@@ -139,6 +140,7 @@ pub struct TableColumn {
 }
 
 /// Extractor node inside an [`XmlViewDefinition`].
+#[non_exhaustive]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum ViewEntry {

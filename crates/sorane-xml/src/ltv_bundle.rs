@@ -49,12 +49,18 @@ pub struct LtvEvidenceBundle {
     pub intermediates_base64: Vec<String>,
 }
 
+const MAX_LTV_BUNDLE_JSON_BYTES: usize = 32 * 1024 * 1024;
 const MAX_LTV_BUNDLE_ITEMS_PER_TYPE: usize = 32;
 const MAX_LTV_BUNDLE_BYTES_PER_TYPE: usize = 16 * 1024 * 1024;
 
 impl LtvEvidenceBundle {
     /// Parse and validate an [`LtvEvidenceBundle`] from raw JSON bytes (`version == 1`).
     pub fn from_json_bytes(bytes: &[u8]) -> Result<Self, GovXmlError> {
+        if bytes.len() > MAX_LTV_BUNDLE_JSON_BYTES {
+            return Err(GovXmlError::SizeLimit(format!(
+                "LTV evidence bundle JSON exceeds {MAX_LTV_BUNDLE_JSON_BYTES} bytes"
+            )));
+        }
         let bundle: Self = serde_json::from_slice(bytes).map_err(|err| {
             GovXmlError::CertificateValidation(format!("invalid LTV evidence bundle JSON: {err}"))
         })?;
@@ -63,6 +69,32 @@ impl LtvEvidenceBundle {
                 "unsupported LTV evidence bundle version: {}",
                 bundle.version
             )));
+        }
+        if bundle.document_sha256.len() != 64
+            || !bundle
+                .document_sha256
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(GovXmlError::CertificateValidation(
+                "LTV evidence bundle document_sha256 must be a 64-character hex SHA-256 digest"
+                    .to_string(),
+            ));
+        }
+        for (label, len) in [
+            ("TSA response", bundle.tsa_responses_base64.len()),
+            ("CRL", bundle.crls_base64.len()),
+            ("OCSP response", bundle.ocsp_responses_base64.len()),
+            (
+                "intermediate certificate",
+                bundle.intermediates_base64.len(),
+            ),
+        ] {
+            if len > MAX_LTV_BUNDLE_ITEMS_PER_TYPE {
+                return Err(GovXmlError::SizeLimit(format!(
+                    "LTV bundle contains too many {label} entries ({len} > {MAX_LTV_BUNDLE_ITEMS_PER_TYPE})"
+                )));
+            }
         }
         Ok(bundle)
     }

@@ -15,6 +15,7 @@ pub mod timestamp;
 pub mod xml;
 
 /// Result of one check against the supplied document bytes.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", content = "reason", rename_all = "snake_case")]
 pub enum SignatureCheck {
@@ -29,6 +30,7 @@ pub enum SignatureCheck {
 }
 
 /// Trust assessment of the signer, distinct from signature and content integrity.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SignerTrust {

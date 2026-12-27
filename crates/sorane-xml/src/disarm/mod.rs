@@ -40,6 +40,7 @@ const STRICT_ALLOWED_ZIP_EXTENSIONS: &[&str] = &[
 ];
 
 /// Predefined CDR policy profiles tuned for common deployment environments.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DisarmProfile {
@@ -211,6 +212,7 @@ impl DisarmOptions {
 }
 
 /// Category of CDR action taken during reconstruction.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DisarmActionKind {

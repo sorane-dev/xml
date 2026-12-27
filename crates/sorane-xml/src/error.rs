@@ -5,6 +5,7 @@
 use std::{error::Error, fmt};
 
 /// Errors produced during XML decoding, archive extraction, schema inspection, or XSLT rendering.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GovXmlError {
     /// Input or expanded payload exceeded a configured safety limit.

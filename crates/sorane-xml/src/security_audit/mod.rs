@@ -49,6 +49,7 @@ impl SecuritySeverity {
 }
 
 /// Machine-readable category of an XML / ZIP security audit finding.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SecurityFindingCode {

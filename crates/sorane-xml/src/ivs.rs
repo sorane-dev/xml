@@ -15,6 +15,7 @@ use crate::{
 };
 
 /// Classification of a variation sequence or extended ideograph requiring MJ+ / IVS font support.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpecialCharKind {

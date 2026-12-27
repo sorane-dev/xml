@@ -43,6 +43,10 @@ import {
   extractDocumentFontCoverage,
 } from "./modules/font-provider.mjs";
 import { redactPiiHtml } from "./modules/pii.mjs";
+import {
+  createSampleXmlFile,
+  getViewerSampleDemo,
+} from "./modules/samples.mjs";
 import { setupEmbedBridge } from "./modules/embed.mjs";
 import {
   createXslCatalogClient,
@@ -1367,16 +1371,15 @@ $("diff-target-file")?.addEventListener("change", (event) => {
   if (runBtn) runBtn.disabled = !hasTarget || !currentFile;
 });
 
-$("run-diff")?.addEventListener("click", async () => {
-  const targetFile = $("diff-target-file")?.files?.[0];
+async function runSemanticDiff(beforeFile, afterFile) {
   const container = $("diff-result");
-  if (!currentFile || !targetFile) return;
+  if (!beforeFile || !afterFile) return;
   const runBtn = $("run-diff");
   if (runBtn) runBtn.disabled = true;
   if (container) container.replaceChildren(element("p", "XML 差分を計算しています…", "message"));
   try {
-    const beforeBytes = new Uint8Array(await currentFile.arrayBuffer());
-    const afterBytes = new Uint8Array(await targetFile.arrayBuffer());
+    const beforeBytes = new Uint8Array(await beforeFile.arrayBuffer());
+    const afterBytes = new Uint8Array(await afterFile.arrayBuffer());
     const res = await runAuxWorkerTask(
       { mode: "diff", beforeBytes, afterBytes },
       [beforeBytes.buffer, afterBytes.buffer],
@@ -1389,6 +1392,32 @@ $("run-diff")?.addEventListener("click", async () => {
     }
   } finally {
     if (runBtn) runBtn.disabled = !($("diff-target-file")?.files?.[0]) || !currentFile;
+  }
+}
+
+$("run-diff")?.addEventListener("click", async () => {
+  const targetFile = $("diff-target-file")?.files?.[0];
+  await runSemanticDiff(currentFile, targetFile);
+});
+
+$("sample-demos")?.addEventListener("click", async (event) => {
+  const btn = event.target?.closest?.("[data-sample-id]");
+  if (!btn) return;
+  const sample = getViewerSampleDemo(btn.getAttribute("data-sample-id"));
+  if (!sample) return;
+  if ($("redact-pii-preview")) $("redact-pii-preview").checked = Boolean(sample.enableRedaction);
+  if ($("unify-bunsen-font")) $("unify-bunsen-font").checked = Boolean(sample.enableBunsenFont);
+  const primaryFile = createSampleXmlFile(sample.filename, sample.xml);
+  openFile(primaryFile);
+  if (sample.openDetails) setDetails(true);
+  if (sample.compareXml) {
+    const diffTools = $("diff-tools");
+    if (diffTools) {
+      diffTools.hidden = false;
+      diffTools.open = true;
+    }
+    const compareFile = createSampleXmlFile(sample.compareFilename || "sample-after.xml", sample.compareXml);
+    await runSemanticDiff(primaryFile, compareFile);
   }
 });
 

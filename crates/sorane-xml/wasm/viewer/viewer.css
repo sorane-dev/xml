@@ -406,7 +406,7 @@ p { margin: 0; }
   display: grid;
   justify-items: center;
   gap: 10px;
-  width: min(100%, 460px);
+  width: min(100%, 540px);
   padding: 36px 32px;
   background: var(--paper);
   border: 2px dashed var(--line-strong);
@@ -433,6 +433,29 @@ p { margin: 0; }
   font-size: 0.875rem;
   line-height: 1.6;
   color: var(--muted);
+}
+.sample-demos {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.sample-demos-label {
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.sample-demos-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 8px;
+}
+.sample-btn {
+  justify-content: center;
+  width: 100%;
+  font-size: 0.875rem;
+  min-height: 36px;
 }
 .stage-message:empty { display: none; }
 

@@ -539,9 +539,27 @@ try {
   assert.ok(webMcpFont.total_chars > 0);
   assert.ok(Array.isArray(webMcpFont.unique_variation_sequences) && webMcpFont.unique_variation_sequences.length >= 1);
 
+  // 1-click built-in sample demos from fresh empty state (political-funds & law-diff)
+  await page.reload();
+  await page.waitForSelector('#sample-demos [data-sample-id="political-funds"]');
+  await page.click('#sample-demos [data-sample-id="political-funds"]');
+  await page.waitForFunction(() => document.getElementById("file-name")?.textContent === "sample-political-funds-2026.xml");
+  await page.waitForFunction(() => {
+    const text = document.getElementById("preview-frame")?.contentDocument?.body?.textContent ?? "";
+    return text.includes("未来政策研究会");
+  });
+
+  await page.reload();
+  await page.waitForSelector('#sample-demos [data-sample-id="law-diff"]');
+  await page.click('#sample-demos [data-sample-id="law-diff"]');
+  await page.waitForFunction(() => {
+    const diffText = document.getElementById("diff-result")?.textContent ?? "";
+    return diffText.includes("変更") || diffText.includes("差分");
+  });
+
   assert.deepEqual(requests.filter((url) => /^https?:/.test(url)), []);
   assert.deepEqual(errors, []);
-  console.log("Offline file viewer: XML, ZIP, PDF, GML/LandXML/KML, >4 MiB verification, multi-file XML+XSL, A4 print fit, TSA trust, coverage, PII masking, Bunsen Mincho unification, diff UI, LTV request, WebMCP, and export passed.");
+  console.log("Offline file viewer: XML, ZIP, PDF, GML/LandXML/KML, >4 MiB verification, multi-file XML+XSL, A4 print fit, TSA trust, coverage, PII masking, Bunsen Mincho unification, diff UI, LTV request, WebMCP, 1-click sample demos, and export passed.");
 } finally {
   await browser.close();
 }

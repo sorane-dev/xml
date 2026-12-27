@@ -919,8 +919,38 @@ async function testRevocationProxy() {
   assert.equal(fetchedUrls[0].redirect, "error");
 }
 
+async function testViewerSamples() {
+  const { VIEWER_SAMPLE_DEMOS, getViewerSampleDemo } = await import(
+    "../crates/sorane-xml/wasm/viewer/modules/samples.mjs"
+  );
+  const { extractDocumentFontCoverage } = await import(
+    "../crates/sorane-xml/wasm/viewer/modules/font-provider.mjs"
+  );
+  const { redactPiiText } = await import(
+    "../crates/sorane-xml/wasm/viewer/modules/pii.mjs"
+  );
+  assert.equal(VIEWER_SAMPLE_DEMOS.length, 4);
+  for (const id of ["political-funds", "moj-map", "pii-ivs-notice", "law-diff"]) {
+    const sample = getViewerSampleDemo(id);
+    assert.ok(sample, `missing sample demo: ${id}`);
+    assert.ok(sample.xml.includes("<?xml"), `sample ${id} must be XML`);
+  }
+  const piiIvs = getViewerSampleDemo("pii-ivs-notice");
+  assert.equal(piiIvs.enableRedaction, true);
+  assert.equal(piiIvs.enableBunsenFont, true);
+  const cov = extractDocumentFontCoverage(piiIvs.xml, { isHtml: true });
+  assert.ok(cov.unique_variation_sequences.includes("8FBA-E0101"));
+  assert.ok(cov.unique_variation_sequences.includes("9AD9-E0100"));
+  const redacted = redactPiiText(piiIvs.xml, "pseudonymize");
+  assert.ok(redacted.text.includes("[MYNUMBER_1]"));
+  assert.ok(redacted.text.includes("[EMAIL_1]"));
+  const lawDiff = getViewerSampleDemo("law-diff");
+  assert.ok(lawDiff.compareXml && lawDiff.compareXml !== lawDiff.xml);
+}
+
 testViewerPureModules();
+await testViewerSamples();
 await testRevocationProxy();
 await testWorkerDispatch();
 await testViewerWebMcp();
-console.log("Viewer pure module, Revocation Proxy, WebMCP & Worker tests passed.");
+console.log("Viewer pure module, Sample Demos, Revocation Proxy, WebMCP & Worker tests passed.");

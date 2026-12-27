@@ -2,6 +2,20 @@
 
 All notable changes to `sorane-xml`, `@sorane/xml`, and the public document viewer are documented here.
 
+## 1.0.1 (2026-12-27)
+
+- **Kanpo-Grade Pure-Rust PDF Viewer (CFF 1.0, CCITT Fax & Interactive Pagination)**:
+  - Added pure-Rust CFF 1.0 (`CIDFontType0C` / `Type1C`) and Type 2 Charstring outline renderer (`pdf::cff`) emitting deduplicated `<defs><path>` + `<use>` SVG glyphs, with full horizontal (`/DW`, `/W`) and vertical writing (`WMode=1`, `/Identity-V`, `/DW2`, `/W2`) support for Japanese government publications such as Official Gazette (*Kanpo*) PDFs.
+  - Added pure-Rust ITU-T T.6 Group 4 (`K < 0`) and T.4 Group 3 (`K >= 0`) 1-bit Fax decoder (`pdf::ccitt`) converting CCITT image XObjects to inline PNG data URIs (rendering Kanpo calligraphy mastheads and scanned official tables).
+  - Raised PDF image/stream budgets to 24 MiB with a solid-color `<rect>` fast-path, 2× box downsampling for large scanned pages (> 1600 px), and CMYK / `ICCBased` / 1-bit / `/Decode` / `/ImageMask` handling (`pdf::render`).
+  - Added single-pass `inspect_and_render_first_page` and an interactive `#pdf-pager` (`前のページ` / page dropdown / `次のページ`) backed by persistent Worker `render_pdf_page` caching.
+- **PAdES-LTA & RFC 3161 Timestamp Verification Fixes**:
+  - Refined `security_audit::pdf::classify_post_signature_bytes` so standard PAdES-LTA `/DocTimeStamp` (`ETSI.RFC3161`) incremental updates are no longer flagged as `pdf_shadow_update_risk`.
+  - Updated `TstInfo.serial` and `TstInfo.nonce` in `signature::timestamp` from unsigned `Uint` to signed ASN.1 `Int` per RFC 3161 §2.4.2 (fixing verification for TSAs emitting negative-MSB or large nonces such as AMANO e-Timing 40-byte nonces).
+- **Standalone Viewer UX & Opt-In PII Masking**:
+  - Fixed horizontal overflow on the 8th sample button (`PDF/A-3 請求書（JP PINT 埋込）`) by tightening the label and responsive `.empty-card` / `.sample-demos-grid` / `.sample-btn` layout rules across desktop, tablet, and mobile viewports.
+  - Made PII preview redaction strictly opt-in (`#redact-pii-preview` unchecked by default on initial load, on the `pii-ivs-notice` demo while opening display settings, and reset on user file open).
+
 ## 1.0.0 (2026-12-27)
 
 - **v1.0.0 General Availability — SemVer Contract & Panic-Free Hardening**:

@@ -41,6 +41,7 @@ pub struct XmlDiffEntry {
 }
 
 /// Full semantic diff report comparing two XML documents.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XmlDiffReport {
     /// Detected document kind of the base document.

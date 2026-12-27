@@ -47,6 +47,7 @@ pub struct IvsSequenceEntry {
 }
 
 /// Aggregated IVS / MJ+ diagnostic report for a document or HTML fragment.
+#[non_exhaustive]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IvsAnalysis {
     /// Total occurrences across all special sequences.
@@ -69,6 +70,7 @@ impl IvsAnalysis {
 /// Complete character + variation-sequence coverage of a rendered document, designed to feed
 /// full-document Bunsen Mincho (文選明朝) static WOFF2 chunk selection or dynamic `sorane-font`
 /// subsetting so every character in the document shares a single coherent typeface.
+#[non_exhaustive]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentFontCoverage {
     /// Total visible character/sequence count scanned.
@@ -377,7 +379,9 @@ fn decode_basic_html_entities(segment: &str) -> String {
                 continue;
             }
         }
-        let ch = segment[i..].chars().next().unwrap();
+        let Some(ch) = segment[i..].chars().next() else {
+            break;
+        };
         out.push(ch);
         i += ch.len_utf8();
     }

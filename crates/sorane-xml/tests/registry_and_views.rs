@@ -208,21 +208,16 @@ impl XmlFormatHandler for OverrideEtaxHandler {
     }
 
     fn inspect_parsed(&self, parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
-        Ok(GovDocument {
-            kind: DocKind::CustomXmlView,
-            format_id: Some(self.id().to_owned()),
-            title: "上書き成功".into(),
-            root_element: parsed.root().tag_name().name().to_owned(),
-            namespace: parsed.root().default_namespace().map(str::to_owned),
-            stylesheet_href: parsed.stylesheet_href.map(str::to_owned),
-            metadata: Vec::new(),
-            sections: Vec::new(),
-            fields: Vec::new(),
-            signatures: parsed.signatures(),
-            package_entries: Vec::new(),
-            preview_svg: None,
-            diagnostics: Vec::new(),
-        })
+        let mut doc = GovDocument::new(
+            DocKind::CustomXmlView,
+            "上書き成功",
+            parsed.root().tag_name().name(),
+        );
+        doc.format_id = Some(self.id().to_owned());
+        doc.namespace = parsed.root().default_namespace().map(str::to_owned);
+        doc.stylesheet_href = parsed.stylesheet_href.map(str::to_owned);
+        doc.signatures = parsed.signatures();
+        Ok(doc)
     }
 }
 

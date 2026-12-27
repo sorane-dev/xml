@@ -2,13 +2,13 @@
 
 //! 3D isometric projection, interactive 3D scene payload, and standard GIS/3D
 //! exporters (RFC 7946 GeoJSON, Wavefront OBJ, binary glTF 2.0 / GLB) for
-//! [`super::plateau_citygml::PlateauCityModel`].
+//! [`super::PlateauCityModel`].
 
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use super::plateau_citygml::{PlateauBuilding, PlateauCityModel, PlateauSurface3D};
+use super::{PlateauBuilding, PlateauCityModel, PlateauSurface3D};
 use crate::xml_util::{escape_xml, truncate_chars};
 
 const MAX_RENDER_BUILDINGS: usize = 600;
@@ -17,6 +17,7 @@ const MAX_SCENE_BUILDINGS: usize = 600;
 const MAX_LOD2_SURFACES_PER_BLDG: usize = 256;
 
 /// Color encoding mode for PLATEAU 3D visualization and glTF vertex colors.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlateauColorMode {
@@ -47,6 +48,7 @@ impl PlateauColorMode {
 }
 
 /// Camera and rendering options for [`render_isometric_svg_with_options`].
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Plateau3dOptions {
     /// Camera azimuth angle in degrees (`0..360`; `45` looks from SW toward NE).
@@ -98,8 +100,47 @@ impl Default for Plateau3dOptions {
     }
 }
 
+impl Plateau3dOptions {
+    /// Override camera azimuth angle in degrees.
+    pub const fn with_azimuth_deg(mut self, azimuth_deg: f64) -> Self {
+        self.azimuth_deg = azimuth_deg;
+        self
+    }
+
+    /// Override camera elevation pitch angle in degrees.
+    pub const fn with_elevation_deg(mut self, elevation_deg: f64) -> Self {
+        self.elevation_deg = elevation_deg;
+        self
+    }
+
+    /// Override color shading mode.
+    pub const fn with_color_mode(mut self, color_mode: PlateauColorMode) -> Self {
+        self.color_mode = color_mode;
+        self
+    }
+
+    /// Enable or disable true ground elevation offset (`base_elevation_m`).
+    pub const fn with_true_elevation(mut self, use_true_elevation: bool) -> Self {
+        self.use_true_elevation = use_true_elevation;
+        self
+    }
+
+    /// Enable or disable LOD2/LOD3 semantic surface polygons when available.
+    pub const fn with_lod2_surfaces(mut self, use_lod2_surfaces: bool) -> Self {
+        self.use_lod2_surfaces = use_lod2_surfaces;
+        self
+    }
+
+    /// Override maximum extruded building height cap in meters.
+    pub const fn with_max_height_m(mut self, max_height_m: f64) -> Self {
+        self.max_height_m = max_height_m;
+        self
+    }
+}
+
 /// Compact local-metric 3D building representation for interactive client-side
 /// Canvas/SVG rendering without requiring external 3D libraries.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Plateau3dSceneBuilding {
     pub id: String,
@@ -145,6 +186,7 @@ pub struct Plateau3dSceneFace {
 
 /// Interactive 3D scene payload returned to browser viewers for smooth client-side
 /// azimuth/elevation rotation, hover inspection, and color-mode switching.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Plateau3dScene {
     pub version: String,
@@ -224,7 +266,8 @@ impl LocalFrame {
         }
 
         let srs = model.srs_name.as_deref().unwrap_or("");
-        let projected = super::geo_svg::is_projected_crs(srs, min_lat, max_lat, min_lon, max_lon);
+        let projected =
+            crate::formats::geo_svg::is_projected_crs(srs, min_lat, max_lat, min_lon, max_lon);
         let ref_lat = (min_lat + max_lat) * 0.5;
         let ref_lon = (min_lon + max_lon) * 0.5;
         let (m_per_lat, m_per_lon) = if projected {
@@ -414,12 +457,11 @@ fn dedup_ring_2d(pts: &[(f64, f64)]) -> Vec<(f64, f64)> {
         }
         out.push(p);
     }
-    if out.len() >= 2 {
-        let first = out[0];
-        let last = *out.last().unwrap();
-        if (first.0 - last.0).hypot(first.1 - last.1) < 1e-6 {
-            out.pop();
-        }
+    if out.len() >= 2
+        && let (Some(&first), Some(&last)) = (out.first(), out.last())
+        && (first.0 - last.0).hypot(first.1 - last.1) < 1e-6
+    {
+        out.pop();
     }
     out
 }
@@ -710,7 +752,7 @@ pub fn render_isometric_svg_with_options(
     let _ = writeln!(
         svg,
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img" font-family="{}" text-rendering="geometricPrecision" shape-rendering="geometricPrecision">"#,
-        super::geo_svg::SVG_FONT_SANS
+        crate::formats::geo_svg::SVG_FONT_SANS
     );
     let _ = writeln!(svg, "<title>{}</title>", escape_xml(title));
     let _ = writeln!(
@@ -771,7 +813,7 @@ pub fn render_isometric_svg_with_options(
         );
     }
 
-    super::geo_svg::draw_north_arrow(&mut svg, map_left + map_w - 30.0, map_top + 46.0);
+    crate::formats::geo_svg::draw_north_arrow(&mut svg, map_left + map_w - 30.0, map_top + 46.0);
     let z_note = if opts.use_true_elevation && (frame.max_ground_z - frame.min_ground_z) > 0.5 {
         format!(
             "地盤標高 {:.1}〜{:.1}m 反映 · 方位{:.0}° 仰角{:.0}°",
@@ -1044,13 +1086,7 @@ fn close_geojson_ring(ring: &[(f64, f64)], z: Option<f64>) -> Vec<serde_json::Va
 // 3D Mesh Builder (Triangulation + OBJ + Binary glTF 2.0 / GLB)
 // ---------------------------------------------------------------------------
 
-struct MeshTriangle {
-    p0: [f32; 3],
-    p1: [f32; 3],
-    p2: [f32; 3],
-    normal: [f32; 3],
-    color: [f32; 3],
-}
+use crate::scene3d::{MeshTriangle, encode_glb, encode_obj};
 
 fn build_building_triangles(
     b: &PlateauBuilding,
@@ -1165,12 +1201,11 @@ fn triangulate_surface_3d(
         }
         pts3.push(p);
     }
-    if pts3.len() >= 2 {
-        let f = pts3[0];
-        let l = *pts3.last().unwrap();
-        if (f[0] - l[0]).powi(2) + (f[1] - l[1]).powi(2) + (f[2] - l[2]).powi(2) < 1e-10 {
-            pts3.pop();
-        }
+    if pts3.len() >= 2
+        && let (Some(&f), Some(&l)) = (pts3.first(), pts3.last())
+        && (f[0] - l[0]).powi(2) + (f[1] - l[1]).powi(2) + (f[2] - l[2]).powi(2) < 1e-10
+    {
+        pts3.pop();
     }
     if pts3.len() < 3 {
         return;
@@ -1361,55 +1396,35 @@ pub fn export_plateau_obj(model: &PlateauCityModel) -> Option<String> {
     }
     let frame = LocalFrame::from_buildings(model, &drawable)?;
 
-    let mut obj = String::new();
-    let _ = writeln!(
-        obj,
-        "# Generated by sorane-xml (PLATEAU CityGML 3D exporter)"
-    );
+    let mut header = vec!["Generated by sorane-xml (PLATEAU CityGML 3D exporter)".to_owned()];
     if let Some(ref name) = model.model_name {
-        let _ = writeln!(obj, "# Model: {}", name.replace(['\r', '\n'], " "));
+        header.push(format!("Model: {name}"));
     }
     if let Some(ref srs) = model.srs_name {
-        let _ = writeln!(obj, "# Source SRS: {}", srs.replace(['\r', '\n'], " "));
+        header.push(format!("Source SRS: {srs}"));
     }
     if !frame.projected {
-        let _ = writeln!(
-            obj,
-            "# Local origin (meters, Y-up): lat={:.6} lon={:.6} base_z={:.2}m",
+        header.push(format!(
+            "Local origin (meters, Y-up): lat={:.6} lon={:.6} base_z={:.2}m",
             frame.ref_lat, frame.ref_lon, frame.min_ground_z
-        );
+        ));
     }
 
-    let mut v_idx: usize = 1;
-    let mut total_tris: usize = 0;
-
-    for b in &drawable {
-        let tris = build_building_triangles(b, &frame, PlateauColorMode::HeightAndRisk);
-        if tris.is_empty() {
-            continue;
-        }
-        let safe_id: String =
-            b.id.chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-        let _ = writeln!(obj, "o {safe_id}");
-        for t in &tris {
-            let _ = writeln!(obj, "v {:.3} {:.3} {:.3}", t.p0[0], t.p0[1], t.p0[2]);
-            let _ = writeln!(obj, "v {:.3} {:.3} {:.3}", t.p1[0], t.p1[1], t.p1[2]);
-            let _ = writeln!(obj, "v {:.3} {:.3} {:.3}", t.p2[0], t.p2[1], t.p2[2]);
-            let _ = writeln!(obj, "f {} {} {}", v_idx, v_idx + 1, v_idx + 2);
-            v_idx += 3;
-            total_tris += 1;
-        }
-    }
-
-    (total_tris > 0).then_some(obj)
+    let groups: Vec<(String, Vec<MeshTriangle>)> = drawable
+        .iter()
+        .map(|b| {
+            (
+                b.id.clone(),
+                build_building_triangles(b, &frame, PlateauColorMode::HeightAndRisk),
+            )
+        })
+        .filter(|(_, tris)| !tris.is_empty())
+        .collect();
+    let refs: Vec<(&str, &[MeshTriangle])> = groups
+        .iter()
+        .map(|(id, tris)| (id.as_str(), tris.as_slice()))
+        .collect();
+    encode_obj(&header, &refs)
 }
 
 /// Export a [`PlateauCityModel`] as a spec-compliant Binary glTF 2.0 (`.glb`) file
@@ -1434,125 +1449,13 @@ pub fn export_plateau_glb(
     for b in &drawable {
         all_tris.extend(build_building_triangles(b, &frame, color_mode));
     }
-    if all_tris.is_empty() {
-        return None;
-    }
 
-    let vert_count = all_tris.len() * 3;
-    let mut pos_bytes = Vec::with_capacity(vert_count * 12);
-    let mut norm_bytes = Vec::with_capacity(vert_count * 12);
-    let mut col_bytes = Vec::with_capacity(vert_count * 12);
-
-    let mut min_p = [f32::INFINITY; 3];
-    let mut max_p = [f32::NEG_INFINITY; 3];
-
-    for t in &all_tris {
-        for p in [t.p0, t.p1, t.p2] {
-            for axis in 0..3 {
-                min_p[axis] = min_p[axis].min(p[axis]);
-                max_p[axis] = max_p[axis].max(p[axis]);
-                pos_bytes.extend_from_slice(&p[axis].to_le_bytes());
-            }
-            for &n in &t.normal {
-                norm_bytes.extend_from_slice(&n.to_le_bytes());
-            }
-            for &c in &t.color {
-                col_bytes.extend_from_slice(&c.to_le_bytes());
-            }
-        }
-    }
-
-    let pos_len = pos_bytes.len();
-    let norm_off = pos_len;
-    let norm_len = norm_bytes.len();
-    let col_off = norm_off + norm_len;
-    let col_len = col_bytes.len();
-    let mut bin = Vec::with_capacity(pos_len + norm_len + col_len + 4);
-    bin.extend_from_slice(&pos_bytes);
-    bin.extend_from_slice(&norm_bytes);
-    bin.extend_from_slice(&col_bytes);
-    while bin.len() % 4 != 0 {
-        bin.push(0x00);
-    }
-
-    let gltf_json = serde_json::json!({
-        "asset": {
-            "version": "2.0",
-            "generator": "sorane-xml PLATEAU 3D Exporter"
-        },
-        "scene": 0,
-        "scenes": [{ "name": model.model_name.as_deref().unwrap_or("PLATEAU"), "nodes": [0] }],
-        "nodes": [{ "name": "PLATEAU_Buildings", "mesh": 0 }],
-        "materials": [{
-            "name": "PlateauVertexColor",
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
-                "metallicFactor": 0.05,
-                "roughnessFactor": 0.85
-            },
-            "doubleSided": true
-        }],
-        "meshes": [{
-            "name": "Buildings",
-            "primitives": [{
-                "attributes": {
-                    "POSITION": 0,
-                    "NORMAL": 1,
-                    "COLOR_0": 2
-                },
-                "material": 0,
-                "mode": 4
-            }]
-        }],
-        "buffers": [{ "byteLength": bin.len() }],
-        "bufferViews": [
-            { "buffer": 0, "byteOffset": 0, "byteLength": pos_len, "target": 34962 },
-            { "buffer": 0, "byteOffset": norm_off, "byteLength": norm_len, "target": 34962 },
-            { "buffer": 0, "byteOffset": col_off, "byteLength": col_len, "target": 34962 }
-        ],
-        "accessors": [
-            {
-                "bufferView": 0,
-                "componentType": 5126,
-                "count": vert_count,
-                "type": "VEC3",
-                "min": min_p,
-                "max": max_p
-            },
-            {
-                "bufferView": 1,
-                "componentType": 5126,
-                "count": vert_count,
-                "type": "VEC3"
-            },
-            {
-                "bufferView": 2,
-                "componentType": 5126,
-                "count": vert_count,
-                "type": "VEC3"
-            }
-        ]
-    });
-
-    let mut json_bytes = serde_json::to_vec(&gltf_json).ok()?;
-    while json_bytes.len() % 4 != 0 {
-        json_bytes.push(0x20); // JSON chunk padded with ASCII spaces per glTF 2.0 spec
-    }
-
-    let total_len = 12 + 8 + json_bytes.len() + 8 + bin.len();
-    let mut glb = Vec::with_capacity(total_len);
-    // GLB header: magic "glTF" (0x46546C67), version 2, total byte length
-    glb.extend_from_slice(&0x4654_6C67_u32.to_le_bytes());
-    glb.extend_from_slice(&2_u32.to_le_bytes());
-    glb.extend_from_slice(&(total_len as u32).to_le_bytes());
-    // Chunk 0: JSON (0x4E4F534A)
-    glb.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
-    glb.extend_from_slice(&0x4E4F_534A_u32.to_le_bytes());
-    glb.extend_from_slice(&json_bytes);
-    // Chunk 1: BIN (0x004E4942)
-    glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
-    glb.extend_from_slice(&0x004E_4942_u32.to_le_bytes());
-    glb.extend_from_slice(&bin);
-
-    Some(glb)
+    encode_glb(
+        model.model_name.as_deref().unwrap_or("PLATEAU"),
+        "PLATEAU_Buildings",
+        "Buildings",
+        "PlateauVertexColor",
+        "sorane-xml PLATEAU 3D Exporter",
+        &all_tris,
+    )
 }

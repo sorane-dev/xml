@@ -227,7 +227,10 @@ const server = createServer(async (req, res) => {
 });
 
 await new Promise((resolveListen) => server.listen(port, "127.0.0.1", resolveListen));
-const browser = await chromium.launch();
+const launchOptions = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+  ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+  : {};
+const browser = await chromium.launch(launchOptions);
 try {
   const validMyNumber = makeValidMyNumber("12345678901");
   const sampleXml = `<?xml version="1.0" encoding="UTF-8"?><CatalogNotice><Name>渡邊\u{E0101}</Name><MyNumber>${validMyNumber}</MyNumber><Email>taro@example.go.jp</Email><Amount>10000</Amount></CatalogNotice>`;
@@ -379,15 +382,17 @@ try {
     assert.ok(!reqLog.body.includes("taro@example.go.jp"), `Email leaked to ${reqLog.path}`);
   }
 
-  // The hosted build leaves PDF rendering to a separate user action.
+  // Under Strict-CSP, PDF pages are rendered inline via Pure-Rust SVG inside the
+  // sandboxed #preview-frame without relying on browser PDF plugins (#pdf-frame).
   await page.locator("#document-file").setInputFiles("crates/sorane-xml/tests/signature-fixtures/timestamp/signed.pdf");
   await expect(page.locator("#pdf-open")).toHaveAttribute("href", /^blob:/);
   await expect(page.locator("#pdf-open")).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(page.locator("#save-pdf")).toHaveAttribute("href", /^blob:/);
   await expect(page.locator("#pdf-frame")).toBeHidden();
   await expect(page.locator("#pdf-frame")).not.toHaveAttribute("src");
   await expect(page.locator("#pdf-open")).toHaveText("PDFを開く");
-  await expect(page.locator("#preview-message")).toContainText("ダウンロード");
-  await expect(page.locator("#preview-message")).toContainText("PDFを保存");
+  await expect(page.locator("#preview-frame")).toBeVisible();
+  await page.waitForFunction(() => Boolean(document.getElementById("preview-frame")?.contentDocument?.querySelector("svg")));
 
   // 6. Embeddable Viewer SDK round-trip inside sandboxed iframe
   await page.goto(`${origin}/embed-host.html`);

@@ -2,6 +2,27 @@
 
 All notable changes to `sorane-xml`, `@sorane/xml`, and the public document viewer are documented here.
 
+## 1.0.0 (2026-12-27)
+
+- **v1.0.0 General Availability — SemVer Contract & Panic-Free Hardening**:
+  - Unified `DocKind` serde serialization with `DocKind::as_str()` and registry `format_id` across all 45 variants (keeping legacy kebab-case `#[serde(alias = ...)]` deserialization compatibility) and aligned `schemas/gov-document.schema.json`.
+  - Marked extensible public options, IR, and report structs (`GovDocument`, `DisarmOptions`, `DisarmReport`, `ProcessDocumentOptions`, `ProcessedDocument`, `XmlSecurityAuditOptions`, `XmlSecurityAuditReport`, `InspectOptions`, `XmlParseOptions`, `SandboxOptions`, `XmlDiffReport`, `PiiReport`, `IvsAnalysis`, `DocumentFontCoverage`, `LtvUpgradeRequest`, `FgdGmlOptions`, `DemMergeOptions`, `LandXmlOptions`, `Plateau3dOptions`, `PlateauCityModel`, `PlateauBuilding`, `Plateau3dScene`, `Terrain3dScene`, etc.) `#[non_exhaustive]` and added `GovDocument::new` and `Plateau3dOptions::with_*` builders.
+  - Eliminated all remaining non-test `.unwrap()` / `.expect()` calls across `crates/sorane-xml/src/` and enabled `#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]` alongside `#![forbid(unsafe_code)]`.
+  - Switched `[profile.wasm-release]` from `strip = true` to `strip = "debuginfo"` to preserve the `target_features` custom section for clean `wasm-bindgen` builds while keeping zero leaked host paths.
+  - Split `formats/plateau_citygml.rs` + `plateau_export.rs` into modular `formats/plateau/` (`mod.rs`, `codelists.rs`, `streaming.rs`, `export.rs`) with full module path aliases, and extracted viewer diff rendering into `wasm/viewer/modules/reports-panel.mjs`.
+- **Unified 3D Visualization & OBJ/GLB Export Across PLATEAU, J-LandXML, and GSI DEM (`scene3d`)**:
+  - Added shared zero-dependency Wavefront OBJ and Binary glTF 2.0 (`.glb`) mesh exporters and unified `Scene3d` / `Terrain3dScene` IR supporting PLATEAU CityGML (O(1)-DOM streaming up to 128 MiB, LOD2/LOD3 surfaces, true Z elevation, i-UR 1.x–3.x disaster risks, dynamic `gml:Dictionary` codelists), LandXML / J-LandXML (3D TIN surfaces + vertical-profile draped road alignments), and GSI Fundamental Geospatial Data DEM (single XML and multi-tile ZIP elevation grids).
+  - Exposed unified `inspect_3d_scene_json`, `export_3d_obj`, `export_3d_glb` (plus PLATEAU 3D functions) in WebAssembly and synced `loader.mjs` / `loader.d.mts`.
+  - Upgraded the Strict-CSP zero-dependency `<canvas>` 3D viewer to support all three 3D XML formats (rotation, zoom, vertical Z-exaggeration, wireframe edges, elevation/slope/surface/risk color modes, hover attribute inspection, and local OBJ/GLB download).
+- **Complete Pure-Rust PDF Support, Cross-Browser SVG Page Renderer & Static Server Handoff**:
+  - Promoted `pdf` (`dep:lopdf`) into default crate features (decoupled from `signature-verification`) with `DocKind::PdfDocument` (`"pdf-document"`), unified `inspect` / `detect_kind` / `process_document` / `disarm_document` / CLI `inspect` & `audit` support.
+  - Added static PDF security auditing (`audit_pdf_security` detecting `/JavaScript`, `/JS`, `/OpenAction`, `/AA`, `/Launch`, `/XFA`, `/URI`, `/EmbeddedFiles`, `/Encrypt`, recursive XFA/embedded-XML XXE scanning, and post-signature Shadow Attack incremental updates) and pure-Rust PDF CDR (`disarm_pdf`).
+  - Built a zero-dependency pure-Rust PDF-to-SVG page renderer (`render_pdf_page_svg`, `render_pdf_pages_svg`, `render_pdf_pages_html`) handling CTM transforms, vector paths, clipping, colors, fonts/ToUnicode, Form XObjects, and JPEG/PNG raster Image XObjects so PDFs render reliably across all browsers and under Strict-CSP without PDF plugin dependency, alongside structured PDF metadata/text inspection and embedded Factur-X / JP PINT XML extraction.
+  - Hardened PAdES verification in `signature::pdf` with `PdfRevisionPostUpdate` Shadow Attack classification (`none` / `ltv_only` / `content_modified`), legacy `adbe.pkcs7.sha1` encapsulated SHA-1 verification, and crate-root / Wasm `verify_pdf_signatures` exports.
+  - Added WebMCP 10th tool `export_handoff_bundle` (`sorane.handoff.v1`), same-origin static server submission (`submitHandoffToServer` / `--ingest-endpoint` / `data-ingest-endpoint`), and Embed SDK `sorane:export-handoff` (`viewer.exportHandoff()`).
+- **Authentic Japanese Open-Data Offline Viewer Samples**:
+  - Shipped 8 real-data / realistic offline samples in the public viewer: JMA disaster XML, MOJ Kioicho 1-ban cadastral map XML, MLIT PLATEAU v4 Chiyoda-ku Kioicho LOD2 CityGML excerpt, J-LandXML Kioizaka 3D road/terrain TIN (derived from GSI DEM5A), GSI DEM10B Mt. Fuji summit crater elevation mesh, PII/IVS notice demo, Digital Agency Act before/after semantic diff, and Hybrid PDF/A-3 Qualified Invoice (with embedded JP PINT UBL XML).
+
 ## 1.0.0-rc.1 (2026-12-27)
 
 - **v1.0.0 Release Candidate — SemVer Stability & API Contract Hardening**:

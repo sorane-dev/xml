@@ -593,6 +593,7 @@ pub enum DoctypePolicy {
 }
 
 /// Resource limits and DOCTYPE handling policy for bounded XML parsing.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct XmlParseOptions {
     /// Maximum accepted XML input size in bytes.

@@ -203,11 +203,15 @@ fn normalize_css_for_inspection(css: &str) -> String {
             if b == b'\\' && i + 1 < bytes.len() {
                 no_comments.push('\\');
                 i += 1;
-                let ch = css[i..].chars().next().unwrap();
+                let Some(ch) = css[i..].chars().next() else {
+                    break;
+                };
                 no_comments.push(ch);
                 i += ch.len_utf8();
             } else {
-                let ch = css[i..].chars().next().unwrap();
+                let Some(ch) = css[i..].chars().next() else {
+                    break;
+                };
                 no_comments.push(ch);
                 i += ch.len_utf8();
                 if b == q || matches!(b, b'\n' | b'\r' | 0x0C) {
@@ -227,7 +231,9 @@ fn normalize_css_for_inspection(css: &str) -> String {
             }
             i = (i + 2).min(bytes.len());
         } else {
-            let ch = css[i..].chars().next().unwrap();
+            let Some(ch) = css[i..].chars().next() else {
+                break;
+            };
             no_comments.push(ch);
             i += ch.len_utf8();
         }
@@ -239,7 +245,9 @@ fn normalize_css_for_inspection(css: &str) -> String {
         if c == '\\' {
             let mut hex = String::new();
             while hex.len() < 6 && chars.peek().is_some_and(|ch| ch.is_ascii_hexdigit()) {
-                hex.push(chars.next().unwrap());
+                if let Some(h) = chars.next() {
+                    hex.push(h);
+                }
             }
             if !hex.is_empty() {
                 if chars.peek().is_some_and(|ch| ch.is_whitespace()) {

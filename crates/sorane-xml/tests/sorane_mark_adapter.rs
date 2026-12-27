@@ -201,21 +201,13 @@ fn opaque_custom_handler_without_fingerprint_is_not_cached_stale() {
             bytes.windows(12).any(|w| w == b"OpaqueSample")
         }
         fn inspect_parsed(&self, parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
-            Ok(GovDocument {
-                kind: DocKind::CustomXmlView,
-                format_id: Some("opaque-handler".into()),
-                title: self.0.to_owned(),
-                root_element: parsed.root().tag_name().name().to_owned(),
-                namespace: None,
-                stylesheet_href: None,
-                metadata: Vec::new(),
-                sections: Vec::new(),
-                fields: Vec::new(),
-                signatures: Vec::new(),
-                package_entries: Vec::new(),
-                preview_svg: None,
-                diagnostics: Vec::new(),
-            })
+            let mut doc = GovDocument::new(
+                DocKind::CustomXmlView,
+                self.0,
+                parsed.root().tag_name().name(),
+            );
+            doc.format_id = Some("opaque-handler".into());
+            Ok(doc)
         }
     }
 

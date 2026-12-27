@@ -101,6 +101,7 @@ async function runCli(argv) {
   let xslCatalog = "";
   let auditTelemetry = "";
   let embedParentOrigin = "";
+  let ingestEndpoint = "";
   const positional = [];
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--strict-csp") {
@@ -123,6 +124,8 @@ async function runCli(argv) {
       auditTelemetry = validateSameOriginPath("--audit-telemetry", argv[++i] ?? "");
     } else if (argv[i] === "--embed-parent-origin") {
       embedParentOrigin = validateOrigin("--embed-parent-origin", argv[++i] ?? "");
+    } else if (argv[i] === "--ingest-endpoint") {
+      ingestEndpoint = validateSameOriginPath("--ingest-endpoint", argv[++i] ?? "");
     } else if (argv[i].startsWith("--")) {
       throw new Error(`Unknown viewer option: ${argv[i]}`);
     } else {
@@ -133,7 +136,7 @@ async function runCli(argv) {
   const [scratch, dest] = positional;
   if (!scratch || !dest || positional.length !== 2) {
     throw new Error(
-      "Usage: assemble.mjs [--strict-csp] [--webmcp] [--revocation-proxy /path] [--tsa-proxy /path] [--font-bundle /path] [--font-proxy /path] [--embed-font file.woff2] [--xsl-catalog /path] [--audit-telemetry /path] [--embed-parent-origin https://...] <scratch-dir> <dest>",
+      "Usage: assemble.mjs [--strict-csp] [--webmcp] [--revocation-proxy /path] [--tsa-proxy /path] [--font-bundle /path] [--font-proxy /path] [--embed-font file.woff2] [--xsl-catalog /path] [--audit-telemetry /path] [--ingest-endpoint /path] [--embed-parent-origin https://...] <scratch-dir> <dest>",
     );
   }
 
@@ -149,7 +152,7 @@ async function runCli(argv) {
     source("../../../../LICENSE-APACHE"),
   ]);
   const portal = strictCsp && (revocationProxy || tsaProxy || fontBundle || fontProxy
-    || xslCatalog || auditTelemetry || embedParentOrigin);
+    || xslCatalog || auditTelemetry || ingestEndpoint || embedParentOrigin);
   const html = template
     .replace("<!-- @PRIVACY@ -->", portal
       ? "文書はブラウザ内で処理します。設定されたサービスとの通信やデータの受け渡しがあります。"
@@ -218,6 +221,7 @@ async function runCli(argv) {
       fontProxy ? `data-font-proxy="${fontProxy}"` : "",
       xslCatalog ? `data-xsl-catalog="${xslCatalog}"` : "",
       auditTelemetry ? `data-audit-telemetry="${auditTelemetry}"` : "",
+      ingestEndpoint ? `data-ingest-endpoint="${ingestEndpoint}"` : "",
       embedParentOrigin ? `data-embed-parent-origin="${embedParentOrigin}"` : "",
     ].filter(Boolean).join(" ");
 

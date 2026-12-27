@@ -226,14 +226,13 @@ fn plateau_3d_scene_isometric_options_and_geojson_obj_glb_exports() {
         PlateauColorMode::Usage,
         PlateauColorMode::Elevation,
     ] {
-        let opts = Plateau3dOptions {
-            azimuth_deg: 135.0,
-            elevation_deg: 35.0,
-            color_mode: mode,
-            use_true_elevation: true,
-            use_lod2_surfaces: true,
-            max_height_m: 600.0,
-        };
+        let opts = Plateau3dOptions::default()
+            .with_azimuth_deg(135.0)
+            .with_elevation_deg(35.0)
+            .with_color_mode(mode)
+            .with_true_elevation(true)
+            .with_lod2_surfaces(true)
+            .with_max_height_m(600.0);
         let svg = render_isometric_svg_with_options(&model, &opts).expect("iso svg");
         assert!(svg.contains("Isometric 3D"));
         assert!(svg.contains("LOD2:1"));

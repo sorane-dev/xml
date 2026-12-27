@@ -290,8 +290,34 @@ fn gov_document_schema_matches_all_doc_kinds_and_real_outputs() {
         DocKind::UncefactCii,
         DocKind::AkomaNtoso,
         DocKind::CustomXmlView,
+        DocKind::PdfDocument,
         DocKind::GenericXml,
     ];
+
+    for kind in &all_kinds {
+        let serialized = serde_json::to_value(kind).unwrap();
+        assert_eq!(
+            serialized.as_str(),
+            Some(kind.as_str()),
+            "DocKind::{kind:?} serde name must match as_str()"
+        );
+        let parsed: DocKind = serde_json::from_value(serialized).unwrap();
+        assert_eq!(parsed, *kind);
+    }
+    // Legacy kebab-case aliases remain accepted during deserialization.
+    for (legacy, expected) in [
+        ("pmda-package-insert", DocKind::PmdaPackageInsert),
+        ("land-xml", DocKind::LandXml),
+        ("plateau-city-gml", DocKind::PlateauCityGml),
+        ("geo-xml", DocKind::GeoXml),
+        ("tax-certificate-or-poa", DocKind::TaxCertificateOrPoa),
+        ("political-funds-report", DocKind::PoliticalFundsReport),
+        ("vehicle-inspection-cert", DocKind::VehicleInspectionCert),
+        ("social-insurance-notice", DocKind::SocialInsuranceNotice),
+    ] {
+        let parsed: DocKind = serde_json::from_str(&format!("\"{legacy}\"")).unwrap();
+        assert_eq!(parsed, expected);
+    }
 
     let rust_serialized: BTreeSet<String> = all_kinds
         .iter()
@@ -384,6 +410,14 @@ fn cdr_disarm_report_schema_matches_all_finding_codes_and_real_outputs() {
         SecurityFindingCode::MalformedXml,
         SecurityFindingCode::ZipEntryUnsafePath,
         SecurityFindingCode::ZipBombRisk,
+        SecurityFindingCode::PdfJavaScript,
+        SecurityFindingCode::PdfActiveAction,
+        SecurityFindingCode::PdfXfaForm,
+        SecurityFindingCode::PdfExternalUri,
+        SecurityFindingCode::PdfEmbeddedFile,
+        SecurityFindingCode::PdfEncrypted,
+        SecurityFindingCode::PdfShadowUpdateRisk,
+        SecurityFindingCode::MalformedPdf,
     ];
     let rust_codes: BTreeSet<String> = all_codes
         .iter()

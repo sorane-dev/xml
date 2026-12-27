@@ -11,12 +11,14 @@ function errorText(error) {
 }
 
 function preview(bytes, kind) {
-  if (kind === "pdf") return null;
   return JSON.parse(wasm_bindgen.preview_local_document_json(bytes, kind));
 }
 
 function auditSecurity(bytes, kind) {
-  if (kind === "pdf" || typeof wasm_bindgen.audit_xml_security_json !== "function") return null;
+  if (kind === "pdf" && typeof wasm_bindgen.audit_pdf_security_json === "function") {
+    return JSON.parse(wasm_bindgen.audit_pdf_security_json(bytes));
+  }
+  if (typeof wasm_bindgen.audit_xml_security_json !== "function") return null;
   return JSON.parse(wasm_bindgen.audit_xml_security_json(bytes));
 }
 
@@ -55,10 +57,18 @@ self.onmessage = async ({ data }) => {
     await ensureEngine();
     if (mode === "extract_entry") {
       try {
-        if (typeof wasm_bindgen.extract_local_zip_entry_bytes !== "function") {
-          throw new Error("このビルドにはZIP添付ファイル抽出機能が含まれていません。");
+        let extracted;
+        if (data.source === "pdf") {
+          if (typeof wasm_bindgen.extract_local_pdf_embedded_bytes !== "function") {
+            throw new Error("このビルドにはPDF埋込ファイル抽出機能が含まれていません。");
+          }
+          extracted = wasm_bindgen.extract_local_pdf_embedded_bytes(bytes, data.entryPath);
+        } else {
+          if (typeof wasm_bindgen.extract_local_zip_entry_bytes !== "function") {
+            throw new Error("このビルドにはZIP添付ファイル抽出機能が含まれていません。");
+          }
+          extracted = wasm_bindgen.extract_local_zip_entry_bytes(bytes, data.entryPath);
         }
-        const extracted = wasm_bindgen.extract_local_zip_entry_bytes(bytes, data.entryPath);
         const copy = new Uint8Array(extracted);
         self.postMessage({ mode: "extract_entry", entryPath: data.entryPath, bytes: copy }, [copy.buffer]);
       } catch (error) {
@@ -141,19 +151,24 @@ self.onmessage = async ({ data }) => {
       }
       return;
     }
-    if (mode === "plateau_3d_scene") {
+    if (mode === "plateau_3d_scene" || mode === "scene_3d") {
       try {
-        if (typeof wasm_bindgen.inspect_plateau_3d_scene_json !== "function") {
-          throw new Error("このビルドには PLATEAU 3D シーン解析機能が含まれていません。");
+        let rawJson;
+        if (typeof wasm_bindgen.inspect_3d_scene_json === "function") {
+          rawJson = wasm_bindgen.inspect_3d_scene_json(bytes);
+        } else if (typeof wasm_bindgen.inspect_plateau_3d_scene_json === "function") {
+          rawJson = wasm_bindgen.inspect_plateau_3d_scene_json(bytes);
+        } else {
+          throw new Error("このビルドには 3D シーン解析機能が含まれていません。");
         }
-        const scene = JSON.parse(wasm_bindgen.inspect_plateau_3d_scene_json(bytes));
-        self.postMessage({ mode: "plateau_3d_scene", scene });
+        const scene = JSON.parse(rawJson);
+        self.postMessage({ mode, scene });
       } catch (error) {
-        self.postMessage({ mode: "plateau_3d_scene", plateauError: errorText(error) });
+        self.postMessage({ mode, plateauError: errorText(error) });
       }
       return;
     }
-    if (mode === "plateau_export") {
+    if (mode === "plateau_export" || mode === "export_3d") {
       try {
         const format = data.exportFormat;
         if (format === "svg") {
@@ -164,31 +179,33 @@ self.onmessage = async ({ data }) => {
             bytes,
             data.options ? JSON.stringify(data.options) : undefined,
           );
-          self.postMessage({ mode: "plateau_export", exportFormat: "svg", text });
+          self.postMessage({ mode, exportFormat: "svg", text });
         } else if (format === "geojson") {
           if (typeof wasm_bindgen.export_plateau_geojson !== "function") {
             throw new Error("このビルドには PLATEAU GeoJSON 出力機能が含まれていません。");
           }
           const text = wasm_bindgen.export_plateau_geojson(bytes);
-          self.postMessage({ mode: "plateau_export", exportFormat: "geojson", text });
+          self.postMessage({ mode, exportFormat: "geojson", text });
         } else if (format === "obj") {
-          if (typeof wasm_bindgen.export_plateau_obj !== "function") {
-            throw new Error("このビルドには PLATEAU OBJ 出力機能が含まれていません。");
+          const fn = wasm_bindgen.export_3d_obj || wasm_bindgen.export_plateau_obj;
+          if (typeof fn !== "function") {
+            throw new Error("このビルドには 3D OBJ 出力機能が含まれていません。");
           }
-          const text = wasm_bindgen.export_plateau_obj(bytes);
-          self.postMessage({ mode: "plateau_export", exportFormat: "obj", text });
+          const text = fn(bytes);
+          self.postMessage({ mode, exportFormat: "obj", text });
         } else if (format === "glb") {
-          if (typeof wasm_bindgen.export_plateau_glb !== "function") {
-            throw new Error("このビルドには PLATEAU GLB 出力機能が含まれていません。");
+          const fn = wasm_bindgen.export_3d_glb || wasm_bindgen.export_plateau_glb;
+          if (typeof fn !== "function") {
+            throw new Error("このビルドには 3D GLB 出力機能が含まれていません。");
           }
-          const raw = wasm_bindgen.export_plateau_glb(bytes, data.options?.color_mode || "height_and_risk");
+          const raw = fn(bytes, data.options?.color_mode || undefined);
           const copy = new Uint8Array(raw);
-          self.postMessage({ mode: "plateau_export", exportFormat: "glb", bytes: copy }, [copy.buffer]);
+          self.postMessage({ mode, exportFormat: "glb", bytes: copy }, [copy.buffer]);
         } else {
           throw new Error(`未対応の 3D 出力形式です: ${format}`);
         }
       } catch (error) {
-        self.postMessage({ mode: "plateau_export", exportError: errorText(error) });
+        self.postMessage({ mode, exportError: errorText(error) });
       }
       return;
     }

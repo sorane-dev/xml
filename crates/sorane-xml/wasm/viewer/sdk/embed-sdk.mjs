@@ -12,12 +12,14 @@ export const EMBED_MESSAGES = Object.freeze({
   LOAD: "sorane:load",
   SELECT_DOCUMENT: "sorane:select-document",
   DISARM: "sorane:disarm",
+  EXPORT_HANDOFF: "sorane:export-handoff",
   SET_REDACTION: "sorane:set-redaction",
   PRINT: "sorane:print",
   // Viewer -> Host
   READY: "sorane:ready",
   LOADED: "sorane:loaded",
   DISARMED: "sorane:disarmed",
+  HANDOFF: "sorane:handoff",
   ERROR: "sorane:error",
 });
 
@@ -46,6 +48,7 @@ export function createEmbeddedViewer(
     onReady,
     onLoaded,
     onDisarmed,
+    onHandoff,
     onError,
     eventTarget = typeof window !== "undefined" ? window : undefined,
   } = {},
@@ -84,6 +87,9 @@ export function createEmbeddedViewer(
         break;
       case EMBED_MESSAGES.DISARMED:
         onDisarmed?.(msg.payload ?? {});
+        break;
+      case EMBED_MESSAGES.HANDOFF:
+        onHandoff?.(msg.payload ?? {});
         break;
       case EMBED_MESSAGES.ERROR:
         onError?.(msg.error || "Embedded viewer error", msg.payload);
@@ -140,6 +146,9 @@ export function createEmbeddedViewer(
     },
     disarm(profile = "gov_document") {
       return sendCommand(EMBED_MESSAGES.DISARM, { profile }, { expectReply: true });
+    },
+    exportHandoff(options = {}) {
+      return sendCommand(EMBED_MESSAGES.EXPORT_HANDOFF, options, { expectReply: true });
     },
     setRedaction(enabled) {
       return sendCommand(EMBED_MESSAGES.SET_REDACTION, { enabled: Boolean(enabled) });

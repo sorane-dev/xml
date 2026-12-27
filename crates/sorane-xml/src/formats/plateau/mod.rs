@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     error::GovXmlError,
-    formats::plateau_export::{Plateau3dOptions, render_isometric_svg_with_options},
     ir::{DocKind, FieldEntry, GovDocument, KeyValue, TableSection},
     xml_util::{
         DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, XmlParseOptions, decode_xml_bytes, escape_xml,
@@ -34,121 +33,23 @@ pub const MAX_STREAMING_PLATEAU_BYTES: usize = 128 * 1024 * 1024;
 const MAX_MEMBER_XML_BYTES: usize = 8 * 1024 * 1024;
 const MAX_MEMBER_XML_NODES: u32 = 131_072;
 
-// ---------------------------------------------------------------------------
-// Codelists (Built-in PLATEAU standard tables + dynamic gml:Dictionary loader)
-// ---------------------------------------------------------------------------
+pub mod codelists;
+pub mod export;
+mod streaming;
 
-/// Optional lookup map of PLATEAU `gml:Dictionary` codelists (`dictionary_name -> code -> label`),
-/// typically populated from `codelists/*.xml` inside a PLATEAU distribution ZIP archive.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PlateauCodelists {
-    dictionaries: BTreeMap<String, BTreeMap<String, String>>,
-}
-
-impl PlateauCodelists {
-    /// Create an empty codelist collection (built-in standard tables remain active).
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Return true if no dynamic codelist entries have been loaded.
-    pub fn is_empty(&self) -> bool {
-        self.dictionaries.is_empty()
-    }
-
-    /// Number of loaded dictionaries.
-    pub fn len(&self) -> usize {
-        self.dictionaries.len()
-    }
-
-    /// Parse a single PLATEAU `codelists/*.xml` (`gml:Dictionary`) and merge its entries.
-    pub fn load_gml_dictionary(
-        &mut self,
-        path_hint: &str,
-        bytes: &[u8],
-    ) -> Result<usize, GovXmlError> {
-        let prepared = PreparedXml::from_bytes(bytes)?;
-        let parsed = prepared.parse(bytes)?;
-        let root = parsed.root();
-        if root.tag_name().name() != "Dictionary" {
-            return Ok(0);
-        }
-        let stem = path_hint
-            .rsplit('/')
-            .next()
-            .unwrap_or(path_hint)
-            .strip_suffix(".xml")
-            .unwrap_or(path_hint)
-            .trim()
-            .to_owned();
-        let dict_name = direct_child_text(root, "name").unwrap_or_else(|| stem.clone());
-
-        let mut map = BTreeMap::new();
-        for def in root
-            .descendants()
-            .filter(|n| n.is_element() && n.tag_name().name() == "Definition")
-        {
-            if let (Some(code), Some(desc)) = (
-                direct_child_text(def, "name"),
-                direct_child_text(def, "description"),
-            ) {
-                map.insert(code, desc);
-            }
-        }
-        let count = map.len();
-        if count > 0 {
-            if !dict_name.is_empty() {
-                self.dictionaries
-                    .entry(dict_name)
-                    .or_default()
-                    .extend(map.clone());
-            }
-            if !stem.is_empty() {
-                self.dictionaries.entry(stem).or_default().extend(map);
-            }
-        }
-        Ok(count)
-    }
-
-    /// Resolve a code using an explicit `codeSpace` attribute (e.g. `../../codelists/Building_usage.xml`)
-    /// or a fallback dictionary name, returning the human-readable description if found.
-    pub fn resolve(
-        &self,
-        code_space: Option<&str>,
-        fallback_dict: &str,
-        code: &str,
-    ) -> Option<&str> {
-        let code = code.trim();
-        if code.is_empty() {
-            return None;
-        }
-        if let Some(cs) = code_space {
-            let key = cs
-                .rsplit('/')
-                .next()
-                .unwrap_or(cs)
-                .strip_suffix(".xml")
-                .unwrap_or(cs);
-            if let Some(val) = self.dictionaries.get(key).and_then(|d| d.get(code)) {
-                return Some(val.as_str());
-            }
-        }
-        self.dictionaries
-            .get(fallback_dict)
-            .and_then(|d| d.get(code))
-            .map(String::as_str)
-    }
-}
-
-/// Return true if raw bytes look like a PLATEAU `gml:Dictionary` codelist XML.
-pub fn is_plateau_codelist_xml(bytes: &[u8]) -> bool {
-    if !looks_like_xml(bytes) {
-        return false;
-    }
-    let head = sniff_head(bytes, 1024);
-    (head.contains("<gml:Dictionary") || head.contains("<Dictionary"))
-        && head.contains("opengis.net/gml")
-}
+pub use codelists::{PlateauCodelists, is_plateau_codelist_xml};
+use codelists::{
+    city_object_label, decode_fireproof_type, decode_flood_rank, decode_landslide_area_type,
+    decode_lod_type, decode_structure_type, decode_usage_code_with, srs_hint,
+};
+pub use export::{
+    Plateau3dOptions, Plateau3dScene, Plateau3dSceneBuilding, Plateau3dSceneFace, PlateauColorMode,
+    build_plateau_3d_scene, export_plateau_geojson, export_plateau_glb, export_plateau_obj,
+    render_isometric_svg_with_options,
+};
+use streaming::{
+    extract_tag_qname, find_city_model_open_tag, find_matching_close_tag, find_next_member_open,
+};
 
 // ---------------------------------------------------------------------------
 // Public detection & inspection entry points
@@ -553,8 +454,9 @@ fn render_plateau_svg(
         }
     }
 
-    let projected = super::geo_svg::is_projected_crs(srs_name, min_lat, max_lat, min_lon, max_lon);
-    let cos_lat = super::geo_svg::cos_lat_scale(projected, min_lat, max_lat);
+    let projected =
+        crate::formats::geo_svg::is_projected_crs(srs_name, min_lat, max_lat, min_lon, max_lon);
+    let cos_lat = crate::formats::geo_svg::cos_lat_scale(projected, min_lat, max_lat);
     let min_sx = min_lon * cos_lat;
     let max_sx = max_lon * cos_lat;
     let min_sy = -max_lat;
@@ -578,7 +480,7 @@ fn render_plateau_svg(
     let _ = writeln!(
         svg,
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0}" height="{height:.0}" viewBox="0 0 {width:.0} {height:.0}" role="img" font-family="{}" text-rendering="geometricPrecision" shape-rendering="geometricPrecision">"#,
-        super::geo_svg::SVG_FONT_SANS
+        crate::formats::geo_svg::SVG_FONT_SANS
     );
     let _ = writeln!(svg, "<title>{}</title>", escape_xml(title));
     let _ = writeln!(
@@ -648,9 +550,9 @@ fn render_plateau_svg(
         }
     }
 
-    super::geo_svg::draw_north_arrow(&mut svg, map_left + map_w - 30.0, map_top + 46.0);
+    crate::formats::geo_svg::draw_north_arrow(&mut svg, map_left + map_w - 30.0, map_top + 46.0);
     if projected {
-        super::geo_svg::draw_metric_scale_bar(
+        crate::formats::geo_svg::draw_metric_scale_bar(
             &mut svg,
             map_left + 14.0,
             map_top + map_h - 18.0,
@@ -742,6 +644,7 @@ pub struct PlateauFloodRisk {
 }
 
 /// Typed representation of a CityGML / PLATEAU `bldg:Building` feature.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlateauBuilding {
     pub id: String,
@@ -813,6 +716,7 @@ pub struct PlateauCityFeature {
 
 /// Structured city model summary produced by [`parse_plateau_citygml`] or
 /// [`parse_plateau_citygml_streaming`].
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlateauCityModel {
     pub version: String,
@@ -1828,207 +1732,6 @@ fn parse_envelope_2d(raw: Option<&(String, String)>) -> Option<((f64, f64), (f64
     Some(((l.next()?, l.next()?), (u.next()?, u.next()?)))
 }
 
-fn srs_hint(srs: &str) -> Option<String> {
-    let lower = srs.to_ascii_lowercase();
-    if lower.contains("6697") {
-        return Some("JGD2011 経緯度+標高".into());
-    }
-    if lower.contains("6668") {
-        return Some("JGD2011 経緯度".into());
-    }
-    if lower.contains("4326") {
-        return Some("WGS84".into());
-    }
-    if lower.contains("jgd2024") {
-        return Some("JGD2024".into());
-    }
-    // Detect Japanese Plane Rectangular Coordinate Systems:
-    // JGD2011 CS I..XIX = EPSG:6669..6687; JGD2000 CS I..XIX = EPSG:2443..2461
-    if let Some(epsg) = extract_epsg_code(&lower) {
-        if (6669..=6687).contains(&epsg) {
-            let zone = epsg - 6668;
-            return Some(format!("JGD2011 平面直角座標系 第{zone}系"));
-        }
-        if (2443..=2461).contains(&epsg) {
-            let zone = epsg - 2442;
-            return Some(format!("JGD2000 平面直角座標系 第{zone}系"));
-        }
-    }
-    None
-}
-
-fn extract_epsg_code(lower_srs: &str) -> Option<u32> {
-    let tail = lower_srs.rsplit(['/', ':']).next()?;
-    tail.parse::<u32>().ok()
-}
-
-fn decode_usage_code_with(
-    code: &str,
-    code_space: Option<&str>,
-    codelists: Option<&PlateauCodelists>,
-) -> String {
-    let trimmed = code.trim();
-    if let Some(desc) = codelists.and_then(|cl| cl.resolve(code_space, "Building_usage", trimmed)) {
-        return format!("{desc} ({trimmed})");
-    }
-    decode_usage_code(trimmed)
-}
-
-fn decode_usage_code(code: &str) -> String {
-    match code.trim() {
-        "401" => "業務施設 (401)".into(),
-        "402" => "商業施設 (402)".into(),
-        "403" => "宿泊施設 (403)".into(),
-        "404" => "商業系複合施設 (404)".into(),
-        "411" => "住宅 (411)".into(),
-        "412" => "共同住宅 (412)".into(),
-        "413" => "店舗等併用住宅 (413)".into(),
-        "414" => "店舗等併用共同住宅 (414)".into(),
-        "415" => "作業所併用住宅 (415)".into(),
-        "421" => "官公庁施設 (421)".into(),
-        "422" => "文教厚生施設 (422)".into(),
-        "431" => "運輸倉庫施設 (431)".into(),
-        "441" => "工場 (441)".into(),
-        "451" => "農林漁業施設 (451)".into(),
-        "452" => "供給処理施設 (452)".into(),
-        "453" => "防衛施設 (453)".into(),
-        "454" => "その他 (454)".into(),
-        "461" => "不明 (461)".into(),
-        other => other.to_owned(),
-    }
-}
-
-fn decode_structure_type(
-    code: &str,
-    code_space: Option<&str>,
-    codelists: Option<&PlateauCodelists>,
-) -> String {
-    let trimmed = code.trim();
-    if let Some(desc) = codelists.and_then(|cl| {
-        cl.resolve(
-            code_space,
-            "BuildingDetailAttribute_buildingStructureType",
-            trimmed,
-        )
-    }) {
-        return desc.to_owned();
-    }
-    match trimmed {
-        "601" => "木造・土蔵造".into(),
-        "602" => "鉄骨鉄筋コンクリート造".into(),
-        "603" => "鉄筋コンクリート造".into(),
-        "604" => "鉄骨造".into(),
-        "605" => "軽量鉄骨造".into(),
-        "606" => "レンガ造・コンクリートブロック造・石造".into(),
-        "610" => "非木造".into(),
-        "611" => "不明".into(),
-        other => other.to_owned(),
-    }
-}
-
-fn decode_fireproof_type(
-    code: &str,
-    code_space: Option<&str>,
-    codelists: Option<&PlateauCodelists>,
-) -> String {
-    let trimmed = code.trim();
-    if let Some(desc) = codelists.and_then(|cl| {
-        cl.resolve(
-            code_space,
-            "BuildingDetailAttribute_fireproofStructureType",
-            trimmed,
-        )
-    }) {
-        return desc.to_owned();
-    }
-    match trimmed {
-        "1001" => "耐火".into(),
-        "1002" => "準耐火造".into(),
-        "1003" => "その他".into(),
-        "1011" => "不明".into(),
-        other => other.to_owned(),
-    }
-}
-
-fn decode_flood_rank(
-    code: &str,
-    code_space: Option<&str>,
-    codelists: Option<&PlateauCodelists>,
-) -> String {
-    let trimmed = code.trim();
-    if let Some(desc) =
-        codelists.and_then(|cl| cl.resolve(code_space, "RiverFloodingRiskAttribute_rank", trimmed))
-    {
-        return desc.to_owned();
-    }
-    match trimmed {
-        "1" => "0.5m未満".into(),
-        "2" => "0.5m以上3m未満".into(),
-        "3" => "3m以上5m未満".into(),
-        "4" => "5m以上10m未満".into(),
-        "5" => "10m以上20m未満".into(),
-        "6" => "20m以上".into(),
-        other => other.to_owned(),
-    }
-}
-
-fn decode_landslide_area_type(
-    code: &str,
-    code_space: Option<&str>,
-    codelists: Option<&PlateauCodelists>,
-) -> String {
-    let trimmed = code.trim();
-    if let Some(desc) =
-        codelists.and_then(|cl| cl.resolve(code_space, "LandSlideRiskAttribute_areaType", trimmed))
-    {
-        return desc.to_owned();
-    }
-    match trimmed {
-        "1" => "土砂災害警戒区域（指定済）".into(),
-        "2" => "土砂災害特別警戒区域（指定済）".into(),
-        "3" => "土砂災害警戒区域（指定前）".into(),
-        "4" => "土砂災害特別警戒区域（指定前）".into(),
-        other => format!("土砂災害 ({other})"),
-    }
-}
-
-fn decode_lod_type(
-    code: &str,
-    code_space: Option<&str>,
-    codelists: Option<&PlateauCodelists>,
-) -> String {
-    let trimmed = code.trim();
-    if let Some(desc) = codelists.and_then(|cl| cl.resolve(code_space, "Building_lodType", trimmed))
-    {
-        return desc.to_owned();
-    }
-    if trimmed.chars().next().is_some_and(|c| c.is_ascii_digit()) {
-        format!("LOD{trimmed}")
-    } else {
-        trimmed.to_owned()
-    }
-}
-
-fn city_object_label(tag: &str) -> &str {
-    match tag {
-        "Building" => "建築物",
-        "BuildingPart" => "建築物部分",
-        "Road" => "道路",
-        "TrafficArea" => "交通領域",
-        "AuxiliaryTrafficArea" => "補助交通領域",
-        "Bridge" => "橋梁",
-        "Tunnel" => "トンネル",
-        "LandUse" => "土地利用",
-        "ReliefFeature" => "地形",
-        "WaterBody" => "水域",
-        "Vegetation" | "SolitaryVegetationObject" | "PlantCover" => "植生",
-        "CityFurniture" => "都市設備",
-        "GenericCityObject" => "汎用都市オブジェクト",
-        "FloodingRisk" | "RiverFloodingRisk" => "浸水想定区域",
-        other => other,
-    }
-}
-
 fn extract_building_address(building: Node<'_, '_>) -> Option<String> {
     let mut parts = Vec::new();
     for key in [
@@ -2160,160 +1863,4 @@ fn collect_summary_fields(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldE
     if !has_child_elem && let Some(val) = node.text().map(str::trim).filter(|s| !s.is_empty()) {
         out.push(FieldEntry::new(path, truncate_chars(val, 160)));
     }
-}
-
-// ---------------------------------------------------------------------------
-// Zero-dependency XML chunk scanner for O(1)-DOM streaming
-// ---------------------------------------------------------------------------
-
-fn find_city_model_open_tag(xml: &str) -> Option<(usize, usize)> {
-    let bytes = xml.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'<' {
-            if bytes[i..].starts_with(b"<!--") {
-                i = xml[i + 4..].find("-->").map(|o| i + 4 + o + 3)?;
-                continue;
-            }
-            if bytes[i..].starts_with(b"<?") {
-                i = xml[i + 2..].find("?>").map(|o| i + 2 + o + 2)?;
-                continue;
-            }
-            if bytes.get(i + 1).is_some_and(|&b| b == b'/' || b == b'!') {
-                i += 1;
-                continue;
-            }
-            let end = find_tag_end(xml, i)?;
-            let qname = extract_tag_qname(&xml[i..end]);
-            let local = qname.rsplit(':').next().unwrap_or(qname);
-            if local == "CityModel" {
-                return Some((i, end));
-            }
-            i = end;
-        } else {
-            i += 1;
-        }
-    }
-    None
-}
-
-fn find_tag_end(xml: &str, start: usize) -> Option<usize> {
-    let bytes = xml.as_bytes();
-    let mut i = start + 1;
-    let mut quote: u8 = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if quote != 0 {
-            if b == quote {
-                quote = 0;
-            }
-        } else if b == b'"' || b == b'\'' {
-            quote = b;
-        } else if b == b'>' {
-            return Some(i + 1);
-        }
-        i += 1;
-    }
-    None
-}
-
-fn extract_tag_qname(open_tag: &str) -> &str {
-    let s = open_tag.strip_prefix('<').unwrap_or(open_tag);
-    let end = s
-        .find(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
-        .unwrap_or(s.len());
-    &s[..end]
-}
-
-fn find_next_member_open(xml: &str, from: usize) -> Option<(usize, &str)> {
-    let needle = "cityObjectMember";
-    let mut pos = from;
-    while let Some(rel) = xml[pos..].find(needle) {
-        let hit = pos + rel;
-        // Walk backwards to '<' (allowing optional prefix like "core:")
-        let mut lt = hit;
-        while lt > from {
-            let b = xml.as_bytes()[lt - 1];
-            if b == b'<' {
-                lt -= 1;
-                break;
-            }
-            if !(b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-' | b'.')) {
-                break;
-            }
-            lt -= 1;
-        }
-        let after_idx = hit + needle.len();
-        let after_ok = xml
-            .as_bytes()
-            .get(after_idx)
-            .is_some_and(|&b| b.is_ascii_whitespace() || b == b'>' || b == b'/');
-        if xml.as_bytes().get(lt) == Some(&b'<')
-            && xml.as_bytes().get(lt + 1) != Some(&b'/')
-            && after_ok
-        {
-            let qname = &xml[lt + 1..after_idx];
-            return Some((lt, qname));
-        }
-        pos = after_idx;
-    }
-    None
-}
-
-fn find_matching_close_tag(xml: &str, open_start: usize, qname: &str) -> Option<usize> {
-    let first_end = find_tag_end(xml, open_start)?;
-    if xml.as_bytes().get(first_end.saturating_sub(2)) == Some(&b'/') {
-        return Some(first_end);
-    }
-    let open_pat = format!("<{qname}");
-    let close_pat = format!("</{qname}");
-    let mut depth = 1usize;
-    let mut pos = first_end;
-    while pos < xml.len() {
-        let next_lt = xml[pos..].find('<')? + pos;
-        if xml[next_lt..].starts_with("<!--") {
-            pos = xml[next_lt + 4..]
-                .find("-->")
-                .map(|o| next_lt + 4 + o + 3)?;
-            continue;
-        }
-        if xml[next_lt..].starts_with("<![CDATA[") {
-            pos = xml[next_lt + 9..]
-                .find("]]>")
-                .map(|o| next_lt + 9 + o + 3)?;
-            continue;
-        }
-        if xml[next_lt..].starts_with(&close_pat) {
-            let after = next_lt + close_pat.len();
-            if xml
-                .as_bytes()
-                .get(after)
-                .is_some_and(|&b| b.is_ascii_whitespace() || b == b'>')
-            {
-                let end = find_tag_end(xml, next_lt)?;
-                depth -= 1;
-                if depth == 0 {
-                    return Some(end);
-                }
-                pos = end;
-                continue;
-            }
-        } else if xml[next_lt..].starts_with(&open_pat) {
-            let after = next_lt + open_pat.len();
-            if xml
-                .as_bytes()
-                .get(after)
-                .is_some_and(|&b| b.is_ascii_whitespace() || b == b'>' || b == b'/')
-            {
-                let end = find_tag_end(xml, next_lt)?;
-                if xml.as_bytes().get(end.saturating_sub(2)) != Some(&b'/') {
-                    depth += 1;
-                }
-                pos = end;
-                continue;
-            }
-        }
-        pos = next_lt + 1;
-    }
-    None
 }

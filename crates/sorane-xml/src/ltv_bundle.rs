@@ -16,6 +16,7 @@ use crate::{
 
 /// Minimal hash-only payload sent by a client to a same-origin TSA / revocation proxy.
 /// Contains zero document plaintext or PII.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LtvUpgradeRequest {
     /// Lowercase hex SHA-256 of the original signed document bytes.

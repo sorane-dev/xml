@@ -26,11 +26,12 @@ Clean-room, permissive-licensed (`MIT OR Apache-2.0`), `#![forbid(unsafe_code)]`
 | --- | --- | --- |
 | `xslt` | Yes | Pure-Rust XSLT 1.0 engine, HTML sanitizer, and `render_xml_with_xsl*` |
 | `zip` | Yes | Bounded Central-Directory ZIP reader (`CP932` filenames, Zip-Slip guard) |
+| `pdf` | Yes | Pure-Rust PDF security audit, CDR (`disarm_pdf`), metadata/XMP/embedded-XML inspection, and Strict-CSP-safe SVG page renderer (`render_pdf_page_svg`) |
 | `jp-gov` | Yes | Japanese public-document readers (e-Gov, e-Tax/eLTAX, Myna, PMDA, JMA, Law, JPO, MOJ, CALS, GSI, PLATEAU, Borehole) |
 | `jp-trust-anchors` | Yes | Embeds official Japanese CA DER certificates (GPKI, LGPKI, MOJ CRCA, JPKI) |
 | `sorane-mark` | No | Exposes `XmlFenceRenderer` / `GovXmlFenceRenderer` adapter |
 | `signature-verification` | No | XMLDSig, XAdES, RFC 3161, and offline certificate validation |
-| `pdf-signature-verification` | No | PDF detached CMS / RFC 3161 signature verification |
+| `pdf-signature-verification` | No | PDF detached CMS / `adbe.pkcs7.sha1` / RFC 3161 signature & Shadow Attack verification |
 | `experimental-pqc` | No | Opt-in post-quantum signature verification (ML-DSA / SLH-DSA / Composite ML-DSA for X.509, CMS, PDF, RFC 3161, and draft XMLDSig) |
 | `cli` | No | Builds the `sorane-xml` CLI (`audit`, `inspect`, `verify`, `render`, `diff`, `font-coverage`, `redact`, `ltv-request`, `validate-view`, `list-formats`) |
 | `wasm` | No | Exposes `wasm-bindgen` entry points for `@sorane/xml` |

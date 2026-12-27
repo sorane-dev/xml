@@ -115,7 +115,11 @@
         "reason": { "type": "string" },
         "location": { "type": "string" },
         "signing_time": { "type": "string" },
-        "doc_mdp_permission": { "type": "integer", "minimum": 1, "maximum": 3 }
+        "doc_mdp_permission": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "post_signature_update": {
+          "type": "string",
+          "enum": ["none", "ltv_only", "content_modified", "unknown"]
+        }
       }
     },
     "egovZipVerification": {

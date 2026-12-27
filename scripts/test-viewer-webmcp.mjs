@@ -521,7 +521,7 @@ async function testViewerWebMcp(enabled) {
   assert.equal(cdr.hasAttribute("toolautosubmit"), true);
 
   // Verify WebMCP tool registration on document.modelContext and globalThis.soraneViewerTools
-  assert.equal(registeredTools.length, 9);
+  assert.equal(registeredTools.length, 10);
   assert.equal(sandbox.soraneViewerTools.webMcpRegistered, true);
   assert.equal(elements.get("webmcp-status").hidden, false);
   const names = registeredTools.map((t) => t.name);
@@ -535,6 +535,7 @@ async function testViewerWebMcp(enabled) {
     "disarm_current_document",
     "get_font_coverage",
     "get_ltv_upgrade_request",
+    "export_handoff_bundle",
   ]);
 
   // Before opening any file, overview returns loaded: false gracefully.
@@ -620,6 +621,20 @@ async function testViewerWebMcp(enabled) {
   assert.equal(ltvTool.ok, true);
   assert.equal(ltvTool.ltv_request.document_sha256, "b".repeat(64));
   assert.equal(ltvTool.ltv_request.document_tsq_der_base64, "MAw=");
+
+  // Static handoff bundle tool (with PII redaction + CDR payload)
+  const handoff = await sandbox.soraneViewerTools.invokeTool("export_handoff_bundle", {
+    redact_pii: "pseudonymize",
+    include_disarmed_base64: true,
+    disarm_profile: "strict",
+  });
+  assert.equal(handoff.ok, true);
+  assert.equal(handoff.schema, "sorane.handoff.v1");
+  assert.equal(handoff.trust_boundary, "UNTRUSTED_DOCUMENT_CONTENT");
+  assert.equal(handoff.trusted_metadata.pii_redacted, "pseudonymize");
+  assert.ok(handoff.untrusted_content.markdown.includes("[MYNUMBER_1]"));
+  assert.equal(handoff.disarm.report.profile, "strict");
+  assert.ok(typeof handoff.disarm.output_base64 === "string" && handoff.disarm.output_base64.length > 0);
 
   // Security audit & signature verification tools
   const audit = await sandbox.soraneViewerTools.invokeTool("get_security_audit");
@@ -937,7 +952,7 @@ async function testRevocationProxy() {
 }
 
 async function testViewerSamples() {
-  const { VIEWER_SAMPLE_DEMOS, getViewerSampleDemo } = await import(
+  const { VIEWER_SAMPLE_DEMOS, getViewerSampleDemo, createSampleFile } = await import(
     "../crates/sorane-xml/wasm/viewer/modules/samples.mjs"
   );
   const { extractDocumentFontCoverage } = await import(
@@ -946,12 +961,26 @@ async function testViewerSamples() {
   const { redactPiiText } = await import(
     "../crates/sorane-xml/wasm/viewer/modules/pii.mjs"
   );
-  assert.equal(VIEWER_SAMPLE_DEMOS.length, 5);
-  for (const id of ["jma-disaster", "moj-map", "plateau-kioicho", "pii-ivs-notice", "law-diff"]) {
+  assert.equal(VIEWER_SAMPLE_DEMOS.length, 8);
+  for (const id of [
+    "jma-disaster",
+    "moj-map",
+    "plateau-kioicho",
+    "jlandxml-kioizaka",
+    "gsi-dem-fuji",
+    "pii-ivs-notice",
+    "law-diff",
+  ]) {
     const sample = getViewerSampleDemo(id);
     assert.ok(sample, `missing sample demo: ${id}`);
     assert.ok(sample.xml.includes("<?xml"), `sample ${id} must be XML`);
   }
+  const hybridPdf = getViewerSampleDemo("hybrid-pdf-invoice");
+  assert.ok(hybridPdf, "missing hybrid-pdf-invoice sample");
+  assert.ok(typeof hybridPdf.base64 === "string" && hybridPdf.base64.length > 100);
+  const pdfFile = createSampleFile(hybridPdf);
+  const pdfHead = new TextDecoder("ascii").decode(new Uint8Array(await pdfFile.arrayBuffer()).slice(0, 8));
+  assert.ok(pdfHead.startsWith("%PDF-1.7"), `hybrid PDF sample must start with %PDF-1.7, got ${pdfHead}`);
   const jma = getViewerSampleDemo("jma-disaster");
   assert.ok(jma.xml.includes("震源・震度に関する情報"));
   const moj = getViewerSampleDemo("moj-map");
@@ -962,6 +991,14 @@ async function testViewerSamples() {
   assert.ok(plateau.xml.includes("http://www.opengis.net/citygml/2.0"));
   assert.ok(plateau.xml.includes("紀尾井町"));
   assert.ok(plateau.xml.includes("RoofSurface"));
+  const jland = getViewerSampleDemo("jlandxml-kioizaka");
+  assert.equal(jland.autoOpen3d, true);
+  assert.ok(jland.xml.includes("http://www.landxml.org/schema/LandXML-1.2"));
+  assert.ok(jland.xml.includes("紀尾井坂"));
+  const gsiDem = getViewerSampleDemo("gsi-dem-fuji");
+  assert.equal(gsiDem.autoOpen3d, true);
+  assert.ok(gsiDem.xml.includes("http://fgd.gsi.go.jp/spec/2008/FGD_GMLSchema"));
+  assert.ok(gsiDem.xml.includes("富士山"));
   const piiIvs = getViewerSampleDemo("pii-ivs-notice");
   assert.equal(piiIvs.enableRedaction, true);
   assert.equal(piiIvs.enableBunsenFont, true);
@@ -978,10 +1015,47 @@ async function testViewerSamples() {
   assert.ok(lawDiff.compareXml.includes("防災庁"));
 }
 
+async function testServerHandoff() {
+  const { submitHandoffToServer } = await import(
+    "../crates/sorane-xml/wasm/viewer/modules/server-bridge.mjs"
+  );
+  const handoff = {
+    ok: true,
+    schema: "sorane.handoff.v1",
+    trusted_metadata: { sha256: "a".repeat(64) },
+    untrusted_content: { markdown: "# Demo" },
+  };
+  await assert.rejects(
+    submitHandoffToServer({
+      endpointUrl: "https://evil.example/ingest",
+      handoff,
+      baseHref: "https://portal.example/viewer/",
+      fetcher: async () => new Response("{}", { status: 200 }),
+    }),
+    /Cross-origin/,
+  );
+  let captured = null;
+  const res = await submitHandoffToServer({
+    endpointUrl: "/api/ingest",
+    handoff,
+    baseHref: "https://portal.example/viewer/",
+    fetcher: async (url, init) => {
+      captured = { url, method: init.method, body: JSON.parse(init.body) };
+      return new Response(JSON.stringify({ accepted: true }), { status: 202 });
+    },
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.status, 202);
+  assert.equal(captured.url, "https://portal.example/api/ingest");
+  assert.equal(captured.method, "POST");
+  assert.equal(captured.body.schema, "sorane.handoff.v1");
+}
+
 testViewerPureModules();
 await testViewerSamples();
+await testServerHandoff();
 await testRevocationProxy();
 await testWorkerDispatch();
 await testViewerWebMcp(false);
 await testViewerWebMcp(true);
-console.log("Viewer pure module, Sample Demos, Revocation Proxy, WebMCP & Worker tests passed.");
+console.log("Viewer pure module, Sample Demos, Server Handoff, Revocation Proxy, WebMCP & Worker tests passed.");

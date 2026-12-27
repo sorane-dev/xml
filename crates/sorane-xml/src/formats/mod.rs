@@ -45,9 +45,11 @@ pub mod myna;
 pub mod ndl_dcndl;
 pub mod oecd_tax;
 #[cfg(feature = "jp-gov")]
-pub mod plateau_citygml;
+pub mod plateau;
 #[cfg(feature = "jp-gov")]
-pub mod plateau_export;
+pub use plateau as plateau_citygml;
+#[cfg(feature = "jp-gov")]
+pub use plateau::export as plateau_export;
 pub mod pmda_icsr;
 #[cfg(feature = "jp-gov")]
 pub mod pmda_packins;
@@ -80,6 +82,7 @@ pub fn inspect(bytes: &[u8]) -> Result<GovDocument, GovXmlError> {
 }
 
 /// Combined XML parse limits and optional cryptographic signature verification settings.
+#[non_exhaustive]
 #[derive(Debug, Clone, Default)]
 pub struct InspectOptions {
     /// Bounded XML parsing limits and DOCTYPE policy.

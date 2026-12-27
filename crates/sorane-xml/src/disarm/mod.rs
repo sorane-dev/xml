@@ -8,6 +8,8 @@
 //! SVG scripts/event handlers/external URIs, and disallowed ZIP entries) while emitting a
 //! cryptographic before/after SHA-256 manifest ([`DisarmReport`]).
 
+#[cfg(feature = "pdf")]
+mod pdf;
 mod svg;
 mod xml;
 #[cfg(feature = "zip")]
@@ -19,6 +21,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{security_audit::XmlSecurityAuditReport, xml_util::XmlParseOptions};
 
+#[cfg(feature = "pdf")]
+pub use pdf::{DisarmedPdf, disarm_pdf};
 pub use xml::{disarm_svg, disarm_xml};
 #[cfg(feature = "zip")]
 pub use zip::disarm_zip;
@@ -79,6 +83,7 @@ impl DisarmProfile {
 }
 
 /// Configuration options controlling CDR reconstruction and resource bounds.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisarmOptions {
     /// Selected CDR policy profile.
@@ -238,6 +243,7 @@ pub struct DisarmAction {
 
 /// Cryptographically bound CDR manifest summarizing before/after digests, security audit results,
 /// and all disarm actions applied during reconstruction.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DisarmReport {
     pub profile: DisarmProfile,

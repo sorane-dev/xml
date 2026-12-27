@@ -43,6 +43,24 @@ pub enum PdfCoverage {
     CurrentRevision,
 }
 
+/// Classification of incremental PDF bytes appended after a signature's ByteRange end.
+///
+/// Helps distinguish legitimate PAdES-LT/LTA updates (DSS/VRI/DocTimeStamp) from
+/// content-modifying incremental updates (PDF Shadow Attacks).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PdfRevisionPostUpdate {
+    /// The signature covers the entire supplied PDF with no trailing bytes.
+    None,
+    /// Trailing incremental bytes appear to contain only LTV/DSS, DocTimeStamp, or signature structures.
+    LtvOnly,
+    /// Trailing incremental bytes touch page content, resources, actions, or other non-LTV objects.
+    ContentModified,
+    /// Post-signature update classification was not available (e.g. ByteRange unverified).
+    Unknown,
+}
+
 /// PAdES / PDF Document Security Store (`/DSS`) long-term validation metadata.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PdfLtvInfo {
@@ -108,6 +126,9 @@ pub struct PdfSignatureVerification {
     /// DocMDP certification permission level (`/P`: 1 = no changes, 2 = form fill/sign, 3 = annotate/form/sign).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doc_mdp_permission: Option<u8>,
+    /// Classification of any incremental bytes appended after `signed_revision_end`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_signature_update: Option<PdfRevisionPostUpdate>,
 }
 
 /// Check signatures reachable through AcroForm fields, page widget annotations,
@@ -469,6 +490,7 @@ fn verify_signature(
         location: pdf_dict_text(doc, dict, b"Location"),
         signing_time: pdf_dict_text(doc, dict, b"M").map(|raw| format_pdf_date(&raw)),
         doc_mdp_permission: extract_doc_mdp_permission(doc, dict),
+        post_signature_update: None,
     };
     let Some([0, gap_start, gap_end, tail]) = byte_range(doc, dict) else {
         return report;
@@ -487,11 +509,21 @@ fn verify_signature(
         return report;
     }
     report.signed_revision_end = Some(end);
-    report.coverage = if end == bytes.len() {
-        PdfCoverage::CurrentRevision
+    if end == bytes.len() {
+        report.coverage = PdfCoverage::CurrentRevision;
+        report.post_signature_update = Some(PdfRevisionPostUpdate::None);
     } else {
-        PdfCoverage::EarlierRevision
-    };
+        report.coverage = PdfCoverage::EarlierRevision;
+        report.post_signature_update = Some(
+            match crate::security_audit::classify_post_signature_bytes(&bytes[end..]) {
+                crate::security_audit::PostUpdateKind::Empty => PdfRevisionPostUpdate::None,
+                crate::security_audit::PostUpdateKind::LtvOnly => PdfRevisionPostUpdate::LtvOnly,
+                crate::security_audit::PostUpdateKind::ContentModified => {
+                    PdfRevisionPostUpdate::ContentModified
+                }
+            },
+        );
+    }
 
     let signed = [&bytes[..gap_start], &bytes[gap_end..end]];
     let kind = match dict.get_deref(b"Type", doc).map(Object::as_name) {
@@ -511,6 +543,9 @@ fn verify_signature(
         }
         (Some(b"Sig") | None, b"ETSI.CAdES.detached" | b"adbe.pkcs7.detached") => {
             check_detached(contents, &signed, policy, &mut report)
+        }
+        (Some(b"Sig") | None, b"adbe.pkcs7.sha1") => {
+            check_sha1_encapsulated(contents, &signed, policy, &mut report)
         }
         _ => Err(unsupported("PDF signature type or SubFilter")),
     };
@@ -780,13 +815,44 @@ fn check_detached(
     if cms.encap_content_info.econtent_type != DATA || cms.encap_content_info.econtent.is_some() {
         return Err(unsupported("expected detached CMS data"));
     }
+    verify_cms_for_content(&cms, signed, policy, report)
+}
+
+fn check_sha1_encapsulated(
+    contents: &[u8],
+    signed: &[&[u8]],
+    policy: SignatureValidation<'_>,
+    report: &mut PdfSignatureVerification,
+) -> Result<SignatureCheck, SignatureCheck> {
+    let cms = cms::decode_signed_data(contents, true)?;
+    if cms.encap_content_info.econtent_type != DATA {
+        return Err(unsupported("expected id-data for adbe.pkcs7.sha1"));
+    }
+    let Some(ref econtent) = cms.encap_content_info.econtent else {
+        return Err(malformed());
+    };
+    let embedded: der::asn1::OctetString = econtent.decode_as().map_err(|_| malformed())?;
+    let expected = sha1_chunks(signed);
+    if embedded.as_bytes() != expected.as_slice() {
+        return Err(SignatureCheck::Mismatch);
+    }
+    let payload = [embedded.as_bytes()];
+    verify_cms_for_content(&cms, &payload, policy, report)
+}
+
+fn verify_cms_for_content(
+    cms: &cms::DecodedSignedData,
+    content: &[&[u8]],
+    policy: SignatureValidation<'_>,
+    report: &mut PdfSignatureVerification,
+) -> Result<SignatureCheck, SignatureCheck> {
     let signer = cms
         .signer_infos
         .0
         .get(0)
         .filter(|_| cms.signer_infos.0.len() == 1)
         .ok_or_else(|| unavailable("expected one CMS signer in PDF signature"))?;
-    let verified = cms::verify_signer(&cms, signer, signed)?;
+    let verified = cms::verify_signer(cms, signer, content)?;
     report.embedded_certificates = EmbeddedCertificate::for_signers(
         std::slice::from_ref(&verified.certificate),
         &verified.intermediates,
@@ -839,6 +905,87 @@ fn check_detached(
         report.historical_certificate_path = historical;
     }
     Ok(SignatureCheck::Match)
+}
+
+/// Pure-Rust RFC 3174 SHA-1 digest over chunked slices, used solely to verify legacy
+/// `adbe.pkcs7.sha1` PDF signatures without adding external crate dependencies.
+fn sha1_chunks(chunks: &[&[u8]]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let mut buf = [0u8; 64];
+    let mut buf_len = 0usize;
+    let mut total_bits: u64 = 0;
+
+    let compress = |h: &mut [u32; 5], block: &[u8; 64]| {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                block[i * 4],
+                block[i * 4 + 1],
+                block[i * 4 + 2],
+                block[i * 4 + 3],
+            ]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e] = *h;
+        for (i, &wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A827999u32),
+                20..=39 => (b ^ c ^ d, 0x6ED9EBA1u32),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDCu32),
+                _ => (b ^ c ^ d, 0xCA62C1D6u32),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        h[0] = h[0].wrapping_add(a);
+        h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c);
+        h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e);
+    };
+
+    for chunk in chunks {
+        total_bits = total_bits.wrapping_add((chunk.len() as u64).wrapping_mul(8));
+        let mut offset = 0usize;
+        while offset < chunk.len() {
+            let take = (64 - buf_len).min(chunk.len() - offset);
+            buf[buf_len..buf_len + take].copy_from_slice(&chunk[offset..offset + take]);
+            buf_len += take;
+            offset += take;
+            if buf_len == 64 {
+                compress(&mut h, &buf);
+                buf_len = 0;
+            }
+        }
+    }
+
+    buf[buf_len] = 0x80;
+    buf_len += 1;
+    if buf_len > 56 {
+        buf[buf_len..64].fill(0);
+        compress(&mut h, &buf);
+        buf_len = 0;
+    }
+    buf[buf_len..56].fill(0);
+    buf[56..64].copy_from_slice(&total_bits.to_be_bytes());
+    compress(&mut h, &buf);
+
+    let mut out = [0u8; 20];
+    for (i, word) in h.iter().enumerate() {
+        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
 }
 
 #[derive(Default)]

@@ -453,18 +453,17 @@ try {
   // Inspect links from the parent so the test does not inject event helpers
   // into a document whose sandbox intentionally disallows scripts.
   const previewFrame = page.locator("#preview-frame");
-  const focusPreviewLink = async (id) => {
+  const focusPreviewLink = async (id, popup = null) => {
     await expect.poll(() => previewFrame.evaluate((frame, id) => {
-      const link = frame.contentDocument?.getElementById(id);
-      link?.focus();
-      return Boolean(link && frame.contentDocument.activeElement === link);
-    }, id)).toBe(true);
+      const doc = frame.contentDocument;
+      if (doc?.readyState !== "complete") return null;
+      const link = doc.getElementById(id);
+      if (!link) return null;
+      link.focus();
+      return [doc.activeElement === link, link.getAttribute("aria-haspopup"), link.getAttribute("href")];
+    }, id)).toEqual([true, popup, "#"]);
   };
-  await focusPreviewLink("ext-link");
-  assert.deepEqual(await previewFrame.evaluate((frame) => {
-    const link = frame.contentDocument.activeElement;
-    return [link.getAttribute("aria-haspopup"), link.getAttribute("href")];
-  }), ["dialog", "#"]);
+  await focusPreviewLink("ext-link", "dialog");
   await page.keyboard.press("Enter");
   const confirmLink = page.getByRole("dialog", { name: "外部サイトを開きますか？" });
   await expect(confirmLink).toBeVisible();
@@ -482,7 +481,7 @@ try {
   await expect(confirmLink).toBeHidden();
   await expect(page.locator("#external-link-open")).not.toHaveAttribute("href");
   await expect(page.locator("#external-link-url")).toBeEmpty();
-  await focusPreviewLink("ext-link");
+  await focusPreviewLink("ext-link", "dialog");
   await page.keyboard.press("Enter");
   await expect(confirmLink).toBeVisible();
   await page.keyboard.press("Escape");

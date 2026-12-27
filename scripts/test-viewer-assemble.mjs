@@ -8,6 +8,8 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { headers, prepare, readBundle } from "../deployment/viewer/prepare.mjs";
+import fallback from "../deployment/viewer/fallback.mjs";
 
 const repoRoot = resolve(new URL("..", import.meta.url).pathname);
 const assembleScript = join(repoRoot, "crates/sorane-xml/wasm/viewer/assemble.mjs");
@@ -125,7 +127,42 @@ try {
   assert.match(publicPage, /<html lang="ja" data-viewer-mode="strict-csp" data-public-trust-integrity="sha384-[^"]+">/);
   assert.doesNotMatch(publicPage, /WebMCP 連携版|設定されたサービス/);
 
-  console.log("Viewer assembly self-test passed (offline + strict-CSP + SRI + SHA256SUMS + WebMCP opt-in).");
+  // 6. Only the verified standalone bundle can be staged for the public route.
+  const origin = "https://docs.example";
+  const staged = join(workDir, "staged");
+  const pin = async (dir) => createHash("sha256").update(await readFile(join(dir, "SHA256SUMS.txt"))).digest("hex");
+  const approved = await pin(defaults);
+  prepare(defaults, staged, origin, approved);
+  assert.equal(await pin(join(staged, "viewer")), approved);
+  assert.equal(await readFile(join(staged, "viewer", "index.html"), "utf8"), publicPage);
+  const rules = await readFile(join(staged, "_headers"), "utf8");
+  assert.equal(rules, headers(origin));
+  const [, pageRule, workerRule] = rules.split("\n\n");
+  assert.ok(pageRule.includes(`script-src ${origin}/viewer/viewer.mjs;`));
+  assert.ok(pageRule.includes(`connect-src ${origin}/viewer/public-trust.json;`));
+  assert.match(pageRule, /frame-ancestors 'none'/);
+  assert.doesNotMatch(pageRule, /unsafe-/);
+  assert.match(workerRule, /'wasm-unsafe-eval'/);
+  assert.ok(workerRule.includes(`connect-src ${origin}/viewer/sorane_xml_bg.wasm;`));
+  assert.throws(() => headers("http://docs.example"));
+  assert.throws(() => headers(origin + "/path"));
+  assert.throws(() => readBundle(defaults, "0".repeat(64)), /Unapproved/);
+  const portalPin = await pin(strictDir);
+  assert.throws(() => readBundle(strictDir, portalPin), /Unexpected integration/);
+  await writeFile(join(defaults, "worker.js"), "changed");
+  assert.throws(() => prepare(defaults, staged, origin, approved), /checksums differ/);
+  assert.notEqual(await readFile(join(staged, "viewer", "worker.js"), "utf8"), "changed");
+
+  for (const path of ["/viewer", "/viewer.html"]) {
+    const response = fallback.fetch(new Request(origin + path + "?v=1"));
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get("Location"), "/viewer/");
+    assert.equal(response.headers.get("Referrer-Policy"), "no-referrer");
+    assert.equal(fallback.fetch(new Request(origin + path, { method: "POST" })).status, 405);
+  }
+  assert.equal(fallback.fetch(new Request(origin + "/viewer/missing")).status, 404);
+
+  console.log("Viewer assembly self-test passed (offline, strict CSP, integrity, integration defaults, deployment).");
 } finally {
   await rm(workDir, { recursive: true, force: true });
 }

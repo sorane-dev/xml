@@ -371,15 +371,8 @@ pub(crate) fn classify_post_signature_bytes(tail: &[u8]) -> PostUpdateKind {
         return PostUpdateKind::Empty;
     }
     let text = String::from_utf8_lossy(tail);
-    let dangerous_tokens = [
-        "/Contents",
-        "/Pages",
-        "/Kids",
-        "/MediaBox",
-        "/CropBox",
-        "/Resources",
-        "/XObject",
-        "/Font",
+    // Active / scriptable actions appended after a signature are always high-risk.
+    let active_tokens = [
         "/JavaScript",
         "/JS",
         "/OpenAction",
@@ -390,9 +383,10 @@ pub(crate) fn classify_post_signature_bytes(tail: &[u8]) -> PostUpdateKind {
         "/RichMedia",
         "/SubmitForm",
     ];
-    if dangerous_tokens.iter().any(|tok| text.contains(tok)) {
+    if active_tokens.iter().any(|tok| text.contains(tok)) {
         return PostUpdateKind::ContentModified;
     }
+
     let ltv_tokens = [
         "/DSS",
         "/VRI",
@@ -403,11 +397,37 @@ pub(crate) fn classify_post_signature_bytes(tail: &[u8]) -> PostUpdateKind {
         "/ETSI.RFC3161",
         "/ETSI.CAdES.detached",
         "/adbe.pkcs7.detached",
-        "/ByteRange",
-        "/Sig",
-        "startxref",
     ];
-    if ltv_tokens.iter().any(|tok| text.contains(tok)) {
+    let has_ltv = ltv_tokens.iter().any(|tok| text.contains(tok));
+    let has_new_stream =
+        text.contains("stream\n") || text.contains("stream\r\n") || text.contains("stream\r");
+
+    // Legitimate PAdES-LTA / DocTimeStamp updates (e.g. Adobe Acrobat / SECOM e-Timing on Kanpo)
+    // re-emit /Catalog, /Page (adding the invisible DocTimeStamp /Annot widget while keeping the
+    // existing /Contents reference), /AcroForm, /Info, and /DocTimeStamp (/Contents <hex DER>)
+    // without introducing any new page content stream.
+    if has_ltv && !has_new_stream {
+        return PostUpdateKind::LtvOnly;
+    }
+
+    // If an LTV update does contain streams (e.g. /XRef stream or /DSS cert/CRL/OCSP streams),
+    // flag if page geometry or page content streams are also rewritten.
+    let content_tokens = [
+        "/Contents",
+        "/Pages",
+        "/Kids",
+        "/MediaBox",
+        "/CropBox",
+        "/Resources",
+        "/XObject",
+        "/Font",
+    ];
+    if content_tokens.iter().any(|tok| text.contains(tok)) {
+        return PostUpdateKind::ContentModified;
+    }
+
+    if has_ltv || text.contains("/ByteRange") || text.contains("/Sig") || text.contains("startxref")
+    {
         PostUpdateKind::LtvOnly
     } else {
         PostUpdateKind::ContentModified

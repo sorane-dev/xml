@@ -5280,9 +5280,10 @@ export const VIEWER_SAMPLE_DEMOS = [
     label: "PII 墨塗り & IVS 外字デモ",
     filename: "sample-pii-ivs-notice.xml",
     xml: SAMPLE_PII_IVS_NOTICE_XML,
-    enableRedaction: true,
+    enableRedaction: false,
     enableBunsenFont: true,
     openDetails: true,
+    openDisplaySettings: true,
   },
   {
     id: "law-diff",

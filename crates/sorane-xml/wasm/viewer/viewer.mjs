@@ -96,6 +96,14 @@ let extractWorker;
 let extractWorkerUrl;
 let extractTimeoutId;
 let extractGeneration = 0;
+let pdfPageWorker;
+let pdfPageWorkerUrl;
+let pdfPageTimeoutId;
+let pdfPageGeneration = 0;
+let pdfPageCache = new Map();
+let pdfTotalPages = 0;
+let pdfCurrentPage = 1;
+let pdfInfoSnapshot = null;
 let documents = [];
 let attachments = [];
 let hasPreview = false;
@@ -368,7 +376,144 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
+function stopPdfPageWorker() {
+  pdfPageGeneration++;
+  clearTimeout(pdfPageTimeoutId);
+  pdfPageTimeoutId = undefined;
+  pdfPageWorker?.terminate();
+  pdfPageWorker = undefined;
+  if (pdfPageWorkerUrl) URL.revokeObjectURL(pdfPageWorkerUrl);
+  pdfPageWorkerUrl = undefined;
+}
+
+function resetPdfPagination() {
+  stopPdfPageWorker();
+  pdfPageCache.clear();
+  pdfTotalPages = 0;
+  pdfCurrentPage = 1;
+  pdfInfoSnapshot = null;
+  const pager = $("pdf-pager");
+  if (pager) pager.hidden = true;
+  const select = $("pdf-page-select");
+  if (select) select.replaceChildren();
+  const totalEl = $("pdf-page-total");
+  if (totalEl) totalEl.textContent = "";
+  const statusEl = $("pdf-page-status");
+  if (statusEl) statusEl.textContent = "";
+}
+
+function escapePdfHtml(text) {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function buildSinglePdfPageHtml(svg, pageNumber, totalPages, info) {
+  const title = info?.title || "PDF 文書（純 Rust ページ描画）";
+  const version = info?.version || "1.7";
+  const size = info?.page_sizes_mm?.[pageNumber - 1];
+  const dimText = size ? `${size[0].toFixed(0)}×${size[1].toFixed(0)} mm` : "";
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>${escapePdfHtml(title)}</title><style>
+body{margin:0;padding:18px;background:#e2e8f0;color:#0f172a;font-family:"Bunsen Mincho","Hiragino Sans","Yu Gothic",sans-serif;}
+.pdf-toolbar{max-width:900px;margin:0 auto 14px;padding:10px 14px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;}
+.pdf-page-sheet{max-width:900px;margin:0 auto 18px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;box-shadow:0 2px 8px rgba(15,23,42,.08);overflow:hidden;}
+.pdf-page-cap{padding:6px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:12px;color:#475569;display:flex;justify-content:space-between;}
+.pdf-page-svg svg{display:block;width:100%;height:auto;}
+@media print{body{background:#fff;padding:0;}.pdf-toolbar,.pdf-page-cap{display:none;}.pdf-page-sheet{box-shadow:none;border:none;margin:0;page-break-after:always;}}
+</style></head><body>
+<div class="pdf-toolbar"><strong>${escapePdfHtml(title)}</strong><span>PDF ${escapePdfHtml(version)} · 全 ${totalPages} ページ（純 Rust ベクター/SVG 描画 · ページ ${pageNumber} / ${totalPages} 表示）</span></div>
+<section class="pdf-page-sheet"><div class="pdf-page-cap"><span>ページ ${pageNumber} / ${totalPages}</span><span>${escapePdfHtml(dimText)}</span></div><div class="pdf-page-svg">${svg}</div></section>
+</body></html>`;
+}
+
+function updatePdfPagerControls(loading = false) {
+  const pager = $("pdf-pager");
+  const select = $("pdf-page-select");
+  const prevBtn = $("pdf-prev-page");
+  const nextBtn = $("pdf-next-page");
+  const totalEl = $("pdf-page-total");
+  const statusEl = $("pdf-page-status");
+  if (!pager || !select) return;
+  const selected = documents[Number($("preview-select")?.value)];
+  const show = currentKind === "pdf" && pdfTotalPages > 1 && selected?.path === "pdf-pages.svg";
+  pager.hidden = !show;
+  if (!show) return;
+  select.value = String(pdfCurrentPage);
+  select.disabled = loading;
+  if (prevBtn) prevBtn.disabled = loading || pdfCurrentPage <= 1;
+  if (nextBtn) nextBtn.disabled = loading || pdfCurrentPage >= pdfTotalPages;
+  if (totalEl) totalEl.textContent = `/ 全 ${fmt.format(pdfTotalPages)} ページ`;
+  if (statusEl) statusEl.textContent = loading ? `ページ ${pdfCurrentPage} を描画中…` : "";
+}
+
+async function renderPdfPageViaWorker(pageNumber) {
+  if (!currentFile) throw new Error("PDF が開かれていません。");
+  const revision = ++pdfPageGeneration;
+  clearTimeout(pdfPageTimeoutId);
+  const bytes = new Uint8Array(await currentFile.arrayBuffer());
+  if (pdfPageGeneration !== revision) return null;
+  if (!pdfPageWorker) {
+    const spawned = createEngineWorker();
+    pdfPageWorker = spawned.worker;
+    pdfPageWorkerUrl = spawned.url;
+  }
+  return new Promise((resolve, reject) => {
+    pdfPageTimeoutId = setTimeout(() => {
+      if (pdfPageGeneration !== revision) return;
+      stopPdfPageWorker();
+      reject(new Error(`ページ ${pageNumber} の描画が制限時間を超えました。`));
+    }, WORKER_TIMEOUT_MS);
+    pdfPageWorker.onmessage = ({ data }) => {
+      if (pdfPageGeneration !== revision) return;
+      clearTimeout(pdfPageTimeoutId);
+      pdfPageTimeoutId = undefined;
+      if (data.fatalError || data.renderError) {
+        reject(new Error(data.renderError || data.fatalError));
+        return;
+      }
+      resolve(data.svg);
+    };
+    pdfPageWorker.onerror = (error) => {
+      if (pdfPageGeneration !== revision) return;
+      stopPdfPageWorker();
+      reject(new Error(error.message || `ページ ${pageNumber} の描画に失敗しました。`));
+    };
+    pdfPageWorker.postMessage({ mode: "render_pdf_page", bytes, pageNumber }, [bytes.buffer]);
+  });
+}
+
+async function navigateToPdfPage(targetPage) {
+  const pageNum = Math.max(1, Math.min(pdfTotalPages, Number(targetPage) || 1));
+  if (!documents.length || documents[0]?.path !== "pdf-pages.svg") return;
+  pdfCurrentPage = pageNum;
+  if (pdfPageCache.has(pageNum)) {
+    documents[0].html = pdfPageCache.get(pageNum);
+    updatePdfPagerControls(false);
+    await showSelectedPreview();
+    return;
+  }
+  updatePdfPagerControls(true);
+  try {
+    const svg = await renderPdfPageViaWorker(pageNum);
+    if (svg == null || pdfCurrentPage !== pageNum) return;
+    const html = buildSinglePdfPageHtml(svg, pageNum, pdfTotalPages, pdfInfoSnapshot);
+    pdfPageCache.set(pageNum, html);
+    documents[0].html = html;
+    updatePdfPagerControls(false);
+    await showSelectedPreview();
+  } catch (error) {
+    updatePdfPagerControls(false);
+    const statusEl = $("pdf-page-status");
+    if (statusEl) {
+      statusEl.textContent = `描画エラー: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+}
+
 function clearPdfDisplay() {
+  resetPdfPagination();
   if (pdfUrl) URL.revokeObjectURL(pdfUrl);
   pdfUrl = undefined;
   $("pdf-open").removeAttribute("href");
@@ -548,6 +693,7 @@ async function showSelectedPreview() {
   }
   $("preview-message").replaceChildren();
   const selected = documents[Number(selectVal)];
+  updatePdfPagerControls(false);
   if (!selected?.html) return;
   void loadPlateau3dForSelected(selected);
 
@@ -599,6 +745,7 @@ function renderDocumentPreview(selected, overrideXsltFonts = false, unifiedFontC
 
 function showPreview(result) {
   currentKind = result.kind;
+  resetPdfPagination();
   const message = $("preview-message");
   const cdrTools = $("cdr-ai-tools");
   const runDisarmBtn = $("run-disarm");
@@ -635,6 +782,24 @@ function showPreview(result) {
     }
     message.textContent = "表示できる文書がありません。";
     return;
+  }
+  if (result.kind === "pdf" && result.preview?.pdf_info) {
+    pdfInfoSnapshot = result.preview.pdf_info;
+    pdfTotalPages = Number(result.preview.pdf_info.page_count) || 1;
+    pdfCurrentPage = 1;
+    if (documents[0]?.path === "pdf-pages.svg" && documents[0].html) {
+      pdfPageCache.set(1, documents[0].html);
+    }
+    const pageSelect = $("pdf-page-select");
+    if (pageSelect && pdfTotalPages > 1) {
+      const pageOpts = [];
+      for (let p = 1; p <= pdfTotalPages; p++) {
+        const opt = element("option", `ページ ${p}`);
+        opt.value = String(p);
+        pageOpts.push(opt);
+      }
+      pageSelect.replaceChildren(...pageOpts);
+    }
   }
   const options = [
     ...documents.map((doc, index) => {
@@ -1238,6 +1403,7 @@ async function openFileEntries(entries, fallbackLabel) {
     setStatus(packaged.error);
     return;
   }
+  if ($("redact-pii-preview")) $("redact-pii-preview").checked = false;
   openFile(packaged.file);
 }
 
@@ -1744,6 +1910,9 @@ $("sample-demos")?.addEventListener("click", async (event) => {
   const primaryFile = createSampleFile(sample);
   openFile(primaryFile);
   if (sample.openDetails) setDetails(true);
+  if (sample.openDisplaySettings && $("display-settings")) {
+    $("display-settings").open = true;
+  }
   if (sample.compareXml) {
     const diffTools = $("diff-tools");
     if (diffTools) {
@@ -1905,6 +2074,19 @@ $("run-redact")?.addEventListener("click", async () => {
     }
   } finally {
     if (btn) btn.disabled = !currentFile || (currentKind !== "xml" && currentKind !== "pdf");
+  }
+});
+
+$("pdf-prev-page")?.addEventListener("click", () => {
+  if (pdfCurrentPage > 1) void navigateToPdfPage(pdfCurrentPage - 1);
+});
+$("pdf-next-page")?.addEventListener("click", () => {
+  if (pdfCurrentPage < pdfTotalPages) void navigateToPdfPage(pdfCurrentPage + 1);
+});
+$("pdf-page-select")?.addEventListener("change", (event) => {
+  const val = Number(event.target?.value);
+  if (Number.isInteger(val) && val >= 1 && val <= pdfTotalPages) {
+    void navigateToPdfPage(val);
   }
 });
 

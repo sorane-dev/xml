@@ -1000,7 +1000,7 @@ async function testViewerSamples() {
   assert.ok(gsiDem.xml.includes("http://fgd.gsi.go.jp/spec/2008/FGD_GMLSchema"));
   assert.ok(gsiDem.xml.includes("富士山"));
   const piiIvs = getViewerSampleDemo("pii-ivs-notice");
-  assert.equal(piiIvs.enableRedaction, true);
+  assert.equal(piiIvs.enableRedaction, false);
   assert.equal(piiIvs.enableBunsenFont, true);
   const cov = extractDocumentFontCoverage(piiIvs.xml, { isHtml: true });
   assert.ok(cov.unique_variation_sequences.includes("845B-E0100"));

@@ -13,14 +13,20 @@ use std::{collections::BTreeMap, fmt::Write as _};
 use lopdf::{Dictionary, Document, Encoding, Object, ObjectId, Stream, content::Content};
 use serde::{Deserialize, Serialize};
 
+use super::{
+    ccitt::{CcittParams, decode_ccitt_to_1bit},
+    cff::CffFont,
+};
 use crate::xml_util::escape_xml;
 
 const MAX_PAGE_CONTENT_BYTES: usize = 8 * 1024 * 1024;
-const MAX_IMAGE_BYTES: usize = 4 * 1024 * 1024;
-const MAX_OPS_PER_PAGE: usize = 50_000;
+const MAX_IMAGE_BYTES: usize = 24 * 1024 * 1024;
+const MAX_CFF_BYTES: usize = 8 * 1024 * 1024;
+const MAX_OPS_PER_PAGE: usize = 150_000;
 const MAX_FORM_DEPTH: usize = 8;
-const MAX_RENDER_PAGES: usize = 32;
-const MAX_SVG_BYTES: usize = 2 * 1024 * 1024;
+const MAX_RENDER_PAGES: usize = 64;
+const MAX_SVG_BYTES: usize = 4 * 1024 * 1024;
+const MAX_IMAGE_DIM_BEFORE_DOWNSAMPLE: u32 = 1600;
 
 /// A single PDF page rendered to Strict-CSP-safe vector SVG.
 #[non_exhaustive]
@@ -129,16 +135,50 @@ struct FontInfo<'a> {
     bold: bool,
     italic: bool,
     is_cid: bool,
+    is_vertical: bool,
+    is_identity_cid: bool,
+    cff_obj_id: Option<ObjectId>,
+    default_w0: f64,
+    w0: BTreeMap<u16, f64>,
+    default_vy: f64,
+    default_w1: f64,
+    w2: BTreeMap<u16, (f64, f64, f64)>,
 }
 
-struct PageRenderer<'a> {
+impl FontInfo<'_> {
+    fn horiz_width(&self, code: u16, cff_width: Option<f64>) -> f64 {
+        if let Some(&w) = self.w0.get(&code) {
+            w
+        } else if let Some(w) = cff_width
+            && w > 0.0
+        {
+            w
+        } else {
+            self.default_w0
+        }
+    }
+
+    fn vert_metrics(&self, code: u16, cff_width: Option<f64>) -> (f64, f64, f64) {
+        if let Some(&(w1, vx, vy)) = self.w2.get(&code) {
+            (w1, vx, vy)
+        } else {
+            let w0 = self.horiz_width(code, cff_width);
+            (self.default_w1, w0 * 0.5, self.default_vy)
+        }
+    }
+}
+
+struct PageRenderer<'a, 'c> {
     doc: &'a Document,
+    cff_fonts: &'c BTreeMap<ObjectId, CffFont<'c>>,
     width_pt: f64,
     height_pt: f64,
     box_x0: f64,
     box_y0: f64,
     body: String,
     defs: String,
+    glyph_defs: BTreeMap<(ObjectId, usize), String>,
+    glyph_seq: usize,
     diagnostics: Vec<String>,
     ops_executed: usize,
     clip_seq: usize,
@@ -154,16 +194,26 @@ struct PageRenderer<'a> {
     pending_clip_rule: Option<&'static str>,
 }
 
-impl<'a> PageRenderer<'a> {
-    fn new(doc: &'a Document, box_x0: f64, box_y0: f64, width_pt: f64, height_pt: f64) -> Self {
+impl<'a, 'c> PageRenderer<'a, 'c> {
+    fn new(
+        doc: &'a Document,
+        cff_fonts: &'c BTreeMap<ObjectId, CffFont<'c>>,
+        box_x0: f64,
+        box_y0: f64,
+        width_pt: f64,
+        height_pt: f64,
+    ) -> Self {
         Self {
             doc,
+            cff_fonts,
             width_pt,
             height_pt,
             box_x0,
             box_y0,
             body: String::with_capacity(4096),
             defs: String::new(),
+            glyph_defs: BTreeMap::new(),
+            glyph_seq: 0,
             diagnostics: Vec::new(),
             ops_executed: 0,
             clip_seq: 0,
@@ -658,11 +708,51 @@ impl<'a> PageRenderer<'a> {
     }
 
     fn draw_tj_array(&mut self, items: &[Object], fonts: &BTreeMap<Vec<u8>, FontInfo<'a>>) {
+        let font = fonts.get(&self.state.font_key);
+        if let Some(f) = font
+            && let Some(cff_id) = f.cff_obj_id
+            && self.cff_fonts.contains_key(&cff_id)
+        {
+            let h_scale = self.state.horiz_scale / 100.0;
+            let font_sz = self.state.font_size;
+            for item in items {
+                match item {
+                    Object::String(bytes, _) => {
+                        self.draw_cff_text_run(bytes, f, cff_id);
+                    }
+                    Object::Integer(n) => {
+                        let shift = -(*n as f64) / 1000.0 * font_sz;
+                        if f.is_vertical {
+                            self.text_mat =
+                                self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, 0.0, shift]));
+                        } else {
+                            self.text_mat =
+                                self.text_mat
+                                    .mul(Mat([1.0, 0.0, 0.0, 1.0, shift * h_scale, 0.0]));
+                        }
+                    }
+                    Object::Real(n) => {
+                        let shift = -(*n) / 1000.0 * font_sz;
+                        if f.is_vertical {
+                            self.text_mat =
+                                self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, 0.0, shift]));
+                        } else {
+                            self.text_mat =
+                                self.text_mat
+                                    .mul(Mat([1.0, 0.0, 0.0, 1.0, shift * h_scale, 0.0]));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        }
+
         let mut combined = String::new();
         let mut start_tm = self.text_mat;
-        let font = fonts.get(&self.state.font_key);
         let h_scale = self.state.horiz_scale / 100.0;
-        let font_sz = self.state.font_size.abs().max(1.0);
+        let font_sz = self.state.font_size.abs().max(1e-3);
+        let is_vert = font.is_some_and(|f| f.is_vertical);
 
         for item in items {
             match item {
@@ -671,33 +761,56 @@ impl<'a> PageRenderer<'a> {
                     let adv =
                         estimate_text_advance(&text, font_sz, h_scale, self.state.char_spacing);
                     combined.push_str(&text);
-                    self.text_mat = self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, adv, 0.0]));
+                    if is_vert {
+                        self.text_mat = self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, 0.0, -adv]));
+                    } else {
+                        self.text_mat = self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, adv, 0.0]));
+                    }
                 }
                 Object::Integer(n) => {
-                    let shift = -(*n as f64) / 1000.0 * font_sz * h_scale;
+                    let shift = -(*n as f64) / 1000.0 * font_sz;
                     if *n < -220 {
-                        // Large negative kerning acts like an explicit space or tab gap: flush run
                         if !combined.is_empty() {
                             self.emit_svg_text(&combined, start_tm, font);
                             combined.clear();
                         }
-                        self.text_mat = self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, shift, 0.0]));
+                        self.text_mat = if is_vert {
+                            self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, 0.0, shift]))
+                        } else {
+                            self.text_mat
+                                .mul(Mat([1.0, 0.0, 0.0, 1.0, shift * h_scale, 0.0]))
+                        };
                         start_tm = self.text_mat;
                     } else {
-                        self.text_mat = self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, shift, 0.0]));
+                        self.text_mat = if is_vert {
+                            self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, 0.0, shift]))
+                        } else {
+                            self.text_mat
+                                .mul(Mat([1.0, 0.0, 0.0, 1.0, shift * h_scale, 0.0]))
+                        };
                     }
                 }
                 Object::Real(n) => {
-                    let shift = -(*n) / 1000.0 * font_sz * h_scale;
+                    let shift = -(*n) / 1000.0 * font_sz;
                     if *n < -220.0 {
                         if !combined.is_empty() {
                             self.emit_svg_text(&combined, start_tm, font);
                             combined.clear();
                         }
-                        self.text_mat = self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, shift, 0.0]));
+                        self.text_mat = if is_vert {
+                            self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, 0.0, shift]))
+                        } else {
+                            self.text_mat
+                                .mul(Mat([1.0, 0.0, 0.0, 1.0, shift * h_scale, 0.0]))
+                        };
                         start_tm = self.text_mat;
                     } else {
-                        self.text_mat = self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, shift, 0.0]));
+                        self.text_mat = if is_vert {
+                            self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, 0.0, shift]))
+                        } else {
+                            self.text_mat
+                                .mul(Mat([1.0, 0.0, 0.0, 1.0, shift * h_scale, 0.0]))
+                        };
                     }
                 }
                 _ => {}
@@ -710,6 +823,13 @@ impl<'a> PageRenderer<'a> {
 
     fn draw_text_bytes(&mut self, bytes: &[u8], fonts: &BTreeMap<Vec<u8>, FontInfo<'a>>) {
         let font = fonts.get(&self.state.font_key);
+        if let Some(f) = font
+            && let Some(cff_id) = f.cff_obj_id
+            && self.cff_fonts.contains_key(&cff_id)
+        {
+            self.draw_cff_text_run(bytes, f, cff_id);
+            return;
+        }
         let text = decode_pdf_run(bytes, font);
         if text.is_empty() {
             return;
@@ -718,12 +838,130 @@ impl<'a> PageRenderer<'a> {
         let h_scale = self.state.horiz_scale / 100.0;
         let adv = estimate_text_advance(
             &text,
-            self.state.font_size.abs().max(1.0),
+            self.state.font_size.abs().max(1e-3),
             h_scale,
             self.state.char_spacing,
         );
         self.emit_svg_text(&text, start_tm, font);
-        self.text_mat = self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, adv, 0.0]));
+        if font.is_some_and(|f| f.is_vertical) {
+            self.text_mat = self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, 0.0, -adv]));
+        } else {
+            self.text_mat = self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, adv, 0.0]));
+        }
+    }
+
+    fn draw_cff_text_run(&mut self, bytes: &[u8], font: &FontInfo<'a>, cff_id: ObjectId) {
+        let Some(cff) = self.cff_fonts.get(&cff_id) else {
+            return;
+        };
+        let h_scale = self.state.horiz_scale / 100.0;
+        let font_sz = self.state.font_size;
+        let use_two_byte = font.is_cid || cff.is_cid();
+        let codes: Vec<u16> = if use_two_byte && bytes.len() >= 2 && bytes.len().is_multiple_of(2) {
+            bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| u16::from_be_bytes(c))
+                .collect()
+        } else {
+            bytes.iter().map(|&b| u16::from(b)).collect()
+        };
+
+        let [r, g, b] = self.state.fill_rgb;
+        let opacity_attr = if self.state.fill_alpha < 0.999 {
+            format!(r#" fill-opacity="{:.3}""#, self.state.fill_alpha)
+        } else {
+            String::new()
+        };
+        let clip_attr = match &self.state.clip_id {
+            Some(cid) => format!(r#" clip-path="url(#{cid})""#),
+            None => String::new(),
+        };
+
+        for code in codes {
+            if self.body.len() >= MAX_SVG_BYTES {
+                break;
+            }
+            let gid = cff.resolve_gid(code, font.is_identity_cid);
+            let mut cff_width: Option<f64> = None;
+            let glyph_ref = if let Some(gid) = gid {
+                if let Some(existing_id) = self.glyph_defs.get(&(cff_id, gid)) {
+                    Some(existing_id.clone())
+                } else if let Some(glyph) = cff.render_gid(gid) {
+                    cff_width = glyph.width;
+                    if glyph.path_d.is_empty() {
+                        self.glyph_defs.insert((cff_id, gid), String::new());
+                        Some(String::new())
+                    } else {
+                        let id = format!("g{}", self.glyph_seq);
+                        self.glyph_seq += 1;
+                        let _ = writeln!(
+                            self.defs,
+                            r#"<path id="{id}" d="{}"/>"#,
+                            glyph.path_d.trim()
+                        );
+                        self.glyph_defs.insert((cff_id, gid), id.clone());
+                        Some(id)
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            let (ox, oy, dx, dy) = if font.is_vertical {
+                let (w1, vx, vy) = font.vert_metrics(code, cff_width);
+                let adv_y = w1 * 0.001 * font_sz
+                    + self.state.char_spacing
+                    + if code == 32 {
+                        self.state.word_spacing
+                    } else {
+                        0.0
+                    };
+                (-vx, -vy, 0.0, adv_y)
+            } else {
+                let w0 = font.horiz_width(code, cff_width);
+                let adv_x = (w0 * 0.001 * font_sz
+                    + self.state.char_spacing
+                    + if code == 32 {
+                        self.state.word_spacing
+                    } else {
+                        0.0
+                    })
+                    * h_scale;
+                (0.0, 0.0, adv_x, 0.0)
+            };
+
+            if self.state.render_mode != 3
+                && let Some(ref gid_name) = glyph_ref
+                && !gid_name.is_empty()
+            {
+                let trm = self.state.ctm.mul(self.text_mat);
+                let [a, b_m, c, d, e, f] = trm.0;
+                let sx_s = 0.001 * font_sz * h_scale;
+                let sy_s = 0.001 * font_sz;
+                let ox_s = ox * sx_s;
+                let oy_s = oy * sy_s + self.state.text_rise;
+                let px0 = a * ox_s + c * oy_s + e;
+                let py0 = b_m * ox_s + d * oy_s + f;
+
+                let ma = a * sx_s;
+                let mb = -b_m * sx_s;
+                let mc = c * sy_s;
+                let md = -d * sy_s;
+                let me = px0 - self.box_x0;
+                let mf = self.height_pt - (py0 - self.box_y0);
+
+                let _ = writeln!(
+                    self.body,
+                    r##"<use href="#{gid_name}" transform="matrix({ma:.5} {mb:.5} {mc:.5} {md:.5} {me:.2} {mf:.2})" fill="rgb({r},{g},{b})"{opacity_attr}{clip_attr}/>"##
+                );
+            }
+
+            self.text_mat = self.text_mat.mul(Mat([1.0, 0.0, 0.0, 1.0, dx, dy]));
+        }
     }
 
     fn emit_svg_text(&mut self, text: &str, tm: Mat, font: Option<&FontInfo<'a>>) {
@@ -853,36 +1091,45 @@ impl<'a> PageRenderer<'a> {
             return;
         }
 
-        let filters = stream.filters().unwrap_or_default();
-        let data_uri = if filters.iter().any(|f| f == b"DCTDecode") {
-            if stream.content.len() <= MAX_IMAGE_BYTES {
-                Some(format!(
-                    "data:image/jpeg;base64,{}",
-                    encode_base64(&stream.content)
-                ))
-            } else {
-                None
-            }
-        } else {
-            raster_stream_to_png_data_uri(self.doc, stream)
-        };
-
-        let Some(href) = data_uri else {
-            self.note("一部画像形式（JPX/JBIG2/特殊色空間等）はプレースホルダ表示となります");
-            let _ = writeln!(
-                self.body,
-                r##"<rect x="{rx:.2}" y="{ry:.2}" width="{rw:.2}" height="{rh:.2}" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.75"/>"##
-            );
-            return;
-        };
-
         let clip_attr = match &self.state.clip_id {
             Some(cid) => format!(r#" clip-path="url(#{cid})""#),
             None => String::new(),
         };
+
+        let filters = stream.filters().unwrap_or_default();
+        if filters.iter().any(|f| f == b"DCTDecode") {
+            if stream.content.len() <= MAX_IMAGE_BYTES {
+                let href = format!("data:image/jpeg;base64,{}", encode_base64(&stream.content));
+                let _ = writeln!(
+                    self.body,
+                    r#"<image x="{rx:.2}" y="{ry:.2}" width="{rw:.2}" height="{rh:.2}" preserveAspectRatio="none" href="{href}"{clip_attr}/>"#
+                );
+                return;
+            }
+        } else if let Some(rendered) =
+            raster_stream_to_image(self.doc, stream, &filters, self.state.fill_rgb)
+        {
+            match rendered {
+                ImageRender::SolidRgb([r, g, b]) => {
+                    let _ = writeln!(
+                        self.body,
+                        r#"<rect x="{rx:.2}" y="{ry:.2}" width="{rw:.2}" height="{rh:.2}" fill="rgb({r},{g},{b})"{clip_attr}/>"#
+                    );
+                }
+                ImageRender::DataUri(href) => {
+                    let _ = writeln!(
+                        self.body,
+                        r#"<image x="{rx:.2}" y="{ry:.2}" width="{rw:.2}" height="{rh:.2}" preserveAspectRatio="none" href="{href}"{clip_attr}/>"#
+                    );
+                }
+            }
+            return;
+        }
+
+        self.note("一部画像形式（JPX/JBIG2/特殊色空間等）はプレースホルダ表示となります");
         let _ = writeln!(
             self.body,
-            r#"<image x="{rx:.2}" y="{ry:.2}" width="{rw:.2}" height="{rh:.2}" preserveAspectRatio="none" href="{href}"{clip_attr}/>"#
+            r##"<rect x="{rx:.2}" y="{ry:.2}" width="{rw:.2}" height="{rh:.2}" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="0.75"/>"##
         );
     }
 
@@ -915,13 +1162,20 @@ impl<'a> PageRenderer<'a> {
     }
 }
 
-/// Render up to `max_pages` (capped at 32) of a loaded `lopdf::Document` to standalone SVGs.
+/// Render up to `max_pages` (capped at 64) of a loaded `lopdf::Document` to standalone SVGs.
 pub(crate) fn render_document_pages_svg(doc: &Document, max_pages: usize) -> Vec<PdfRenderedPage> {
     let cap = max_pages.clamp(1, MAX_RENDER_PAGES);
-    let pages = doc.get_pages();
-    let mut out = Vec::with_capacity(pages.len().min(cap));
-    for (page_num, page_id) in pages.into_iter().take(cap) {
-        if let Some(rendered) = render_single_page(doc, page_num, page_id) {
+    let pages: Vec<(u32, ObjectId)> = doc.get_pages().into_iter().take(cap).collect();
+    let page_fonts: Vec<BTreeMap<Vec<u8>, FontInfo<'_>>> = pages
+        .iter()
+        .map(|&(_, page_id)| build_font_map_for_page(doc, page_id))
+        .collect();
+    let cff_buffers = load_cff_buffers(doc, &page_fonts);
+    let cff_fonts = parse_cff_fonts(&cff_buffers);
+
+    let mut out = Vec::with_capacity(pages.len());
+    for ((page_num, page_id), fonts) in pages.into_iter().zip(page_fonts.iter()) {
+        if let Some(rendered) = render_page_with_cache(doc, page_num, page_id, fonts, &cff_fonts) {
             out.push(rendered);
         }
     }
@@ -934,6 +1188,20 @@ pub(crate) fn render_single_page(
     page_num: u32,
     page_id: ObjectId,
 ) -> Option<PdfRenderedPage> {
+    let fonts = build_font_map_for_page(doc, page_id);
+    let font_list = [fonts];
+    let cff_buffers = load_cff_buffers(doc, &font_list);
+    let cff_fonts = parse_cff_fonts(&cff_buffers);
+    render_page_with_cache(doc, page_num, page_id, &font_list[0], &cff_fonts)
+}
+
+fn render_page_with_cache<'a, 'c>(
+    doc: &'a Document,
+    page_num: u32,
+    page_id: ObjectId,
+    fonts: &BTreeMap<Vec<u8>, FontInfo<'a>>,
+    cff_fonts: &'c BTreeMap<ObjectId, CffFont<'c>>,
+) -> Option<PdfRenderedPage> {
     let (x0, y0, x1, y1) = page_media_box(doc, page_id).unwrap_or((0.0, 0.0, 595.28, 841.89));
     let w = (x1 - x0).abs().clamp(36.0, 4096.0);
     let h = (y1 - y0).abs().clamp(36.0, 4096.0);
@@ -943,11 +1211,41 @@ pub(crate) fn render_single_page(
     let (res_dict, _) = doc
         .get_page_resources(page_id)
         .unwrap_or((None, Vec::new()));
-    let fonts = build_font_map_for_page(doc, page_id);
 
-    let mut renderer = PageRenderer::new(doc, x0.min(x1), y0.min(y1), w, h);
-    renderer.run_stream(&content_bytes, res_dict, &fonts, 0);
+    let mut renderer = PageRenderer::new(doc, cff_fonts, x0.min(x1), y0.min(y1), w, h);
+    renderer.run_stream(&content_bytes, res_dict, fonts, 0);
     Some(renderer.finish(page_num))
+}
+
+fn load_cff_buffers(
+    doc: &Document,
+    page_fonts: &[BTreeMap<Vec<u8>, FontInfo<'_>>],
+) -> BTreeMap<ObjectId, Vec<u8>> {
+    let mut buffers = BTreeMap::new();
+    for map in page_fonts {
+        for fi in map.values() {
+            if let Some(id) = fi.cff_obj_id
+                && !buffers.contains_key(&id)
+                && let Ok(Object::Stream(s)) = doc.get_object(id)
+                && let Ok(bytes) = s.decompressed_content_with_limit(MAX_CFF_BYTES)
+            {
+                buffers.insert(id, bytes);
+            }
+        }
+    }
+    buffers
+}
+
+fn parse_cff_fonts<'c>(
+    buffers: &'c BTreeMap<ObjectId, Vec<u8>>,
+) -> BTreeMap<ObjectId, CffFont<'c>> {
+    let mut fonts = BTreeMap::new();
+    for (&id, bytes) in buffers {
+        if let Some(cff) = CffFont::parse(bytes) {
+            fonts.insert(id, cff);
+        }
+    }
+    fonts
 }
 
 pub(crate) fn page_media_box(doc: &Document, page_id: ObjectId) -> Option<(f64, f64, f64, f64)> {
@@ -1025,6 +1323,13 @@ fn classify_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> FontInfo<'a> {
         .and_then(Object::as_name)
         .unwrap_or_default();
     let is_cid = subtype == b"Type0";
+    let enc_name = dict
+        .get_deref(b"Encoding", doc)
+        .and_then(Object::as_name)
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .unwrap_or_default();
+    let is_vertical =
+        enc_name.ends_with("-V") || base.ends_with("-v") || base.ends_with("-identity-v");
     let bold = base.contains("bold") || base.contains("black") || base.contains("heavy");
     let italic = base.contains("italic") || base.contains("oblique");
     let css_family = if base.contains("courier") || base.contains("mono") {
@@ -1041,12 +1346,173 @@ fn classify_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> FontInfo<'a> {
         r#""Bunsen Mincho", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif"#
     };
     let encoding = dict.get_font_encoding(doc).ok();
+
+    let mut is_identity_cid = false;
+    let mut default_w0 = 1000.0;
+    let mut w0 = BTreeMap::new();
+    let mut default_vy = 880.0;
+    let mut default_w1 = -1000.0;
+    let mut w2 = BTreeMap::new();
+
+    let cff_obj_id = if is_cid
+        && let Ok(Object::Array(desc_arr)) = dict.get_deref(b"DescendantFonts", doc)
+        && let Some(first) = desc_arr.first()
+        && let Ok(desc_id) = first.as_reference()
+        && let Ok(desc_dict) = doc.get_dictionary(desc_id)
+    {
+        if let Ok(csi) = desc_dict
+            .get_deref(b"CIDSystemInfo", doc)
+            .and_then(Object::as_dict)
+            && let Ok(ord) = csi.get_deref(b"Ordering", doc).and_then(Object::as_str)
+            && ord.eq_ignore_ascii_case(b"Identity")
+        {
+            is_identity_cid = true;
+        }
+        if let Ok(dw) = desc_dict.get_deref(b"DW", doc)
+            && let Some(v) = obj_f64(dw)
+        {
+            default_w0 = v;
+        }
+        if let Ok(Object::Array(w_arr)) = desc_dict.get_deref(b"W", doc) {
+            parse_cid_widths(doc, w_arr, &mut w0);
+        }
+        if let Ok(Object::Array(dw2_arr)) = desc_dict.get_deref(b"DW2", doc)
+            && dw2_arr.len() >= 2
+            && let (Some(vy), Some(w1)) = (obj_f64(&dw2_arr[0]), obj_f64(&dw2_arr[1]))
+        {
+            default_vy = vy;
+            default_w1 = w1;
+        }
+        if let Ok(Object::Array(w2_arr)) = desc_dict.get_deref(b"W2", doc) {
+            parse_cid_widths_v(doc, w2_arr, &mut w2);
+        }
+        resolve_font_file3_cff(doc, desc_dict)
+    } else {
+        resolve_font_file3_cff(doc, dict)
+    };
+
     FontInfo {
         encoding,
         css_family,
         bold,
         italic,
         is_cid,
+        is_vertical,
+        is_identity_cid,
+        cff_obj_id,
+        default_w0,
+        w0,
+        default_vy,
+        default_w1,
+        w2,
+    }
+}
+
+fn resolve_font_file3_cff(doc: &Document, font_dict: &Dictionary) -> Option<ObjectId> {
+    let fd = font_dict
+        .get_deref(b"FontDescriptor", doc)
+        .and_then(Object::as_dict)
+        .ok()?;
+    let ff3_id = fd.get(b"FontFile3").and_then(Object::as_reference).ok()?;
+    let stream = doc.get_object(ff3_id).and_then(Object::as_stream).ok()?;
+    let sub = stream
+        .dict
+        .get_deref(b"Subtype", doc)
+        .and_then(Object::as_name)
+        .ok()?;
+    if sub == b"CIDFontType0C" || sub == b"Type1C" {
+        Some(ff3_id)
+    } else {
+        None
+    }
+}
+
+fn parse_cid_widths(doc: &Document, arr: &[Object], out: &mut BTreeMap<u16, f64>) {
+    let mut i = 0usize;
+    while i + 1 < arr.len() && out.len() < 16_384 {
+        let Some(first) = obj_f64(&arr[i]).map(|v| v as i64) else {
+            i += 1;
+            continue;
+        };
+        let second = match &arr[i + 1] {
+            Object::Reference(id) => doc.get_object(*id).ok(),
+            other => Some(other),
+        };
+        match second {
+            Some(Object::Array(widths)) => {
+                for (offset, w_obj) in widths.iter().enumerate() {
+                    if let Some(w) = obj_f64(w_obj)
+                        && let Ok(cid) = u16::try_from(first + offset as i64)
+                    {
+                        out.insert(cid, w);
+                    }
+                }
+                i += 2;
+            }
+            Some(last_obj) => {
+                if let (Some(last), Some(w)) = (
+                    obj_f64(last_obj).map(|v| v as i64),
+                    arr.get(i + 2).and_then(obj_f64),
+                ) {
+                    let count = (last - first + 1).clamp(0, 4096);
+                    for offset in 0..count {
+                        if let Ok(cid) = u16::try_from(first + offset) {
+                            out.insert(cid, w);
+                        }
+                    }
+                }
+                i += 3;
+            }
+            None => {
+                i += 2;
+            }
+        }
+    }
+}
+
+fn parse_cid_widths_v(doc: &Document, arr: &[Object], out: &mut BTreeMap<u16, (f64, f64, f64)>) {
+    let mut i = 0usize;
+    while i + 1 < arr.len() && out.len() < 16_384 {
+        let Some(first) = obj_f64(&arr[i]).map(|v| v as i64) else {
+            i += 1;
+            continue;
+        };
+        let second = match &arr[i + 1] {
+            Object::Reference(id) => doc.get_object(*id).ok(),
+            other => Some(other),
+        };
+        match second {
+            Some(Object::Array(vals)) => {
+                for (idx, chunk) in vals.as_chunks::<3>().0.iter().enumerate() {
+                    if let (Some(w1), Some(vx), Some(vy)) =
+                        (obj_f64(&chunk[0]), obj_f64(&chunk[1]), obj_f64(&chunk[2]))
+                        && let Ok(cid) = u16::try_from(first + idx as i64)
+                    {
+                        out.insert(cid, (w1, vx, vy));
+                    }
+                }
+                i += 2;
+            }
+            Some(last_obj) => {
+                if let (Some(last), Some(w1), Some(vx), Some(vy)) = (
+                    obj_f64(last_obj).map(|v| v as i64),
+                    arr.get(i + 2).and_then(obj_f64),
+                    arr.get(i + 3).and_then(obj_f64),
+                    arr.get(i + 4).and_then(obj_f64),
+                ) {
+                    let count = (last - first + 1).clamp(0, 4096);
+                    for offset in 0..count {
+                        if let Ok(cid) = u16::try_from(first + offset) {
+                            out.insert(cid, (w1, vx, vy));
+                        }
+                    }
+                }
+                i += 5;
+            }
+            None => {
+                i += 2;
+            }
+        }
     }
 }
 
@@ -1177,57 +1643,370 @@ fn operands_auto_color(args: &[Object]) -> Option<[u8; 3]> {
 }
 
 // ---------------------------------------------------------------------------
-// Zero-dependency pure-Rust PNG encoder for PDF FlateDecode / raw Image XObjects
+// Zero-dependency pure-Rust PNG encoder & CCITT / Flate / CMYK / Grayscale
+// Image XObject renderer
 // ---------------------------------------------------------------------------
 
-fn raster_stream_to_png_data_uri(doc: &Document, stream: &Stream) -> Option<String> {
+enum ImageRender {
+    SolidRgb([u8; 3]),
+    DataUri(String),
+}
+
+enum ColorMode {
+    Gray,
+    Rgb,
+    Cmyk,
+}
+
+fn resolve_image_color_mode(doc: &Document, stream: &Stream) -> Option<ColorMode> {
+    let cs_obj = stream.dict.get_deref(b"ColorSpace", doc).ok()?;
+    match cs_obj {
+        Object::Name(n) => match n.as_slice() {
+            b"DeviceGray" | b"G" => Some(ColorMode::Gray),
+            b"DeviceRGB" | b"RGB" => Some(ColorMode::Rgb),
+            b"DeviceCMYK" | b"CMYK" => Some(ColorMode::Cmyk),
+            _ => None,
+        },
+        Object::Array(arr) => {
+            let tag = arr.first().and_then(|o| o.as_name().ok())?;
+            match tag {
+                b"ICCBased" => {
+                    let prof = arr
+                        .get(1)
+                        .and_then(|o| match o {
+                            Object::Reference(id) => doc.get_object(*id).ok(),
+                            other => Some(other),
+                        })
+                        .and_then(|o| o.as_stream().ok())?;
+                    match prof.dict.get(b"N").and_then(Object::as_i64).ok()? {
+                        1 => Some(ColorMode::Gray),
+                        3 => Some(ColorMode::Rgb),
+                        4 => Some(ColorMode::Cmyk),
+                        _ => None,
+                    }
+                }
+                b"CalGray" | b"Separation" => Some(ColorMode::Gray),
+                b"CalRGB" => Some(ColorMode::Rgb),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn is_decode_inverted(doc: &Document, stream: &Stream) -> bool {
+    stream
+        .dict
+        .get_deref(b"Decode", doc)
+        .and_then(Object::as_array)
+        .ok()
+        .and_then(|arr| {
+            let d0 = arr.first().and_then(obj_f64)?;
+            let d1 = arr.get(1).and_then(obj_f64)?;
+            Some(d0 > d1)
+        })
+        .unwrap_or(false)
+}
+
+fn raster_stream_to_image(
+    doc: &Document,
+    stream: &Stream,
+    filters: &[&[u8]],
+    fill_rgb: [u8; 3],
+) -> Option<ImageRender> {
     let width = stream
         .dict
         .get_deref(b"Width", doc)
         .and_then(Object::as_i64)
         .ok()
-        .filter(|&v| v > 0 && v <= 4096)? as u32;
+        .filter(|&v| v > 0 && v <= 8192)? as u32;
     let height = stream
         .dict
         .get_deref(b"Height", doc)
         .and_then(Object::as_i64)
         .ok()
-        .filter(|&v| v > 0 && v <= 4096)? as u32;
+        .filter(|&v| v > 0 && v <= 8192)? as u32;
     let bpc = stream
         .dict
         .get_deref(b"BitsPerComponent", doc)
         .and_then(Object::as_i64)
         .unwrap_or(8);
-    if bpc != 8 {
-        return None;
-    }
-    let cs = stream
+    let is_image_mask = stream
         .dict
-        .get_deref(b"ColorSpace", doc)
-        .and_then(Object::as_name)
-        .ok()?;
-    let (channels, png_color_type): (usize, u8) = match cs {
-        b"DeviceRGB" => (3, 2),
-        b"DeviceGray" => (1, 0),
-        _ => return None,
-    };
+        .get_deref(b"ImageMask", doc)
+        .and_then(Object::as_bool)
+        .unwrap_or(false);
+    let inverted = is_decode_inverted(doc, stream);
 
+    // 1. CCITT Fax Decode (Group 4 K<0 or Group 3 K>=0)
+    if filters.iter().any(|f| f == b"CCITTFaxDecode") {
+        let dp = extract_decode_parms(doc, stream);
+        let k = dp
+            .and_then(|d| d.get_deref(b"K", doc).and_then(Object::as_i64).ok())
+            .unwrap_or(0);
+        let columns = dp
+            .and_then(|d| d.get_deref(b"Columns", doc).and_then(Object::as_i64).ok())
+            .filter(|&v| v > 0)
+            .map_or(width as usize, |v| v as usize);
+        let rows = dp
+            .and_then(|d| d.get_deref(b"Rows", doc).and_then(Object::as_i64).ok())
+            .filter(|&v| v > 0)
+            .map_or(height as usize, |v| v as usize);
+        let encoded_byte_align = dp
+            .and_then(|d| {
+                d.get_deref(b"EncodedByteAlign", doc)
+                    .and_then(Object::as_bool)
+                    .ok()
+            })
+            .unwrap_or(false);
+        let black_is_1 = dp
+            .and_then(|d| d.get_deref(b"BlackIs1", doc).and_then(Object::as_bool).ok())
+            .unwrap_or(false)
+            ^ inverted;
+
+        let mut packed = decode_ccitt_to_1bit(
+            &stream.content,
+            CcittParams {
+                k,
+                columns,
+                rows,
+                encoded_byte_align,
+                black_is_1,
+            },
+        )?;
+        let row_bytes = columns.div_ceil(8);
+        if is_image_mask {
+            let rgba = expand_1bit_mask_to_rgba(columns as u32, rows as u32, &packed, fill_rgb);
+            let png = encode_minimal_png(columns as u32, rows as u32, 8, 6, columns * 4, &rgba);
+            return Some(ImageRender::DataUri(format!(
+                "data:image/png;base64,{}",
+                encode_base64(&png)
+            )));
+        }
+        if packed.len() < row_bytes * rows {
+            packed.resize(row_bytes * rows, 0xFF);
+        }
+        let png = encode_minimal_png(
+            columns as u32,
+            rows as u32,
+            1,
+            0,
+            row_bytes,
+            &packed[..row_bytes * rows],
+        );
+        return Some(ImageRender::DataUri(format!(
+            "data:image/png;base64,{}",
+            encode_base64(&png)
+        )));
+    }
+
+    // 2. FlateDecode / uncompressed raster images
     let raw = stream
         .decompressed_content_with_limit(MAX_IMAGE_BYTES)
         .ok()?;
-    let row_bytes = (width as usize).checked_mul(channels)?;
-    let expected = row_bytes.checked_mul(height as usize)?;
-    if raw.len() < expected {
+
+    if bpc == 1 {
+        let row_bytes = (width as usize).div_ceil(8);
+        let expected = row_bytes.checked_mul(height as usize)?;
+        if raw.len() < expected {
+            return None;
+        }
+        let mut packed = raw[..expected].to_vec();
+        if inverted {
+            for b in &mut packed {
+                *b = !*b;
+            }
+        }
+        if is_image_mask {
+            let rgba = expand_1bit_mask_to_rgba(width, height, &packed, fill_rgb);
+            let png = encode_minimal_png(width, height, 8, 6, width as usize * 4, &rgba);
+            return Some(ImageRender::DataUri(format!(
+                "data:image/png;base64,{}",
+                encode_base64(&png)
+            )));
+        }
+        let png = encode_minimal_png(width, height, 1, 0, row_bytes, &packed);
+        return Some(ImageRender::DataUri(format!(
+            "data:image/png;base64,{}",
+            encode_base64(&png)
+        )));
+    }
+
+    if bpc != 8 {
         return None;
     }
 
-    let png = encode_minimal_png(width, height, png_color_type, row_bytes, &raw[..expected]);
-    Some(format!("data:image/png;base64,{}", encode_base64(&png)))
+    let color_mode = resolve_image_color_mode(doc, stream)?;
+    match color_mode {
+        ColorMode::Gray => {
+            let expected = (width as usize).checked_mul(height as usize)?;
+            if raw.len() < expected {
+                return None;
+            }
+            let pixels = &raw[..expected];
+            // Fast-path: uniform solid grayscale (e.g. Kanpo's 2480x3509 all-white page backdrop)
+            let first = pixels[0];
+            if pixels.iter().all(|&p| p == first) {
+                let v = if inverted { 255 - first } else { first };
+                return Some(ImageRender::SolidRgb([v, v, v]));
+            }
+            let (out_w, out_h, out_pixels) =
+                downsample_if_large(width, height, 1, pixels, inverted);
+            let png = encode_minimal_png(out_w, out_h, 8, 0, out_w as usize, &out_pixels);
+            Some(ImageRender::DataUri(format!(
+                "data:image/png;base64,{}",
+                encode_base64(&png)
+            )))
+        }
+        ColorMode::Rgb => {
+            let expected = (width as usize)
+                .checked_mul(height as usize)?
+                .checked_mul(3)?;
+            if raw.len() < expected {
+                return None;
+            }
+            let pixels = &raw[..expected];
+            let first = [pixels[0], pixels[1], pixels[2]];
+            if pixels.as_chunks::<3>().0.iter().all(|&p| p == first) {
+                let rgb = if inverted {
+                    [255 - first[0], 255 - first[1], 255 - first[2]]
+                } else {
+                    first
+                };
+                return Some(ImageRender::SolidRgb(rgb));
+            }
+            let (out_w, out_h, out_pixels) =
+                downsample_if_large(width, height, 3, pixels, inverted);
+            let png = encode_minimal_png(out_w, out_h, 8, 2, out_w as usize * 3, &out_pixels);
+            Some(ImageRender::DataUri(format!(
+                "data:image/png;base64,{}",
+                encode_base64(&png)
+            )))
+        }
+        ColorMode::Cmyk => {
+            let expected = (width as usize)
+                .checked_mul(height as usize)?
+                .checked_mul(4)?;
+            if raw.len() < expected {
+                return None;
+            }
+            let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
+            for p in raw[..expected].as_chunks::<4>().0 {
+                let (c, m, y, k) = if inverted {
+                    (
+                        1.0 - f64::from(p[0]) / 255.0,
+                        1.0 - f64::from(p[1]) / 255.0,
+                        1.0 - f64::from(p[2]) / 255.0,
+                        1.0 - f64::from(p[3]) / 255.0,
+                    )
+                } else {
+                    (
+                        f64::from(p[0]) / 255.0,
+                        f64::from(p[1]) / 255.0,
+                        f64::from(p[2]) / 255.0,
+                        f64::from(p[3]) / 255.0,
+                    )
+                };
+                rgb.push(unit_to_u8((1.0 - c) * (1.0 - k)));
+                rgb.push(unit_to_u8((1.0 - m) * (1.0 - k)));
+                rgb.push(unit_to_u8((1.0 - y) * (1.0 - k)));
+            }
+            let (out_w, out_h, out_pixels) = downsample_if_large(width, height, 3, &rgb, false);
+            let png = encode_minimal_png(out_w, out_h, 8, 2, out_w as usize * 3, &out_pixels);
+            Some(ImageRender::DataUri(format!(
+                "data:image/png;base64,{}",
+                encode_base64(&png)
+            )))
+        }
+    }
+}
+
+fn extract_decode_parms<'a>(doc: &'a Document, stream: &'a Stream) -> Option<&'a Dictionary> {
+    let obj = stream.dict.get_deref(b"DecodeParms", doc).ok()?;
+    match obj {
+        Object::Dictionary(d) => Some(d),
+        Object::Array(arr) => arr.first().and_then(|o| match o {
+            Object::Dictionary(d) => Some(d),
+            Object::Reference(id) => doc.get_dictionary(*id).ok(),
+            _ => None,
+        }),
+        _ => None,
+    }
+}
+
+fn expand_1bit_mask_to_rgba(width: u32, height: u32, packed: &[u8], fill_rgb: [u8; 3]) -> Vec<u8> {
+    let w = width as usize;
+    let h = height as usize;
+    let row_bytes = w.div_ceil(8);
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let row = &packed[y * row_bytes..(y + 1) * row_bytes];
+        for x in 0..w {
+            let bit = (row[x >> 3] >> (7 - (x & 7))) & 1;
+            if bit == 0 {
+                rgba.extend_from_slice(&[fill_rgb[0], fill_rgb[1], fill_rgb[2], 255]);
+            } else {
+                rgba.extend_from_slice(&[0, 0, 0, 0]);
+            }
+        }
+    }
+    rgba
+}
+
+/// 2x box downsample large images (>1600px) so 300dpi scanned pages stay crisp and compact.
+fn downsample_if_large(
+    width: u32,
+    height: u32,
+    channels: usize,
+    pixels: &[u8],
+    inverted: bool,
+) -> (u32, u32, Vec<u8>) {
+    if width <= MAX_IMAGE_DIM_BEFORE_DOWNSAMPLE && height <= MAX_IMAGE_DIM_BEFORE_DOWNSAMPLE {
+        let out = if inverted {
+            pixels.iter().map(|&b| 255 - b).collect()
+        } else {
+            pixels.to_vec()
+        };
+        return (width, height, out);
+    }
+    let scale = (width.max(height) / MAX_IMAGE_DIM_BEFORE_DOWNSAMPLE).clamp(2, 4) as usize;
+    let src_w = width as usize;
+    let src_h = height as usize;
+    let dst_w = src_w.div_ceil(scale);
+    let dst_h = src_h.div_ceil(scale);
+    let mut out = vec![0u8; dst_w * dst_h * channels];
+
+    for dy in 0..dst_h {
+        let y0 = dy * scale;
+        let y1 = (y0 + scale).min(src_h);
+        for dx in 0..dst_w {
+            let x0 = dx * scale;
+            let x1 = (x0 + scale).min(src_w);
+            let count = ((y1 - y0) * (x1 - x0)) as u32;
+            let mut sums = [0u32; 4];
+            for sy in y0..y1 {
+                let row_base = sy * src_w * channels;
+                for sx in x0..x1 {
+                    let off = row_base + sx * channels;
+                    for (c, sum) in sums.iter_mut().enumerate().take(channels) {
+                        let v = pixels[off + c];
+                        *sum += u32::from(if inverted { 255 - v } else { v });
+                    }
+                }
+            }
+            let dst_off = (dy * dst_w + dx) * channels;
+            for (c, &sum) in sums.iter().enumerate().take(channels) {
+                out[dst_off + c] = (sum / count) as u8;
+            }
+        }
+    }
+    (dst_w as u32, dst_h as u32, out)
 }
 
 fn encode_minimal_png(
     width: u32,
     height: u32,
+    bit_depth: u8,
     color_type: u8,
     row_bytes: usize,
     pixels: &[u8],
@@ -1245,7 +2024,7 @@ fn encode_minimal_png(
     let mut ihdr = [0u8; 13];
     ihdr[0..4].copy_from_slice(&width.to_be_bytes());
     ihdr[4..8].copy_from_slice(&height.to_be_bytes());
-    ihdr[8] = 8; // bit depth
+    ihdr[8] = bit_depth;
     ihdr[9] = color_type;
     write_png_chunk(&mut png, b"IHDR", &ihdr);
     write_png_chunk(&mut png, b"IDAT", &idat);

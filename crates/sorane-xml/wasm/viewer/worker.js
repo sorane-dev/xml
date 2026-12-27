@@ -209,6 +209,19 @@ self.onmessage = async ({ data }) => {
       }
       return;
     }
+    if (mode === "render_pdf_page") {
+      try {
+        if (typeof wasm_bindgen.render_pdf_page_svg !== "function") {
+          throw new Error("このビルドには PDF ページ描画機能が含まれていません。");
+        }
+        const pageNumber = Number(data.pageNumber) || 1;
+        const svg = wasm_bindgen.render_pdf_page_svg(bytes, pageNumber);
+        self.postMessage({ mode, pageNumber, svg });
+      } catch (error) {
+        self.postMessage({ mode, pageNumber: data.pageNumber, renderError: errorText(error) });
+      }
+      return;
+    }
     const result = { kind, usesPublicTrust, activePresets };
     try {
       result.securityAudit = auditSecurity(bytes, kind);

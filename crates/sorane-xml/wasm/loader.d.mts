@@ -209,3 +209,99 @@ export function buildLtvUpgradeRequestJson(
   input: XmlInput,
   options?: InitXmlOptions,
 ): Promise<string>;
+
+export type Scene3dColorMode =
+  | "height_and_risk"
+  | "height"
+  | "disaster_risk"
+  | "usage"
+  | "elevation"
+  | "slope"
+  | "surface";
+
+export interface Export3dGlbOptions extends InitXmlOptions {
+  colorMode?: Scene3dColorMode | string;
+}
+
+export interface PlateauCameraOptions {
+  azimuth_deg?: number;
+  elevation_deg?: number;
+  color_mode?: Scene3dColorMode | string;
+  use_true_elevation?: boolean;
+  use_lod2_surfaces?: boolean;
+  max_height_m?: number;
+}
+
+export interface RenderPlateauSvgOptions extends InitXmlOptions {
+  camera?: PlateauCameraOptions | string;
+}
+
+export function inspect3dSceneJson(
+  input: XmlInput,
+  options?: InitXmlOptions,
+): Promise<string>;
+
+export function export3dObj(
+  input: XmlInput,
+  options?: InitXmlOptions,
+): Promise<string>;
+
+export function export3dGlb(
+  input: XmlInput,
+  options?: Export3dGlbOptions,
+): Promise<Uint8Array>;
+
+export function inspectPlateau3dSceneJson(
+  input: XmlInput,
+  options?: InitXmlOptions,
+): Promise<string>;
+
+export function renderPlateauIsometricSvg(
+  input: XmlInput,
+  options?: RenderPlateauSvgOptions,
+): Promise<string>;
+
+export function exportPlateauGeojson(
+  input: XmlInput,
+  options?: InitXmlOptions,
+): Promise<string>;
+
+export function exportPlateauObj(
+  input: XmlInput,
+  options?: InitXmlOptions,
+): Promise<string>;
+
+export function exportPlateauGlb(
+  input: XmlInput,
+  options?: Export3dGlbOptions,
+): Promise<Uint8Array>;
+
+export interface RenderPdfPagesSvgOptions extends InitXmlOptions {
+  maxPages?: number;
+}
+
+export function auditPdfSecurityJson(
+  input: XmlDerInput,
+  options?: InitXmlOptions,
+): Promise<string>;
+
+export function inspectPdfJson(
+  input: XmlDerInput,
+  options?: InitXmlOptions,
+): Promise<string>;
+
+export function renderPdfPagesSvgJson(
+  input: XmlDerInput,
+  options?: RenderPdfPagesSvgOptions,
+): Promise<string>;
+
+export function renderPdfPageSvg(
+  input: XmlDerInput,
+  pageNumber?: number,
+  options?: InitXmlOptions,
+): Promise<string>;
+
+export function verifyPdfSignaturesJson(
+  input: XmlDerInput,
+  options?: VerifyXmlSignaturesOptions,
+): Promise<string>;

@@ -1,6 +1,6 @@
 [package]
 name = "sorane-xml"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
@@ -24,17 +24,18 @@ path = "src/bin/sorane-xml.rs"
 required-features = ["cli"]
 
 [features]
-default = ["xslt", "zip", "jp-gov", "jp-trust-anchors"]
+default = ["xslt", "zip", "pdf", "jp-gov", "jp-trust-anchors"]
 jp-gov = []
 jp-trust-anchors = []
 xslt = ["dep:base64"]
 zip = ["dep:miniz_oxide"]
+pdf = ["dep:lopdf"]
 sorane-mark = ["dep:sorane-mark"]
-cli = ["xslt", "zip", "jp-gov", "jp-trust-anchors", "pdf-signature-verification", "dep:pem-rfc7468", "dep:time"]
+cli = ["xslt", "zip", "pdf", "jp-gov", "jp-trust-anchors", "pdf-signature-verification", "dep:pem-rfc7468", "dep:time"]
 wasm-api = ["dep:wasm-bindgen"]
 wasm = ["wasm-api"]
-local-viewer = ["wasm", "xslt", "zip", "jp-gov", "jp-trust-anchors", "pdf-signature-verification"]
-pdf-signature-verification = ["signature-verification", "dep:lopdf"]
+local-viewer = ["wasm", "xslt", "zip", "pdf", "jp-gov", "jp-trust-anchors", "pdf-signature-verification"]
+pdf-signature-verification = ["pdf", "signature-verification"]
 experimental-pqc = ["signature-verification", "certval/pqc"]
 signature-verification = [
     "dep:base64",

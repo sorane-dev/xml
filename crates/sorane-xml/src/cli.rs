@@ -74,8 +74,8 @@ fn run(args: &[String], bin_name: &str) -> Result<(), String> {
 fn print_usage(bin_name: &str) {
     eprintln!(
         "Usage:\n\
-         \x20 {bin_name} inspect <file.xml|file.zip> [--json|--html|--print-html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
-         \x20 {bin_name} audit <file.xml|file.xsl|file.svg|file.zip> [--json]\n\
+         \x20 {bin_name} inspect <file.xml|file.zip|file.pdf> [--json|--html|--print-html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
+         \x20 {bin_name} audit <file.xml|file.xsl|file.svg|file.zip|file.pdf> [--json]\n\
          \x20 {bin_name} verify <file|dir>... [--format json|sarif|summary] [--ltv-bundle <bundle.json>] [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
          \x20     [--tsa-trust-anchor <cert>]... [--tsa-intermediate <cert>]... [--tsa-crl <file>]... [--tsa-ocsp <file>]...\n\
          \x20 {bin_name} render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
@@ -133,6 +133,8 @@ fn run_audit(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     let bytes = read_document_input(path)?;
     let report = if is_zip_bytes(&bytes) {
         crate::audit_zip_security(&bytes)
+    } else if crate::is_pdf_bytes(&bytes) {
+        crate::audit_pdf_security(&bytes)
     } else {
         crate::audit_xml_security(&bytes)
     };
@@ -874,6 +876,8 @@ fn read_document_input(path: &str) -> Result<Vec<u8>, String> {
         .map_err(|err| format!("failed to read '{path}': {err}"))?;
     let limit = if is_signature_zip(head) {
         MAX_TOTAL_BYTES
+    } else if is_signature_pdf(head) {
+        MAX_PDF_SIGNATURE_INPUT_BYTES
     } else if crate::formats::plateau_citygml::is_plateau_citygml_xml(head) {
         crate::formats::plateau_citygml::MAX_STREAMING_PLATEAU_BYTES
     } else {

@@ -12,6 +12,7 @@ use crate::{xml_util::escape_html, xslt::normalize_rel_path};
 pub const STRICT_SANDBOX_CSP: &str = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
 
 /// Policy options for sanitizing XSLT-generated HTML forms.
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub struct SandboxOptions {
     /// Do not inject `<!doctype html>` when absent, so legacy e-Gov table layouts keep Quirks Mode.
@@ -842,11 +843,15 @@ fn strip_css_comments(css: &str) -> String {
     while i < bytes.len() {
         let b = bytes[i];
         if let Some(q) = quote {
-            let ch = css[i..].chars().next().unwrap();
+            let Some(ch) = css[i..].chars().next() else {
+                break;
+            };
             out.push(ch);
             i += ch.len_utf8();
             if b == b'\\' && i < bytes.len() {
-                let esc = css[i..].chars().next().unwrap();
+                let Some(esc) = css[i..].chars().next() else {
+                    break;
+                };
                 out.push(esc);
                 i += esc.len_utf8();
             } else if b == q {
@@ -873,7 +878,9 @@ fn strip_css_comments(css: &str) -> String {
             }
             continue;
         }
-        let ch = css[i..].chars().next().unwrap();
+        let Some(ch) = css[i..].chars().next() else {
+            break;
+        };
         out.push(ch);
         i += ch.len_utf8();
     }
@@ -917,7 +924,9 @@ fn decode_css_escapes(css: &str) -> String {
         }
         let mut hex = String::new();
         while hex.len() < 6 && chars.peek().is_some_and(|c| c.is_ascii_hexdigit()) {
-            hex.push(chars.next().expect("peeked"));
+            if let Some(h) = chars.next() {
+                hex.push(h);
+            }
         }
         if !hex.is_empty() {
             // CSS consumes a single optional whitespace after a hex escape.

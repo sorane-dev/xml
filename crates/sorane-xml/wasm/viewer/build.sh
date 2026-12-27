@@ -19,7 +19,7 @@ while [[ $# -gt 0 ]]; do
       assemble_flags+=("--webmcp")
       shift
       ;;
-    --revocation-proxy|--tsa-proxy|--font-bundle|--font-proxy|--embed-font|--xsl-catalog|--audit-telemetry|--embed-parent-origin)
+    --revocation-proxy|--tsa-proxy|--font-bundle|--font-proxy|--embed-font|--xsl-catalog|--audit-telemetry|--ingest-endpoint|--embed-parent-origin)
       assemble_flags+=("$1" "$2")
       shift 2
       ;;

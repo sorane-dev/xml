@@ -20,6 +20,11 @@ use crate::{
     xml_util::{XmlParseOptions, sniff_head},
 };
 
+#[cfg(feature = "pdf")]
+use crate::{
+    disarm::disarm_pdf,
+    security_audit::{audit_pdf_security_with_options, is_pdf_bytes},
+};
 #[cfg(feature = "zip")]
 use crate::{disarm::disarm_zip, security_audit::audit_zip_security_with_options};
 
@@ -53,6 +58,7 @@ fn default_true() -> bool {
 }
 
 /// Options controlling [`process_document`] and its JSON / WebAssembly wrappers.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProcessDocumentOptions {
     /// CDR policy profile (`"strict"`, `"gov_document"`, or `"ai_ingest"`).
@@ -161,6 +167,7 @@ impl ProcessDocumentOptions {
 }
 
 /// JSON options accepted by [`disarm_document_json_string`] and WASM `disarm_document_json`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DisarmRequestOptions {
     /// CDR policy profile (`"strict"`, `"gov_document"`, or `"ai_ingest"`).
@@ -221,6 +228,7 @@ impl DisarmRequestOptions {
 }
 
 /// Unified output of [`disarm_document`] across XML, SVG, and ZIP payloads.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisarmedDocumentOutput {
     /// Detected payload kind: `"xml"`, `"svg"`, or `"zip"`.
@@ -236,6 +244,7 @@ pub struct DisarmedDocumentOutput {
 }
 
 /// Unified one-shot response returned by [`process_document`].
+#[non_exhaustive]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcessedDocument {
     /// Lowercase hex SHA-256 digest of the original input bytes.
@@ -293,13 +302,17 @@ fn detect_payload_kind(bytes: &[u8]) -> &'static str {
     if crate::zip::is_zip_bytes(bytes) {
         return "zip";
     }
+    #[cfg(feature = "pdf")]
+    if is_pdf_bytes(bytes) {
+        return "pdf";
+    }
     if looks_like_svg_bytes(bytes) {
         return "svg";
     }
     "xml"
 }
 
-/// Auto-detect XML, SVG, or ZIP input and run Content Disarm & Reconstruction (CDR).
+/// Auto-detect XML, SVG, ZIP, or PDF input and run Content Disarm & Reconstruction (CDR).
 pub fn disarm_document(
     bytes: &[u8],
     options: &DisarmOptions,
@@ -313,6 +326,17 @@ pub fn disarm_document(
                 kind: "zip",
                 mime_type: "application/zip",
                 extension: "zip",
+                bytes: disarmed.bytes,
+                report: disarmed.report,
+            })
+        }
+        #[cfg(feature = "pdf")]
+        "pdf" => {
+            let disarmed = disarm_pdf(bytes, options)?;
+            Ok(DisarmedDocumentOutput {
+                kind: "pdf",
+                mime_type: "application/pdf",
+                extension: "pdf",
                 bytes: disarmed.bytes,
                 report: disarmed.report,
             })
@@ -349,20 +373,19 @@ pub fn disarm_document(
 ///
 /// Errors during inspection or CDR disarming are captured in `inspect_error` / `disarm_error`
 /// so callers always receive the input `sha256` and `security_audit` report even for hostile
-/// inputs (such as XXE / Billion Laughs / UTF-7 payloads).
+/// inputs (such as XXE / Billion Laughs / UTF-7 / malicious PDF JS payloads).
 pub fn process_document(bytes: &[u8], options: &ProcessDocumentOptions) -> ProcessedDocument {
     let sha256 = sha256_hex(bytes);
     let mut kind = detect_payload_kind(bytes);
     let audit_opts = options.audit_options();
 
-    #[cfg(feature = "zip")]
-    let security_audit = if kind == "zip" {
-        audit_zip_security_with_options(bytes, &audit_opts)
-    } else {
-        audit_xml_security_with_options(bytes, &audit_opts)
+    let security_audit = match kind {
+        #[cfg(feature = "zip")]
+        "zip" => audit_zip_security_with_options(bytes, &audit_opts),
+        #[cfg(feature = "pdf")]
+        "pdf" => audit_pdf_security_with_options(bytes, &audit_opts),
+        _ => audit_xml_security_with_options(bytes, &audit_opts),
     };
-    #[cfg(not(feature = "zip"))]
-    let security_audit = audit_xml_security_with_options(bytes, &audit_opts);
 
     let mut document = None;
     let mut markdown = None;
@@ -403,9 +426,12 @@ pub fn process_document(bytes: &[u8], options: &ProcessDocumentOptions) -> Proce
             Ok(disarmed) => {
                 kind = disarmed.kind;
                 if disarmed.report.signature_invalidated {
-                    diagnostics.push(
-                        "original XMLDSig signature was invalidated by CDR reconstruction; verify original bytes before disarming".into(),
-                    );
+                    let msg = if kind == "pdf" {
+                        "original PDF/PAdES signature was invalidated by CDR reconstruction; verify original bytes before disarming"
+                    } else {
+                        "original XMLDSig signature was invalidated by CDR reconstruction; verify original bytes before disarming"
+                    };
+                    diagnostics.push(msg.into());
                 }
                 if options.include_sarif {
                     sarif_json = Some(disarmed.report.to_sarif_json());
@@ -503,6 +529,17 @@ pub fn disarm_local_document_json_string(
                 kind: "zip",
                 mime_type: "application/zip",
                 extension: "zip",
+                bytes: out.bytes,
+                report: out.report,
+            }
+        }
+        #[cfg(feature = "pdf")]
+        "pdf" => {
+            let out = disarm_pdf(bytes, &opts)?;
+            DisarmedDocumentOutput {
+                kind: "pdf",
+                mime_type: "application/pdf",
+                extension: "pdf",
                 bytes: out.bytes,
                 report: out.report,
             }
@@ -611,11 +648,27 @@ pub fn extract_local_zip_entry_bytes(
         .ok_or_else(|| GovXmlError::Zip(format!("ZIP entry '{entry_path}' not found")))
 }
 
+/// Extract a single embedded file payload from a PDF document (`/EmbeddedFiles` / `/Filespec`).
+#[cfg(feature = "pdf")]
+pub fn extract_local_pdf_embedded_bytes(
+    pdf_bytes: &[u8],
+    entry_name: &str,
+) -> Result<Vec<u8>, GovXmlError> {
+    let info = crate::pdf::inspect_pdf(pdf_bytes)?;
+    info.embedded_files
+        .into_iter()
+        .find(|ef| ef.name == entry_name)
+        .map(|ef| ef.bytes)
+        .ok_or_else(|| {
+            GovXmlError::InvalidDefinition(format!("PDF embedded file '{entry_name}' not found"))
+        })
+}
+
 /// JSON helper shared by native tests and WASM `preview_local_document_json`.
 ///
 /// Preserves existing keys (`documents[].path`, `documents[].html`, `documents[].structured`,
 /// `diagnostics`) while enriching the response with `sha256`, `security_audit`, per-document
-/// AI-readable `markdown`, structured `summary` IR, and ZIP `attachments` metadata.
+/// AI-readable `markdown`, structured `summary` IR, and ZIP/PDF `attachments` metadata.
 #[cfg(all(feature = "xslt", feature = "zip"))]
 pub fn preview_local_document_json_string(bytes: &[u8], kind: &str) -> Result<String, GovXmlError> {
     let sha256 = sha256_hex(bytes);
@@ -636,6 +689,88 @@ pub fn preview_local_document_json_string(bytes: &[u8], kind: &str) -> Result<St
                     "markdown": markdown,
                     "summary": summary,
                 }],
+            })
+        }
+        #[cfg(feature = "pdf")]
+        "pdf" => {
+            let security_audit = crate::audit_pdf_security(bytes);
+            let info = crate::pdf::inspect_pdf(bytes)?;
+            let summary_doc = crate::pdf::inspect_pdf_document(bytes)?;
+            let rendered_pages = crate::pdf::render_pdf_pages_svg(bytes, 16)?;
+            let pages_html = crate::pdf::render_pdf_pages_html(&info, &rendered_pages);
+            let markdown = summary_doc.to_markdown();
+            let summary = compact_summary(&summary_doc);
+
+            let mut documents = vec![
+                serde_json::json!({
+                    "path": "pdf-pages.svg",
+                    "title": format!("{} (ページ表示・{}ページ)", summary_doc.title, info.page_count),
+                    "doc_kind": summary_doc.kind.as_str(),
+                    "html": pages_html,
+                    "structured": false,
+                    "markdown": markdown,
+                    "summary": summary,
+                }),
+                serde_json::json!({
+                    "path": "pdf-metadata",
+                    "title": format!("{} (メタデータ・抽出テキスト)", summary_doc.title),
+                    "doc_kind": summary_doc.kind.as_str(),
+                    "html": summary_doc.printable_html(false),
+                    "structured": true,
+                    "markdown": markdown,
+                    "summary": summary,
+                }),
+            ];
+
+            let mut diagnostics = info.diagnostics.clone();
+            let mut attachments = Vec::new();
+            for ef in &info.embedded_files {
+                if ef.is_xml {
+                    match crate::inspect(&ef.bytes) {
+                        Ok(embedded_doc) => {
+                            let emb_md = embedded_doc.to_markdown();
+                            let emb_summary = compact_summary(&embedded_doc);
+                            documents.push(serde_json::json!({
+                                "path": ef.name,
+                                "title": format!("{} (埋込XML: {})", embedded_doc.title, ef.name),
+                                "doc_kind": embedded_doc.kind.as_str(),
+                                "html": embedded_doc.printable_html(false),
+                                "structured": true,
+                                "markdown": emb_md,
+                                "summary": emb_summary,
+                            }));
+                        }
+                        Err(err) => {
+                            diagnostics.push(format!(
+                                "PDF 埋込 XML '{}' の構造化解析をスキップしました: {err}",
+                                ef.name
+                            ));
+                        }
+                    }
+                }
+                let (att_kind, att_mime) = classify_attachment_mime(&ef.name, "").unwrap_or((
+                    "binary",
+                    ef.mime_type
+                        .as_deref()
+                        .unwrap_or("application/octet-stream"),
+                ));
+                attachments.push(serde_json::json!({
+                    "path": ef.name,
+                    "kind": att_kind,
+                    "mime_type": ef.mime_type.as_deref().unwrap_or(att_mime),
+                    "size_bytes": ef.size_bytes,
+                    "source": "pdf",
+                }));
+            }
+
+            serde_json::json!({
+                "sha256": sha256,
+                "security_audit": security_audit,
+                "pdf_info": info,
+                "rendered_page_count": rendered_pages.len(),
+                "documents": documents,
+                "attachments": attachments,
+                "diagnostics": diagnostics,
             })
         }
         "zip" => {

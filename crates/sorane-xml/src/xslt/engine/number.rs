@@ -25,8 +25,7 @@ pub(super) fn format_xslt_number(nums: &[usize], fmt: &str) -> String {
     };
     let mut idx = 0usize;
     let bytes = fmt.as_bytes();
-    while idx < bytes.len() {
-        let ch = fmt[idx..].chars().next().unwrap();
+    while let Some(ch) = fmt[idx..].chars().next() {
         if is_fmt_char(ch) {
             break;
         }
@@ -36,8 +35,7 @@ pub(super) fn format_xslt_number(nums: &[usize], fmt: &str) -> String {
 
     while idx < bytes.len() {
         let tok_start = idx;
-        while idx < bytes.len() {
-            let ch = fmt[idx..].chars().next().unwrap();
+        while let Some(ch) = fmt[idx..].chars().next() {
             if !is_fmt_char(ch) {
                 break;
             }
@@ -45,8 +43,7 @@ pub(super) fn format_xslt_number(nums: &[usize], fmt: &str) -> String {
         }
         tokens.push(&fmt[tok_start..idx]);
         let sep_start = idx;
-        while idx < bytes.len() {
-            let ch = fmt[idx..].chars().next().unwrap();
+        while let Some(ch) = fmt[idx..].chars().next() {
             if is_fmt_char(ch) {
                 break;
             }

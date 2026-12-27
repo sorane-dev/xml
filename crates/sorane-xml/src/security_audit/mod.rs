@@ -5,6 +5,8 @@
 
 mod dom;
 mod lexical;
+#[cfg(feature = "pdf")]
+mod pdf;
 #[cfg(feature = "zip")]
 mod zip;
 
@@ -19,6 +21,10 @@ use crate::xml_util::{
 use dom::dom_scan;
 use lexical::lexical_scan;
 
+#[cfg(feature = "pdf-signature-verification")]
+pub(crate) use pdf::{PostUpdateKind, classify_post_signature_bytes};
+#[cfg(feature = "pdf")]
+pub use pdf::{audit_pdf_security, audit_pdf_security_with_options, is_pdf_bytes};
 #[cfg(feature = "zip")]
 pub use zip::{audit_zip_security, audit_zip_security_with_options};
 
@@ -48,7 +54,7 @@ impl SecuritySeverity {
     }
 }
 
-/// Machine-readable category of an XML / ZIP security audit finding.
+/// Machine-readable category of an XML / ZIP / PDF security audit finding.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -87,6 +93,22 @@ pub enum SecurityFindingCode {
     ZipEntryUnsafePath,
     /// ZIP archive exceeded entry count or decompressed size budgets (ZIP bomb).
     ZipBombRisk,
+    /// Embedded PDF `/JavaScript` or `/JS` script action.
+    PdfJavaScript,
+    /// Active PDF action (`/OpenAction`, `/AA`, `/Launch`, `/SubmitForm`, `/ImportData`, `/GoToR`, `/GoToE`, `/RichMedia`).
+    PdfActiveAction,
+    /// Dynamic PDF `/XFA` XML form stream.
+    PdfXfaForm,
+    /// External `/URI` link action inside a PDF.
+    PdfExternalUri,
+    /// Embedded file attachment (`/EmbeddedFiles` / `/FileAttachment`) inside a PDF.
+    PdfEmbeddedFile,
+    /// PDF encryption dictionary (`/Encrypt`) detected.
+    PdfEncrypted,
+    /// Post-signature incremental PDF update modifies non-DSS/non-DocTimeStamp objects (Shadow Attack risk).
+    PdfShadowUpdateRisk,
+    /// Malformed, truncated, or unparseable PDF structure.
+    MalformedPdf,
 }
 
 impl SecurityFindingCode {
@@ -98,7 +120,8 @@ impl SecurityFindingCode {
             | Self::ParameterEntityDeclaration
             | Self::XsltExternalDocument
             | Self::XsltScriptExtension
-            | Self::ZipEntryUnsafePath => SecuritySeverity::Critical,
+            | Self::ZipEntryUnsafePath
+            | Self::PdfJavaScript => SecuritySeverity::Critical,
             Self::DoctypeInternalSubset
             | Self::EntityExpansionRisk
             | Self::XIncludeDirective
@@ -108,8 +131,15 @@ impl SecurityFindingCode {
             | Self::UnsafeXmlEncoding
             | Self::InputSizeLimitExceeded
             | Self::MalformedXml
-            | Self::ZipBombRisk => SecuritySeverity::High,
-            Self::ExternalSchemaLocation => SecuritySeverity::Medium,
+            | Self::ZipBombRisk
+            | Self::PdfActiveAction
+            | Self::PdfXfaForm
+            | Self::PdfShadowUpdateRisk
+            | Self::MalformedPdf => SecuritySeverity::High,
+            Self::ExternalSchemaLocation
+            | Self::PdfExternalUri
+            | Self::PdfEmbeddedFile
+            | Self::PdfEncrypted => SecuritySeverity::Medium,
         }
     }
 
@@ -133,6 +163,14 @@ impl SecurityFindingCode {
             Self::MalformedXml => "malformed_xml",
             Self::ZipEntryUnsafePath => "zip_entry_unsafe_path",
             Self::ZipBombRisk => "zip_bomb_risk",
+            Self::PdfJavaScript => "pdf_java_script",
+            Self::PdfActiveAction => "pdf_active_action",
+            Self::PdfXfaForm => "pdf_xfa_form",
+            Self::PdfExternalUri => "pdf_external_uri",
+            Self::PdfEmbeddedFile => "pdf_embedded_file",
+            Self::PdfEncrypted => "pdf_encrypted",
+            Self::PdfShadowUpdateRisk => "pdf_shadow_update_risk",
+            Self::MalformedPdf => "malformed_pdf",
         }
     }
 }
@@ -155,6 +193,7 @@ pub struct SecurityFinding {
 }
 
 /// Tuning options for [`audit_xml_security_with_options`] and `audit_zip_security_with_options`.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct XmlSecurityAuditOptions {
     /// Maximum byte size accepted per XML payload (and per ZIP archive input check).
@@ -196,6 +235,7 @@ impl XmlSecurityAuditOptions {
 }
 
 /// Structured security audit report for an XML document or ZIP archive.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XmlSecurityAuditReport {
     /// `true` when no `Critical` or `High` findings were detected.

@@ -73,11 +73,11 @@ export function buildViewerTools(ctx) {
     },
     {
       name: "get_document_markdown",
-      description: "Return AI-readable Markdown extracted from the currently loaded XML or ZIP document, separated into trusted metadata and untrusted content.",
+      description: "Return AI-readable Markdown extracted from the currently loaded XML, ZIP, or PDF document, separated into trusted metadata and untrusted content.",
       inputSchema: {
         type: "object",
         properties: {
-          index: { type: "integer", minimum: 0, description: "Optional 0-based document index for ZIP packages." },
+          index: { type: "integer", minimum: 0, description: "Optional 0-based document index for multi-document ZIP or hybrid PDF packages." },
           max_chars: { type: "integer", minimum: 100, maximum: 200000, description: "Optional maximum character length (default: 32000)." },
           redact_pii: {
             type: "string",
@@ -92,7 +92,7 @@ export function buildViewerTools(ctx) {
         const currentFile = ctx.getCurrentFile();
         const documents = ctx.getDocuments();
         if (!currentFile || !documents.length) {
-          return { ok: false, error: "No inspectable XML/ZIP document is currently loaded." };
+          return { ok: false, error: "No inspectable XML/ZIP/PDF document is currently loaded." };
         }
         const index = activeDocumentIndex(args.index);
         const doc = documents[index];
@@ -130,11 +130,11 @@ export function buildViewerTools(ctx) {
     },
     {
       name: "query_document_fields",
-      description: "Query structured metadata, leaf fields (with canonical source_path), and table sections from the loaded document IR.",
+      description: "Query structured metadata, leaf fields (with canonical source_path), and table sections from the loaded XML, ZIP, or PDF document IR.",
       inputSchema: {
         type: "object",
         properties: {
-          index: { type: "integer", minimum: 0, description: "Optional 0-based document index for ZIP packages." },
+          index: { type: "integer", minimum: 0, description: "Optional 0-based document index for ZIP or hybrid PDF packages." },
           query: { type: "string", description: "Optional case-insensitive substring filter over key, path, source_path, or value." },
           section: { type: "string", description: "Optional table section title substring filter." },
           offset: { type: "integer", minimum: 0, description: "Pagination offset for fields (default: 0)." },
@@ -216,7 +216,7 @@ export function buildViewerTools(ctx) {
     },
     {
       name: "get_security_audit",
-      description: "Return the static security audit findings for the loaded document.",
+      description: "Return the static security audit findings for the loaded XML, ZIP, or PDF document.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true },
       execute: async () => {
@@ -235,7 +235,7 @@ export function buildViewerTools(ctx) {
     },
     {
       name: "get_signature_verification",
-      description: "Return the cryptographic XMLDSig, e-Gov ZIP, or PDF signature verification report and trust anchor preset details.",
+      description: "Return the cryptographic XMLDSig, e-Gov ZIP, or PDF/PAdES signature verification report and trust anchor preset details.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true },
       execute: async () => {
@@ -259,12 +259,12 @@ export function buildViewerTools(ctx) {
     },
     {
       name: "select_package_document",
-      description: "Switch the active previewed document inside a multi-document ZIP package by index or path.",
+      description: "Switch the active previewed view/document inside a multi-document ZIP package or hybrid PDF (page view, metadata, or embedded XML) by index or path.",
       inputSchema: {
         type: "object",
         properties: {
           index: { type: "integer", minimum: 0, description: "0-based document index." },
-          path: { type: "string", description: "Exact archive entry path." },
+          path: { type: "string", description: "Exact archive entry or view path." },
         },
         additionalProperties: false,
       },
@@ -296,7 +296,7 @@ export function buildViewerTools(ctx) {
     },
     {
       name: "disarm_current_document",
-      description: "Run Content Disarm & Reconstruction (CDR) on the loaded XML, SVG, or ZIP document inside an isolated Web Worker and return the before/after SHA-256 audit manifest.",
+      description: "Run Content Disarm & Reconstruction (CDR) on the loaded XML, SVG, ZIP, or PDF document inside an isolated Web Worker and return the before/after SHA-256 audit manifest.",
       inputSchema: {
         type: "object",
         properties: {
@@ -394,6 +394,134 @@ export function buildViewerTools(ctx) {
             error: error instanceof Error ? error.message : String(error),
           };
         }
+      },
+    },
+    {
+      name: "export_handoff_bundle",
+      description: "Build a self-contained static handoff bundle (sorane.handoff.v1) with SHA-256, security audit, verification summary, optional CDR-disarmed payload, and optional PII-redacted Markdown/IR for server ingestion or AI workflow handoff.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          index: { type: "integer", minimum: 0, description: "Optional 0-based document index." },
+          include_markdown: { type: "boolean", description: "Include extracted Markdown (default: true)." },
+          include_summary: { type: "boolean", description: "Include structured GovDocument summary IR (default: true)." },
+          include_disarmed_base64: { type: "boolean", description: "Run CDR and attach Base64-encoded disarmed bytes (default: false)." },
+          disarm_profile: {
+            type: "string",
+            enum: ["gov_document", "strict", "ai_ingest"],
+            description: "CDR profile used when include_disarmed_base64 is true (default: gov_document).",
+          },
+          redact_pii: {
+            type: "string",
+            enum: ["none", "mask", "pseudonymize"],
+            description: "Optional client-side PII redaction mode applied to Markdown and summary IR (default: none).",
+          },
+        },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false },
+      execute: async (args = {}) => {
+        const currentFile = ctx.getCurrentFile();
+        if (!currentFile) {
+          return { ok: false, error: "No document is currently loaded." };
+        }
+        const documents = ctx.getDocuments();
+        const attachments = ctx.getAttachments ? ctx.getAttachments() : [];
+        const lastResult = ctx.getLastResult();
+        const lastSecurityAudit = ctx.getLastSecurityAudit();
+        const index = documents.length ? activeDocumentIndex(args.index) : -1;
+        const doc = index >= 0 ? documents[index] : null;
+        const includeMarkdown = args.include_markdown !== false;
+        const includeSummary = args.include_summary !== false;
+        const redactMode = args.redact_pii === "mask" || args.redact_pii === "pseudonymize"
+          ? args.redact_pii
+          : "none";
+
+        let disarmPayload = null;
+        if (args.include_disarmed_base64 === true) {
+          try {
+            const profile = typeof args.disarm_profile === "string" ? args.disarm_profile : "gov_document";
+            const disarmed = await ctx.disarmCurrentDocument(profile);
+            disarmPayload = {
+              kind: disarmed.kind,
+              mime_type: disarmed.mime_type,
+              extension: disarmed.extension,
+              report: disarmed.report,
+              output_base64: disarmed.output_base64,
+            };
+          } catch (error) {
+            return {
+              ok: false,
+              error: `CDR disarm failed during handoff export: ${error instanceof Error ? error.message : String(error)}`,
+            };
+          }
+        } else if (ctx.getLastDisarm?.()) {
+          const prev = ctx.getLastDisarm();
+          disarmPayload = {
+            kind: prev.kind,
+            mime_type: prev.mime_type,
+            extension: prev.extension,
+            report: prev.report,
+          };
+        }
+
+        let markdown = includeMarkdown && doc?.markdown ? doc.markdown : null;
+        let piiFindingCount = 0;
+        if (markdown && redactMode !== "none") {
+          const r = redactPiiText(markdown, redactMode);
+          markdown = r.text;
+          piiFindingCount += r.findingCount;
+        }
+        let summary = includeSummary && doc?.summary ? doc.summary : null;
+        if (summary && redactMode !== "none") {
+          const r = redactQueryResult(summary, redactMode);
+          summary = r.data;
+          piiFindingCount = Math.max(piiFindingCount, r.findingCount);
+        }
+
+        const trustedMetadata = {
+          schema: "sorane.handoff.v1",
+          generated_at: new Date().toISOString(),
+          file_name: currentFile.name,
+          file_size: currentFile.size,
+          kind: ctx.getCurrentKind() ?? null,
+          sha256: ctx.getCurrentSha256() ?? null,
+          active_document_index: index >= 0 ? index : null,
+          doc_kind: doc?.doc_kind ?? doc?.summary?.kind ?? null,
+          verification_status: lastResult ? (verificationStatus(lastResult) || "unsigned") : "pending",
+          security_audit_safe: lastSecurityAudit ? Boolean(lastSecurityAudit.safe) : null,
+          pii_redacted: redactMode,
+          pii_finding_count: piiFindingCount,
+        };
+
+        return {
+          ok: true,
+          schema: "sorane.handoff.v1",
+          security_audit: lastSecurityAudit ?? null,
+          verification_report: lastResult?.report ?? null,
+          disarm: disarmPayload,
+          ...wrapUntrustedContent(
+            {
+              markdown,
+              summary,
+              documents: documents.map((d, i) => ({
+                index: i,
+                path: d.path ?? currentFile.name,
+                title: d.title ?? d.summary?.title ?? null,
+                doc_kind: d.doc_kind ?? d.summary?.kind ?? null,
+                structured: Boolean(d.structured),
+              })),
+              attachments: attachments.map((a, i) => ({
+                index: i,
+                path: a.path,
+                kind: a.kind,
+                mime_type: a.mime_type,
+                size_bytes: a.size_bytes,
+              })),
+            },
+            trustedMetadata,
+          ),
+        };
       },
     },
   ];

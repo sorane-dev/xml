@@ -541,6 +541,7 @@ pub(super) fn attribute(
     }
 }
 
+#[cfg(feature = "pdf-signature-verification")]
 pub(super) fn attribute_values(attrs: &Attributes, oid: ObjectIdentifier) -> Vec<&Any> {
     attrs
         .iter()

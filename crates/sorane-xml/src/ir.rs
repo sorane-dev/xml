@@ -46,16 +46,20 @@ pub enum DocKind {
     /// FSA EDINET / XBRL financial disclosure XML.
     EdinetXbrl,
     /// PMDA electronic package insert XML (医療用医薬品・医療機器 電子添文).
+    #[serde(rename = "pmda-packins", alias = "pmda-package-insert")]
     PmdaPackageInsert,
     /// MLIT i-Construction J-LandXML / LandXML 1.2 3D design data.
+    #[serde(rename = "landxml", alias = "land-xml")]
     LandXml,
     /// GSI Fundamental Geospatial Data (基盤地図情報) / MLIT KSJ (国土数値情報) GML.
     GsiGml,
     /// MLIT PLATEAU / CityGML 2.0 or 3.0 3D city model XML.
+    #[serde(rename = "plateau-citygml", alias = "plateau-city-gml")]
     PlateauCityGml,
     /// MLIT borehole columnar log XML (国交省 ボーリング柱状図 XML / KuniJiban).
     BoringLog,
     /// KML 2.2 / GPX 1.1 geospatial XML document.
+    #[serde(rename = "kml-gpx", alias = "geo-xml")]
     GeoXml,
     /// Security SBOM, vulnerability advisory, or compliance XML (CycloneDX, SPDX, JVN iPedia, OVAL, XCCDF, SCAP).
     SecurityAdvisoryXml,
@@ -72,14 +76,18 @@ pub enum DocKind {
     /// OOXML (WordprocessingML / SpreadsheetML / PresentationML / coreProperties) or ODF XML.
     OfficeXml,
     /// NTA electronic tax payment certificate (電子納税証明書) or electronic POA (電子委任状) XML.
+    #[serde(rename = "tax-cert-poa", alias = "tax-certificate-or-poa")]
     TaxCertificateOrPoa,
     /// MIC Political Funds Balance Report or Audit Report XML (政治資金収支報告書・監査報告書).
+    #[serde(rename = "political-funds", alias = "political-funds-report")]
     PoliticalFundsReport,
     /// MLIT Electronic Vehicle Inspection Certificate Intake XML (電子車検証記録事項 XML).
+    #[serde(rename = "vehicle-inspection", alias = "vehicle-inspection-cert")]
     VehicleInspectionCert,
     /// MIC Statistics Bureau e-Stat API XML or SDMX-ML 2.1/3.0 dataset.
     EstatSdmx,
     /// Japanese Social Insurance / Employment Insurance notice XML (年金機構・ハローワーク主要通知書).
+    #[serde(rename = "jp-social-insurance", alias = "social-insurance-notice")]
     SocialInsuranceNotice,
     /// METI/MOE EEGS electronic reporting XML (省エネ法・温対法・フロン法).
     EegsEnvReport,
@@ -97,6 +105,8 @@ pub enum DocKind {
     AkomaNtoso,
     /// Arbitrary XML mapped through a declarative JSON view definition.
     CustomXmlView,
+    /// PDF document (metadata, XMP, extracted text, and embedded XML inspection).
+    PdfDocument,
     /// Fallback summary for arbitrary well-formed XML.
     GenericXml,
 }
@@ -149,6 +159,7 @@ impl DocKind {
             Self::UncefactCii => "UN/CEFACT CII 電子インボイス XML",
             Self::AkomaNtoso => "OASIS Akoma Ntoso (LegalDocML) 法令 XML",
             Self::CustomXmlView => "カスタム XML ビュー",
+            Self::PdfDocument => "PDF 文書",
             Self::GenericXml => "XML 文書",
         }
     }
@@ -200,6 +211,7 @@ impl DocKind {
             Self::UncefactCii => "uncefact-cii",
             Self::AkomaNtoso => "akoma-ntoso",
             Self::CustomXmlView => "custom-xml-view",
+            Self::PdfDocument => "pdf-document",
             Self::GenericXml => "generic-xml",
         }
     }
@@ -375,6 +387,7 @@ pub struct PackageEntry {
 }
 
 /// Unified structured representation of an inspected official XML document or package.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GovDocument {
     /// Detected document classification.
@@ -405,4 +418,28 @@ pub struct GovDocument {
     pub preview_svg: Option<String>,
     /// Non-fatal warnings or processing notes.
     pub diagnostics: Vec<String>,
+}
+
+impl GovDocument {
+    /// Construct a minimal [`GovDocument`] with empty collections and no optional fields.
+    ///
+    /// Preferred by custom [`crate::XmlFormatHandler`] implementations so downstream code
+    /// remains compatible when new optional fields are added in minor `1.x` releases.
+    pub fn new(kind: DocKind, title: impl Into<String>, root_element: impl Into<String>) -> Self {
+        Self {
+            kind,
+            format_id: Some(kind.as_str().to_owned()),
+            title: title.into(),
+            root_element: root_element.into(),
+            namespace: None,
+            stylesheet_href: None,
+            metadata: Vec::new(),
+            sections: Vec::new(),
+            fields: Vec::new(),
+            signatures: Vec::new(),
+            package_entries: Vec::new(),
+            preview_svg: None,
+            diagnostics: Vec::new(),
+        }
+    }
 }

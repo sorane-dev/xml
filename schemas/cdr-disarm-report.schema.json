@@ -83,7 +83,15 @@
             "input_size_limit_exceeded",
             "malformed_xml",
             "zip_entry_unsafe_path",
-            "zip_bomb_risk"
+            "zip_bomb_risk",
+            "pdf_java_script",
+            "pdf_active_action",
+            "pdf_xfa_form",
+            "pdf_external_uri",
+            "pdf_embedded_file",
+            "pdf_encrypted",
+            "pdf_shadow_update_risk",
+            "malformed_pdf"
           ]
         },
         "severity": {

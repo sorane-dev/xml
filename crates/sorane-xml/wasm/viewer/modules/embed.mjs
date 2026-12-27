@@ -10,6 +10,7 @@ export function setupEmbedBridge({
   onLoadFile,
   onSelectDocument,
   onDisarm,
+  onExportHandoff,
   onSetRedaction,
   onPrint,
 } = {}) {
@@ -65,6 +66,11 @@ export function setupEmbedBridge({
         case "sorane:disarm": {
           const result = await onDisarm?.(msg.payload?.profile || "gov_document");
           postToParent("sorane:disarmed", result, reqId);
+          break;
+        }
+        case "sorane:export-handoff": {
+          const handoff = await onExportHandoff?.(msg.payload || {});
+          postToParent("sorane:handoff", handoff, reqId);
           break;
         }
         case "sorane:set-redaction":

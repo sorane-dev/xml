@@ -999,6 +999,7 @@ fn srs_names_compatible(a: &str, b: &str) -> bool {
 
 /// Options controlling bounded XML limits, CRS validation, attribute preservation, and
 /// non-drawable feature handling for GSI FGD / DKGD / DKGNI / MLIT KSJ GML parsing and merging.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FgdGmlOptions {
     /// Bounded XML parsing options (byte limit, node limit, DOCTYPE policy).

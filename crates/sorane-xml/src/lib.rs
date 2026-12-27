@@ -50,6 +50,7 @@
 //! ```
 
 #![forbid(unsafe_code)]
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 #[cfg(feature = "cli")]
 pub mod cli;
@@ -65,12 +66,15 @@ pub mod ltv_bundle;
 pub mod mark_adapter;
 #[cfg(feature = "xslt")]
 pub mod package;
+#[cfg(feature = "pdf")]
+pub mod pdf;
 pub mod pii;
 pub mod pipeline;
 pub mod registry;
 pub mod render;
 #[cfg(feature = "xslt")]
 pub mod sandbox;
+pub mod scene3d;
 pub mod security_audit;
 #[cfg(feature = "signature-verification")]
 pub mod signature;
@@ -91,6 +95,8 @@ pub use disarm::{
     DisarmAction, DisarmActionKind, DisarmOptions, DisarmProfile, DisarmReport, DisarmedXml,
     disarm_svg, disarm_xml, sha256_hex,
 };
+#[cfg(feature = "pdf")]
+pub use disarm::{DisarmedPdf, disarm_pdf};
 #[cfg(feature = "zip")]
 pub use disarm::{DisarmedZip, disarm_zip};
 pub use error::GovXmlError;
@@ -102,10 +108,17 @@ pub use ivs::{
 pub use ltv_bundle::{
     LtvEvidenceBundle, LtvUpgradeRequest, build_ltv_upgrade_request, build_sha256_timestamp_req_der,
 };
+#[cfg(feature = "pdf")]
+pub use pdf::{
+    PdfEmbeddedFile, PdfInspection, PdfRenderedPage, inspect_pdf, inspect_pdf_document,
+    render_pdf_page_svg, render_pdf_pages_html, render_pdf_pages_svg,
+};
 pub use pii::{
     PiiFinding, PiiKind, PiiReport, RedactionMode, detect_pii_in_document,
     is_valid_corporate_number, is_valid_my_number, redact_document, redact_html, redact_text,
 };
+#[cfg(feature = "pdf")]
+pub use pipeline::extract_local_pdf_embedded_bytes;
 #[cfg(feature = "zip")]
 pub use pipeline::extract_local_zip_entry_bytes;
 #[cfg(all(feature = "xslt", feature = "zip"))]
@@ -205,14 +218,27 @@ pub use sandbox::{
     STRICT_SANDBOX_CSP, SandboxOptions, SanitizedHtml, build_sandboxed_iframe_tag,
     sanitize_form_html,
 };
+pub use scene3d::{
+    Scene3d, Terrain3dMesh, Terrain3dPolyline, Terrain3dScene, TerrainColorMode,
+    build_3d_scene_from_bytes, build_landxml_3d_scene, export_3d_glb_from_bytes,
+    export_3d_obj_from_bytes, export_landxml_glb, export_landxml_obj,
+};
+#[cfg(feature = "jp-gov")]
+pub use scene3d::{build_dem_3d_scene, export_dem_glb, export_dem_obj};
 pub use security_audit::{
     SecurityFinding, SecurityFindingCode, SecuritySeverity, XmlSecurityAuditOptions,
     XmlSecurityAuditReport, audit_xml_security, audit_xml_security_with_options,
 };
+#[cfg(feature = "pdf")]
+pub use security_audit::{audit_pdf_security, audit_pdf_security_with_options, is_pdf_bytes};
 #[cfg(feature = "zip")]
 pub use security_audit::{audit_zip_security, audit_zip_security_with_options};
 #[cfg(feature = "signature-verification")]
 pub use signature::VerifyOptions;
+#[cfg(feature = "pdf-signature-verification")]
+pub use signature::pdf::{
+    PdfCoverage, PdfLtvInfo, PdfRevisionPostUpdate, PdfSignatureVerification, verify_pdf_signatures,
+};
 #[cfg(feature = "signature-verification")]
 pub use signature::xml::{verify_xml_signatures, verify_xml_signatures_with_trust};
 pub use trust_anchors::{

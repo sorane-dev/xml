@@ -9,10 +9,11 @@ use sorane_xml::{
     DiffChangeKind, DisarmActionKind, DisarmOptions, DisarmProfile, DisarmReport, DocKind,
     DocumentFontCoverage, FormatRegistry, GovDocument, GovXmlError, InspectOptions, IvsAnalysis,
     LtvEvidenceBundle, LtvUpgradeRequest, PiiKind, PiiReport, ProcessDocumentOptions,
-    RedactionMode, SecurityFindingCode, SecuritySeverity, SpecialCharKind, ValueFormat,
-    XmlDiffReport, XmlDocument, XmlError, XmlSecurityAuditOptions, XmlSecurityAuditReport,
-    analyze_ivs_xml, audit_xml_security, build_ltv_upgrade_request, detect_pii_in_document,
-    diff_xml, disarm_xml, extract_font_coverage_xml, inspect, process_document, redact_document,
+    RedactionMode, Scene3d, SecurityFindingCode, SecuritySeverity, SpecialCharKind, Terrain3dScene,
+    TerrainColorMode, ValueFormat, XmlDiffReport, XmlDocument, XmlError, XmlSecurityAuditOptions,
+    XmlSecurityAuditReport, analyze_ivs_xml, audit_xml_security, build_ltv_upgrade_request,
+    detect_pii_in_document, diff_xml, disarm_xml, extract_font_coverage_xml, inspect,
+    process_document, redact_document,
 };
 
 fn assert_send_sync<T: Send + Sync>() {}
@@ -32,6 +33,9 @@ fn core_types_are_send_and_sync() {
     assert_send_sync::<LtvUpgradeRequest>();
     assert_send_sync::<LtvEvidenceBundle>();
     assert_send_sync::<FormatRegistry>();
+    assert_send_sync::<Scene3d>();
+    assert_send_sync::<Terrain3dScene>();
+    assert_send_sync::<TerrainColorMode>();
 }
 
 #[test]

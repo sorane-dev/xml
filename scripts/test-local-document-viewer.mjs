@@ -60,7 +60,11 @@ function storedZip(entries) {
   return Buffer.concat([...localRecords, directoryBytes, footer]);
 }
 
-const browser = await engines[values.browser].launch();
+const launchOptions =
+  values.browser === "chromium" && process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH
+    ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH }
+    : {};
+const browser = await engines[values.browser].launch(launchOptions);
 try {
   const context = await browser.newContext({ offline: !hosted, timezoneId: "UTC" });
   const requests = [];
@@ -248,7 +252,7 @@ try {
   await expect(page.locator("#pdf-open")).toHaveAttribute("href", /^blob:/);
   await expect(page.locator("#pdf-open")).toHaveAttribute("target", "_blank");
   await expect(page.locator("#pdf-open")).toHaveAttribute("rel", /\bnoopener\b/);
-  await expect(page.locator("#print-document")).toBeHidden();
+  await expect(page.locator("#print-document")).toBeVisible();
   await expect(page.locator("#save-pdf")).toBeVisible();
   await expect(page.locator("#save-pdf")).toHaveAttribute("download", "signed.pdf");
   const pdfDetailsBox = await detailsBtn.boundingBox();
@@ -263,10 +267,11 @@ try {
   const pdfDownload = await pdfDownloadPromise;
   assert.equal(pdfDownload.suggestedFilename(), "signed.pdf");
   assert.deepEqual(await readFile(await pdfDownload.path()), pdf);
-  if (await page.evaluate(() => navigator.pdfViewerEnabled)) {
-    await expect(page.locator("#pdf-frame")).toBeVisible();
-    await expect(page.locator("#pdf-frame")).toHaveAttribute("src", /^blob:/);
-  }
+  await expect(page.locator("#preview-frame")).toBeVisible();
+  await page.waitForFunction(() => {
+    const doc = globalThis.document.getElementById("preview-frame")?.contentDocument;
+    return Boolean(doc?.querySelector("svg"));
+  });
   await page.setViewportSize({ width: 320, height: 568 });
   for (const selector of ["#pdf-open", "#save-pdf", "#toggle-details"]) {
     await expect(page.locator(selector)).toBeInViewport({ ratio: 0.99 });
@@ -643,6 +648,26 @@ try {
   });
 
   await page.reload();
+  await page.waitForSelector('#sample-demos [data-sample-id="jlandxml-kioizaka"]');
+  await page.click('#sample-demos [data-sample-id="jlandxml-kioizaka"]');
+  await page.waitForFunction(() => document.getElementById("file-name")?.textContent === "kioizaka-jlandxml-1.2.xml");
+  await page.waitForFunction(() => {
+    const panel = document.getElementById("plateau-3d-panel");
+    const stats = document.getElementById("plateau-3d-stats")?.textContent ?? "";
+    return panel && !panel.hidden && stats.includes("J-LandXML") && stats.includes("線形:1本");
+  });
+
+  await page.reload();
+  await page.waitForSelector('#sample-demos [data-sample-id="gsi-dem-fuji"]');
+  await page.click('#sample-demos [data-sample-id="gsi-dem-fuji"]');
+  await page.waitForFunction(() => document.getElementById("file-name")?.textContent === "FG-GML-5338-05-DEM10B-fuji.xml");
+  await page.waitForFunction(() => {
+    const panel = document.getElementById("plateau-3d-panel");
+    const stats = document.getElementById("plateau-3d-stats")?.textContent ?? "";
+    return panel && !panel.hidden && stats.includes("基盤地図情報 DEM") && stats.includes("面");
+  });
+
+  await page.reload();
   await page.waitForSelector('#sample-demos [data-sample-id="law-diff"]');
   await page.click('#sample-demos [data-sample-id="law-diff"]');
   await page.waitForFunction(() => {
@@ -650,9 +675,24 @@ try {
     return diffText.includes("防災庁") && (diffText.includes("変更") || diffText.includes("差分"));
   });
 
+  await page.reload();
+  await page.waitForSelector('#sample-demos [data-sample-id="hybrid-pdf-invoice"]');
+  await page.click('#sample-demos [data-sample-id="hybrid-pdf-invoice"]');
+  await page.waitForFunction(() => document.getElementById("file-name")?.textContent === "inv-2026-kioi-001-hybrid-pdfa3.pdf");
+  await page.waitForFunction(() => {
+    const doc = document.getElementById("preview-frame")?.contentDocument;
+    return Boolean(doc?.querySelector("svg")) && (doc?.body?.textContent ?? "").includes("INV-2026-KIOI-001");
+  });
+  // Switch to embedded JP PINT XML inside the hybrid PDF
+  await page.locator("#preview-select").selectOption({ index: 2 });
+  await page.waitForFunction(() => {
+    const text = document.getElementById("preview-frame")?.contentDocument?.body?.textContent ?? "";
+    return text.includes("INV-2026-KIOI-001") && text.includes("T1010001000001") && text.includes("165000");
+  });
+
   assert.deepEqual(requests.filter((url) => /^https?:/.test(url)), []);
   assert.deepEqual(errors, []);
-  console.log("Offline file viewer: XML, ZIP, PDF, GML/LandXML/KML, >4 MiB verification, multi-file XML+XSL, A4 print fit, TSA trust, coverage, PII masking, Bunsen Mincho unification, diff UI, LTV request, CDR, tool settings, 1-click sample demos, and export passed.");
+  console.log("Offline file viewer: XML, ZIP, PDF (Pure-Rust SVG + hybrid XML), GML/LandXML/KML, >4 MiB verification, multi-file XML+XSL, A4 print fit, TSA trust, coverage, PII masking, Bunsen Mincho unification, diff UI, LTV request, CDR, tool settings, 1-click sample demos, and export passed.");
 } finally {
   await browser.close();
 }

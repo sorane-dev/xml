@@ -1085,6 +1085,7 @@ pub struct LandXmlModel {
 }
 
 /// Options controlling bounded XML limits and TIN surface parsing for LandXML 1.2 / J-LandXML.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LandXmlOptions {
     /// Bounded XML parsing options (byte limit, node limit, DOCTYPE policy).

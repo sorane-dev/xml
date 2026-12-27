@@ -63,6 +63,7 @@ pub struct PiiFinding {
 }
 
 /// Summary report of PII detection / redaction.
+#[non_exhaustive]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PiiReport {
     /// Total findings detected.
@@ -208,7 +209,9 @@ impl RedactorState {
                 continue;
             }
 
-            let ch = text[i..].chars().next().unwrap();
+            let Some(ch) = text[i..].chars().next() else {
+                break;
+            };
             out.push(ch);
             i += ch.len_utf8();
         }

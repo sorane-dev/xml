@@ -21,7 +21,7 @@ build_variant() {
   fi
 }
 
-build_variant full --features wasm,signature-verification
+build_variant full --features wasm,pdf-signature-verification
 build_variant compact --no-default-features --features wasm
 "$repo/crates/sorane-xml/wasm/viewer/build.sh" "$scratch/viewer.html" "$target"
 

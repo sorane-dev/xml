@@ -350,3 +350,137 @@ export async function buildLtvUpgradeRequestJson(input, options = {}) {
   const mod = await initXml(options);
   return mod.build_ltv_upgrade_request_json(toBytes(input));
 }
+
+/**
+ * Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML/ZIP) and return a unified tagged 3D scene JSON.
+ */
+export async function inspect3dSceneJson(input, options = {}) {
+  const mod = await initXml(options);
+  return mod.inspect_3d_scene_json(toBytes(input));
+}
+
+/**
+ * Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML/ZIP) and export as Wavefront OBJ.
+ */
+export async function export3dObj(input, options = {}) {
+  const mod = await initXml(options);
+  return mod.export_3d_obj(toBytes(input));
+}
+
+/**
+ * Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML/ZIP) and export as Binary glTF 2.0 (GLB).
+ */
+export async function export3dGlb(input, options = {}) {
+  const mod = await initXml(options);
+  return mod.export_3d_glb(toBytes(input), options.colorMode ?? undefined);
+}
+
+/**
+ * Extract a compact local-metric 3D building scene JSON for a PLATEAU CityGML document.
+ */
+export async function inspectPlateau3dSceneJson(input, options = {}) {
+  const mod = await initXml(options);
+  return mod.inspect_plateau_3d_scene_json(toBytes(input));
+}
+
+/**
+ * Render an isometric 3D SVG for a PLATEAU CityGML document.
+ */
+export async function renderPlateauIsometricSvg(input, options = {}) {
+  const mod = await initXml(options);
+  return mod.render_plateau_isometric_svg(toBytes(input), serializeOptionalJson(options.camera));
+}
+
+/**
+ * Export a PLATEAU CityGML document as an RFC 7946 GeoJSON FeatureCollection string.
+ */
+export async function exportPlateauGeojson(input, options = {}) {
+  const mod = await initXml(options);
+  return mod.export_plateau_geojson(toBytes(input));
+}
+
+/**
+ * Export a PLATEAU CityGML document as a Wavefront OBJ 3D mesh string.
+ */
+export async function exportPlateauObj(input, options = {}) {
+  const mod = await initXml(options);
+  return mod.export_plateau_obj(toBytes(input));
+}
+
+/**
+ * Export a PLATEAU CityGML document as a Binary glTF 2.0 (GLB) byte buffer.
+ */
+export async function exportPlateauGlb(input, options = {}) {
+  const mod = await initXml(options);
+  return mod.export_plateau_glb(toBytes(input), options.colorMode ?? undefined);
+}
+
+/**
+ * Statically audit raw PDF bytes for JS, active actions, XFA, URIs, embedded files, and Shadow Attacks.
+ */
+export async function auditPdfSecurityJson(input, options = {}) {
+  const mod = await initXml(options);
+  return mod.audit_pdf_security_json(toBytes(input));
+}
+
+/**
+ * Inspect raw PDF bytes and return structured metadata, XMP, text, and embedded file list as JSON.
+ */
+export async function inspectPdfJson(input, options = {}) {
+  const mod = await initXml(options);
+  return mod.inspect_pdf_json(toBytes(input));
+}
+
+/**
+ * Render up to `maxPages` (default 16) PDF pages into pure-Rust Strict-CSP-safe SVG markup as JSON.
+ */
+export async function renderPdfPagesSvgJson(input, options = {}) {
+  const mod = await initXml(options);
+  return mod.render_pdf_pages_svg_json(toBytes(input), options.maxPages ?? undefined);
+}
+
+/**
+ * Render a single 1-indexed PDF page into a pure-Rust Strict-CSP-safe SVG string.
+ */
+export async function renderPdfPageSvg(input, pageNumber = 1, options = {}) {
+  const mod = await initXml(options);
+  return mod.render_pdf_page_svg(toBytes(input), pageNumber);
+}
+
+/**
+ * Verify PDF / PAdES signatures (ByteRange, CMS/CAdES, RFC 3161 DocTimeStamp, Shadow Attack check).
+ * Pass the original PDF bytes. Requires the full variant.
+ */
+export async function verifyPdfSignaturesJson(input, options = {}) {
+  if (typeof input === "string") {
+    throw new TypeError("PDF signature verification requires the original PDF bytes");
+  }
+  const mod = await initXml(options);
+  if (typeof mod.verify_pdf_signatures_json !== "function") {
+    throw new Error('verifyPdfSignaturesJson requires the @sorane/xml "full" variant');
+  }
+  const bytes = toBytes(input);
+  if (options.trust === undefined) {
+    return mod.verify_pdf_signatures_json(bytes);
+  }
+  const {
+    trustAnchors,
+    intermediates = [],
+    crls = [],
+    ocspResponses = [],
+    verificationTimeUnixSeconds = Math.floor(Date.now() / 1000),
+    requireRevocation = false,
+  } = options.trust;
+  if (!Number.isSafeInteger(verificationTimeUnixSeconds) || verificationTimeUnixSeconds <= 0) {
+    throw new TypeError("verificationTimeUnixSeconds must be a positive safe integer");
+  }
+  return mod.verify_pdf_signatures_with_trust_json(
+    bytes,
+    toDerArray(trustAnchors),
+    toDerArray(intermediates),
+    toDerArray(crls),
+    toDerArray(ocspResponses),
+    BigInt(verificationTimeUnixSeconds),
+    requireRevocation,
+  );
+}

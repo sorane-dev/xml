@@ -42,6 +42,7 @@ pub struct DemTileMeta {
 }
 
 /// Bounds, resolution, XML limit, and validation options for parsing/merging DEM tiles.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DemMergeOptions {
     /// Maximum number of DEM tiles to merge (clamped to at least 1).

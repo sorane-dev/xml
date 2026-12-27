@@ -685,6 +685,10 @@ impl FormatRegistry {
             }
             return None;
         }
+        #[cfg(feature = "pdf")]
+        if crate::security_audit::is_pdf_bytes(bytes) {
+            return Some(DocKind::PdfDocument);
+        }
         if bytes.len() > DEFAULT_MAX_XML_BYTES {
             #[cfg(feature = "jp-gov")]
             if bytes.len() <= formats::plateau_citygml::MAX_STREAMING_PLATEAU_BYTES
@@ -718,12 +722,12 @@ impl FormatRegistry {
             .map(|entry| entry.handler.doc_kind())
     }
 
-    /// Inspect raw XML or ZIP bytes using the highest-priority matching handler.
+    /// Inspect raw XML, ZIP, or PDF bytes using the highest-priority matching handler.
     pub fn inspect(&self, bytes: &[u8]) -> Result<GovDocument, GovXmlError> {
         self.inspect_with_options(bytes, XmlParseOptions::default())
     }
 
-    /// Inspect raw XML or ZIP bytes using explicit [`formats::InspectOptions`]
+    /// Inspect raw XML, ZIP, or PDF bytes using explicit [`formats::InspectOptions`]
     /// (parse limits plus optional cryptographic signature verification).
     pub fn inspect_with_inspect_options(
         &self,
@@ -739,12 +743,16 @@ impl FormatRegistry {
                 crate::signature::apply_zip_verifications(&mut doc, bytes, verify)?;
                 return Ok(doc);
             }
+            #[cfg(feature = "pdf")]
+            if crate::security_audit::is_pdf_bytes(bytes) {
+                return Ok(doc);
+            }
             crate::signature::apply_xml_verifications(&mut doc, bytes, verify)?;
         }
         Ok(doc)
     }
 
-    /// Inspect raw XML or ZIP bytes using explicit [`XmlParseOptions`] (byte/node limits and doctype policy).
+    /// Inspect raw XML, ZIP, or PDF bytes using explicit [`XmlParseOptions`] (byte/node limits and doctype policy).
     pub fn inspect_with_options(
         &self,
         bytes: &[u8],
@@ -761,6 +769,19 @@ impl FormatRegistry {
         if bytes.starts_with(b"PK\x03\x04") {
             return Err(GovXmlError::Unsupported(
                 "ZIP support is disabled (enable the 'zip' feature)".into(),
+            ));
+        }
+        #[cfg(feature = "pdf")]
+        if crate::security_audit::is_pdf_bytes(bytes) {
+            return crate::pdf::inspect_pdf_document(bytes);
+        }
+        #[cfg(not(feature = "pdf"))]
+        if bytes[..bytes.len().min(1024)]
+            .windows(5)
+            .any(|w| w == b"%PDF-")
+        {
+            return Err(GovXmlError::Unsupported(
+                "PDF support is disabled (enable the 'pdf' feature)".into(),
             ));
         }
 
@@ -1119,9 +1140,8 @@ impl Sha256 {
             self.buf_len = 0;
             data = &data[need..];
         }
-        while data.len() >= 64 {
-            let (block, rest) = data.split_at(64);
-            Self::compress(&mut self.state, block.try_into().expect("64-byte slice"));
+        while let Some((block, rest)) = data.split_first_chunk::<64>() {
+            Self::compress(&mut self.state, block);
             data = rest;
         }
         if !data.is_empty() {

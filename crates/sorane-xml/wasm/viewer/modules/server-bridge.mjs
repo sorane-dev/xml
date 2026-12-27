@@ -217,3 +217,39 @@ export async function upgradeToLtvBundle({
     intermediates_base64: intermediates,
   };
 }
+
+/**
+ * Submit a sanitized static handoff bundle (`sorane.handoff.v1`) to a same-origin backend
+ * ingestion endpoint (`--ingest-endpoint` / `data-ingest-endpoint`).
+ * Rejects any cross-origin URL and transmits only the pre-audited / CDR-reconstructed bundle.
+ */
+export async function submitHandoffToServer({
+  endpointUrl,
+  handoff,
+  baseHref = typeof window !== "undefined" ? window.location.href : "https://localhost/",
+  fetcher = typeof fetch === "function" ? fetch.bind(globalThis) : undefined,
+} = {}) {
+  const href = assertSameOriginEndpoint(endpointUrl, baseHref);
+  if (!href || !fetcher) {
+    throw new Error("submitHandoffToServer requires a same-origin endpointUrl and fetch implementation.");
+  }
+  if (!handoff || handoff.schema !== "sorane.handoff.v1") {
+    throw new Error("submitHandoffToServer requires a valid sorane.handoff.v1 bundle.");
+  }
+  const response = await fetcher(href, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(handoff),
+  });
+  let body = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  return { ok: response.ok, status: response.status, body };
+}

@@ -78,15 +78,18 @@ pub fn trust_buffers(
         .collect()
 }
 
-/// Return the static security audit for XML, XSL, SVG, or ZIP content as JSON.
+/// Return the static security audit for XML, XSL, SVG, ZIP, or PDF content as JSON.
 pub fn audit_xml_security_json(bytes: &[u8]) -> Result<String, JsValue> {
     #[cfg(feature = "zip")]
-    let report = if crate::zip::is_zip_bytes(bytes) {
-        crate::audit_zip_security(bytes)
-    } else {
-        crate::audit_xml_security(bytes)
-    };
-    #[cfg(not(feature = "zip"))]
+    if crate::zip::is_zip_bytes(bytes) {
+        let report = crate::audit_zip_security(bytes);
+        return serde_json::to_string(&report).map_err(|e| JsValue::from_str(&e.to_string()));
+    }
+    #[cfg(feature = "pdf")]
+    if crate::is_pdf_bytes(bytes) {
+        let report = crate::audit_pdf_security(bytes);
+        return serde_json::to_string(&report).map_err(|e| JsValue::from_str(&e.to_string()));
+    }
     let report = crate::audit_xml_security(bytes);
     serde_json::to_string(&report).map_err(|e| JsValue::from_str(&e.to_string()))
 }
@@ -570,6 +573,112 @@ pub fn export_plateau_glb(bytes: &[u8], color_mode: Option<String>) -> Result<Ve
         .ok_or_else(|| JsValue::from_str("GLB に変換できる 3D 建築物ジオメトリがありません。"))
 }
 
+/// Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML or ZIP) and return a unified tagged 3D scene JSON.
+pub fn inspect_3d_scene_json(bytes: &[u8]) -> Result<String, JsValue> {
+    let scene = crate::scene3d::build_3d_scene_from_bytes(bytes)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    serde_json::to_string(&scene).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML or ZIP) and export as Wavefront OBJ.
+pub fn export_3d_obj(bytes: &[u8]) -> Result<String, JsValue> {
+    crate::scene3d::export_3d_obj_from_bytes(bytes).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML or ZIP) and export as Binary glTF 2.0 (GLB).
+pub fn export_3d_glb(bytes: &[u8], color_mode: Option<String>) -> Result<Vec<u8>, JsValue> {
+    crate::scene3d::export_3d_glb_from_bytes(bytes, color_mode.as_deref())
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Statically audit raw PDF bytes for JS, active actions, XFA, URIs, embedded files, and Shadow Attacks.
+#[cfg(feature = "pdf")]
+pub fn audit_pdf_security_json(bytes: &[u8]) -> Result<String, JsValue> {
+    let report = crate::audit_pdf_security(bytes);
+    serde_json::to_string(&report).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Inspect raw PDF bytes and return structured metadata, XMP, text, and embedded file list as JSON.
+#[cfg(feature = "pdf")]
+pub fn inspect_pdf_json(bytes: &[u8]) -> Result<String, JsValue> {
+    let info = crate::pdf::inspect_pdf(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    serde_json::to_string(&info).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Render up to `max_pages` (default 16) PDF pages into pure-Rust Strict-CSP-safe SVG markup as JSON.
+#[cfg(feature = "pdf")]
+pub fn render_pdf_pages_svg_json(
+    bytes: &[u8],
+    max_pages: Option<usize>,
+) -> Result<String, JsValue> {
+    let limit = max_pages.unwrap_or(16).clamp(1, 64);
+    let pages = crate::pdf::render_pdf_pages_svg(bytes, limit)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    serde_json::to_string(&pages).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Render a single 1-indexed PDF page into a pure-Rust Strict-CSP-safe SVG string.
+#[cfg(feature = "pdf")]
+pub fn render_pdf_page_svg(bytes: &[u8], page_number: u32) -> Result<String, JsValue> {
+    let page = crate::pdf::render_pdf_page_svg(bytes, page_number)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    Ok(page.svg)
+}
+
+/// Extract a single embedded file payload from a PDF document for the local viewer.
+#[cfg(feature = "local-viewer")]
+pub fn extract_local_pdf_embedded_bytes(
+    bytes: &[u8],
+    entry_name: &str,
+) -> Result<Vec<u8>, JsValue> {
+    crate::pipeline::extract_local_pdf_embedded_bytes(bytes, entry_name)
+        .map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Verify PDF / PAdES signatures (ByteRange, CMS/CAdES, RFC 3161 DocTimeStamp, Shadow Attack check) as JSON.
+#[cfg(feature = "pdf-signature-verification")]
+pub fn verify_pdf_signatures_json(bytes: &[u8]) -> Result<String, JsValue> {
+    let report =
+        crate::verify_pdf_signatures(bytes, crate::signature::SignatureValidation::default())
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    serde_json::to_string(&report).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Verify PDF / PAdES signatures and certificate paths using offline DER inputs.
+#[cfg(feature = "pdf-signature-verification")]
+pub fn verify_pdf_signatures_with_trust_json(
+    bytes: &[u8],
+    trust_anchors: js_sys::Array,
+    intermediates: js_sys::Array,
+    crls: js_sys::Array,
+    ocsp_responses: js_sys::Array,
+    verification_time_unix_seconds: u64,
+    require_revocation: bool,
+) -> Result<String, JsValue> {
+    let mut remaining = MAX_TOTAL_TRUST_INPUT_BYTES;
+    let options = CertificateValidationOptions {
+        verification_time_unix_seconds,
+        trust_anchors: trust_buffers(trust_anchors, MAX_CERTIFICATE_BYTES, &mut remaining)?,
+        intermediates: trust_buffers(intermediates, MAX_CERTIFICATE_BYTES, &mut remaining)?,
+        crls: trust_buffers(crls, MAX_REVOCATION_EVIDENCE_BYTES, &mut remaining)?,
+        ocsp_responses: trust_buffers(
+            ocsp_responses,
+            MAX_REVOCATION_EVIDENCE_BYTES,
+            &mut remaining,
+        )?,
+        require_revocation,
+    };
+    let validator =
+        CertificateValidator::new(&options).map_err(|err| JsValue::from_str(&err.to_string()))?;
+    let policy = crate::signature::SignatureValidation {
+        signer: Some(&validator),
+        tsa: None,
+    };
+    let report = crate::verify_pdf_signatures(bytes, policy)
+        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+    serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
+}
+
 /// Generate the `#[wasm_bindgen]` wrapper functions delegating to the specified `wasm_api` path.
 #[doc(hidden)]
 #[macro_export]
@@ -906,6 +1015,105 @@ macro_rules! define_wasm_bindgen_exports {
         ) -> Result<Vec<u8>, JsValue> {
             use $api as api;
             api::export_plateau_glb(bytes, color_mode)
+        }
+
+        /// Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML/ZIP) and return a unified 3D scene JSON.
+        #[wasm_bindgen]
+        pub fn inspect_3d_scene_json(bytes: &[u8]) -> Result<String, JsValue> {
+            use $api as api;
+            api::inspect_3d_scene_json(bytes)
+        }
+
+        /// Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML/ZIP) and export as Wavefront OBJ.
+        #[wasm_bindgen]
+        pub fn export_3d_obj(bytes: &[u8]) -> Result<String, JsValue> {
+            use $api as api;
+            api::export_3d_obj(bytes)
+        }
+
+        /// Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML/ZIP) and export as Binary glTF 2.0 (GLB).
+        #[wasm_bindgen]
+        pub fn export_3d_glb(bytes: &[u8], color_mode: Option<String>) -> Result<Vec<u8>, JsValue> {
+            use $api as api;
+            api::export_3d_glb(bytes, color_mode)
+        }
+
+        /// Statically audit raw PDF bytes for JS, active actions, XFA, URIs, embedded files, and Shadow Attacks.
+        #[cfg(feature = "pdf")]
+        #[wasm_bindgen]
+        pub fn audit_pdf_security_json(bytes: &[u8]) -> Result<String, JsValue> {
+            use $api as api;
+            api::audit_pdf_security_json(bytes)
+        }
+
+        /// Inspect raw PDF bytes and return structured metadata, XMP, text, and embedded file list as JSON.
+        #[cfg(feature = "pdf")]
+        #[wasm_bindgen]
+        pub fn inspect_pdf_json(bytes: &[u8]) -> Result<String, JsValue> {
+            use $api as api;
+            api::inspect_pdf_json(bytes)
+        }
+
+        /// Render up to `max_pages` (default 16) PDF pages into pure-Rust Strict-CSP-safe SVG markup as JSON.
+        #[cfg(feature = "pdf")]
+        #[wasm_bindgen]
+        pub fn render_pdf_pages_svg_json(
+            bytes: &[u8],
+            max_pages: Option<usize>,
+        ) -> Result<String, JsValue> {
+            use $api as api;
+            api::render_pdf_pages_svg_json(bytes, max_pages)
+        }
+
+        /// Render a single 1-indexed PDF page into a pure-Rust Strict-CSP-safe SVG string.
+        #[cfg(feature = "pdf")]
+        #[wasm_bindgen]
+        pub fn render_pdf_page_svg(bytes: &[u8], page_number: u32) -> Result<String, JsValue> {
+            use $api as api;
+            api::render_pdf_page_svg(bytes, page_number)
+        }
+
+        /// Extract a single embedded file payload from a PDF document for the local viewer.
+        #[cfg(feature = "local-viewer")]
+        #[wasm_bindgen]
+        pub fn extract_local_pdf_embedded_bytes(
+            bytes: &[u8],
+            entry_name: &str,
+        ) -> Result<Vec<u8>, JsValue> {
+            use $api as api;
+            api::extract_local_pdf_embedded_bytes(bytes, entry_name)
+        }
+
+        /// Verify PDF / PAdES signatures (ByteRange, CMS/CAdES, RFC 3161 DocTimeStamp, Shadow Attack check) as JSON.
+        #[cfg(feature = "pdf-signature-verification")]
+        #[wasm_bindgen]
+        pub fn verify_pdf_signatures_json(bytes: &[u8]) -> Result<String, JsValue> {
+            use $api as api;
+            api::verify_pdf_signatures_json(bytes)
+        }
+
+        /// Verify PDF / PAdES signatures and certificate paths using offline DER inputs.
+        #[cfg(feature = "pdf-signature-verification")]
+        #[wasm_bindgen]
+        pub fn verify_pdf_signatures_with_trust_json(
+            bytes: &[u8],
+            trust_anchors: js_sys::Array,
+            intermediates: js_sys::Array,
+            crls: js_sys::Array,
+            ocsp_responses: js_sys::Array,
+            verification_time_unix_seconds: u64,
+            require_revocation: bool,
+        ) -> Result<String, JsValue> {
+            use $api as api;
+            api::verify_pdf_signatures_with_trust_json(
+                bytes,
+                trust_anchors,
+                intermediates,
+                crls,
+                ocsp_responses,
+                verification_time_unix_seconds,
+                require_revocation,
+            )
         }
     };
 }

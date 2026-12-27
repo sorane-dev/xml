@@ -145,11 +145,22 @@ const docMdpLabels = {
   3: "注釈・フォーム入力・署名を許可（P=3）",
 };
 
+const postUpdateBadges = {
+  none: ["追加改訂なし", "ok"],
+  ltv_only: ["LTV / タイムスタンプ追加のみ", "ok"],
+  content_modified: ["署名後に文書内容の変更あり（Shadow Attack 注意）", "bad"],
+  unknown: ["署名後の改訂内容を特定できず", "unknown"],
+};
+
 export function pdfSignature(report, titlePrefix = "") {
   const base = `${report.document_timestamp ? "文書タイムスタンプ" : "PDF署名"} · オブジェクト ${report.object_id.join(" ")}`;
   const view = card(titlePrefix ? `${titlePrefix} · ${base}` : base);
   checkRow(view.table, "署名と改訂データ", report.check);
   row(view.table, "署名の対象範囲", pill(coverage[report.coverage]));
+  if (report.post_signature_update && report.post_signature_update !== "none") {
+    const badge = postUpdateBadges[report.post_signature_update] ?? [report.post_signature_update, "unknown"];
+    row(view.table, "署名後の増分更新", pill(badge));
+  }
   if (report.signed_revision_end != null) {
     row(view.table, "署名された改訂の末尾", `${fmt.format(report.signed_revision_end)} バイト`);
   }
@@ -207,7 +218,7 @@ export function buildDisarmCard(report) {
   if (report.signature_invalidated) {
     view.result.append(element(
       "p",
-      "元のXMLDSig電子署名はCDR再構築により無効化されました。原本の署名検証結果と併せて保管してください。",
+      "元の電子署名（XMLDSig / PAdES）はCDR再構築により無効化されました。原本の署名検証結果と併せて保管してください。",
       "cert-hint",
     ));
   }

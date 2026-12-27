@@ -1403,6 +1403,7 @@ async function openFileEntries(entries, fallbackLabel) {
     setStatus(packaged.error);
     return;
   }
+  if ($("redact-pii-preview")) $("redact-pii-preview").checked = false;
   openFile(packaged.file);
 }
 
@@ -1909,6 +1910,9 @@ $("sample-demos")?.addEventListener("click", async (event) => {
   const primaryFile = createSampleFile(sample);
   openFile(primaryFile);
   if (sample.openDetails) setDetails(true);
+  if (sample.openDisplaySettings && $("display-settings")) {
+    $("display-settings").open = true;
+  }
   if (sample.compareXml) {
     const diffTools = $("diff-tools");
     if (diffTools) {

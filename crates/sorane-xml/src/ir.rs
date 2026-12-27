@@ -103,6 +103,26 @@ pub enum DocKind {
     UncefactCii,
     /// OASIS Akoma Ntoso (LegalDocML) XML.
     AkomaNtoso,
+    /// National Tax Agency public Web-API XML (法人番号システム / 適格請求書発行事業者公表システム).
+    NtaPublicApi,
+    /// Japanese domestic public procurement & electronic bidding XML (調達ポータル GEPS / JACIC 電子入札).
+    JpProcurement,
+    /// MynaPortal self-service personal record XML (予防接種・母子保健・薬剤・税/所得・年金・児童手当).
+    MynaPersonalRecord,
+    /// MLIT / ICBA electronic building confirmation application XML (建築確認申請書・完了検査申請書等).
+    BuildingConfirmation,
+    /// Diet Minutes API, JPCOAR 2.0 / OAI-PMH, and National Archives EAD / EAC-CPF XML.
+    JpArchiveDiet,
+    /// PMDA / ICH eCTD v3.2.2 or v4.0 backbone XML.
+    PmdaEctd,
+    /// NACCS / WCO Data Model customs declaration or UN/CEFACT ePhyto SPS Certificate XML.
+    JpTradeCustoms,
+    /// PRTR (化管法), JWNET electronic waste manifest, or NRA radiation monitoring XML.
+    JpEnvMonitoring,
+    /// MLIT bridge/tunnel inspection & DRM-GML, WaterML 2.0 / river survey, or AIXM 5.1 / IWXXM aviation XML.
+    JpInfraAviation,
+    /// e-Rad / KAKENHI research grants, Care LIFE / intractable disease clinical records, or election results XML.
+    JpResearchWelfareElection,
     /// Arbitrary XML mapped through a declarative JSON view definition.
     CustomXmlView,
     /// PDF document (metadata, XMP, extracted text, and embedded XML inspection).
@@ -158,6 +178,22 @@ impl DocKind {
             Self::EuEforms => "EU eForms 公共調達公告 XML (UBL 2.3)",
             Self::UncefactCii => "UN/CEFACT CII 電子インボイス XML",
             Self::AkomaNtoso => "OASIS Akoma Ntoso (LegalDocML) 法令 XML",
+            Self::NtaPublicApi => "国税庁 公表 API XML (法人番号 / 適格請求書発行事業者)",
+            Self::JpProcurement => "国内公共調達・電子入札 XML (GEPS / JACIC)",
+            Self::MynaPersonalRecord => "マイナポータル 自己情報取得 XML",
+            Self::BuildingConfirmation => "建築確認・完了検査電子申請 XML (ICBA / 国土交通省)",
+            Self::JpArchiveDiet => "国会会議録・公文書目録・リポジトリ XML (NDL / JPCOAR / EAD)",
+            Self::PmdaEctd => "PMDA / ICH eCTD 承認申請バックボーン XML",
+            Self::JpTradeCustoms => "貿易・税関・検疫 XML (NACCS / WCO / ePhyto)",
+            Self::JpEnvMonitoring => {
+                "環境・産廃・放射線モニタリング XML (PRTR / JWNET / 原子力規制委)"
+            }
+            Self::JpInfraAviation => {
+                "インフラ点検・河川水文・航空情報 XML (点検調書 / WaterML / AIXM・IWXXM)"
+            }
+            Self::JpResearchWelfareElection => {
+                "研究助成・介護/難病・選挙速報 XML (e-Rad / LIFE・難病 / 開票速報)"
+            }
             Self::CustomXmlView => "カスタム XML ビュー",
             Self::PdfDocument => "PDF 文書",
             Self::GenericXml => "XML 文書",
@@ -210,6 +246,16 @@ impl DocKind {
             Self::EuEforms => "eu-eforms",
             Self::UncefactCii => "uncefact-cii",
             Self::AkomaNtoso => "akoma-ntoso",
+            Self::NtaPublicApi => "nta-public-api",
+            Self::JpProcurement => "jp-procurement",
+            Self::MynaPersonalRecord => "myna-personal-record",
+            Self::BuildingConfirmation => "building-confirmation",
+            Self::JpArchiveDiet => "jp-archive-diet",
+            Self::PmdaEctd => "pmda-ectd",
+            Self::JpTradeCustoms => "jp-trade-customs",
+            Self::JpEnvMonitoring => "jp-env-monitoring",
+            Self::JpInfraAviation => "jp-infra-aviation",
+            Self::JpResearchWelfareElection => "jp-research-welfare-election",
             Self::CustomXmlView => "custom-xml-view",
             Self::PdfDocument => "pdf-document",
             Self::GenericXml => "generic-xml",

@@ -6,6 +6,8 @@ pub mod akoma_ntoso;
 #[cfg(feature = "jp-gov")]
 pub mod boring_xml;
 #[cfg(feature = "jp-gov")]
+pub mod building_confirmation;
+#[cfg(feature = "jp-gov")]
 pub mod cals;
 #[cfg(feature = "jp-gov")]
 pub mod deduction_cert;
@@ -30,7 +32,16 @@ pub mod gsi_gml;
 pub mod iso20022;
 #[cfg(feature = "jp-gov")]
 pub mod jma;
+pub mod jp_archive_diet;
+#[cfg(feature = "jp-gov")]
+pub mod jp_env_monitoring;
+pub mod jp_infra_aviation;
 pub mod jp_pint;
+#[cfg(feature = "jp-gov")]
+pub mod jp_procurement;
+#[cfg(feature = "jp-gov")]
+pub mod jp_research_welfare_election;
+pub mod jp_trade_customs;
 #[cfg(feature = "jp-gov")]
 pub mod jpo;
 pub mod kml_gpx;
@@ -43,6 +54,8 @@ pub mod moj_touki;
 pub mod myna;
 #[cfg(feature = "jp-gov")]
 pub mod ndl_dcndl;
+#[cfg(feature = "jp-gov")]
+pub mod nta_public_api;
 pub mod oecd_tax;
 #[cfg(feature = "jp-gov")]
 pub mod plateau;
@@ -50,6 +63,7 @@ pub mod plateau;
 pub use plateau as plateau_citygml;
 #[cfg(feature = "jp-gov")]
 pub use plateau::export as plateau_export;
+pub mod pmda_ectd;
 pub mod pmda_icsr;
 #[cfg(feature = "jp-gov")]
 pub mod pmda_packins;

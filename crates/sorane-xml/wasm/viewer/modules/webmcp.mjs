@@ -216,7 +216,7 @@ export function buildViewerTools(ctx) {
     },
     {
       name: "get_security_audit",
-      description: "Return the static XXE, XInclude, XSLT, encoding, ZIP, and XSW security audit findings for the loaded document.",
+      description: "Return the static security audit findings for the loaded document.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true },
       execute: async () => {

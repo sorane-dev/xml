@@ -166,6 +166,7 @@ try {
   await page.locator("#toggle-details").click();
   await expect(report).toContainText("信頼未確定");
   await expect(document).toContainText("Synthetic timestamped document");
+  await expect(report).toContainText("文書のセキュリティ監査");
   await expect(document).not.toContainText("未検証");
   await expect(document).not.toContainText("XML署名なし");
 

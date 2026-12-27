@@ -179,10 +179,10 @@ export function pdfSignature(report, titlePrefix = "") {
 }
 
 export function securityAuditCard(audit) {
-  const view = card("セキュリティ監査（XXE / XInclude / XSLT / ZIP）");
+  const view = card("文書のセキュリティ監査");
   const findings = audit.findings ?? [];
   const state = audit.safe
-    ? (findings.length ? ["注意（参考情報あり）", "unknown"] : ["安全（リスク未検出）", "ok"])
+    ? (findings.length ? ["注意（参考情報あり）", "unknown"] : ["今回の検査で指摘なし", "ok"])
     : ["注意（確認が必要）", "unknown"];
   row(view.table, "静的監査", pill(state), audit.detected_encoding ? `文字コード: ${audit.detected_encoding}` : undefined);
   row(view.table, "検出件数", `${fmt.format(findings.length)} 件`);

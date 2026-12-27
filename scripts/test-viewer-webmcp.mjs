@@ -743,7 +743,7 @@ function testViewerPureModules() {
     directVerificationStatus({
       kind: "xml",
       report: [],
-      securityAudit: { safe: false, findings: [{ code: "xxe", severity: "critical", message: "test" }] },
+      securityAudit: { safe: false, findings: [{ code: "SAMPLE_FINDING", severity: "critical", message: "test" }] },
     }),
     "warn",
   );

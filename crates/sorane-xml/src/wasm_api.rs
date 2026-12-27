@@ -78,8 +78,7 @@ pub fn trust_buffers(
         .collect()
 }
 
-/// Statically audit raw XML, XSL, SVG, or ZIP bytes for XXE, XInclude, XSLT,
-/// encoding, ZIP, and XML Signature Wrapping (XSW) security risks.
+/// Return the static security audit for XML, XSL, SVG, or ZIP content as JSON.
 pub fn audit_xml_security_json(bytes: &[u8]) -> Result<String, JsValue> {
     #[cfg(feature = "zip")]
     let report = if crate::zip::is_zip_bytes(bytes) {
@@ -550,8 +549,7 @@ macro_rules! define_wasm_bindgen_exports {
             )
         }
 
-        /// Statically audit raw XML, XSL, SVG, or ZIP bytes for XXE, XInclude, XSLT,
-        /// encoding, ZIP, and XML Signature Wrapping (XSW) security risks.
+        /// Return the static security audit for XML, XSL, SVG, or ZIP content as JSON.
         #[wasm_bindgen]
         pub fn audit_xml_security_json(bytes: &[u8]) -> Result<String, JsValue> {
             use $api as api;

@@ -1,0 +1,267 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sorane.dev/schemas/gov-document.schema.json",
+  "title": "sorane-xml GovDocument",
+  "description": "Unified structured intermediate representation (IR) emitted by sorane-xml inspect / process_document.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "title",
+    "root_element",
+    "namespace",
+    "stylesheet_href",
+    "metadata",
+    "sections",
+    "fields",
+    "signatures",
+    "package_entries",
+    "diagnostics"
+  ],
+  "properties": {
+    "kind": {
+      "$ref": "#/$defs/docKind"
+    },
+    "format_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Stable format handler or declarative xml_view identifier."
+    },
+    "title": {
+      "type": "string"
+    },
+    "root_element": {
+      "type": "string"
+    },
+    "namespace": {
+      "type": ["string", "null"]
+    },
+    "stylesheet_href": {
+      "type": ["string", "null"]
+    },
+    "metadata": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/keyValue" }
+    },
+    "sections": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/tableSection" }
+    },
+    "fields": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/fieldEntry" }
+    },
+    "signatures": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/signatureSummary" }
+    },
+    "package_entries": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/packageEntry" }
+    },
+    "preview_svg": {
+      "type": "string"
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "docKind": {
+      "type": "string",
+      "enum": [
+        "egov-official",
+        "egov-package",
+        "etax",
+        "tax-deduction-cert",
+        "eltax",
+        "moj-touki",
+        "myna-health-check",
+        "myna-medical-expense",
+        "jp-pint-invoice",
+        "jma-disaster",
+        "l-alert-commons",
+        "jpo-patent",
+        "cals-ec",
+        "egov-law",
+        "fhir-document",
+        "iso20022",
+        "moj-cadastral-map",
+        "edinet-xbrl",
+        "pmda-package-insert",
+        "land-xml",
+        "gsi-gml",
+        "plateau-city-gml",
+        "boring-log",
+        "geo-xml",
+        "security-advisory-xml",
+        "academic-publication-xml",
+        "web-feed-xml",
+        "bim-ifc-xml",
+        "data-catalog-xml",
+        "auth-policy-xml",
+        "office-xml",
+        "tax-certificate-or-poa",
+        "political-funds-report",
+        "vehicle-inspection-cert",
+        "estat-sdmx",
+        "social-insurance-notice",
+        "eegs-env-report",
+        "pmda-icsr",
+        "oecd-tax-exchange",
+        "ndl-dcndl",
+        "eu-eforms",
+        "uncefact-cii",
+        "akoma-ntoso",
+        "custom-xml-view",
+        "generic-xml"
+      ]
+    },
+    "keyValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "value"],
+      "properties": {
+        "label": { "type": "string" },
+        "value": { "type": "string" }
+      }
+    },
+    "tableSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "headers", "rows"],
+      "properties": {
+        "title": { "type": "string" },
+        "headers": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    },
+    "fieldEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "value"],
+      "properties": {
+        "path": { "type": "string" },
+        "value": { "type": "string" },
+        "source_path": { "type": "string" }
+      }
+    },
+    "signatureReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["uri", "digest_method", "transforms"],
+      "properties": {
+        "uri": { "type": ["string", "null"] },
+        "digest_method": { "type": ["string", "null"] },
+        "transforms": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "x509CertSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "serial_number",
+        "subject",
+        "subject_cn",
+        "subject_org",
+        "issuer",
+        "issuer_cn",
+        "issuer_org",
+        "authority_hint",
+        "not_before",
+        "not_after",
+        "signature_algorithm"
+      ],
+      "properties": {
+        "serial_number": { "type": ["string", "null"] },
+        "subject": { "type": ["string", "null"] },
+        "subject_cn": { "type": ["string", "null"] },
+        "subject_org": { "type": ["string", "null"] },
+        "issuer": { "type": ["string", "null"] },
+        "issuer_cn": { "type": ["string", "null"] },
+        "issuer_org": { "type": ["string", "null"] },
+        "authority_hint": { "type": ["string", "null"] },
+        "not_before": { "type": ["string", "null"] },
+        "not_after": { "type": ["string", "null"] },
+        "signature_algorithm": { "type": ["string", "null"] }
+      }
+    },
+    "signatureVerificationSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["integrity_matches", "signature_value_status", "signer_trust"],
+      "properties": {
+        "integrity_matches": { "type": "boolean" },
+        "signature_value_status": { "type": "string" },
+        "signer_trust": { "type": "string" },
+        "matched_preset_id": { "type": "string" },
+        "matched_preset_label": { "type": "string" },
+        "path_status": { "type": "string" },
+        "revocation_status": { "type": "string" },
+        "certificate_chain": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "reason": { "type": "string" }
+      }
+    },
+    "signatureSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "c14n_method",
+        "signature_method",
+        "references",
+        "x509_subject_name",
+        "has_x509_certificate",
+        "has_xades",
+        "xades_signing_time",
+        "xades_has_signing_certificate",
+        "xades_has_timestamp",
+        "verified"
+      ],
+      "properties": {
+        "id": { "type": ["string", "null"] },
+        "c14n_method": { "type": ["string", "null"] },
+        "signature_method": { "type": ["string", "null"] },
+        "references": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/signatureReference" }
+        },
+        "x509_subject_name": { "type": ["string", "null"] },
+        "has_x509_certificate": { "type": "boolean" },
+        "x509_cert": { "$ref": "#/$defs/x509CertSummary" },
+        "has_xades": { "type": "boolean" },
+        "xades_signing_time": { "type": ["string", "null"] },
+        "xades_has_signing_certificate": { "type": "boolean" },
+        "xades_has_timestamp": { "type": "boolean" },
+        "verified": { "type": "boolean" },
+        "verification": { "$ref": "#/$defs/signatureVerificationSummary" }
+      }
+    },
+    "packageEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "size_bytes", "kind_hint"],
+      "properties": {
+        "path": { "type": "string" },
+        "size_bytes": { "type": "integer", "minimum": 0 },
+        "kind_hint": { "type": "string" }
+      }
+    }
+  }
+}

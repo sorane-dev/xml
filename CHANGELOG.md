@@ -2,6 +2,21 @@
 
 All notable changes to `sorane-xml`, `@sorane/xml`, and the public document viewer are documented here.
 
+## 0.16.0 (2026-12-27)
+
+- **Official Draft 2020-12 JSON Schemas & Contract Tests (`schemas/`)**:
+  - Published 7 new canonical JSON Schemas alongside `xml-view.schema.json` (8 schemas total):
+    - `schemas/gov-document.schema.json` (`GovDocument` IR with all 45 `DocKind` variants)
+    - `schemas/verification-report.schema.json` (`XmlSignatureVerification[]`, `PdfSignatureVerification[]`, `EgovZipVerification`)
+    - `schemas/ltv-evidence-bundle.schema.json` (`LtvUpgradeRequest` and `LtvEvidenceBundle` v1)
+    - `schemas/cdr-disarm-report.schema.json` (`DisarmReport` and `XmlSecurityAuditReport`)
+    - `schemas/semantic-diff.schema.json` (`XmlDiffReport` and `XmlDiffEntry`)
+    - `schemas/xsl-catalog-manifest.schema.json` (signed XSL / `xml_view` catalog manifest contract)
+    - `schemas/font-bundle-manifest.schema.json` (chunked WOFF2 Bunsen Mincho font manifest contract)
+  - Added zero-dependency Node contract validator (`scripts/test-schemas.mjs`) and Rust integration contract tests (`crates/sorane-xml/tests/json_schema_contracts.rs`) enforcing bidirectional enum parity (`DocKind`, `SecurityFindingCode`) and live output conformance in CI.
+- **1-Click Offline Sample Demos in the Public Document Viewer**:
+  - Added 4 self-contained offline sample XML demos (`political-funds`, `moj-map`, `pii-ivs-notice`, `law-diff`) in `crates/sorane-xml/wasm/viewer/modules/samples.mjs` so users can immediately try structured rendering, cadastral SVG maps, PII masking + IVS analysis, and 2-document semantic XML diff with zero external network requests.
+
 ## 0.15.1 (2026-12-27)
 
 - **Fix `SUPPORTED_FENCE_LANGUAGES` Registry Parity**:

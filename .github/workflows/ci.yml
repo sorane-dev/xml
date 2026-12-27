@@ -100,6 +100,7 @@ jobs:
             npx playwright install chromium --with-deps
           fi
           node scripts/sync-wasm-loaders.mjs --check
+          node scripts/test-schemas.mjs
           node scripts/test-viewer-assemble.mjs
           node scripts/test-server-cooperation.mjs
           node scripts/test-viewer-webmcp.mjs

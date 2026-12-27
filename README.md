@@ -46,7 +46,7 @@ node scripts/generate-sbom.mjs --package sorane-xml --features local-viewer --ta
 - [Security Policy & Supply-Chain Governance](SECURITY.md)
 - [`sorane-xml` Crate README](crates/sorane-xml/README.md)
 - [`@sorane/xml` WebAssembly README](crates/sorane-xml/wasm/README.md)
-- [Declarative XML View JSON Schema](schemas/xml-view.schema.json)
+- [Official JSON Schemas (`schemas/`, Draft 2020-12)](schemas/): `gov-document`, `verification-report`, `ltv-evidence-bundle`, `cdr-disarm-report`, `semantic-diff`, `xsl-catalog-manifest`, `font-bundle-manifest`, `xml-view`
 - [Markdown Fence Showcase (`sorane-mark` adapter)](examples/gov-xml-showcase.md)
 - [Same-Origin Revocation / AIA / Hash-Only TSA Proxy Reference](examples/revocation-proxy/README.md)
 - [Full-Document Bunsen Mincho Font Subset Proxy Reference](examples/font-subset-proxy/README.md)

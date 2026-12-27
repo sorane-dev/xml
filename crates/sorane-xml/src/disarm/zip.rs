@@ -31,10 +31,16 @@ fn sniff_svg_entry(bytes: &[u8]) -> bool {
 fn looks_like_html_entry(bytes: &[u8]) -> bool {
     let head = crate::xml_util::sniff_head(bytes, 4096);
     let trimmed = head.trim_start().to_ascii_lowercase();
-    trimmed.starts_with("<!doctype html")
+    if trimmed.starts_with("<!doctype html")
         || trimmed.starts_with("<html")
         || trimmed.starts_with("<script")
         || trimmed.starts_with("<iframe")
+    {
+        return true;
+    }
+    crate::xml_util::sniff_root_tag_and_ns(&head).is_some_and(|(tag, ns)| {
+        tag.eq_ignore_ascii_case("html") || ns.as_deref() == Some("http://www.w3.org/1999/xhtml")
+    })
 }
 
 fn disarm_zip_inner(
@@ -148,12 +154,12 @@ fn disarm_zip_inner(
         }
 
         let is_svg_content = ext == "svg" || sniff_svg_entry(&raw);
-        let is_html_content =
-            matches!(ext.as_str(), "html" | "htm" | "xhtml") || looks_like_html_entry(&raw);
         let is_xml_ext = matches!(
             ext.as_str(),
             "xml" | "xsl" | "xslt" | "xsd" | "gml" | "kml" | "gpx" | "landxml" | "xtx" | "xbrl"
         );
+        let is_html_content = matches!(ext.as_str(), "html" | "htm" | "xhtml")
+            || (!is_xml_ext && looks_like_html_entry(&raw));
 
         if is_svg_content {
             match disarm_svg(&raw, options) {

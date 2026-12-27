@@ -135,11 +135,29 @@ pub fn sanitize_form_html(raw_html: &str, options: &SandboxOptions) -> Sanitized
             continue;
         }
         if bytes[lt..].starts_with(b"<!") {
-            let end = find_tag_end(bytes, lt + 2).map_or(bytes.len(), |p| p + 1);
+            // HTML5 DOCTYPE and bogus-comment declarations always terminate at the first `>`
+            // (never honoring quoted attributes). Reconstruct clean DOCTYPEs instead of echoing
+            // arbitrary attacker-controlled bytes verbatim.
+            let end = bytes[lt + 2..]
+                .iter()
+                .position(|&b| b == b'>')
+                .map_or(bytes.len(), |p| lt + 2 + p + 1);
             let decl = &raw_html[lt..end];
-            if decl.len() >= 9 && decl[..9].eq_ignore_ascii_case("<!doctype") {
+            if !has_doctype
+                && decl.len() >= 9
+                && decl[..9].eq_ignore_ascii_case("<!doctype")
+                && decl
+                    .as_bytes()
+                    .get(9)
+                    .is_some_and(|b| b.is_ascii_whitespace())
+            {
                 has_doctype = true;
-                out.push_str(decl);
+                if is_safe_html_doctype(decl) {
+                    out.push_str(decl);
+                } else {
+                    stripped_elements += 1;
+                    out.push_str("<!doctype html>");
+                }
             }
             i = end;
             continue;
@@ -156,34 +174,63 @@ pub fn sanitize_form_html(raw_html: &str, options: &SandboxOptions) -> Sanitized
             continue;
         }
 
+        // Per HTML5 §13.2.5.6 Tag open state, `<` must be immediately followed by `/` or an ASCII
+        // letter to begin a tag; otherwise it is literal text and must be escaped so subsequent
+        // `<script>` tokens cannot hide inside a fake quoted attribute.
+        let Some(&next_b) = bytes.get(lt + 1) else {
+            out.push_str("&lt;");
+            break;
+        };
+        if next_b == b'/' {
+            if !bytes.get(lt + 2).is_some_and(u8::is_ascii_alphabetic) {
+                // HTML5 §13.2.5.7 bogus comment state ends at the first `>`.
+                let end = bytes[lt + 2..]
+                    .iter()
+                    .position(|&b| b == b'>')
+                    .map_or(bytes.len(), |p| lt + 2 + p + 1);
+                stripped_elements += 1;
+                i = end;
+                continue;
+            }
+            let Some(gt) = find_tag_end(bytes, lt + 2) else {
+                stripped_elements += 1;
+                break;
+            };
+            let name = parse_tag_name(&raw_html[lt + 2..gt]);
+            let lower = name.to_ascii_lowercase();
+            if name.is_empty()
+                || DROPPED_BLOCK_TAGS.contains(&lower.as_str())
+                || DROPPED_EMPTY_TAGS.contains(&lower.as_str())
+            {
+                stripped_elements += 1;
+            } else {
+                // Reconstruct a clean closing tag with zero trailing attributes.
+                out.push_str("</");
+                out.push_str(name);
+                out.push('>');
+            }
+            i = gt + 1;
+            continue;
+        }
+        if !next_b.is_ascii_alphabetic() {
+            out.push_str("&lt;");
+            i = lt + 1;
+            continue;
+        }
+
         let Some(gt) = find_tag_end(bytes, lt + 1) else {
             stripped_elements += 1;
             break;
         };
         let raw_tag = &raw_html[lt + 1..gt];
-        let trimmed = raw_tag.trim_start();
-        if let Some(close_rest) = trimmed.strip_prefix('/') {
-            let name = parse_tag_name(close_rest.trim_start());
-            let lower = name.to_ascii_lowercase();
-            if DROPPED_BLOCK_TAGS.contains(&lower.as_str())
-                || DROPPED_EMPTY_TAGS.contains(&lower.as_str())
-            {
-                stripped_elements += 1;
-            } else {
-                out.push_str(&raw_html[lt..=gt]);
-            }
-            i = gt + 1;
-            continue;
-        }
-
-        let tag_name = parse_tag_name(trimmed);
+        let tag_name = parse_tag_name(raw_tag);
         if tag_name.is_empty() {
-            out.push_str(&raw_html[lt..=gt]);
-            i = gt + 1;
+            out.push_str("&lt;");
+            i = lt + 1;
             continue;
         }
         let lower = tag_name.to_ascii_lowercase();
-        let after_name = &trimmed[tag_name.len()..];
+        let after_name = &raw_tag[tag_name.len()..];
         let self_closing = after_name.trim_end().ends_with('/');
         let attr_str = if self_closing {
             let t = after_name.trim_end();
@@ -223,6 +270,34 @@ pub fn sanitize_form_html(raw_html: &str, options: &SandboxOptions) -> Sanitized
             out.push('>');
             out.push_str(&sanitized_css);
             out.push_str("</style>");
+            i = next_i;
+            continue;
+        }
+
+        // HTML5 RCDATA elements (`<title>`, `<textarea>`) cannot contain child elements; escape
+        // `<` and `>` inside them so parser differentials cannot close RCDATA early and smuggle
+        // active tags.
+        if matches!(lower.as_str(), "title" | "textarea") {
+            let body_start = gt + 1;
+            let (body_end, next_i) = find_closing_tag(raw_html, body_start, &lower);
+            let attrs = sanitize_attrs(
+                &lower,
+                attr_str,
+                options,
+                &mut stripped_attributes,
+                &mut rewritten_links,
+            );
+            let escaped_body = raw_html[body_start..body_end]
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            out.push('<');
+            out.push_str(tag_name);
+            out.push_str(&attrs);
+            out.push('>');
+            out.push_str(&escaped_body);
+            out.push_str("</");
+            out.push_str(tag_name);
+            out.push('>');
             i = next_i;
             continue;
         }
@@ -318,9 +393,9 @@ pub fn sanitize_form_html(raw_html: &str, options: &SandboxOptions) -> Sanitized
         if has_doctype
             && out.len() >= 9
             && out[..9].eq_ignore_ascii_case("<!doctype")
-            && let Some(gt) = find_tag_end(out.as_bytes(), 9)
+            && let Some(rel_gt) = out.as_bytes()[9..].iter().position(|&b| b == b'>')
         {
-            let mut insert_at = gt + 1;
+            let mut insert_at = 9 + rel_gt + 1;
             if out.as_bytes().get(insert_at) == Some(&b'\n') {
                 insert_at += 1;
             }
@@ -338,9 +413,9 @@ pub fn sanitize_form_html(raw_html: &str, options: &SandboxOptions) -> Sanitized
         if has_doctype
             && out.len() >= 9
             && out[..9].eq_ignore_ascii_case("<!doctype")
-            && let Some(gt) = find_tag_end(out.as_bytes(), 9)
+            && let Some(rel_gt) = out.as_bytes()[9..].iter().position(|&b| b == b'>')
         {
-            let mut insert_at = gt + 1;
+            let mut insert_at = 9 + rel_gt + 1;
             if out.as_bytes().get(insert_at) == Some(&b'\n') {
                 insert_at += 1;
             }
@@ -364,6 +439,15 @@ pub fn sanitize_form_html(raw_html: &str, options: &SandboxOptions) -> Sanitized
         rewritten_links,
         quirks_mode,
     }
+}
+
+fn is_safe_html_doctype(decl: &str) -> bool {
+    let Some(inner) = decl.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+        return false;
+    };
+    !inner
+        .chars()
+        .any(|c| matches!(c, '<' | '>' | '=' | '[' | ']') || (c.is_control() && !c.is_whitespace()))
 }
 
 /// Wrap [`SanitizedHtml`] inside an isolated `<iframe sandbox="allow-same-origin allow-modals">`
@@ -560,7 +644,7 @@ fn sanitize_attrs(
             continue;
         }
         let lower_name = name.to_ascii_lowercase();
-        if lower_name.starts_with("on") || lower_name == "srcdoc" {
+        if lower_name.starts_with("on") || matches!(lower_name.as_str(), "srcdoc" | "ping") {
             *stripped_attrs += 1;
             continue;
         }
@@ -587,6 +671,7 @@ fn sanitize_attrs(
             if compact.starts_with("javascript:")
                 || compact.starts_with("vbscript:")
                 || compact.starts_with("file:")
+                || compact.starts_with("blob:")
             {
                 *stripped_attrs += 1;
                 continue;
@@ -672,6 +757,10 @@ fn rewritten_package_href(
 fn is_external_url(compact_lower: &str) -> bool {
     compact_lower.starts_with("http://")
         || compact_lower.starts_with("https://")
+        || compact_lower.starts_with("ftp://")
+        || compact_lower.starts_with("ws://")
+        || compact_lower.starts_with("wss://")
+        || compact_lower.starts_with("blob:")
         || compact_lower.starts_with("//")
 }
 
@@ -747,22 +836,47 @@ fn strip_css_comments(css: &str) -> String {
         return css.to_owned();
     }
     let mut out = String::with_capacity(css.len());
-    let mut rest = css;
-    while let Some(start) = rest.find("/*") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        match after.find("*/") {
-            Some(end) => {
-                out.push(' ');
-                rest = &after[end + 2..];
+    let bytes = css.as_bytes();
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            let ch = css[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            if b == b'\\' && i < bytes.len() {
+                let esc = css[i..].chars().next().unwrap();
+                out.push(esc);
+                i += esc.len_utf8();
+            } else if b == q {
+                quote = None;
             }
-            None => {
-                rest = "";
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            quote = Some(b);
+            out.push(b as char);
+            i += 1;
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            if i + 1 < bytes.len() {
+                out.push(' ');
+                i += 2;
+            } else {
                 break;
             }
+            continue;
         }
+        let ch = css[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
-    out.push_str(rest);
     out
 }
 

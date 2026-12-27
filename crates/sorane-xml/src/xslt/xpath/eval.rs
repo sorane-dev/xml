@@ -8,8 +8,8 @@ use std::{
 
 use super::functions::eval_func;
 use super::{
-    Axis, BinOp, EvalContext, Expr, NodeTest, OwnedDoc, OwnedNodeKind, PatternBranch, SpaceRule,
-    Step, XNode, XVal, parse_xpath_number, should_strip_whitespace_text,
+    Axis, BinOp, EvalContext, Expr, NodeTest, OwnedDoc, OwnedNodeKind, PatternBranch, Step, XNode,
+    XVal, parse_xpath_number, should_strip_whitespace_text,
 };
 use crate::{error::GovXmlError, xslt::serialize::nodes_plain_text};
 
@@ -28,20 +28,8 @@ pub fn eval_expr<'a, 'i, 'e>(
             .cloned()
             .ok_or_else(|| GovXmlError::Xslt(format!("undefined XSLT variable '${name}'"))),
         Expr::Neg(inner) => Ok(XVal::Number(-eval_expr(inner, ctx)?.to_xpath_number())),
-        Expr::Union(l, r) => {
-            let mut a = match eval_expr(l, ctx)? {
-                XVal::NodeSet(ns) => ns,
-                _ => return Err(GovXmlError::Xslt("union operand is not a node-set".into())),
-            };
-            let b = match eval_expr(r, ctx)? {
-                XVal::NodeSet(ns) => ns,
-                _ => return Err(GovXmlError::Xslt("union operand is not a node-set".into())),
-            };
-            a.extend(b);
-            sort_dedup(&mut a);
-            Ok(XVal::NodeSet(a))
-        }
-        Expr::Binary { op, left, right } => eval_binary(*op, left, right, ctx),
+        Expr::Union(_, _) => eval_union(expr, ctx),
+        Expr::Binary { .. } => eval_binary(expr, ctx),
         Expr::Path { absolute, steps } => {
             let start = if *absolute {
                 vec![ctx.node.root_node()]
@@ -76,6 +64,30 @@ pub fn eval_expr<'a, 'i, 'e>(
     }
 }
 
+fn eval_union<'a, 'i, 'e>(
+    expr: &Expr,
+    ctx: &mut EvalContext<'a, 'i, 'e>,
+) -> Result<XVal<'a, 'i>, GovXmlError> {
+    let mut parts = Vec::new();
+    let mut cur = expr;
+    while let Expr::Union(l, r) = cur {
+        parts.push(r.as_ref());
+        cur = l.as_ref();
+    }
+    parts.push(cur);
+
+    let mut acc = Vec::new();
+    for operand in parts.into_iter().rev() {
+        let ns = match eval_expr(operand, ctx)? {
+            XVal::NodeSet(ns) => ns,
+            _ => return Err(GovXmlError::Xslt("union operand is not a node-set".into())),
+        };
+        acc.extend(ns);
+    }
+    sort_dedup(&mut acc);
+    Ok(XVal::NodeSet(acc))
+}
+
 fn eval_steps<'a, 'i, 'e>(
     mut current: Vec<XNode<'a, 'i>>,
     steps: &[Step],
@@ -85,8 +97,7 @@ fn eval_steps<'a, 'i, 'e>(
         let mut next = Vec::new();
         for node in current {
             ctx.tick()?;
-            let mut matched =
-                select_axis_nodes(node, step.axis, &step.test, ctx.namespaces, ctx.space_rules);
+            let mut matched = select_axis_nodes(node, step.axis, &step.test, ctx)?;
             for pred in &step.predicates {
                 matched = apply_predicate(matched, pred, ctx)?;
             }
@@ -133,13 +144,14 @@ fn apply_predicate<'a, 'i, 'e>(
     Ok(kept)
 }
 
-fn select_axis_nodes<'a, 'i>(
+fn select_axis_nodes<'a, 'i, 'e>(
     node: XNode<'a, 'i>,
     axis: Axis,
     test: &NodeTest,
-    namespaces: &BTreeMap<String, String>,
-    space_rules: &[SpaceRule],
-) -> Vec<XNode<'a, 'i>> {
+    ctx: &mut EvalContext<'a, 'i, 'e>,
+) -> Result<Vec<XNode<'a, 'i>>, GovXmlError> {
+    let namespaces = ctx.namespaces;
+    let space_rules = ctx.space_rules;
     let mut out = Vec::new();
     let push_if_match = |n: Node<'a, 'i>, out: &mut Vec<XNode<'a, 'i>>| {
         if should_strip_whitespace_text(n, space_rules) {
@@ -175,6 +187,7 @@ fn select_axis_nodes<'a, 'i>(
         Axis::Attribute => match &node {
             XNode::Node(n) if n.is_element() => {
                 for idx in 0..n.attributes().len() {
+                    ctx.tick()?;
                     let xn = XNode::Attr {
                         owner: *n,
                         index: idx,
@@ -187,6 +200,7 @@ fn select_axis_nodes<'a, 'i>(
             XNode::Owned { doc, idx } => {
                 if let OwnedNodeKind::Element { attrs, .. } = &doc.nodes[*idx].kind {
                     for a_idx in 0..attrs.len() {
+                        ctx.tick()?;
                         let xn = XNode::OwnedAttr {
                             doc: Arc::clone(doc),
                             owner: *idx,
@@ -203,11 +217,13 @@ fn select_axis_nodes<'a, 'i>(
         Axis::Child => match &node {
             XNode::Node(n) => {
                 for c in n.children() {
+                    ctx.tick()?;
                     push_if_match(c, &mut out);
                 }
             }
             XNode::Owned { doc, idx } => {
                 for &c in &doc.nodes[*idx].children {
+                    ctx.tick()?;
                     push_owned_if_match(doc, c, &mut out);
                 }
             }
@@ -216,6 +232,7 @@ fn select_axis_nodes<'a, 'i>(
         Axis::Descendant => match &node {
             XNode::Node(n) => {
                 for d in n.descendants().skip(1) {
+                    ctx.tick()?;
                     push_if_match(d, &mut out);
                 }
             }
@@ -223,6 +240,7 @@ fn select_axis_nodes<'a, 'i>(
                 let mut desc = Vec::new();
                 doc.collect_descendants(*idx, false, &mut desc);
                 for d in desc {
+                    ctx.tick()?;
                     push_owned_if_match(doc, d, &mut out);
                 }
             }
@@ -231,6 +249,7 @@ fn select_axis_nodes<'a, 'i>(
         Axis::DescendantOrSelf => match &node {
             XNode::Node(n) => {
                 for d in n.descendants() {
+                    ctx.tick()?;
                     push_if_match(d, &mut out);
                 }
             }
@@ -238,6 +257,7 @@ fn select_axis_nodes<'a, 'i>(
                 let mut desc = Vec::new();
                 doc.collect_descendants(*idx, true, &mut desc);
                 for d in desc {
+                    ctx.tick()?;
                     push_owned_if_match(doc, d, &mut out);
                 }
             }
@@ -246,6 +266,7 @@ fn select_axis_nodes<'a, 'i>(
         Axis::Ancestor => {
             let mut cur = node.parent_node();
             while let Some(a) = cur {
+                ctx.tick()?;
                 let next = a.parent_node();
                 if matches_test(&a, test, Axis::Ancestor, namespaces) {
                     out.push(a);
@@ -256,6 +277,7 @@ fn select_axis_nodes<'a, 'i>(
         Axis::AncestorOrSelf => {
             let mut cur = Some(node);
             while let Some(a) = cur {
+                ctx.tick()?;
                 let next = a.parent_node();
                 if matches_test(&a, test, Axis::AncestorOrSelf, namespaces) {
                     out.push(a);
@@ -266,6 +288,7 @@ fn select_axis_nodes<'a, 'i>(
         Axis::FollowingSibling => match &node {
             XNode::Node(n) => {
                 for sib in n.next_siblings().skip(1) {
+                    ctx.tick()?;
                     push_if_match(sib, &mut out);
                 }
             }
@@ -274,6 +297,7 @@ fn select_axis_nodes<'a, 'i>(
                     let sibs = &doc.nodes[parent_idx].children;
                     if let Some(pos) = sibs.iter().position(|&c| c == *idx) {
                         for &sib in &sibs[pos + 1..] {
+                            ctx.tick()?;
                             push_owned_if_match(doc, sib, &mut out);
                         }
                     }
@@ -285,6 +309,7 @@ fn select_axis_nodes<'a, 'i>(
             XNode::Node(n) => {
                 // Reverse axis: keep closest-first order so positional predicates evaluate per XPath 1.0.
                 for sib in n.prev_siblings().skip(1) {
+                    ctx.tick()?;
                     push_if_match(sib, &mut out);
                 }
             }
@@ -293,6 +318,7 @@ fn select_axis_nodes<'a, 'i>(
                     let sibs = &doc.nodes[parent_idx].children;
                     if let Some(pos) = sibs.iter().position(|&c| c == *idx) {
                         for &sib in sibs[..pos].iter().rev() {
+                            ctx.tick()?;
                             push_owned_if_match(doc, sib, &mut out);
                         }
                     }
@@ -305,6 +331,7 @@ fn select_axis_nodes<'a, 'i>(
                 let anchor = match &node {
                     XNode::Attr { owner, .. } => {
                         for d in owner.descendants().skip(1) {
+                            ctx.tick()?;
                             push_if_match(d, &mut out);
                         }
                         *owner
@@ -315,6 +342,7 @@ fn select_axis_nodes<'a, 'i>(
                 for a in anchor.ancestors() {
                     for sib in a.next_siblings().skip(1) {
                         for d in sib.descendants() {
+                            ctx.tick()?;
                             push_if_match(d, &mut out);
                         }
                     }
@@ -328,6 +356,7 @@ fn select_axis_nodes<'a, 'i>(
                     let mut desc = Vec::new();
                     doc.collect_descendants(*idx, false, &mut desc);
                     for d in desc {
+                        ctx.tick()?;
                         push_owned_if_match(doc, d, &mut out);
                     }
                 }
@@ -339,6 +368,7 @@ fn select_axis_nodes<'a, 'i>(
                             let mut desc = Vec::new();
                             doc.collect_descendants(sib, true, &mut desc);
                             for d in desc {
+                                ctx.tick()?;
                                 push_owned_if_match(doc, d, &mut out);
                             }
                         }
@@ -359,6 +389,7 @@ fn select_axis_nodes<'a, 'i>(
                     for sib in a.prev_siblings().skip(1) {
                         let desc: Vec<_> = sib.descendants().collect();
                         for d in desc.into_iter().rev() {
+                            ctx.tick()?;
                             push_if_match(d, &mut out);
                         }
                     }
@@ -376,6 +407,7 @@ fn select_axis_nodes<'a, 'i>(
                             let mut desc = Vec::new();
                             doc.collect_descendants_rev(sib, &mut desc);
                             for d in desc {
+                                ctx.tick()?;
                                 push_owned_if_match(doc, d, &mut out);
                             }
                         }
@@ -385,7 +417,7 @@ fn select_axis_nodes<'a, 'i>(
             }
         },
     }
-    out
+    Ok(out)
 }
 
 pub(super) fn matches_test(
@@ -476,81 +508,125 @@ pub(super) fn sort_dedup(nodes: &mut Vec<XNode<'_, '_>>) {
 }
 
 fn eval_binary<'a, 'i, 'e>(
-    op: BinOp,
-    left: &Expr,
-    right: &Expr,
+    expr: &Expr,
     ctx: &mut EvalContext<'a, 'i, 'e>,
 ) -> Result<XVal<'a, 'i>, GovXmlError> {
-    match op {
-        BinOp::Or => {
-            let l = eval_expr(left, ctx)?.to_xpath_bool();
-            if l {
-                return Ok(XVal::Bool(true));
-            }
-            Ok(XVal::Bool(eval_expr(right, ctx)?.to_xpath_bool()))
-        }
-        BinOp::And => {
-            let l = eval_expr(left, ctx)?.to_xpath_bool();
-            if !l {
-                return Ok(XVal::Bool(false));
-            }
-            Ok(XVal::Bool(eval_expr(right, ctx)?.to_xpath_bool()))
-        }
-        BinOp::Eq | BinOp::Neq | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-            let l = eval_expr(left, ctx)?;
-            let r = eval_expr(right, ctx)?;
-            Ok(XVal::Bool(compare_values(op, &l, &r)))
-        }
-        BinOp::Add => Ok(XVal::Number(
-            eval_expr(left, ctx)?.to_xpath_number() + eval_expr(right, ctx)?.to_xpath_number(),
-        )),
-        BinOp::Sub => Ok(XVal::Number(
-            eval_expr(left, ctx)?.to_xpath_number() - eval_expr(right, ctx)?.to_xpath_number(),
-        )),
-        BinOp::Mul => Ok(XVal::Number(
-            eval_expr(left, ctx)?.to_xpath_number() * eval_expr(right, ctx)?.to_xpath_number(),
-        )),
-        BinOp::Div => Ok(XVal::Number(
-            eval_expr(left, ctx)?.to_xpath_number() / eval_expr(right, ctx)?.to_xpath_number(),
-        )),
-        BinOp::Mod => Ok(XVal::Number(
-            eval_expr(left, ctx)?.to_xpath_number() % eval_expr(right, ctx)?.to_xpath_number(),
-        )),
+    // Flatten left-associative chains of binary expressions iteratively so
+    // deeply chained `a + b + c + ...` or `a or b or c ...` evaluates in O(1) stack.
+    let mut chain: Vec<(BinOp, &Expr)> = Vec::new();
+    let mut cur = expr;
+    while let Expr::Binary { op, left, right } = cur {
+        chain.push((*op, right.as_ref()));
+        cur = left.as_ref();
     }
+
+    let mut acc = eval_expr(cur, ctx)?;
+    for (op, right) in chain.into_iter().rev() {
+        ctx.tick()?;
+        acc = match op {
+            BinOp::Or => {
+                if acc.to_xpath_bool() {
+                    XVal::Bool(true)
+                } else {
+                    XVal::Bool(eval_expr(right, ctx)?.to_xpath_bool())
+                }
+            }
+            BinOp::And => {
+                if !acc.to_xpath_bool() {
+                    XVal::Bool(false)
+                } else {
+                    XVal::Bool(eval_expr(right, ctx)?.to_xpath_bool())
+                }
+            }
+            BinOp::Eq | BinOp::Neq | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let r = eval_expr(right, ctx)?;
+                XVal::Bool(compare_values(op, &acc, &r, ctx)?)
+            }
+            BinOp::Add => {
+                XVal::Number(acc.to_xpath_number() + eval_expr(right, ctx)?.to_xpath_number())
+            }
+            BinOp::Sub => {
+                XVal::Number(acc.to_xpath_number() - eval_expr(right, ctx)?.to_xpath_number())
+            }
+            BinOp::Mul => {
+                XVal::Number(acc.to_xpath_number() * eval_expr(right, ctx)?.to_xpath_number())
+            }
+            BinOp::Div => {
+                XVal::Number(acc.to_xpath_number() / eval_expr(right, ctx)?.to_xpath_number())
+            }
+            BinOp::Mod => {
+                XVal::Number(acc.to_xpath_number() % eval_expr(right, ctx)?.to_xpath_number())
+            }
+        };
+    }
+    Ok(acc)
 }
 
-fn compare_values(op: BinOp, l: &XVal<'_, '_>, r: &XVal<'_, '_>) -> bool {
+fn compare_values<'a, 'i, 'e>(
+    op: BinOp,
+    l: &XVal<'a, 'i>,
+    r: &XVal<'a, 'i>,
+    ctx: &mut EvalContext<'a, 'i, 'e>,
+) -> Result<bool, GovXmlError> {
     match (l, r) {
-        (XVal::NodeSet(a), XVal::NodeSet(b)) => a.iter().any(|x| {
-            b.iter()
-                .any(|y| cmp_strings(op, &x.string_value(), &y.string_value()))
-        }),
+        (XVal::NodeSet(a), XVal::NodeSet(b)) => {
+            for x in a {
+                let xs = x.string_value();
+                for y in b {
+                    ctx.tick()?;
+                    if cmp_strings(op, &xs, &y.string_value()) {
+                        return Ok(true);
+                    }
+                }
+            }
+            Ok(false)
+        }
         (XVal::NodeSet(a), other) => match other {
-            XVal::Bool(b) => cmp_bools(op, !a.is_empty(), *b),
-            XVal::Number(n) => a
-                .iter()
-                .any(|x| cmp_nums(op, parse_xpath_number(&x.string_value()), *n)),
-            XVal::String(s) => a.iter().any(|x| cmp_strings(op, &x.string_value(), s)),
+            XVal::Bool(b) => Ok(cmp_bools(op, !a.is_empty(), *b)),
+            XVal::Number(n) => {
+                for x in a {
+                    ctx.tick()?;
+                    if cmp_nums(op, parse_xpath_number(&x.string_value()), *n) {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            XVal::String(s) => {
+                for x in a {
+                    ctx.tick()?;
+                    if cmp_strings(op, &x.string_value(), s) {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
             XVal::Rtf(nodes) => {
                 let s = nodes_plain_text(nodes);
-                a.iter().any(|x| cmp_strings(op, &x.string_value(), &s))
+                for x in a {
+                    ctx.tick()?;
+                    if cmp_strings(op, &x.string_value(), &s) {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
             }
             XVal::NodeSet(_) => unreachable!(),
         },
         (other, XVal::NodeSet(b)) => {
             let flipped = flip_op(op);
-            compare_values(flipped, &XVal::NodeSet(b.clone()), other)
+            compare_values(flipped, &XVal::NodeSet(b.clone()), other, ctx)
         }
         (XVal::Bool(_), _) | (_, XVal::Bool(_)) if matches!(op, BinOp::Eq | BinOp::Neq) => {
-            cmp_bools(op, l.to_xpath_bool(), r.to_xpath_bool())
+            Ok(cmp_bools(op, l.to_xpath_bool(), r.to_xpath_bool()))
         }
         (XVal::Number(_), _) | (_, XVal::Number(_)) => {
-            cmp_nums(op, l.to_xpath_number(), r.to_xpath_number())
+            Ok(cmp_nums(op, l.to_xpath_number(), r.to_xpath_number()))
         }
         _ if matches!(op, BinOp::Eq | BinOp::Neq) => {
-            cmp_strings(op, &l.to_xpath_string(), &r.to_xpath_string())
+            Ok(cmp_strings(op, &l.to_xpath_string(), &r.to_xpath_string()))
         }
-        _ => cmp_nums(op, l.to_xpath_number(), r.to_xpath_number()),
+        _ => Ok(cmp_nums(op, l.to_xpath_number(), r.to_xpath_number())),
     }
 }
 
@@ -613,6 +689,7 @@ fn matches_step_chain<'a, 'i, 'e>(
     absolute: bool,
     ctx: &mut EvalContext<'a, 'i, 'e>,
 ) -> Result<bool, GovXmlError> {
+    ctx.tick()?;
     let last_idx = steps.len() - 1;
     let step = &steps[last_idx];
     if !matches_test(&node, &step.test, step.axis, ctx.namespaces) {
@@ -620,13 +697,9 @@ fn matches_step_chain<'a, 'i, 'e>(
     }
     if !step.predicates.is_empty() {
         let siblings = match &node {
-            XNode::Attr { owner, .. } => select_axis_nodes(
-                XNode::Node(*owner),
-                Axis::Attribute,
-                &step.test,
-                ctx.namespaces,
-                ctx.space_rules,
-            ),
+            XNode::Attr { owner, .. } => {
+                select_axis_nodes(XNode::Node(*owner), Axis::Attribute, &step.test, ctx)?
+            }
             XNode::OwnedAttr { doc, owner, .. } => select_axis_nodes(
                 XNode::Owned {
                     doc: Arc::clone(doc),
@@ -634,13 +707,10 @@ fn matches_step_chain<'a, 'i, 'e>(
                 },
                 Axis::Attribute,
                 &step.test,
-                ctx.namespaces,
-                ctx.space_rules,
-            ),
+                ctx,
+            )?,
             _ => match node.parent_node() {
-                Some(p) => {
-                    select_axis_nodes(p, Axis::Child, &step.test, ctx.namespaces, ctx.space_rules)
-                }
+                Some(p) => select_axis_nodes(p, Axis::Child, &step.test, ctx)?,
                 None => vec![node.clone()],
             },
         };

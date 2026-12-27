@@ -126,9 +126,13 @@ pub fn decode_xml_bytes_strict(data: &[u8]) -> Result<String, GovXmlError> {
         || data.starts_with(b"+/v9")
         || data.starts_with(b"+/v+")
         || data.starts_with(b"+/v/")
-        || data
-            .get(..data.len().min(64))
-            .is_some_and(|head| head.trim_ascii_start().starts_with(b"+ADw-"))
+        || data.get(..data.len().min(64)).is_some_and(|head| {
+            let trimmed = head.trim_ascii_start();
+            trimmed.starts_with(b"+ADw")
+                || trimmed.starts_with(b"+ADx")
+                || trimmed.starts_with(b"+ADy")
+                || trimmed.starts_with(b"+ADz")
+        })
     {
         return Err(GovXmlError::Encoding(
             "unsafe UTF-7 XML encoding rejected".into(),

@@ -6,8 +6,8 @@ Security fixes are maintained on the latest minor release series of `sorane-xml`
 
 | Release Series | Supported |
 | --- | --- |
-| Latest `v0.13.x` / `v0.12.x` | Yes |
-| Older minor releases | Best-effort advisories; upgrade to latest |
+| Latest `v1.0.x` | Yes |
+| Pre-1.0 releases (`v0.x`) | Best-effort advisories; upgrade to `v1.0.x` |
 
 ## Reporting a Vulnerability
 
@@ -32,7 +32,7 @@ Please **do not** report security vulnerabilities through public GitHub issues o
 - **Memory safety**: `#![forbid(unsafe_code)]` across `sorane-xml`.
 - **Zero-upload offline processing**: The standalone `viewer.html` enforces `connect-src 'none'` and performs all XSLT rendering, cryptographic verification, static security auditing, and CDR reconstruction locally inside an isolated Web Worker.
 - **Strict-CSP hosted deployment**: `assemble.mjs --strict-csp` outputs an externalized bundle with zero `'unsafe-inline'`, `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self'`, SHA-384 Subresource Integrity (`integrity`), and `SHA256SUMS.txt`. Any optional portal revocation proxy (`data-revocation-proxy`) is strictly same-origin and opt-in.
-- **Parser & archive hardening**: DTD / XXE / XInclude / external entity rejection, bounded XML depth (128), bounded XML signature verification input (16 MiB) and C14N output (32 MiB), ZIP bomb / Zip Slip / nested-ZIP depth guards, and XSLT step/recursion/output limits.
+- **Parser & archive hardening**: DTD / XXE / XInclude / external entity rejection, bounded XML depth (128), bounded XML signature verification input (16 MiB) and C14N output (32 MiB per reference / 64 MiB cumulative), ZIP bomb / Zip Slip / nested-ZIP depth guards, and XPath AST / XSLT step, recursion, working-memory, and output limits.
 - **Iframe sandboxing**: Rendered XSLT / official form HTML executes inside a sandboxed iframe (`default-src 'none'`, no scripts, rewritten in-package links).
 - **Cryptographic & PKI separation**: Document integrity (`SignatureValue` / reference digests) is strictly separated from PKI certificate-path trust (`SignerTrust`) and revocation evidence (explicit CRLs/OCSP and cryptographically authenticated embedded XAdES/PAdES LTV artifacts).
 - **Supply-chain transparency**: Release workflows publish pinned GitHub Actions SHAs, reproducible path-remapped binaries checked for leaked host paths, `SHA256SUMS.txt`, npm provenance attestations, and CycloneDX 1.6 SBOMs (`scripts/generate-sbom.mjs`).

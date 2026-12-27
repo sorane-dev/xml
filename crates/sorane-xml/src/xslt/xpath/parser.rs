@@ -5,11 +5,15 @@ use super::{Axis, BinOp, Expr, NodeTest, PatternBranch, Step};
 use crate::error::GovXmlError;
 
 const MAX_XPATH_DEPTH: usize = 64;
+const MAX_XPATH_CHAIN: usize = 128;
+const MAX_XPATH_AST_DEPTH: usize = 192;
+const MAX_XPATH_NODES: usize = 1024;
 
 struct Parser {
     toks: Vec<Tok>,
     pos: usize,
     depth: usize,
+    nodes: usize,
 }
 
 impl Parser {
@@ -25,6 +29,26 @@ impl Parser {
 
     fn leave(&mut self) {
         self.depth = self.depth.saturating_sub(1);
+    }
+
+    fn bump_node(&mut self) -> Result<(), GovXmlError> {
+        self.nodes += 1;
+        if self.nodes > MAX_XPATH_NODES {
+            return Err(GovXmlError::Xslt(format!(
+                "XPath AST node limit exceeded ({MAX_XPATH_NODES})"
+            )));
+        }
+        Ok(())
+    }
+
+    fn bump_chain(&mut self, chain_len: &mut usize) -> Result<(), GovXmlError> {
+        *chain_len += 1;
+        if *chain_len > MAX_XPATH_CHAIN || self.depth + *chain_len > MAX_XPATH_AST_DEPTH {
+            return Err(GovXmlError::Xslt(format!(
+                "XPath operator chain depth exceeded ({MAX_XPATH_CHAIN})"
+            )));
+        }
+        self.bump_node()
     }
 
     fn peek(&self) -> Option<&Tok> {
@@ -67,8 +91,10 @@ impl Parser {
         self.enter()?;
         let res = (|| {
             let mut left = self.parse_and()?;
+            let mut chain_len = 0usize;
             while matches!(self.peek(), Some(Tok::Name(n)) if n == "or") {
                 self.pos += 1;
+                self.bump_chain(&mut chain_len)?;
                 let right = self.parse_and()?;
                 left = Expr::Binary {
                     op: BinOp::Or,
@@ -84,8 +110,10 @@ impl Parser {
 
     fn parse_and(&mut self) -> Result<Expr, GovXmlError> {
         let mut left = self.parse_eq()?;
+        let mut chain_len = 0usize;
         while matches!(self.peek(), Some(Tok::Name(n)) if n == "and") {
             self.pos += 1;
+            self.bump_chain(&mut chain_len)?;
             let right = self.parse_eq()?;
             left = Expr::Binary {
                 op: BinOp::And,
@@ -98,6 +126,7 @@ impl Parser {
 
     fn parse_eq(&mut self) -> Result<Expr, GovXmlError> {
         let mut left = self.parse_rel()?;
+        let mut chain_len = 0usize;
         loop {
             let op = match self.peek() {
                 Some(Tok::Eq) => BinOp::Eq,
@@ -105,6 +134,7 @@ impl Parser {
                 _ => break,
             };
             self.pos += 1;
+            self.bump_chain(&mut chain_len)?;
             let right = self.parse_rel()?;
             left = Expr::Binary {
                 op,
@@ -117,6 +147,7 @@ impl Parser {
 
     fn parse_rel(&mut self) -> Result<Expr, GovXmlError> {
         let mut left = self.parse_add()?;
+        let mut chain_len = 0usize;
         loop {
             let op = match self.peek() {
                 Some(Tok::Lt) => BinOp::Lt,
@@ -126,6 +157,7 @@ impl Parser {
                 _ => break,
             };
             self.pos += 1;
+            self.bump_chain(&mut chain_len)?;
             let right = self.parse_add()?;
             left = Expr::Binary {
                 op,
@@ -138,6 +170,7 @@ impl Parser {
 
     fn parse_add(&mut self) -> Result<Expr, GovXmlError> {
         let mut left = self.parse_mul()?;
+        let mut chain_len = 0usize;
         loop {
             let op = match self.peek() {
                 Some(Tok::Plus) => BinOp::Add,
@@ -145,6 +178,7 @@ impl Parser {
                 _ => break,
             };
             self.pos += 1;
+            self.bump_chain(&mut chain_len)?;
             let right = self.parse_mul()?;
             left = Expr::Binary {
                 op,
@@ -157,6 +191,7 @@ impl Parser {
 
     fn parse_mul(&mut self) -> Result<Expr, GovXmlError> {
         let mut left = self.parse_unary()?;
+        let mut chain_len = 0usize;
         loop {
             let op = match self.peek() {
                 Some(Tok::Star) => BinOp::Mul,
@@ -165,6 +200,7 @@ impl Parser {
                 _ => break,
             };
             self.pos += 1;
+            self.bump_chain(&mut chain_len)?;
             let right = self.parse_unary()?;
             left = Expr::Binary {
                 op,
@@ -178,6 +214,7 @@ impl Parser {
     fn parse_unary(&mut self) -> Result<Expr, GovXmlError> {
         if self.eat(&Tok::Minus) {
             self.enter()?;
+            self.bump_node()?;
             let inner = self.parse_unary();
             self.leave();
             return Ok(Expr::Neg(Box::new(inner?)));
@@ -187,7 +224,9 @@ impl Parser {
 
     fn parse_union(&mut self) -> Result<Expr, GovXmlError> {
         let mut left = self.parse_path_expr()?;
+        let mut chain_len = 0usize;
         while self.eat(&Tok::Pipe) {
+            self.bump_chain(&mut chain_len)?;
             let right = self.parse_path_expr()?;
             left = Expr::Union(Box::new(left), Box::new(right));
         }
@@ -268,6 +307,7 @@ impl Parser {
     }
 
     fn parse_primary(&mut self) -> Result<Expr, GovXmlError> {
+        self.bump_node()?;
         match self.next() {
             Some(Tok::Literal(s)) => Ok(Expr::Literal(s)),
             Some(Tok::Number(n)) => Ok(Expr::Number(n)),
@@ -316,6 +356,7 @@ impl Parser {
                 continue;
             }
             if self.eat(&Tok::DoubleSlash) {
+                self.bump_node()?;
                 steps.push(Step {
                     axis: Axis::DescendantOrSelf,
                     test: NodeTest::Node,
@@ -329,6 +370,7 @@ impl Parser {
     }
 
     fn parse_step(&mut self) -> Result<Step, GovXmlError> {
+        self.bump_node()?;
         match self.peek() {
             Some(Tok::Dot) => {
                 self.pos += 1;
@@ -456,6 +498,7 @@ pub fn parse_expr(input: &str) -> Result<Expr, GovXmlError> {
         toks,
         pos: 0,
         depth: 0,
+        nodes: 0,
     };
     let expr = parser.parse_or()?;
     if parser.pos < parser.toks.len() {
@@ -476,23 +519,25 @@ pub fn parse_pattern(input: &str) -> Result<Vec<PatternBranch>, GovXmlError> {
 }
 
 fn flatten_pattern(expr: Expr, out: &mut Vec<PatternBranch>) -> Result<(), GovXmlError> {
-    match expr {
-        Expr::Union(l, r) => {
-            flatten_pattern(*l, out)?;
-            flatten_pattern(*r, out)?;
-            Ok(())
+    let mut stack = vec![expr];
+    while let Some(cur) = stack.pop() {
+        match cur {
+            Expr::Union(l, r) => {
+                stack.push(*r);
+                stack.push(*l);
+            }
+            Expr::Path { absolute, steps } => {
+                let priority = default_pattern_priority(absolute, &steps);
+                out.push(PatternBranch {
+                    absolute,
+                    steps,
+                    priority,
+                });
+            }
+            _ => return Err(GovXmlError::Xslt("unsupported XSLT match pattern".into())),
         }
-        Expr::Path { absolute, steps } => {
-            let priority = default_pattern_priority(absolute, &steps);
-            out.push(PatternBranch {
-                absolute,
-                steps,
-                priority,
-            });
-            Ok(())
-        }
-        _ => Err(GovXmlError::Xslt("unsupported XSLT match pattern".into())),
     }
+    Ok(())
 }
 
 fn default_pattern_priority(absolute: bool, steps: &[Step]) -> f64 {

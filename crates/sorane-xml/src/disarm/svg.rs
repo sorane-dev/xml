@@ -2,7 +2,7 @@
 
 //! Strict allowlist SVG Content Disarm and Reconstruction (CDR).
 
-use std::fmt::Write as _;
+use std::{collections::BTreeSet, fmt::Write as _};
 
 use roxmltree::{Node, NodeType};
 
@@ -190,14 +190,37 @@ fn is_safe_svg_uri(tag_lower: &str, raw: &str) -> bool {
     false
 }
 
-/// Strip CSS `/* ... */` comments and decode CSS backslash escapes (`\HHHHHH` or `\x`)
-/// before inspecting CSS for active/external payloads.
+/// Strip CSS `/* ... */` comments (outside quoted strings) and decode CSS backslash escapes
+/// (`\HHHHHH` or `\x`) before inspecting CSS for active/external payloads.
 fn normalize_css_for_inspection(css: &str) -> String {
     let mut no_comments = String::with_capacity(css.len());
     let bytes = css.as_bytes();
     let mut i = 0;
+    let mut in_quote: Option<u8> = None;
     while i < bytes.len() {
-        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+        if let Some(q) = in_quote {
+            let b = bytes[i];
+            if b == b'\\' && i + 1 < bytes.len() {
+                no_comments.push('\\');
+                i += 1;
+                let ch = css[i..].chars().next().unwrap();
+                no_comments.push(ch);
+                i += ch.len_utf8();
+            } else {
+                let ch = css[i..].chars().next().unwrap();
+                no_comments.push(ch);
+                i += ch.len_utf8();
+                if b == q || matches!(b, b'\n' | b'\r' | 0x0C) {
+                    in_quote = None;
+                }
+            }
+            continue;
+        }
+        if matches!(bytes[i], b'"' | b'\'') {
+            in_quote = Some(bytes[i]);
+            no_comments.push(bytes[i] as char);
+            i += 1;
+        } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
             i += 2;
             while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
                 i += 1;
@@ -269,10 +292,14 @@ pub(super) fn sanitize_svg_css(css: &str) -> String {
         || compact.contains("cross-fade(")
         || compact.contains("src(")
         || compact.contains("data:")
+        || compact.contains("blob:")
         || compact.contains("http://")
         || compact.contains("https://")
-        || compact.contains("file://")
+        || compact.contains("file:")
         || compact.contains("ftp://")
+        || compact.contains("ws://")
+        || compact.contains("wss://")
+        || compact.contains("netdoc:")
         || compact.contains("url(//")
         || has_non_fragment_css_url(&compact)
     {
@@ -333,7 +360,7 @@ pub(super) fn reconstruct_svg_node(
                 out.push_str(r#" xmlns="http://www.w3.org/2000/svg""#);
             }
 
-            let mut emitted_href = false;
+            let mut emitted_attrs: BTreeSet<String> = BTreeSet::new();
             for attr in node.attributes() {
                 let aname = attr.name();
                 let alower = aname.to_ascii_lowercase();
@@ -356,6 +383,18 @@ pub(super) fn reconstruct_svg_node(
                     });
                     continue;
                 }
+                if let Some(ans) = attr.namespace()
+                    && ans != XML_NS
+                    && ans != XLINK_NS
+                {
+                    actions.push(DisarmAction {
+                        kind: DisarmActionKind::Stripped,
+                        rule_id: "CDR-SVG-ATTR".into(),
+                        location: Some(local.to_owned()),
+                        detail: format!("stripped foreign-namespace SVG attribute @{aname}"),
+                    });
+                    continue;
+                }
                 if matches!(alower.as_str(), "href" | "src" | "action" | "formaction")
                     || (attr.namespace() == Some(XLINK_NS) && alower == "href")
                 {
@@ -368,10 +407,18 @@ pub(super) fn reconstruct_svg_node(
                         });
                         continue;
                     }
-                    if !emitted_href {
+                    if emitted_attrs.insert("href".to_owned()) {
                         let _ = write!(out, r#" href="{}""#, escape_xml(aval));
-                        emitted_href = true;
                     }
+                    continue;
+                }
+                if attr.namespace() == Some(XLINK_NS) {
+                    actions.push(DisarmAction {
+                        kind: DisarmActionKind::Stripped,
+                        rule_id: "CDR-SVG-ATTR".into(),
+                        location: Some(local.to_owned()),
+                        detail: format!("stripped non-href xlink attribute @{aname}"),
+                    });
                     continue;
                 }
                 if alower == "style" {
@@ -385,7 +432,9 @@ pub(super) fn reconstruct_svg_node(
                         });
                         continue;
                     }
-                    let _ = write!(out, r#" style="{}""#, escape_xml(&safe));
+                    if emitted_attrs.insert("style".to_owned()) {
+                        let _ = write!(out, r#" style="{}""#, escape_xml(&safe));
+                    }
                     continue;
                 }
                 if !is_allowed_svg_attr(&alower) {
@@ -417,7 +466,21 @@ pub(super) fn reconstruct_svg_node(
                     });
                     continue;
                 }
-                let _ = write!(out, r#" {aname}="{}""#, escape_xml(aval));
+                let emitted_name = if attr.namespace() == Some(XML_NS) {
+                    format!("xml:{aname}")
+                } else {
+                    aname.to_owned()
+                };
+                if !emitted_attrs.insert(emitted_name.clone()) {
+                    actions.push(DisarmAction {
+                        kind: DisarmActionKind::Stripped,
+                        rule_id: "CDR-SVG-ATTR".into(),
+                        location: Some(local.to_owned()),
+                        detail: format!("stripped duplicate SVG attribute @{emitted_name}"),
+                    });
+                    continue;
+                }
+                let _ = write!(out, r#" {emitted_name}="{}""#, escape_xml(aval));
             }
 
             if lower == "style" {

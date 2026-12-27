@@ -48,6 +48,7 @@ const ENVELOPED: &str = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
 /// Maximum size of the original XML input, before decoding.
 pub const MAX_XML_SIGNATURE_INPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_C14N_BYTES: usize = 32 * 1024 * 1024;
+const MAX_TOTAL_C14N_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SIGNATURES: usize = 16;
 const MAX_REFERENCES: usize = 64;
 const MAX_CERTIFICATES: usize = 8;
@@ -281,6 +282,7 @@ fn verify_xml_inner(
         })
         .flatten();
     let mut count = 0;
+    let mut c14n_budget = MAX_TOTAL_C14N_BYTES;
     signatures
         .into_iter()
         .map(|signature| {
@@ -290,6 +292,7 @@ fn verify_xml_inner(
                 signature,
                 &mut count,
                 reference_limit,
+                &mut c14n_budget,
                 policy,
                 &mut package_digest,
             )?;
@@ -357,12 +360,14 @@ impl IdTargets {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn verify_signature(
     doc: &Document<'_>,
     ids: &IdTargets,
     signature: NodeId,
     count: &mut usize,
     reference_limit: usize,
+    c14n_budget: &mut usize,
     policy: SignatureValidation<'_>,
     package_digest: &mut Option<&mut PackageDigest<'_>>,
 ) -> Result<XmlSignatureVerification, GovXmlError> {
@@ -407,9 +412,18 @@ fn verify_signature(
     }
     result.references = references
         .iter()
-        .map(|&reference| verify_reference(doc, ids, signature, reference, package_digest))
+        .map(|&reference| {
+            verify_reference(doc, ids, signature, reference, c14n_budget, package_digest)
+        })
         .collect();
-    match verify_signature_value(doc, signature, signed_info, *canonicalization, *method) {
+    match verify_signature_value(
+        doc,
+        signature,
+        signed_info,
+        *canonicalization,
+        *method,
+        c14n_budget,
+    ) {
         Ok(mut certificates) => {
             result.signature_value = SignatureCheck::Match;
             result.embedded_certificates =
@@ -531,6 +545,7 @@ fn verify_signature_value(
     signed_info: NodeId,
     canonicalization: NodeId,
     method: NodeId,
+    c14n_budget: &mut usize,
 ) -> Result<SignatureCertificates, SignatureCheck> {
     #[cfg(feature = "experimental-pqc")]
     if let Some(uri) = attr(doc, method, "Algorithm")
@@ -539,7 +554,14 @@ fn verify_signature_value(
         if child_elements(doc, method).next().is_some() {
             return Err(unsupported(format!("algorithm or parameters for {uri}")));
         }
-        return verify_pqc_signature_value(doc, signature, signed_info, canonicalization, pqc_oid);
+        return verify_pqc_signature_value(
+            doc,
+            signature,
+            signed_info,
+            canonicalization,
+            pqc_oid,
+            c14n_budget,
+        );
     }
 
     require_algorithm(doc, method, RSA_SHA256)?;
@@ -566,6 +588,7 @@ fn verify_signature_value(
         mode,
         &NodeSet::tree_with_comments(signed_info, doc),
         &prefixes,
+        c14n_budget,
     )?;
     let mut checked = false;
     let mut result = SignatureCertificates::default();
@@ -611,6 +634,7 @@ fn verify_pqc_signature_value(
     signed_info: NodeId,
     canonicalization: NodeId,
     pqc_oid: x509_cert::der::asn1::ObjectIdentifier,
+    c14n_budget: &mut usize,
 ) -> Result<SignatureCertificates, SignatureCheck> {
     use certval::PkiEnvironment;
     use x509_cert::{der::asn1::BitString, spki::AlgorithmIdentifierOwned};
@@ -640,6 +664,7 @@ fn verify_pqc_signature_value(
         mode,
         &NodeSet::tree_with_comments(signed_info, doc),
         &prefixes,
+        c14n_budget,
     )?;
     let alg_id = AlgorithmIdentifierOwned {
         oid: pqc_oid,
@@ -688,6 +713,7 @@ fn verify_reference(
     ids: &IdTargets,
     signature: NodeId,
     reference: NodeId,
+    c14n_budget: &mut usize,
     package_digest: &mut Option<&mut PackageDigest<'_>>,
 ) -> XmlReferenceCheck {
     let uri = attr(doc, reference, "URI");
@@ -707,6 +733,7 @@ fn verify_reference(
         reference,
         uri,
         &mut result,
+        c14n_budget,
         package_digest,
     ) {
         Ok(matches) => {
@@ -721,6 +748,7 @@ fn verify_reference(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reference_digest(
     doc: &Document<'_>,
     ids: &IdTargets,
@@ -728,6 +756,7 @@ fn reference_digest(
     reference: NodeId,
     uri: &str,
     report: &mut XmlReferenceCheck,
+    c14n_budget: &mut usize,
     package_digest: &mut Option<&mut PackageDigest<'_>>,
 ) -> Result<bool, SignatureCheck> {
     let (transforms, expected) = reference_fields(doc, reference)?;
@@ -794,7 +823,7 @@ fn reference_digest(
     }
     report.target = Some(coverage);
 
-    Ok(canonical_digest(doc, mode, &nodes, &prefixes)? == expected)
+    Ok(canonical_digest(doc, mode, &nodes, &prefixes, c14n_budget)? == expected)
 }
 
 fn reference_fields(
@@ -912,26 +941,38 @@ fn canonical_digest(
     mode: C14nMode,
     nodes: &NodeSet,
     prefixes: &[String],
+    c14n_budget: &mut usize,
 ) -> Result<[u8; 32], SignatureCheck> {
-    let mut sink = DigestSink::default();
+    let limit = (*c14n_budget).min(MAX_C14N_BYTES);
+    if limit == 0 {
+        return Err(unavailable(
+            "cumulative canonicalized XML exceeds the size limit",
+        ));
+    }
+    let mut sink = DigestSink {
+        digest: Sha256::new(),
+        bytes: 0,
+        limit,
+    };
     canonicalize_doc_to(doc, mode, Some(nodes), prefixes, &mut sink)
         .map_err(|error| unavailable(format!("canonicalization failed: {error}")))?;
-    if sink.bytes > MAX_C14N_BYTES {
+    *c14n_budget = c14n_budget.saturating_sub(sink.bytes);
+    if sink.bytes > limit {
         return Err(unavailable("canonicalized XML exceeds the size limit"));
     }
     Ok(sink.digest.finalize().into())
 }
 
-#[derive(Default)]
 struct DigestSink {
     digest: Sha256,
     bytes: usize,
+    limit: usize,
 }
 
 impl C14nSink for DigestSink {
     fn write(&mut self, bytes: &[u8]) {
         self.bytes = self.bytes.saturating_add(bytes.len());
-        if self.bytes <= MAX_C14N_BYTES {
+        if self.bytes <= self.limit {
             self.digest.update(bytes);
         }
     }
@@ -943,28 +984,40 @@ fn canonical_bytes(
     mode: C14nMode,
     nodes: &NodeSet,
     prefixes: &[String],
+    c14n_budget: &mut usize,
 ) -> Result<Vec<u8>, SignatureCheck> {
-    let mut sink = BoundedBufferSink::default();
+    let limit = (*c14n_budget).min(MAX_C14N_BYTES);
+    if limit == 0 {
+        return Err(unavailable(
+            "cumulative canonicalized XML exceeds the size limit",
+        ));
+    }
+    let mut sink = BoundedBufferSink {
+        buf: Vec::new(),
+        bytes: 0,
+        limit,
+    };
     canonicalize_doc_to(doc, mode, Some(nodes), prefixes, &mut sink)
         .map_err(|error| unavailable(format!("canonicalization failed: {error}")))?;
-    if sink.bytes > MAX_C14N_BYTES {
+    *c14n_budget = c14n_budget.saturating_sub(sink.bytes);
+    if sink.bytes > limit {
         return Err(unavailable("canonicalized XML exceeds the size limit"));
     }
     Ok(sink.buf)
 }
 
 #[cfg(feature = "experimental-pqc")]
-#[derive(Default)]
 struct BoundedBufferSink {
     buf: Vec<u8>,
     bytes: usize,
+    limit: usize,
 }
 
 #[cfg(feature = "experimental-pqc")]
 impl C14nSink for BoundedBufferSink {
     fn write(&mut self, bytes: &[u8]) {
         self.bytes = self.bytes.saturating_add(bytes.len());
-        if self.bytes <= MAX_C14N_BYTES {
+        if self.bytes <= self.limit {
             self.buf.extend_from_slice(bytes);
         }
     }

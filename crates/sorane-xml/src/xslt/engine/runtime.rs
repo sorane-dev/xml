@@ -18,8 +18,8 @@ use crate::{
         ResourceResolver, XsltOptions,
         serialize::{OutNode, nodes_plain_text},
         xpath::{
-            EvalContext, Expr, OwnedDoc, OwnedNodeKind, PatternBranch, SpaceRule, XNode, XVal,
-            eval_expr, matches_pattern_branch, node_string_value, should_strip_whitespace_text,
+            EvalContext, Expr, OwnedDoc, OwnedNodeKind, PatternBranch, XNode, XVal, eval_expr,
+            matches_pattern_branch, node_string_value, should_strip_whitespace_text,
         },
     },
 };
@@ -31,6 +31,8 @@ pub(super) struct Runtime<'a, 'i, 's, 'r> {
     pub(super) sheet: &'s CompiledStylesheet,
     pub(super) options: &'s XsltOptions,
     pub(super) steps: usize,
+    pub(super) work_bytes: usize,
+    pub(super) max_work_bytes: usize,
     pub(super) next_owned_doc_id: u64,
     pub(super) loaded_docs: BTreeMap<String, Arc<OwnedDoc>>,
     pub(super) keys: BTreeMap<(String, String), Vec<XNode<'a, 'i>>>,
@@ -81,10 +83,13 @@ pub(super) fn build_keys<'a, 'i>(
                 max_steps,
                 max_string_bytes: crate::xml_util::DEFAULT_MAX_XML_BYTES,
             };
-            let matched = key_def
-                .match_branches
-                .iter()
-                .any(|b| matches_pattern_branch(xn.clone(), b, &mut ctx).unwrap_or(false));
+            let mut matched = false;
+            for b in &key_def.match_branches {
+                if matches_pattern_branch(xn.clone(), b, &mut ctx)? {
+                    matched = true;
+                    break;
+                }
+            }
             if matched {
                 let val = eval_expr(&key_def.use_expr, &mut ctx)?;
                 match val {
@@ -117,6 +122,47 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                 "XSLT step limit exceeded ({})",
                 self.options.max_steps
             )));
+        }
+        Ok(())
+    }
+
+    fn charge_bytes(&mut self, bytes: usize) -> Result<(), GovXmlError> {
+        self.work_bytes = self.work_bytes.saturating_add(bytes);
+        if self.work_bytes > self.max_work_bytes {
+            return Err(GovXmlError::SizeLimit(format!(
+                "XSLT working memory limit exceeded ({} bytes)",
+                self.max_work_bytes
+            )));
+        }
+        Ok(())
+    }
+
+    fn charge_out_nodes(&mut self, nodes: &[OutNode]) -> Result<(), GovXmlError> {
+        let mut stack: Vec<&OutNode> = nodes.iter().collect();
+        while let Some(node) = stack.pop() {
+            self.tick()?;
+            match node {
+                OutNode::Text { text, .. } => self.charge_bytes(text.len().max(1))?,
+                OutNode::Comment(text) => self.charge_bytes(text.len().saturating_add(7))?,
+                OutNode::ProcessingInstruction { target, data } => {
+                    self.charge_bytes(target.len().saturating_add(data.len()).saturating_add(5))?;
+                }
+                OutNode::Element {
+                    tag,
+                    attrs,
+                    children,
+                } => {
+                    let mut cost = tag.len().saturating_mul(2).saturating_add(5);
+                    for (k, v) in attrs {
+                        cost = cost
+                            .saturating_add(k.len())
+                            .saturating_add(v.len())
+                            .saturating_add(4);
+                    }
+                    self.charge_bytes(cost)?;
+                    stack.extend(children.iter());
+                }
+            }
         }
         Ok(())
     }
@@ -344,14 +390,18 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
         // XSLT 1.0 built-in template rules
         match &node {
             XNode::Attr { .. } | XNode::OwnedAttr { .. } => {
+                let text = node.string_value();
+                self.charge_bytes(text.len())?;
                 out.push(OutNode::Text {
-                    text: node.string_value(),
+                    text,
                     disable_escaping: false,
                 });
             }
             XNode::Node(n) if n.is_text() => {
+                let text = n.text().unwrap_or("").to_owned();
+                self.charge_bytes(text.len())?;
                 out.push(OutNode::Text {
-                    text: n.text().unwrap_or("").to_owned(),
+                    text,
                     disable_escaping: false,
                 });
             }
@@ -380,6 +430,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
             }
             XNode::Owned { doc, idx } => match &doc.nodes[*idx].kind {
                 OwnedNodeKind::Text(t) => {
+                    self.charge_bytes(t.len())?;
                     out.push(OutNode::Text {
                         text: t.clone(),
                         disable_escaping: false,
@@ -605,10 +656,13 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                 Instr::Text {
                     text,
                     disable_escaping,
-                } => out.push(OutNode::Text {
-                    text: text.clone(),
-                    disable_escaping: *disable_escaping,
-                }),
+                } => {
+                    self.charge_bytes(text.len())?;
+                    out.push(OutNode::Text {
+                        text: text.clone(),
+                        disable_escaping: *disable_escaping,
+                    });
+                }
                 Instr::ValueOf {
                     select,
                     disable_escaping,
@@ -623,8 +677,10 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                         &local_vars,
                         namespaces,
                     )?;
+                    let text = v.to_xpath_string();
+                    self.charge_bytes(text.len())?;
                     out.push(OutNode::Text {
-                        text: v.to_xpath_string(),
+                        text,
                         disable_escaping: *disable_escaping,
                     });
                 }
@@ -634,6 +690,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                     attrs,
                     children,
                 } => {
+                    self.charge_bytes(tag.len().saturating_mul(2).saturating_add(5))?;
                     let mut rendered_attrs = Vec::with_capacity(attrs.len());
                     if !use_attribute_sets.is_empty() {
                         let mut seen = BTreeSet::new();
@@ -658,6 +715,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                             last,
                             &local_vars,
                         )?;
+                        self.charge_bytes(k.len().saturating_add(val.len()).saturating_add(4))?;
                         upsert_attr(&mut rendered_attrs, k.clone(), val);
                     }
                     let mut rendered_children = Vec::new();
@@ -691,6 +749,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                         last,
                         &local_vars,
                     )?;
+                    self.charge_bytes(tag.len().saturating_mul(2).saturating_add(5))?;
                     let mut rendered_attrs = Vec::new();
                     if !use_attribute_sets.is_empty() {
                         let mut seen = BTreeSet::new();
@@ -747,6 +806,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                         depth + 1,
                     )?;
                     let val = nodes_plain_text(&temp);
+                    self.charge_bytes(attr_name.len().saturating_add(val.len()).saturating_add(4))?;
                     upsert_attr(elem_attrs, attr_name, val);
                 }
                 Instr::Comment { body } => {
@@ -763,7 +823,9 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                         &mut dummy,
                         depth + 1,
                     )?;
-                    out.push(OutNode::Comment(nodes_plain_text(&temp)));
+                    let text = nodes_plain_text(&temp);
+                    self.charge_bytes(text.len().saturating_add(7))?;
+                    out.push(OutNode::Comment(text));
                 }
                 Instr::ProcessingInstruction { name, body } => {
                     let target = self
@@ -791,6 +853,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                         depth + 1,
                     )?;
                     let data = nodes_plain_text(&temp).trim_start().to_owned();
+                    self.charge_bytes(target.len().saturating_add(data.len()).saturating_add(5))?;
                     out.push(OutNode::ProcessingInstruction { target, data });
                 }
                 Instr::Message { terminate, body } => {
@@ -1227,14 +1290,21 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                     )? {
                         XVal::NodeSet(ns) => {
                             for item in ns {
-                                copy_xnode(item, &self.sheet.space_rules, out, elem_attrs);
+                                self.copy_xnode(item, out, elem_attrs, depth + 1)?;
                             }
                         }
-                        XVal::Rtf(nodes) => out.extend(nodes),
-                        other => out.push(OutNode::Text {
-                            text: other.to_xpath_string(),
-                            disable_escaping: false,
-                        }),
+                        XVal::Rtf(nodes) => {
+                            self.charge_out_nodes(&nodes)?;
+                            out.extend(nodes);
+                        }
+                        other => {
+                            let text = other.to_xpath_string();
+                            self.charge_bytes(text.len())?;
+                            out.push(OutNode::Text {
+                                text,
+                                disable_escaping: false,
+                            });
+                        }
                     }
                 }
                 Instr::Number {
@@ -1269,7 +1339,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                             from.as_deref(),
                             *level,
                             namespaces,
-                        )
+                        )?
                     };
                     if !nums.is_empty() {
                         let fmt_str = self.eval_avt(
@@ -1280,8 +1350,10 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                             last,
                             &local_vars,
                         )?;
+                        let text = format_xslt_number(&nums, &fmt_str);
+                        self.charge_bytes(text.len())?;
                         out.push(OutNode::Text {
-                            text: format_xslt_number(&nums, &fmt_str),
+                            text,
                             disable_escaping: false,
                         });
                     }
@@ -1355,7 +1427,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
         n: Node<'a, 'i>,
         branches: &[PatternBranch],
         namespaces: &BTreeMap<String, String>,
-    ) -> bool {
+    ) -> Result<bool, GovXmlError> {
         let empty_vars = BTreeMap::new();
         let xn = XNode::Node(n);
         let mut ctx = EvalContext {
@@ -1378,9 +1450,12 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
             max_steps: self.options.max_steps,
             max_string_bytes: self.options.max_output_bytes,
         };
-        branches
-            .iter()
-            .any(|b| matches_pattern_branch(xn.clone(), b, &mut ctx).unwrap_or(false))
+        for b in branches {
+            if matches_pattern_branch(xn.clone(), b, &mut ctx)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn count_preceding_siblings(
@@ -1389,16 +1464,17 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
         count: Option<&[PatternBranch]>,
         from: Option<&[PatternBranch]>,
         namespaces: &BTreeMap<String, String>,
-    ) -> usize {
+    ) -> Result<usize, GovXmlError> {
         let mut n = 1usize;
         for sib in target.prev_siblings().skip(1) {
+            self.tick()?;
             if let Some(fb) = from
-                && self.node_matches_patterns(sib, fb, namespaces)
+                && self.node_matches_patterns(sib, fb, namespaces)?
             {
                 break;
             }
             let hit = if let Some(cb) = count {
-                self.node_matches_patterns(sib, cb, namespaces)
+                self.node_matches_patterns(sib, cb, namespaces)?
             } else {
                 sib.is_element()
                     && target.is_element()
@@ -1408,7 +1484,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                 n += 1;
             }
         }
-        n
+        Ok(n)
     }
 
     fn compute_numbers(
@@ -1418,13 +1494,13 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
         from: Option<&[PatternBranch]>,
         level: NumberLevel,
         namespaces: &BTreeMap<String, String>,
-    ) -> Vec<usize> {
+    ) -> Result<Vec<usize>, GovXmlError> {
         let target = match node {
             XNode::Node(t) => t,
             XNode::Owned { doc, idx } => {
                 // Basic single-level sibling element counting for owned node-sets.
                 let Some(parent_idx) = doc.nodes[idx].parent else {
-                    return vec![1];
+                    return Ok(vec![1]);
                 };
                 let target_local = match &doc.nodes[idx].kind {
                     OwnedNodeKind::Element { local, .. } => Some(local.as_str()),
@@ -1432,6 +1508,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                 };
                 let mut n = 1usize;
                 for &sib in &doc.nodes[parent_idx].children {
+                    self.tick()?;
                     if sib == idx {
                         break;
                     }
@@ -1441,22 +1518,23 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                         n += 1;
                     }
                 }
-                return vec![n];
+                return Ok(vec![n]);
             }
-            _ => return vec![1],
+            _ => return Ok(vec![1]),
         };
 
         match level {
             NumberLevel::Any => {
                 let mut n = 0usize;
                 for d in self.xml_doc.descendants() {
+                    self.tick()?;
                     if let Some(fb) = from
-                        && self.node_matches_patterns(d, fb, namespaces)
+                        && self.node_matches_patterns(d, fb, namespaces)?
                     {
                         n = 0;
                     }
                     let hit = if let Some(cb) = count {
-                        self.node_matches_patterns(d, cb, namespaces)
+                        self.node_matches_patterns(d, cb, namespaces)?
                     } else {
                         d.is_element()
                             && target.is_element()
@@ -1469,13 +1547,14 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                         break;
                     }
                 }
-                if n == 0 { Vec::new() } else { vec![n] }
+                Ok(if n == 0 { Vec::new() } else { vec![n] })
             }
             NumberLevel::Multiple => {
                 let mut ancestors = Vec::new();
                 for anc in target.ancestors() {
+                    self.tick()?;
                     if let Some(fb) = from
-                        && self.node_matches_patterns(anc, fb, namespaces)
+                        && self.node_matches_patterns(anc, fb, namespaces)?
                     {
                         break;
                     }
@@ -1486,24 +1565,28 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                 ancestors.reverse();
                 let mut nums = Vec::new();
                 for anc in ancestors {
+                    self.tick()?;
                     let hit = if let Some(cb) = count {
-                        self.node_matches_patterns(anc, cb, namespaces)
+                        self.node_matches_patterns(anc, cb, namespaces)?
                     } else {
                         anc.tag_name().name() == target.tag_name().name()
                     };
                     if hit {
-                        nums.push(self.count_preceding_siblings(anc, count, from, namespaces));
+                        nums.push(self.count_preceding_siblings(anc, count, from, namespaces)?);
                     }
                 }
-                nums
+                Ok(nums)
             }
             NumberLevel::Single => {
                 let mut selected = None;
                 for anc in target.ancestors() {
-                    let is_from =
-                        from.is_some_and(|fb| self.node_matches_patterns(anc, fb, namespaces));
+                    self.tick()?;
+                    let is_from = match from {
+                        Some(fb) => self.node_matches_patterns(anc, fb, namespaces)?,
+                        None => false,
+                    };
                     let is_match = if let Some(cb) = count {
-                        self.node_matches_patterns(anc, cb, namespaces)
+                        self.node_matches_patterns(anc, cb, namespaces)?
                     } else {
                         anc.id() == target.id()
                     };
@@ -1516,11 +1599,174 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                     }
                 }
                 match selected {
-                    Some(el) => vec![self.count_preceding_siblings(el, count, from, namespaces)],
-                    None => Vec::new(),
+                    Some(el) => Ok(vec![
+                        self.count_preceding_siblings(el, count, from, namespaces)?,
+                    ]),
+                    None => Ok(Vec::new()),
                 }
             }
         }
+    }
+
+    fn copy_xnode(
+        &mut self,
+        node: XNode<'_, '_>,
+        out: &mut Vec<OutNode>,
+        elem_attrs: &mut Vec<(String, String)>,
+        depth: usize,
+    ) -> Result<(), GovXmlError> {
+        self.tick()?;
+        if depth > self.options.max_depth {
+            return Err(GovXmlError::Xslt(format!(
+                "XSLT copy-of recursion depth exceeded ({})",
+                self.options.max_depth
+            )));
+        }
+        match node {
+            XNode::Attr { owner, index } => {
+                if let Some(a) = owner.attributes().nth(index) {
+                    let k = a.name().to_owned();
+                    let v = a.value().to_owned();
+                    self.charge_bytes(k.len().saturating_add(v.len()).saturating_add(4))?;
+                    upsert_attr(elem_attrs, k, v);
+                }
+            }
+            XNode::OwnedAttr { doc, owner, index } => {
+                if let OwnedNodeKind::Element { attrs, .. } = &doc.nodes[owner].kind
+                    && let Some(a) = attrs.get(index)
+                {
+                    self.charge_bytes(
+                        a.local
+                            .len()
+                            .saturating_add(a.value.len())
+                            .saturating_add(4),
+                    )?;
+                    upsert_attr(elem_attrs, a.local.clone(), a.value.clone());
+                }
+            }
+            XNode::Node(n) if n.is_text() => {
+                let text = n.text().unwrap_or("").to_owned();
+                self.charge_bytes(text.len())?;
+                out.push(OutNode::Text {
+                    text,
+                    disable_escaping: false,
+                });
+            }
+            XNode::Node(n) if n.is_comment() => {
+                let text = n.text().unwrap_or("").to_owned();
+                self.charge_bytes(text.len().saturating_add(7))?;
+                out.push(OutNode::Comment(text));
+            }
+            XNode::Node(n) if n.is_pi() => {
+                if let Some(pi) = n.pi() {
+                    let target = pi.target.to_owned();
+                    let data = pi.value.unwrap_or("").to_owned();
+                    self.charge_bytes(target.len().saturating_add(data.len()).saturating_add(5))?;
+                    out.push(OutNode::ProcessingInstruction { target, data });
+                }
+            }
+            XNode::Node(n) if n.is_element() => {
+                let tag = n.tag_name().name().to_owned();
+                let mut cost = tag.len().saturating_mul(2).saturating_add(5);
+                let mut attrs = Vec::new();
+                for a in n.attributes() {
+                    let k = a.name().to_owned();
+                    let v = a.value().to_owned();
+                    cost = cost
+                        .saturating_add(k.len())
+                        .saturating_add(v.len())
+                        .saturating_add(4);
+                    attrs.push((k, v));
+                }
+                self.charge_bytes(cost)?;
+                let mut children = Vec::new();
+                let mut dummy = Vec::new();
+                for c in n.children() {
+                    if !should_strip_whitespace_text(c, &self.sheet.space_rules) {
+                        self.copy_xnode(XNode::Node(c), &mut children, &mut dummy, depth + 1)?;
+                    }
+                }
+                out.push(OutNode::Element {
+                    tag,
+                    attrs,
+                    children,
+                });
+            }
+            XNode::Node(n) => {
+                let text = node_string_value(n);
+                self.charge_bytes(text.len())?;
+                out.push(OutNode::Text {
+                    text,
+                    disable_escaping: false,
+                });
+            }
+            XNode::Owned { doc, idx } => match &doc.nodes[idx].kind {
+                OwnedNodeKind::Text(t) => {
+                    self.charge_bytes(t.len())?;
+                    out.push(OutNode::Text {
+                        text: t.clone(),
+                        disable_escaping: false,
+                    });
+                }
+                OwnedNodeKind::Comment(c) => {
+                    self.charge_bytes(c.len().saturating_add(7))?;
+                    out.push(OutNode::Comment(c.clone()));
+                }
+                OwnedNodeKind::Pi { target, value } => {
+                    let data = value.clone().unwrap_or_default();
+                    self.charge_bytes(target.len().saturating_add(data.len()).saturating_add(5))?;
+                    out.push(OutNode::ProcessingInstruction {
+                        target: target.clone(),
+                        data,
+                    });
+                }
+                OwnedNodeKind::Element { local, attrs, .. } => {
+                    let mut cost = local.len().saturating_mul(2).saturating_add(5);
+                    let mut out_attrs = Vec::with_capacity(attrs.len());
+                    for a in attrs {
+                        cost = cost
+                            .saturating_add(a.local.len())
+                            .saturating_add(a.value.len())
+                            .saturating_add(4);
+                        out_attrs.push((a.local.clone(), a.value.clone()));
+                    }
+                    self.charge_bytes(cost)?;
+                    let mut children = Vec::new();
+                    let mut dummy = Vec::new();
+                    for &c in &doc.nodes[idx].children {
+                        self.copy_xnode(
+                            XNode::Owned {
+                                doc: Arc::clone(&doc),
+                                idx: c,
+                            },
+                            &mut children,
+                            &mut dummy,
+                            depth + 1,
+                        )?;
+                    }
+                    out.push(OutNode::Element {
+                        tag: local.clone(),
+                        attrs: out_attrs,
+                        children,
+                    });
+                }
+                OwnedNodeKind::Root => {
+                    let mut dummy = Vec::new();
+                    for &c in &doc.nodes[idx].children {
+                        self.copy_xnode(
+                            XNode::Owned {
+                                doc: Arc::clone(&doc),
+                                idx: c,
+                            },
+                            out,
+                            &mut dummy,
+                            depth + 1,
+                        )?;
+                    }
+                }
+            },
+        }
+        Ok(())
     }
 }
 
@@ -1572,115 +1818,5 @@ fn upsert_attr(attrs: &mut Vec<(String, String)>, name: String, value: String) {
         *existing = value;
     } else {
         attrs.push((name, value));
-    }
-}
-
-fn copy_xnode(
-    node: XNode<'_, '_>,
-    space_rules: &[SpaceRule],
-    out: &mut Vec<OutNode>,
-    elem_attrs: &mut Vec<(String, String)>,
-) {
-    match node {
-        XNode::Attr { owner, index } => {
-            if let Some(a) = owner.attributes().nth(index) {
-                upsert_attr(elem_attrs, a.name().to_owned(), a.value().to_owned());
-            }
-        }
-        XNode::OwnedAttr { doc, owner, index } => {
-            if let OwnedNodeKind::Element { attrs, .. } = &doc.nodes[owner].kind
-                && let Some(a) = attrs.get(index)
-            {
-                upsert_attr(elem_attrs, a.local.clone(), a.value.clone());
-            }
-        }
-        XNode::Node(n) if n.is_text() => out.push(OutNode::Text {
-            text: n.text().unwrap_or("").to_owned(),
-            disable_escaping: false,
-        }),
-        XNode::Node(n) if n.is_comment() => {
-            out.push(OutNode::Comment(n.text().unwrap_or("").to_owned()))
-        }
-        XNode::Node(n) if n.is_pi() => {
-            if let Some(pi) = n.pi() {
-                out.push(OutNode::ProcessingInstruction {
-                    target: pi.target.to_owned(),
-                    data: pi.value.unwrap_or("").to_owned(),
-                });
-            }
-        }
-        XNode::Node(n) if n.is_element() => {
-            let attrs = n
-                .attributes()
-                .map(|a| (a.name().to_owned(), a.value().to_owned()))
-                .collect();
-            let mut children = Vec::new();
-            let mut dummy = Vec::new();
-            for c in n.children() {
-                if !should_strip_whitespace_text(c, space_rules) {
-                    copy_xnode(XNode::Node(c), space_rules, &mut children, &mut dummy);
-                }
-            }
-            out.push(OutNode::Element {
-                tag: n.tag_name().name().to_owned(),
-                attrs,
-                children,
-            });
-        }
-        XNode::Node(n) => {
-            out.push(OutNode::Text {
-                text: node_string_value(n),
-                disable_escaping: false,
-            });
-        }
-        XNode::Owned { doc, idx } => match &doc.nodes[idx].kind {
-            OwnedNodeKind::Text(t) => out.push(OutNode::Text {
-                text: t.clone(),
-                disable_escaping: false,
-            }),
-            OwnedNodeKind::Comment(c) => out.push(OutNode::Comment(c.clone())),
-            OwnedNodeKind::Pi { target, value } => out.push(OutNode::ProcessingInstruction {
-                target: target.clone(),
-                data: value.clone().unwrap_or_default(),
-            }),
-            OwnedNodeKind::Element { local, attrs, .. } => {
-                let out_attrs = attrs
-                    .iter()
-                    .map(|a| (a.local.clone(), a.value.clone()))
-                    .collect();
-                let mut children = Vec::new();
-                let mut dummy = Vec::new();
-                for &c in &doc.nodes[idx].children {
-                    copy_xnode(
-                        XNode::Owned {
-                            doc: Arc::clone(&doc),
-                            idx: c,
-                        },
-                        space_rules,
-                        &mut children,
-                        &mut dummy,
-                    );
-                }
-                out.push(OutNode::Element {
-                    tag: local.clone(),
-                    attrs: out_attrs,
-                    children,
-                });
-            }
-            OwnedNodeKind::Root => {
-                let mut dummy = Vec::new();
-                for &c in &doc.nodes[idx].children {
-                    copy_xnode(
-                        XNode::Owned {
-                            doc: Arc::clone(&doc),
-                            idx: c,
-                        },
-                        space_rules,
-                        out,
-                        &mut dummy,
-                    );
-                }
-            }
-        },
     }
 }

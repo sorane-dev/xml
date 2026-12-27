@@ -69,6 +69,8 @@ impl XsltEngine for PureRustXslt1Engine {
             sheet: &sheet,
             options,
             steps: 0,
+            work_bytes: 0,
+            max_work_bytes: options.max_output_bytes.saturating_mul(4),
             next_owned_doc_id: 1,
             loaded_docs: BTreeMap::new(),
             keys: build_keys(&xml_doc, &sheet, options.max_steps)?,

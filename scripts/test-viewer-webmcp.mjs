@@ -947,22 +947,30 @@ async function testViewerSamples() {
     "../crates/sorane-xml/wasm/viewer/modules/pii.mjs"
   );
   assert.equal(VIEWER_SAMPLE_DEMOS.length, 4);
-  for (const id of ["political-funds", "moj-map", "pii-ivs-notice", "law-diff"]) {
+  for (const id of ["jma-disaster", "moj-map", "pii-ivs-notice", "law-diff"]) {
     const sample = getViewerSampleDemo(id);
     assert.ok(sample, `missing sample demo: ${id}`);
     assert.ok(sample.xml.includes("<?xml"), `sample ${id} must be XML`);
   }
+  const jma = getViewerSampleDemo("jma-disaster");
+  assert.ok(jma.xml.includes("震源・震度に関する情報"));
+  const moj = getViewerSampleDemo("moj-map");
+  assert.ok(moj.xml.includes("紀尾井町"));
+  assert.ok(moj.xml.includes("http://www.moj.go.jp/MINJI/tizuxml"));
   const piiIvs = getViewerSampleDemo("pii-ivs-notice");
   assert.equal(piiIvs.enableRedaction, true);
   assert.equal(piiIvs.enableBunsenFont, true);
   const cov = extractDocumentFontCoverage(piiIvs.xml, { isHtml: true });
+  assert.ok(cov.unique_variation_sequences.includes("845B-E0100"));
   assert.ok(cov.unique_variation_sequences.includes("8FBA-E0101"));
   assert.ok(cov.unique_variation_sequences.includes("9AD9-E0100"));
   const redacted = redactPiiText(piiIvs.xml, "pseudonymize");
   assert.ok(redacted.text.includes("[MYNUMBER_1]"));
   assert.ok(redacted.text.includes("[EMAIL_1]"));
   const lawDiff = getViewerSampleDemo("law-diff");
+  assert.ok(lawDiff.xml.includes("デジタル庁設置法"));
   assert.ok(lawDiff.compareXml && lawDiff.compareXml !== lawDiff.xml);
+  assert.ok(lawDiff.compareXml.includes("防災庁"));
 }
 
 testViewerPureModules();

@@ -42,15 +42,20 @@ Back to [README](../README.md) · [sorane-xml crate README](../crates/sorane-xml
 | 105 | `tax-cert-poa` | `TaxCertificateOrPoa` | `tax-cert`, `etax-poa` | NTA electronic tax payment certificates (電子納税証明書 その1–その4) and electronic powers of attorney (電子委任状 XML; `jp-gov`) |
 | 110 | `tax-deduction-cert` | `TaxDeductionCert` | `tax-deduction`, `kojo-xml` | NTA electronic tax deduction certificates, withholding slips, brokerage reports, and payment reports (`TEG104`–`TEG110`, `TEG200`/`TEG204`, `TEG300`, `TEG407`–`TEG409`, `TEG700`, `TEG800`–`TEG914`, `HSZ361`, `HSZ401`, `HSZ831`, `HSZ841`, `HSZ941`; `jp-gov`) |
 | 120 | `etax` | `Etax` | `etax` | NTA e-Tax (`.xtx` / XML) national tax filing XML (with Japanese form-name resolution for major e-Tax/eLTAX forms; `jp-gov`) |
+| 125 | `oecd-tax-exchange` | `OecdTaxExchange` | `crs-xml`, `cbcr-xml`, `oecd-tax-xml` | OECD international tax exchange XML (`CRS_OECD`, `CBC_OECD`, `GIR_OECD`, `DPI_OECD`) |
 | 200 | `jp-pint-invoice` | `JpPintInvoice` | `jp-pint`, `peppol-ubl`, `ubl-xml` | JP PINT / Peppol BIS / UBL 2.1 trade documents (`Invoice`, `CreditNote`, `Order`, `OrderResponse`, `OrderResponseSimple`, `DespatchAdvice`, `ReceiptAdvice`, `ApplicationResponse` / MLR) |
+| 202 | `uncefact-cii` | `UncefactCii` | `cii-xml`, `xrechnung-cii`, `facturx-xml` | UN/CEFACT Cross Industry Invoice (CII) XML (EN 16931 / XRechnung / Factur-X) |
+| 204 | `eu-eforms` | `EuEforms` | `eforms-xml`, `ted-eforms` | EU Public Procurement eForms XML (UBL 2.3 `ContractNotice`, `ContractAwardNotice`, `PriorInformationNotice`) |
 | 210 | `myna-health-check` | `MynaHealthCheck` | `myna-xml` | MynaPortal HL7 CDA health checkup, referral/discharge sections, and electronic prescription XML (`jp-gov`) |
 | 215 | `fhir-document` | `FhirDocument` | `fhir-xml`, `jp-fhir`, `jp-clins` | HL7 FHIR R4 / JP Core / MHLW JP-CLINS (電子カルテ情報共有サービス 2文書6情報) clinical XML (`Bundle`, `Composition`, `Condition`, `AllergyIntolerance`, `MedicationRequest`, `Observation`) |
 | 218 | `pmda-packins` | `PmdaPackageInsert` | `pmda-xml`, `packins-xml` | PMDA electronic package insert XML (医療用医薬品・医療機器 電子添文; `<PackIns>`, revision history, product/approval details, clinical/safety sections; `jp-gov`) |
+| 219 | `pmda-icsr` | `PmdaIcsr` | `e2b-r3`, `icsr-xml`, `pmda-icsr` | ICH E2B(R3) / PMDA Individual Case Safety Report (ICSR) XML (`MCCI_IN200100UV01`, `PORR_IN049016UV`) |
 | 220 | `myna-medical-expense` | `MynaMedicalExpense` | `myna-xml` | MynaPortal medical expense notice XML (`jp-gov`) |
 | 225 | `political-funds` | `PoliticalFundsReport` | `seijishikin`, `political-funds` | MIC Political Funds Balance Report & Audit Report XML (政治資金収支報告書・監査報告書, mandatory online filing from Jan 2027; `jp-gov`) |
 | 230 | `jma-disaster` | `JmaDisaster` | `jma-xml` | JMA disaster prevention information XML (earthquake, intensity, tsunami, volcano, typhoon/weather) and JMA Atom 1.0 feeds (`jp-gov`) |
 | 240 | `l-alert-commons` | `LAlertCommons` | `l-alert`, `cap-xml` | L-Alert / Public Information Commons EDXL XML and OASIS CAP 1.2/1.1 alerts (with polygon area SVG; `jp-gov`) |
 | 245 | `egov-law` | `EgovLaw` | `egov-law-xml`, `law-xml` | e-Gov standard Japanese law XML (`<Law>` / `<LawFullText>`; `jp-gov`) |
+| 247 | `akoma-ntoso` | `AkomaNtoso` | `akn-xml`, `akoma-ntoso`, `legaldocml` | OASIS Akoma Ntoso (LegalDocML) international legislative and parliamentary XML |
 | 250 | `jpo-patent` | `JpoPatent` | `jpo-xml` | JPO / WIPO ST.96 and ST.36 patent XML (`jp-gov`) |
 | 252 | `edinet-xbrl` | `EdinetXbrl` | `edinet-xbrl`, `xbrl-xml`, `ixbrl` | FSA EDINET / TDnet XBRL & Inline XBRL (iXBRL XHTML) financial disclosure XML (DEI metadata, unit/context resolution, `scale`/`sign`/`ix:exclude`/`ix:continuation`, concept labels) |
 | 255 | `iso20022` | `Iso20022` | `iso20022`, `zengin-xml` | ISO 20022 / Zengin EDI (ZEDI) financial XML (`pain.001`/`002`, `pacs.008`, `camt.052`–`054`) |
@@ -62,11 +67,13 @@ Back to [README](../README.md) · [sorane-xml crate README](../crates/sorane-xml
 | 270 | `plateau-citygml` | `PlateauCityGml` | `citygml`, `plateau-gml` | MLIT PLATEAU / CityGML 2.0 & 3.0 3D city models (all `cityObjectMember` kinds, i-UR `uro:`/`urf:` & `BuildingDetailAttribute`, `lod0MultiSurface` & LOD1/LOD2 horizontal ring fallback, height-shaded North-up SVG footprint preview; `jp-gov`) |
 | 275 | `kml-gpx` | `GeoXml` | `kml`, `kml-xml`, `gpx-xml` | KML 2.2 / GPX 1.1 geospatial XML with North-up SVG map preview (omits bare `gpx` to avoid shadowing `sorane-mark`) |
 | 278 | `estat-sdmx` | `EstatSdmx` | `sdmx-xml`, `estat-xml` | MIC Statistics Bureau e-Stat API XML and SDMX-ML 2.1 / 3.0 statistical datasets |
+| 280 | `eegs-env-report` | `EegsEnvReport` | `eegs-xml`, `ontai-xml`, `ghg-xml` | METI/MOE EEGS electronic reporting XML (省エネ法・温対法・フロン法; `jp-gov`) |
 | 295 | `moj-cadastral-map` | `MojCadastralMap` | `moj-map`, `chizu-xml` | MOJ cadastral map XML (登記所備付地図 XML; parcel table, shoelace area, North-up SVG boundary preview; `jp-gov`) |
 | 300 | `moj-touki` | `MojTouki` | `moj-touki`, `touki-xml` | MOJ Online Registration & Deposit XML (completion certificates, real estate/commercial/corporate/movable/receivables registration, deposit, electronic notarization; `jp-gov`) |
 | 310 | `security-advisory-xml` | `SecurityAdvisoryXml` | `cyclonedx-xml`, `spdx-xml`, `jvn-xml`, `scap-xml`, `oval-xml`, `xccdf-xml` | CycloneDX XML, SPDX RDF/XML, JVN iPedia RDF/XML, and OVAL/XCCDF/SCAP security advisory XML |
 | 320 | `academic-publication-xml` | `AcademicPublicationXml` | `jats-xml`, `epub-opf`, `tei-xml` | JATS/BITS scholarly articles, EPUB OPF/NCX manifests, and TEI P5 scholarly editions |
 | 330 | `bim-ifc-xml` | `BimIfcXml` | `ifc-xml`, `ifcxml` | buildingSMART IFCXML architectural/civil BIM/CIM models |
+| 335 | `ndl-dcndl` | `NdlDcndl` | `dcndl`, `dcndl-xml`, `ndl-rdf` | National Diet Library DC-NDL (RDF/XML) bibliographic metadata (`jp-gov`) |
 | 340 | `data-catalog-xml` | `DataCatalogXml` | `dcat-xml` | DCAT / open-data catalog RDF/XML |
 | 350 | `auth-policy-xml` | `AuthPolicyXml` | `saml-xml`, `xacml-xml` | SAML 2.0 metadata/assertions and XACML authorization policy XML |
 | 360 | `office-xml` | `OfficeXml` | `ooxml-xml`, `odf-xml` | OOXML and ODF office document XML |

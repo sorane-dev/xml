@@ -2,6 +2,22 @@
 
 All notable changes to `sorane-xml`, `@sorane/xml`, and the public document viewer are documented here.
 
+## 0.15.0 (2026-12-27)
+
+- **7 New Domestic & International Public-Sector XML Readers**:
+  - **Domestic (`jp-gov` / regulatory)**:
+    - `eegs-env-report` (`DocKind::EegsEnvReport`): METI/MOE EEGS electronic reporting XML (省エネ法・温対法・フロン法; facility aggregation & gas/emission detail tables).
+    - `ndl-dcndl` (`DocKind::NdlDcndl`): National Diet Library DC-NDL (RDF/XML) ver. 2.0/3.0 bibliographic metadata (`dcndl:BibResource` / `dcndl:BibAdminResource`, prioritized before generic DCAT RDF/XML).
+  - **Healthcare, International Tax, Public Procurement & Legislation**:
+    - `pmda-icsr` (`DocKind::PmdaIcsr`): ICH E2B(R3) / PMDA Individual Case Safety Report (ICSR) HL7 v3 XML (`MCCI_IN200100UV01` / `PORR_IN049016UV`, MedDRA reaction & product tables).
+    - `oecd-tax-exchange` (`DocKind::OecdTaxExchange`): OECD international tax exchange XML (`CRS_OECD`, `CBC_OECD`, `GIR_OECD`, `DPI_OECD`).
+    - `eu-eforms` (`DocKind::EuEforms`): EU Public Procurement eForms XML (UBL 2.3 `ContractNotice`, `ContractAwardNotice`, `PriorInformationNotice`, lot/CPV/amount tables).
+    - `uncefact-cii` (`DocKind::UncefactCii`): UN/CEFACT Cross Industry Invoice (CII) XML (EN 16931 / XRechnung / Factur-X).
+    - `akoma-ntoso` (`DocKind::AkomaNtoso`): OASIS Akoma Ntoso (LegalDocML) international legislative, parliamentary, and judicial XML (`<akomaNtoso>`).
+- **Documentation & Tests**:
+  - Updated `docs/gov-xml-guide.md` with dispatch priorities, `DocKind` names, and fence tags for all 7 new formats.
+  - Added unit tests in each format module and integration dispatch tests in `crates/sorane-xml/tests/new_public_xml_formats.rs`.
+
 ## 0.14.0 (2026-12-27)
 
 - **New Japanese government & statistical XML readers**:

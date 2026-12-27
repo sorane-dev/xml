@@ -146,6 +146,15 @@ impl FormatRegistry {
             inspect_fn: formats::etax::inspect_parsed,
         });
         reg.register(BuiltinHandler {
+            id: "oecd-tax-exchange",
+            label: "OECD 国際税務情報交換 XML (CRS / CbCR / Pillar Two)",
+            kind: DocKind::OecdTaxExchange,
+            priority: 125,
+            fences: &["crs-xml", "cbcr-xml", "oecd-tax-xml"],
+            match_fn: formats::oecd_tax::is_oecd_tax_xml,
+            inspect_fn: formats::oecd_tax::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
             id: "jp-pint-invoice",
             label: "JP PINT / Peppol UBL 取引文書",
             kind: DocKind::JpPintInvoice,
@@ -153,6 +162,24 @@ impl FormatRegistry {
             fences: &["jp-pint", "peppol-ubl", "ubl-xml"],
             match_fn: formats::jp_pint::is_jp_pint_xml,
             inspect_fn: formats::jp_pint::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "uncefact-cii",
+            label: "UN/CEFACT CII 電子インボイス XML",
+            kind: DocKind::UncefactCii,
+            priority: 202,
+            fences: &["cii-xml", "xrechnung-cii", "facturx-xml"],
+            match_fn: formats::uncefact_cii::is_uncefact_cii_xml,
+            inspect_fn: formats::uncefact_cii::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "eu-eforms",
+            label: "EU eForms 公共調達公告 XML (UBL 2.3)",
+            kind: DocKind::EuEforms,
+            priority: 204,
+            fences: &["eforms-xml", "ted-eforms"],
+            match_fn: formats::eu_eforms::is_eu_eforms_xml,
+            inspect_fn: formats::eu_eforms::inspect_parsed,
         });
         #[cfg(feature = "jp-gov")]
         reg.register(BuiltinHandler {
@@ -182,6 +209,15 @@ impl FormatRegistry {
             fences: &["pmda-xml", "packins-xml"],
             match_fn: formats::pmda_packins::is_pmda_packins_xml,
             inspect_fn: formats::pmda_packins::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "pmda-icsr",
+            label: "PMDA / ICH E2B(R3) 個別症例安全性報告 XML",
+            kind: DocKind::PmdaIcsr,
+            priority: 219,
+            fences: &["e2b-r3", "icsr-xml", "pmda-icsr"],
+            match_fn: formats::pmda_icsr::is_pmda_icsr_xml,
+            inspect_fn: formats::pmda_icsr::inspect_parsed,
         });
         #[cfg(feature = "jp-gov")]
         reg.register(BuiltinHandler {
@@ -233,6 +269,15 @@ impl FormatRegistry {
             fences: &["egov-law-xml", "law-xml"],
             match_fn: formats::egov_law::is_egov_law_xml,
             inspect_fn: formats::egov_law::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "akoma-ntoso",
+            label: "OASIS Akoma Ntoso (LegalDocML) 法令 XML",
+            kind: DocKind::AkomaNtoso,
+            priority: 247,
+            fences: &["akn-xml", "akoma-ntoso", "legaldocml"],
+            match_fn: formats::akoma_ntoso::is_akoma_ntoso_xml,
+            inspect_fn: formats::akoma_ntoso::inspect_parsed,
         });
         #[cfg(feature = "jp-gov")]
         reg.register(BuiltinHandler {
@@ -342,6 +387,16 @@ impl FormatRegistry {
         });
         #[cfg(feature = "jp-gov")]
         reg.register(BuiltinHandler {
+            id: "eegs-env-report",
+            label: "EEGS 環境・エネルギー電子報告 XML (省エネ法・温対法・フロン法)",
+            kind: DocKind::EegsEnvReport,
+            priority: 280,
+            fences: &["eegs-xml", "ontai-xml", "ghg-xml"],
+            match_fn: formats::eegs::is_eegs_xml,
+            inspect_fn: formats::eegs::inspect_parsed,
+        });
+        #[cfg(feature = "jp-gov")]
+        reg.register(BuiltinHandler {
             id: "moj-cadastral-map",
             label: "法務省 登記所備付地図 XML",
             kind: DocKind::MojCadastralMap,
@@ -393,6 +448,16 @@ impl FormatRegistry {
             fences: &["ifc-xml", "ifcxml"],
             match_fn: formats::enterprise_xml::is_bim_ifc_xml,
             inspect_fn: formats::enterprise_xml::inspect_bim_ifc_parsed,
+        });
+        #[cfg(feature = "jp-gov")]
+        reg.register(BuiltinHandler {
+            id: "ndl-dcndl",
+            label: "国立国会図書館 DC-NDL (RDF/XML) メタデータ",
+            kind: DocKind::NdlDcndl,
+            priority: 335,
+            fences: &["dcndl", "dcndl-xml", "ndl-rdf"],
+            match_fn: formats::ndl_dcndl::is_ndl_dcndl_xml,
+            inspect_fn: formats::ndl_dcndl::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "data-catalog-xml",

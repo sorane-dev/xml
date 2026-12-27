@@ -2,6 +2,7 @@
 
 //! Schema detection and structured inspection for Japanese official XML formats.
 
+pub mod akoma_ntoso;
 #[cfg(feature = "jp-gov")]
 pub mod boring_xml;
 #[cfg(feature = "jp-gov")]
@@ -9,6 +10,8 @@ pub mod cals;
 #[cfg(feature = "jp-gov")]
 pub mod deduction_cert;
 pub mod edinet_xbrl;
+#[cfg(feature = "jp-gov")]
+pub mod eegs;
 pub mod egov;
 #[cfg(feature = "jp-gov")]
 pub mod egov_law;
@@ -16,6 +19,7 @@ pub mod enterprise_xml;
 pub mod estat_sdmx;
 #[cfg(feature = "jp-gov")]
 pub mod etax;
+pub mod eu_eforms;
 pub mod fhir;
 pub mod generic;
 pub(crate) mod geo_svg;
@@ -38,7 +42,11 @@ pub mod moj_touki;
 #[cfg(feature = "jp-gov")]
 pub mod myna;
 #[cfg(feature = "jp-gov")]
+pub mod ndl_dcndl;
+pub mod oecd_tax;
+#[cfg(feature = "jp-gov")]
 pub mod plateau_citygml;
+pub mod pmda_icsr;
 #[cfg(feature = "jp-gov")]
 pub mod pmda_packins;
 #[cfg(feature = "jp-gov")]
@@ -49,6 +57,7 @@ pub mod security_xml;
 pub mod social_insurance;
 #[cfg(feature = "jp-gov")]
 pub mod tax_cert_poa;
+pub mod uncefact_cii;
 #[cfg(feature = "jp-gov")]
 pub mod vehicle_inspection;
 pub mod xml_view;

@@ -81,6 +81,20 @@ pub enum DocKind {
     EstatSdmx,
     /// Japanese Social Insurance / Employment Insurance notice XML (年金機構・ハローワーク主要通知書).
     SocialInsuranceNotice,
+    /// METI/MOE EEGS electronic reporting XML (省エネ法・温対法・フロン法).
+    EegsEnvReport,
+    /// ICH E2B(R3) / PMDA Individual Case Safety Report (ICSR) XML.
+    PmdaIcsr,
+    /// OECD international tax exchange XML (CRS_OECD / CBC_OECD / GIR_OECD / DPI_OECD).
+    OecdTaxExchange,
+    /// National Diet Library DC-NDL (RDF/XML) metadata.
+    NdlDcndl,
+    /// EU Public Procurement eForms XML (UBL 2.3 ContractNotice / ContractAwardNotice / PriorInformationNotice).
+    EuEforms,
+    /// UN/CEFACT Cross Industry Invoice (CII) XML.
+    UncefactCii,
+    /// OASIS Akoma Ntoso (LegalDocML) XML.
+    AkomaNtoso,
     /// Arbitrary XML mapped through a declarative JSON view definition.
     CustomXmlView,
     /// Fallback summary for arbitrary well-formed XML.
@@ -127,6 +141,13 @@ impl DocKind {
             Self::VehicleInspectionCert => "電子車検証記録事項 XML (国土交通省)",
             Self::EstatSdmx => "政府統計 e-Stat / SDMX-ML XML",
             Self::SocialInsuranceNotice => "社会保険・雇用保険公文書 XML",
+            Self::EegsEnvReport => "EEGS 環境・エネルギー電子報告 XML (省エネ法・温対法・フロン法)",
+            Self::PmdaIcsr => "PMDA / ICH E2B(R3) 個別症例安全性報告 XML",
+            Self::OecdTaxExchange => "OECD 国際税務情報交換 XML (CRS / CbCR / Pillar Two)",
+            Self::NdlDcndl => "国立国会図書館 DC-NDL (RDF/XML) メタデータ",
+            Self::EuEforms => "EU eForms 公共調達公告 XML (UBL 2.3)",
+            Self::UncefactCii => "UN/CEFACT CII 電子インボイス XML",
+            Self::AkomaNtoso => "OASIS Akoma Ntoso (LegalDocML) 法令 XML",
             Self::CustomXmlView => "カスタム XML ビュー",
             Self::GenericXml => "XML 文書",
         }
@@ -171,6 +192,13 @@ impl DocKind {
             Self::VehicleInspectionCert => "vehicle-inspection",
             Self::EstatSdmx => "estat-sdmx",
             Self::SocialInsuranceNotice => "jp-social-insurance",
+            Self::EegsEnvReport => "eegs-env-report",
+            Self::PmdaIcsr => "pmda-icsr",
+            Self::OecdTaxExchange => "oecd-tax-exchange",
+            Self::NdlDcndl => "ndl-dcndl",
+            Self::EuEforms => "eu-eforms",
+            Self::UncefactCii => "uncefact-cii",
+            Self::AkomaNtoso => "akoma-ntoso",
             Self::CustomXmlView => "custom-xml-view",
             Self::GenericXml => "generic-xml",
         }

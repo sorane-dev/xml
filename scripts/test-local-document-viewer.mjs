@@ -607,14 +607,23 @@ try {
     assert.ok(Array.isArray(webMcpFont.unique_variation_sequences) && webMcpFont.unique_variation_sequences.length >= 1);
   }
 
-  // 1-click built-in sample demos from fresh empty state (political-funds & law-diff)
+  // 1-click built-in sample demos from fresh empty state (jma-disaster, moj-map & law-diff)
   await page.reload();
-  await page.waitForSelector('#sample-demos [data-sample-id="political-funds"]');
-  await page.click('#sample-demos [data-sample-id="political-funds"]');
-  await page.waitForFunction(() => document.getElementById("file-name")?.textContent === "sample-political-funds-2026.xml");
+  await page.waitForSelector('#sample-demos [data-sample-id="jma-disaster"]');
+  await page.click('#sample-demos [data-sample-id="jma-disaster"]');
+  await page.waitForFunction(() => document.getElementById("file-name")?.textContent === "jma-20261227-vxse53.xml");
   await page.waitForFunction(() => {
     const text = document.getElementById("preview-frame")?.contentDocument?.body?.textContent ?? "";
-    return text.includes("未来政策研究会");
+    return text.includes("震源・震度に関する情報") && text.includes("岩手県内陸南部");
+  });
+
+  await page.reload();
+  await page.waitForSelector('#sample-demos [data-sample-id="moj-map"]');
+  await page.click('#sample-demos [data-sample-id="moj-map"]');
+  await page.waitForFunction(() => document.getElementById("file-name")?.textContent === "13101-0100-6-kioicho1.xml");
+  await page.waitForFunction(() => {
+    const text = document.getElementById("preview-frame")?.contentDocument?.body?.textContent ?? "";
+    return text.includes("紀尾井町");
   });
 
   await page.reload();
@@ -622,7 +631,7 @@ try {
   await page.click('#sample-demos [data-sample-id="law-diff"]');
   await page.waitForFunction(() => {
     const diffText = document.getElementById("diff-result")?.textContent ?? "";
-    return diffText.includes("変更") || diffText.includes("差分");
+    return diffText.includes("防災庁") && (diffText.includes("変更") || diffText.includes("差分"));
   });
 
   assert.deepEqual(requests.filter((url) => /^https?:/.test(url)), []);

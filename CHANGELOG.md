@@ -2,6 +2,18 @@
 
 All notable changes to `sorane-xml`, `@sorane/xml`, and the public document viewer are documented here.
 
+## 1.0.0-rc.1 (2026-12-27)
+
+- **v1.0.0 Release Candidate — SemVer Stability & API Contract Hardening**:
+  - Marked 16 extensible public enums `#[non_exhaustive]` (`GovXmlError`, `SecurityFindingCode`, `DisarmProfile`, `DisarmActionKind`, `PiiKind`, `RedactionMode`, `SpecialCharKind`, `ZipPackageKind`, `ValueFormat`, `ViewEntry`, `SignatureCheck`, `SignerTrust`, `CertificatePathStatus`, `RevocationStatus`, `PdfCoverage`, `XmlReferenceTarget`) for strict SemVer `1.x` forward compatibility.
+  - Published `docs/v1-stability-policy.md` defining stable v1.0 surfaces (Rust crate API, `@sorane/xml` Wasm API, 8 official Draft 2020-12 JSON Schemas hosted at `https://sorane.dev/schemas/`, `viewer-strict` & `embed-sdk.mjs`) vs opt-in experimental features (`experimental-pqc`).
+  - Added `crates/sorane-xml/tests/public_api_v1_contract.rs` pinning core public signatures, `Send + Sync` bounds, `#[non_exhaustive]` matching, and serde round-trips.
+- **Defense-in-Depth Hardening & Adversarial Fuzzing**:
+  - Hardened `LtvEvidenceBundle::from_json_bytes` to enforce a 32 MiB JSON size budget, strict 64-hex `document_sha256` validation, and `maxItems = 32` across all 4 evidence arrays at parse time (aligned with `schemas/ltv-evidence-bundle.schema.json`).
+  - Added `crates/sorane-xml/tests/v1_adversarial_fuzz.rs` exercising 512-level XML nesting, UTF-7/BOM/encoding polyglots, infinite `<xsl:call-template>` recursion, adversarial LTV bundles, and deterministic ZIP/PDF/XMLDSig/SVG/`xml_view` mutation fuzzing with zero panics.
+- **Prerelease Publishing Support**:
+  - Updated `.github/workflows/release.yml` to automatically mark prerelease tags (`*-*`) with `--prerelease` on GitHub Releases and publish `@sorane/xml` under the npm `next` dist-tag so `@latest` remains on stable releases.
+
 ## 0.16.0 (2026-12-27)
 
 - **Official Draft 2020-12 JSON Schemas & Contract Tests (`schemas/`)**:

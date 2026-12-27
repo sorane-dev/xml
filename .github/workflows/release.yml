@@ -266,7 +266,11 @@ jobs:
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}" SHA256SUMS.txt
           else
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${files[@]}" SHA256SUMS.txt
+            prerelease_args=()
+            if [[ "$RELEASE_TAG" == *-* ]]; then
+              prerelease_args+=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${prerelease_args[@]}" "${files[@]}" SHA256SUMS.txt
           fi
 
   publish-npm:
@@ -304,5 +308,9 @@ jobs:
               echo "::notice::${pkg_name}@${pkg_version} is already published on npm; skipping"
               continue
             fi
-            npm publish --provenance --access public "$pkg"
+            dist_tag_args=()
+            if [[ "$pkg_version" == *-* ]]; then
+              dist_tag_args+=(--tag next)
+            fi
+            npm publish --provenance --access public "${dist_tag_args[@]}" "$pkg"
           done

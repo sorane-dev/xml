@@ -261,7 +261,7 @@ function showPdfBlob(blob, fileName) {
     $("pdf-frame").src = `${pdfUrl}#pagemode=none&view=FitH`;
     $("pdf-frame").hidden = false;
   } else {
-    $("preview-message").textContent = "「PDFを別タブで開く」で表示するか、「PDFを保存」で原本を保存できます。";
+    $("preview-message").textContent = "「PDFを開く」を選ぶと、ブラウザの設定により別タブで表示されるか、ダウンロードされます。原本を保存するには「PDFを保存」を選んでください。";
   }
 }
 

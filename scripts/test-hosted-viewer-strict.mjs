@@ -385,6 +385,8 @@ try {
   await expect(page.locator("#pdf-open")).toHaveAttribute("rel", "noopener noreferrer");
   await expect(page.locator("#pdf-frame")).toBeHidden();
   await expect(page.locator("#pdf-frame")).not.toHaveAttribute("src");
+  await expect(page.locator("#pdf-open")).toHaveText("PDFを開く");
+  await expect(page.locator("#preview-message")).toContainText("ダウンロード");
   await expect(page.locator("#preview-message")).toContainText("PDFを保存");
 
   // 6. Embeddable Viewer SDK round-trip inside sandboxed iframe

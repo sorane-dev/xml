@@ -141,6 +141,57 @@ self.onmessage = async ({ data }) => {
       }
       return;
     }
+    if (mode === "plateau_3d_scene") {
+      try {
+        if (typeof wasm_bindgen.inspect_plateau_3d_scene_json !== "function") {
+          throw new Error("このビルドには PLATEAU 3D シーン解析機能が含まれていません。");
+        }
+        const scene = JSON.parse(wasm_bindgen.inspect_plateau_3d_scene_json(bytes));
+        self.postMessage({ mode: "plateau_3d_scene", scene });
+      } catch (error) {
+        self.postMessage({ mode: "plateau_3d_scene", plateauError: errorText(error) });
+      }
+      return;
+    }
+    if (mode === "plateau_export") {
+      try {
+        const format = data.exportFormat;
+        if (format === "svg") {
+          if (typeof wasm_bindgen.render_plateau_isometric_svg !== "function") {
+            throw new Error("このビルドには PLATEAU 3D SVG 出力機能が含まれていません。");
+          }
+          const text = wasm_bindgen.render_plateau_isometric_svg(
+            bytes,
+            data.options ? JSON.stringify(data.options) : undefined,
+          );
+          self.postMessage({ mode: "plateau_export", exportFormat: "svg", text });
+        } else if (format === "geojson") {
+          if (typeof wasm_bindgen.export_plateau_geojson !== "function") {
+            throw new Error("このビルドには PLATEAU GeoJSON 出力機能が含まれていません。");
+          }
+          const text = wasm_bindgen.export_plateau_geojson(bytes);
+          self.postMessage({ mode: "plateau_export", exportFormat: "geojson", text });
+        } else if (format === "obj") {
+          if (typeof wasm_bindgen.export_plateau_obj !== "function") {
+            throw new Error("このビルドには PLATEAU OBJ 出力機能が含まれていません。");
+          }
+          const text = wasm_bindgen.export_plateau_obj(bytes);
+          self.postMessage({ mode: "plateau_export", exportFormat: "obj", text });
+        } else if (format === "glb") {
+          if (typeof wasm_bindgen.export_plateau_glb !== "function") {
+            throw new Error("このビルドには PLATEAU GLB 出力機能が含まれていません。");
+          }
+          const raw = wasm_bindgen.export_plateau_glb(bytes, data.options?.color_mode || "height_and_risk");
+          const copy = new Uint8Array(raw);
+          self.postMessage({ mode: "plateau_export", exportFormat: "glb", bytes: copy }, [copy.buffer]);
+        } else {
+          throw new Error(`未対応の 3D 出力形式です: ${format}`);
+        }
+      } catch (error) {
+        self.postMessage({ mode: "plateau_export", exportError: errorText(error) });
+      }
+      return;
+    }
     const result = { kind, usesPublicTrust, activePresets };
     try {
       result.securityAudit = auditSecurity(bytes, kind);

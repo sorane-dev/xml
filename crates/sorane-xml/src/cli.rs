@@ -874,6 +874,8 @@ fn read_document_input(path: &str) -> Result<Vec<u8>, String> {
         .map_err(|err| format!("failed to read '{path}': {err}"))?;
     let limit = if is_signature_zip(head) {
         MAX_TOTAL_BYTES
+    } else if crate::formats::plateau_citygml::is_plateau_citygml_xml(head) {
+        crate::formats::plateau_citygml::MAX_STREAMING_PLATEAU_BYTES
     } else {
         DEFAULT_MAX_XML_BYTES
     };

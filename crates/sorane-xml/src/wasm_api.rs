@@ -510,6 +510,66 @@ pub fn build_ltv_upgrade_request_json(bytes: &[u8]) -> Result<String, JsValue> {
     serde_json::to_string(&req).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
+/// Extract a compact local-metric 3D scene JSON for interactive client-side PLATEAU rendering.
+#[cfg(feature = "jp-gov")]
+pub fn inspect_plateau_3d_scene_json(bytes: &[u8]) -> Result<String, JsValue> {
+    let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let scene = crate::formats::plateau_export::build_plateau_3d_scene(&model)
+        .ok_or_else(|| JsValue::from_str("PLATEAU 3D シーンに描画可能な建築物がありません。"))?;
+    serde_json::to_string(&scene).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+/// Render an isometric 3D SVG for a PLATEAU CityGML document with optional JSON camera/color options.
+#[cfg(feature = "jp-gov")]
+pub fn render_plateau_isometric_svg(
+    bytes: &[u8],
+    options_json: Option<String>,
+) -> Result<String, JsValue> {
+    let opts: crate::formats::plateau_export::Plateau3dOptions = match options_json {
+        Some(raw) if !raw.trim().is_empty() => {
+            serde_json::from_str(&raw).map_err(|e| JsValue::from_str(&e.to_string()))?
+        }
+        _ => crate::formats::plateau_export::Plateau3dOptions::default(),
+    };
+    let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    crate::formats::plateau_export::render_isometric_svg_with_options(&model, &opts)
+        .ok_or_else(|| JsValue::from_str("PLATEAU 擬似3D SVG を生成できる建築物がありません。"))
+}
+
+/// Export a PLATEAU CityGML document as an RFC 7946 GeoJSON FeatureCollection string.
+#[cfg(feature = "jp-gov")]
+pub fn export_plateau_geojson(bytes: &[u8]) -> Result<String, JsValue> {
+    let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    Ok(crate::formats::plateau_export::export_plateau_geojson(
+        &model,
+    ))
+}
+
+/// Export a PLATEAU CityGML document as a Wavefront OBJ 3D mesh string.
+#[cfg(feature = "jp-gov")]
+pub fn export_plateau_obj(bytes: &[u8]) -> Result<String, JsValue> {
+    let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    crate::formats::plateau_export::export_plateau_obj(&model)
+        .ok_or_else(|| JsValue::from_str("OBJ に変換できる 3D 建築物ジオメトリがありません。"))
+}
+
+/// Export a PLATEAU CityGML document as a binary glTF 2.0 (GLB) byte buffer.
+#[cfg(feature = "jp-gov")]
+pub fn export_plateau_glb(bytes: &[u8], color_mode: Option<String>) -> Result<Vec<u8>, JsValue> {
+    let mode = color_mode
+        .as_deref()
+        .map(crate::formats::plateau_export::PlateauColorMode::parse)
+        .unwrap_or_default();
+    let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    crate::formats::plateau_export::export_plateau_glb(&model, mode)
+        .ok_or_else(|| JsValue::from_str("GLB に変換できる 3D 建築物ジオメトリがありません。"))
+}
+
 /// Generate the `#[wasm_bindgen]` wrapper functions delegating to the specified `wasm_api` path.
 #[doc(hidden)]
 #[macro_export]
@@ -800,6 +860,52 @@ macro_rules! define_wasm_bindgen_exports {
         pub fn build_ltv_upgrade_request_json(bytes: &[u8]) -> Result<String, JsValue> {
             use $api as api;
             api::build_ltv_upgrade_request_json(bytes)
+        }
+
+        /// Extract a compact local-metric 3D scene JSON for interactive PLATEAU rendering.
+        #[cfg(feature = "jp-gov")]
+        #[wasm_bindgen]
+        pub fn inspect_plateau_3d_scene_json(bytes: &[u8]) -> Result<String, JsValue> {
+            use $api as api;
+            api::inspect_plateau_3d_scene_json(bytes)
+        }
+
+        /// Render an isometric 3D SVG for a PLATEAU CityGML document.
+        #[cfg(feature = "jp-gov")]
+        #[wasm_bindgen]
+        pub fn render_plateau_isometric_svg(
+            bytes: &[u8],
+            options_json: Option<String>,
+        ) -> Result<String, JsValue> {
+            use $api as api;
+            api::render_plateau_isometric_svg(bytes, options_json)
+        }
+
+        /// Export a PLATEAU CityGML document as an RFC 7946 GeoJSON FeatureCollection string.
+        #[cfg(feature = "jp-gov")]
+        #[wasm_bindgen]
+        pub fn export_plateau_geojson(bytes: &[u8]) -> Result<String, JsValue> {
+            use $api as api;
+            api::export_plateau_geojson(bytes)
+        }
+
+        /// Export a PLATEAU CityGML document as a Wavefront OBJ 3D mesh string.
+        #[cfg(feature = "jp-gov")]
+        #[wasm_bindgen]
+        pub fn export_plateau_obj(bytes: &[u8]) -> Result<String, JsValue> {
+            use $api as api;
+            api::export_plateau_obj(bytes)
+        }
+
+        /// Export a PLATEAU CityGML document as a binary glTF 2.0 (GLB) byte buffer.
+        #[cfg(feature = "jp-gov")]
+        #[wasm_bindgen]
+        pub fn export_plateau_glb(
+            bytes: &[u8],
+            color_mode: Option<String>,
+        ) -> Result<Vec<u8>, JsValue> {
+            use $api as api;
+            api::export_plateau_glb(bytes, color_mode)
         }
     };
 }

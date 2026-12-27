@@ -4,6 +4,7 @@ import { $, element, fromBase64 } from "./dom.mjs";
 import { VIEWER_MIB } from "./zip-drop.mjs";
 
 export const FILE_SIZE_LIMITS = { xml: 16 * VIEWER_MIB, zip: 64 * VIEWER_MIB, pdf: 32 * VIEWER_MIB };
+export const PLATEAU_GML_LIMIT = 64 * VIEWER_MIB;
 export const TRUST_PEM_LABELS = ["CERTIFICATE", "CERTIFICATE", "X509 CRL", "OCSP RESPONSE"];
 export const TRUST_INPUT_SIZES = [64 * 1024, 64 * 1024, 16 * VIEWER_MIB, 16 * VIEWER_MIB];
 

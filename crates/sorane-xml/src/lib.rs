@@ -160,8 +160,17 @@ pub use formats::landxml::{
 };
 #[cfg(feature = "jp-gov")]
 pub use formats::plateau_citygml::{
-    PlateauBuilding, PlateauCityFeature, PlateauCityModel, PlateauFloodRisk, parse_plateau_citygml,
-    parse_plateau_citygml_with_options, render_isometric_svg,
+    MAX_STREAMING_PLATEAU_BYTES, PlateauBuilding, PlateauCityFeature, PlateauCityModel,
+    PlateauCodelists, PlateauFloodRisk, PlateauSurface3D, is_plateau_codelist_xml,
+    parse_plateau_citygml, parse_plateau_citygml_streaming,
+    parse_plateau_citygml_streaming_with_codelists, parse_plateau_citygml_with_options,
+    parse_plateau_citygml_with_options_and_codelists, render_isometric_svg,
+};
+#[cfg(feature = "jp-gov")]
+pub use formats::plateau_export::{
+    Plateau3dOptions, Plateau3dScene, Plateau3dSceneBuilding, Plateau3dSceneFace, PlateauColorMode,
+    build_plateau_3d_scene, export_plateau_geojson, export_plateau_glb, export_plateau_obj,
+    render_isometric_svg_with_options,
 };
 pub use formats::{
     InspectOptions, detect_kind, inspect, inspect_with_inspect_options, inspect_with_options,

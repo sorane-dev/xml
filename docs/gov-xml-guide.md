@@ -356,7 +356,7 @@ assert!(processed.security_audit.safe || processed.disarm_report.as_ref().is_som
 
 ## Standalone Local Document Viewer & WebMCP Integration
 
-Build a single HTML file with Rust 1.96, Node.js, and `wasm-bindgen` 0.2.128.
+Build a single HTML file with Rust 1.96, Node.js, and `wasm-bindgen` 0.2.131.
 The build also uses `wasm-opt` when it is available.
 
 ```sh

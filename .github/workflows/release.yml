@@ -194,10 +194,10 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/wasm-bindgen
-          key: wasm-bindgen-0.2.128-${{ runner.os }}-1.96.0
+          key: wasm-bindgen-0.2.131-${{ runner.os }}-1.96.0
       - name: Install wasm-bindgen-cli
         if: steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
-        run: cargo install --locked wasm-bindgen-cli --version 0.2.128
+        run: cargo install --locked wasm-bindgen-cli --version 0.2.131
       - name: Build Wasm package, viewers, and SBOM
         run: |
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"

@@ -300,3 +300,139 @@ fn local_viewer_preview_renders_pdf_svg_metadata_and_embedded_xml() {
     assert_eq!(docs[2]["path"], "jp-pint-invoice.xml");
     assert_eq!(docs[2]["doc_kind"], "jp-pint-invoice");
 }
+
+#[test]
+fn pdf_cff_cidfont_and_ccitt_group4_render_without_placeholders() {
+    // Minimal valid CFF 1.0 CIDFontType0C with 2 glyphs (.notdef + CID 1 square outline)
+    let mut cff = Vec::new();
+    // Header: major=1, minor=0, hdrSize=4, offSize=1
+    cff.extend_from_slice(&[1, 0, 4, 1]);
+    // Name INDEX: 1 entry "TestCID" (7 bytes)
+    cff.extend_from_slice(&[0, 1, 1, 1, 8]);
+    cff.extend_from_slice(b"TestCID");
+    // Top DICT INDEX placeholder — compute offsets after building sections:
+    // Top DICT contents:
+    //   ROS: 391 392 0 (12 30)  [use standard SIDs 0 0 0 -> 139 139 139 12 30]
+    //   charset: offset (15)
+    //   CharStrings: offset (17)
+    //   FDArray: offset (12 36)
+    //   FDSelect: offset (12 37)
+    // Build a minimal non-CID Type1C CFF instead (simpler offsets) AND test CID charset in CFF:
+    cff.clear();
+    cff.extend_from_slice(&[1, 0, 4, 1]); // header (4)
+    cff.extend_from_slice(&[0, 1, 1, 1, 2, b'F']); // Name INDEX (6) -> pos 10
+    // Top DICT: CharStrings=17 at fixed offset, Private=(size, off)
+    // Let's build with 2-byte ints (op 28) for deterministic length:
+    // 28 hi lo 17 (4 bytes: CharStrings) + 139 139 139 12 30 (5 bytes: ROS) + 28 hi lo 15 (4 bytes: charset)
+    // Total Top DICT = 13 bytes -> Top DICT INDEX = 2+1+2+13 = 18 bytes -> pos 28
+    // String INDEX empty = 2 bytes -> pos 30
+    // Global Subrs INDEX empty = 2 bytes -> pos 32
+    // charset (format 0, 1 glyph CID=1): [0, 0, 1] = 3 bytes -> pos 35
+    // CharStrings INDEX (2 glyphs: .notdef=[14], CID1=[100(239) 100(239) 21(rmoveto) 200(247,92) 6(hlineto) 200(247,92) 7(vlineto) 14(endchar)])
+    let cs_start: u16 = 35;
+    let charset_start: u16 = 32;
+    let mut top_dict = Vec::new();
+    top_dict.extend_from_slice(&[139, 139, 139, 12, 30]); // ROS (0, 0, 0)
+    top_dict.push(28);
+    top_dict.extend_from_slice(&charset_start.to_be_bytes());
+    top_dict.push(15); // charset
+    top_dict.push(28);
+    top_dict.extend_from_slice(&cs_start.to_be_bytes());
+    top_dict.push(17); // CharStrings
+    assert_eq!(top_dict.len(), 13);
+    cff.extend_from_slice(&[0, 1, 1, 1, 14]);
+    cff.extend_from_slice(&top_dict);
+    assert_eq!(cff.len(), 28);
+    cff.extend_from_slice(&[0, 0]); // String INDEX (empty) -> 30
+    cff.extend_from_slice(&[0, 0]); // Global Subrs INDEX (empty) -> 32
+    cff.extend_from_slice(&[0, 0, 1]); // charset fmt 0: GID 1 => CID 1 -> 35
+    assert_eq!(cff.len(), usize::from(cs_start));
+    let g0 = [14u8]; // endchar
+    let g1 = [239u8, 239, 21, 247, 92, 6, 247, 92, 7, 14]; // rmoveto(100,100) hlineto(200) vlineto(200) endchar
+    cff.extend_from_slice(&[0, 2, 1, 1, 2, (2 + g1.len()) as u8]);
+    cff.extend_from_slice(&g0);
+    cff.extend_from_slice(&g1);
+
+    // Minimal CCITT Group 4 (K=-1) 8x2 image: 2 all-white lines (each line is V(0) = bit 1) + EOFB
+    // Bit stream: 1 (row 0 V0), 1 (row 1 V0), 000000000001 000000000001 (EOFB)
+    let ccitt_bytes: [u8; 4] = [0b1100_0000, 0b0000_0100, 0b0000_0000, 0b0100_0000];
+
+    let content = b"q 40 0 0 20 50 700 cm /ImFax Do Q BT /F1 12 Tf 1 0 0 1 100 700 Tm <0001> Tj ET";
+    let objs = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> /XObject << /ImFax 8 0 R >> >> /Contents 9 0 R >>".to_vec(),
+        b"<< /Type /Font /Subtype /Type0 /BaseFont /TestCID-Identity-V /Encoding /Identity-V /DescendantFonts [5 0 R] >>".to_vec(),
+        b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /TestCID /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 6 >> /DW 1000 /FontDescriptor 6 0 R >>".to_vec(),
+        b"<< /Type /FontDescriptor /FontName /TestCID /FontFile3 7 0 R >>".to_vec(),
+        [
+            format!("<< /Subtype /CIDFontType0C /Length {} >>\nstream\n", cff.len()).into_bytes(),
+            cff,
+            b"\nendstream".to_vec(),
+        ]
+        .concat(),
+        [
+            format!(
+                "<< /Type /XObject /Subtype /Image /Width 8 /Height 2 /BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /CCITTFaxDecode /DecodeParms << /Columns 8 /K -1 >> /Length {} >>\nstream\n",
+                ccitt_bytes.len()
+            )
+            .into_bytes(),
+            ccitt_bytes.to_vec(),
+            b"\nendstream".to_vec(),
+        ]
+        .concat(),
+        [
+            format!("<< /Length {} >>\nstream\n", content.len()).into_bytes(),
+            content.to_vec(),
+            b"\nendstream".to_vec(),
+        ]
+        .concat(),
+    ];
+    let pdf = build_pdf(&objs, None);
+    let page = render_pdf_page_svg(&pdf, 1).expect("render CFF + CCITT G4 page");
+    assert!(
+        page.svg.contains("<path id=\"g0\""),
+        "expected CFF glyph outline in <defs>: {}",
+        page.svg
+    );
+    assert!(
+        page.svg.contains("<use href=\"#g0\""),
+        "expected CFF glyph <use> instance: {}",
+        page.svg
+    );
+    assert!(
+        page.svg.contains("data:image/png;base64,"),
+        "expected decoded CCITT G4 image as PNG data URI: {}",
+        page.svg
+    );
+    assert!(
+        page.diagnostics.is_empty(),
+        "expected zero placeholder diagnostics, got: {:?}",
+        page.diagnostics
+    );
+}
+
+#[test]
+fn pdf_pades_lta_doctimestamp_incremental_update_is_not_flagged_as_shadow_attack() {
+    let sig_pdf_objs = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>".to_vec(),
+        b"<< /Type /Sig /SubFilter /ETSI.CAdES.detached /ByteRange [0 100 110 200] >>".to_vec(),
+    ];
+    let mut pdf = build_pdf(&sig_pdf_objs, None);
+    // Append a legitimate PAdES-LTA DocTimeStamp update (re-emitting Catalog/Page/DocTimeStamp without new streams)
+    pdf.extend_from_slice(
+        b"\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>\nendobj\n\
+3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Annots [6 0 R] >>\nendobj\n\
+6 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Sig /V 7 0 R >>\nendobj\n\
+7 0 obj\n<< /Type /DocTimeStamp /SubFilter /ETSI.RFC3161 /ByteRange [0 300 350 100] /Contents <30820100> >>\nendobj\n\
+startxref\n500\n%%EOF\n",
+    );
+    let report = audit_pdf_security(&pdf);
+    assert!(
+        report.safe,
+        "legitimate PAdES-LTA DocTimeStamp update must not trigger shadow attack finding: {:?}",
+        report.findings
+    );
+}

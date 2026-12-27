@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use x509_cert::{
     der::{
         Any, DateTime, Decode, Sequence, Tag, Tagged,
-        asn1::{ObjectIdentifier, OctetString, Uint},
+        asn1::{Int, ObjectIdentifier, OctetString},
     },
     ext::{
         Extensions,
@@ -105,12 +105,12 @@ struct TstInfo {
     version: u8,
     policy: ObjectIdentifier,
     imprint: MessageImprint,
-    serial: Uint,
+    serial: Int,
     generation_time: Any,
     accuracy: Option<Accuracy>,
     #[asn1(default = "bool::default")]
     ordering: bool,
-    nonce: Option<Uint>,
+    nonce: Option<Int>,
     #[asn1(context_specific = "0", tag_mode = "EXPLICIT", optional = "true")]
     tsa: Option<GeneralName>,
     #[asn1(context_specific = "1", tag_mode = "IMPLICIT", optional = "true")]

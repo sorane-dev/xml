@@ -465,6 +465,32 @@ p { margin: 0; }
   min-height: 40px;
 }
 .stage-message:empty { display: none; }
+.pdf-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+.pdf-pager[hidden] { display: none; }
+.pdf-page-jump select {
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--border-radius-6);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.875rem;
+}
+.pdf-page-total,
+.pdf-page-status {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
 
 #external-link-dialog {
   width: min(32rem, calc(100% - 32px));

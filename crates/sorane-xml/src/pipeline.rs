@@ -694,9 +694,8 @@ pub fn preview_local_document_json_string(bytes: &[u8], kind: &str) -> Result<St
         #[cfg(feature = "pdf")]
         "pdf" => {
             let security_audit = crate::audit_pdf_security(bytes);
-            let info = crate::pdf::inspect_pdf(bytes)?;
-            let summary_doc = crate::pdf::inspect_pdf_document(bytes)?;
-            let rendered_pages = crate::pdf::render_pdf_pages_svg(bytes, 16)?;
+            let (info, summary_doc, rendered_pages) =
+                crate::pdf::inspect_and_render_first_page(bytes)?;
             let pages_html = crate::pdf::render_pdf_pages_html(&info, &rendered_pages);
             let markdown = summary_doc.to_markdown();
             let summary = compact_summary(&summary_doc);

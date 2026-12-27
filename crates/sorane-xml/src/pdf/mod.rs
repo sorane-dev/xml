@@ -3,6 +3,8 @@
 //! Pure-Rust PDF document inspection, XMP & embedded XML (Factur-X / ZUGFeRD / hybrid PDF/A-3)
 //! extraction, bounded text extraction, and Strict-CSP-safe SVG page rendering.
 
+mod ccitt;
+mod cff;
 mod render;
 
 use std::fmt::Write as _;
@@ -20,7 +22,7 @@ use crate::{
 pub use render::PdfRenderedPage;
 
 const MAX_PDF_INSPECT_BYTES: usize = 32 * 1024 * 1024;
-const MAX_PDF_STREAM_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PDF_STREAM_BYTES: usize = 24 * 1024 * 1024;
 const MAX_EMBEDDED_FILES: usize = 32;
 const MAX_TEXT_PAGES: usize = 64;
 const MAX_TOTAL_TEXT_CHARS: usize = 32_768;
@@ -125,6 +127,10 @@ fn load_pdf_bounded(bytes: &[u8]) -> Result<Document, GovXmlError> {
 /// and embedded files (e.g. Factur-X / ZUGFeRD / hybrid PDF/A-3 XML).
 pub fn inspect_pdf(bytes: &[u8]) -> Result<PdfInspection, GovXmlError> {
     let doc = load_pdf_bounded(bytes)?;
+    Ok(inspect_loaded_pdf(&doc))
+}
+
+fn inspect_loaded_pdf(doc: &Document) -> PdfInspection {
     let encrypted = doc.is_encrypted() || doc.trailer.has(b"Encrypt");
     let mut diagnostics = Vec::new();
     if encrypted {
@@ -133,12 +139,12 @@ pub fn inspect_pdf(bytes: &[u8]) -> Result<PdfInspection, GovXmlError> {
 
     let info_dict = doc
         .trailer
-        .get_deref(b"Info", &doc)
+        .get_deref(b"Info", doc)
         .and_then(Object::as_dict)
         .ok();
     let info_str = |key: &[u8]| -> Option<String> {
         info_dict
-            .and_then(|d| d.get_deref(key, &doc).ok())
+            .and_then(|d| d.get_deref(key, doc).ok())
             .and_then(|o| lopdf::decode_text_string(o).ok())
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
@@ -149,7 +155,7 @@ pub fn inspect_pdf(bytes: &[u8]) -> Result<PdfInspection, GovXmlError> {
 
     // Extract XMP metadata XML
     let xmp_metadata_xml = catalog
-        .and_then(|c| c.get_deref(b"Metadata", &doc).ok())
+        .and_then(|c| c.get_deref(b"Metadata", doc).ok())
         .and_then(|o| o.as_stream().ok())
         .and_then(|s| s.decompressed_content_with_limit(2 * 1024 * 1024).ok())
         .and_then(|raw| String::from_utf8(raw).ok())
@@ -164,7 +170,7 @@ pub fn inspect_pdf(bytes: &[u8]) -> Result<PdfInspection, GovXmlError> {
 
     for (&page_num, &page_id) in &pages {
         if page_sizes_mm.len() < 256
-            && let Some((x0, y0, x1, y1)) = render::page_media_box(&doc, page_id)
+            && let Some((x0, y0, x1, y1)) = render::page_media_box(doc, page_id)
         {
             let w_mm = (((x1 - x0).abs() * PT_TO_MM) * 10.0).round() / 10.0;
             let h_mm = (((y1 - y0).abs() * PT_TO_MM) * 10.0).round() / 10.0;
@@ -205,9 +211,9 @@ pub fn inspect_pdf(bytes: &[u8]) -> Result<PdfInspection, GovXmlError> {
     }
 
     // Extract embedded files (Factur-X / ZUGFeRD / hybrid XML / attachments)
-    let embedded_files = extract_embedded_files(&doc);
+    let embedded_files = extract_embedded_files(doc);
 
-    Ok(PdfInspection {
+    PdfInspection {
         version: doc.version.clone(),
         page_count,
         encrypted,
@@ -226,10 +232,10 @@ pub fn inspect_pdf(bytes: &[u8]) -> Result<PdfInspection, GovXmlError> {
         signature_field_count,
         has_dss,
         diagnostics,
-    })
+    }
 }
 
-/// Render up to `max_pages` (capped at 32) of a PDF document into standalone Strict-CSP-safe SVGs.
+/// Render up to `max_pages` (capped at 64) of a PDF document into standalone Strict-CSP-safe SVGs.
 pub fn render_pdf_pages_svg(
     bytes: &[u8],
     max_pages: usize,
@@ -253,12 +259,22 @@ pub fn render_pdf_page_svg(bytes: &[u8], page_number: u32) -> Result<PdfRendered
     })
 }
 
+/// Inspect a PDF and render its first page from a single parsed/decrypted `lopdf::Document`.
+pub(crate) fn inspect_and_render_first_page(
+    bytes: &[u8],
+) -> Result<(PdfInspection, GovDocument, Vec<PdfRenderedPage>), GovXmlError> {
+    let doc = load_pdf_bounded(bytes)?;
+    let info = inspect_loaded_pdf(&doc);
+    let rendered = render::render_document_pages_svg(&doc, 1);
+    let summary_doc = gov_document_from_pdf(&info, rendered.first());
+    Ok((info, summary_doc, rendered))
+}
+
 /// Inspect a PDF and produce a unified [`GovDocument`] (`DocKind::PdfDocument`) containing
 /// metadata, page summary, XMP fields, embedded files, extracted text, and first-page SVG preview.
 pub fn inspect_pdf_document(bytes: &[u8]) -> Result<GovDocument, GovXmlError> {
-    let info = inspect_pdf(bytes)?;
-    let rendered = render_pdf_pages_svg(bytes, 1).unwrap_or_default();
-    Ok(gov_document_from_pdf(&info, rendered.first()))
+    let (_, summary_doc, _) = inspect_and_render_first_page(bytes)?;
+    Ok(summary_doc)
 }
 
 pub(crate) fn gov_document_from_pdf(
@@ -457,7 +473,14 @@ body{{margin:0;padding:18px;background:#e2e8f0;color:#0f172a;font-family:"Bunsen
         escape_xml(&info.version),
         info.page_count,
         if info.page_count > pages.len() {
-            format!(" · 先頭 {} ページ表示", pages.len())
+            if pages.len() == 1 {
+                format!(
+                    " · ページ {} / {} 表示",
+                    pages[0].page_number, info.page_count
+                )
+            } else {
+                format!(" · 先頭 {} ページ表示", pages.len())
+            }
         } else {
             String::new()
         }

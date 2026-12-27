@@ -197,7 +197,7 @@ jobs:
           key: wasm-bindgen-0.2.131-${{ runner.os }}-1.96.0
       - name: Install wasm-bindgen-cli
         if: steps.cache-wasm-bindgen.outputs.cache-hit != 'true'
-        run: cargo install --locked wasm-bindgen-cli --version 0.2.131
+        run: cargo install --locked --force wasm-bindgen-cli --version 0.2.131
       - name: Build Wasm package, viewers, and SBOM
         run: |
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"

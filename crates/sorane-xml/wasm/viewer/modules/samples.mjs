@@ -5295,7 +5295,7 @@ export const VIEWER_SAMPLE_DEMOS = [
   },
   {
     id: "hybrid-pdf-invoice",
-    label: "ハイブリッド PDF/A-3 請求書（JP PINT 埋込）",
+    label: "PDF/A-3 請求書（JP PINT 埋込）",
     filename: "inv-2026-kioi-001-hybrid-pdfa3.pdf",
     mimeType: "application/pdf",
     base64: SAMPLE_HYBRID_PDF_BASE64,

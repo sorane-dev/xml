@@ -117,7 +117,42 @@ pub(super) fn lexical_scan(xml: &str, findings: &mut Vec<SecurityFinding>) {
             Some("dtd".into()),
             None,
         ));
+    } else if entity_count >= 1 {
+        let ref_count = count_non_predefined_entity_refs(xml);
+        if ref_count >= 10 {
+            findings.push(finding(
+                SecurityFindingCode::EntityExpansionRisk,
+                format!(
+                    "detected {entity_count} entity declaration(s) referenced {ref_count} times (quadratic blowup DoS risk)"
+                ),
+                Some("dtd".into()),
+                None,
+            ));
+        }
     }
+}
+
+fn count_non_predefined_entity_refs(s: &str) -> usize {
+    let mut count = 0usize;
+    let mut rest = s;
+    while let Some(pos) = rest.find('&') {
+        let after = &rest[pos + 1..];
+        let Some(semi) = after.find(';') else {
+            break;
+        };
+        let name = &after[..semi];
+        if !name.is_empty()
+            && !name.starts_with('#')
+            && !matches!(name, "amp" | "lt" | "gt" | "quot" | "apos")
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':'))
+        {
+            count += 1;
+        }
+        rest = &after[semi + 1..];
+    }
+    count
 }
 
 fn scan_entities_in_slice(

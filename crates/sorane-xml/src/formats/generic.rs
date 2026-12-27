@@ -69,14 +69,30 @@ pub fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError
         fields.push(FieldEntry::new(root.tag_name().name(), value));
     }
 
-    let title = TITLE_KEYS
-        .iter()
-        .find_map(|key| {
+    let is_issued_doc = root.tag_name().namespace().is_none()
+        && root.has_tag_name("DOC")
+        && root
+            .children()
+            .any(|c| c.is_element() && c.tag_name().name() == "BODY");
+
+    let find_preferred = |key: &str| -> Option<&FieldEntry> {
+        let matches_key = |f: &&FieldEntry| leaf_name(&f.path) == key && !f.value.is_empty();
+        if is_issued_doc {
             fields
                 .iter()
-                .find(|f| leaf_name(&f.path) == *key && !f.value.is_empty())
-                .map(|f| f.value.clone())
-        })
+                .find(|f| {
+                    (f.path.starts_with("BODY/") || f.path.starts_with("DOC/BODY/"))
+                        && matches_key(f)
+                })
+                .or_else(|| fields.iter().find(matches_key))
+        } else {
+            fields.iter().find(matches_key)
+        }
+    };
+
+    let title = TITLE_KEYS
+        .iter()
+        .find_map(|key| find_preferred(key).map(|f| f.value.clone()))
         .unwrap_or_else(|| format!("XML 文書 (<{}>)", root.tag_name().name()));
 
     let mut metadata = Vec::new();
@@ -84,10 +100,7 @@ pub fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError
         if metadata.len() >= MAX_AUTO_METADATA {
             break;
         }
-        if let Some(found) = fields
-            .iter()
-            .find(|f| leaf_name(&f.path) == key && !f.value.is_empty())
-        {
+        if let Some(found) = find_preferred(key) {
             let value = if is_date_key(key) {
                 format_compact_date(&found.value).unwrap_or_else(|| found.value.clone())
             } else {

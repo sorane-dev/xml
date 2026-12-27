@@ -314,6 +314,14 @@ pub fn audit_xml_security_with_options(
     }
 
     let decoded = decode_xml_bytes(bytes);
+    if let Some(conflict) = bom_encoding_conflict(bytes, &decoded) {
+        findings.push(finding(
+            SecurityFindingCode::UnsafeXmlEncoding,
+            conflict,
+            Some("prolog".into()),
+            snippet_prefix_ascii(bytes, 80),
+        ));
+    }
     lexical_scan(&decoded, &mut findings);
 
     let strict_opts = XmlParseOptions::new(options.max_bytes, options.max_nodes)
@@ -383,6 +391,31 @@ pub(super) fn finding(
     }
 }
 
+fn bom_encoding_conflict(bytes: &[u8], decoded: &str) -> Option<String> {
+    let declared = crate::xml_util::sniff_xml_declared_encoding(decoded.as_bytes())?;
+    let decl_lower = declared.trim().to_ascii_lowercase();
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        if !matches!(decl_lower.as_str(), "utf-8" | "utf8") {
+            return Some(format!(
+                "UTF-8 BOM conflicts with declared XML encoding '{declared}'"
+            ));
+        }
+    } else if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0x3C, 0x00, 0x3F, 0x00]) {
+        if !matches!(decl_lower.as_str(), "utf-16" | "utf-16le") {
+            return Some(format!(
+                "UTF-16LE BOM/signature conflicts with declared XML encoding '{declared}'"
+            ));
+        }
+    } else if (bytes.starts_with(&[0xFE, 0xFF]) || bytes.starts_with(&[0x00, 0x3C, 0x00, 0x3F]))
+        && !matches!(decl_lower.as_str(), "utf-16" | "utf-16be")
+    {
+        return Some(format!(
+            "UTF-16BE BOM/signature conflicts with declared XML encoding '{declared}'"
+        ));
+    }
+    None
+}
+
 fn detect_encoding_label(bytes: &[u8]) -> Option<String> {
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         return Some("UTF-8".into());
@@ -427,7 +460,11 @@ fn is_utf7_payload(bytes: &[u8], declared: Option<&str>) -> bool {
         .iter()
         .position(|b| !b.is_ascii_whitespace())
         .unwrap_or(head.len());
-    head[trimmed_start..].starts_with(b"+ADw-")
+    let trimmed = &head[trimmed_start..];
+    trimmed.starts_with(b"+ADw")
+        || trimmed.starts_with(b"+ADx")
+        || trimmed.starts_with(b"+ADy")
+        || trimmed.starts_with(b"+ADz")
         || head
             .windows(6)
             .any(|w| w.eq_ignore_ascii_case(b"utf-7\"") || w.eq_ignore_ascii_case(b"utf-7'"))

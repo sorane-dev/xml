@@ -329,10 +329,15 @@ pub fn disarm_document(
         }
         _ => {
             let disarmed = disarm_xml(bytes, options)?;
+            let (out_kind, mime_type, extension) = if disarmed.is_svg {
+                ("svg", "image/svg+xml", "svg")
+            } else {
+                ("xml", "application/xml", "xml")
+            };
             Ok(DisarmedDocumentOutput {
-                kind: "xml",
-                mime_type: "application/xml",
-                extension: "xml",
+                kind: out_kind,
+                mime_type,
+                extension,
                 bytes: disarmed.xml.into_bytes(),
                 report: disarmed.report,
             })
@@ -347,7 +352,7 @@ pub fn disarm_document(
 /// inputs (such as XXE / Billion Laughs / UTF-7 payloads).
 pub fn process_document(bytes: &[u8], options: &ProcessDocumentOptions) -> ProcessedDocument {
     let sha256 = sha256_hex(bytes);
-    let kind = detect_payload_kind(bytes);
+    let mut kind = detect_payload_kind(bytes);
     let audit_opts = options.audit_options();
 
     #[cfg(feature = "zip")]
@@ -396,6 +401,7 @@ pub fn process_document(bytes: &[u8], options: &ProcessDocumentOptions) -> Proce
         let disarm_opts = options.disarm_options();
         match disarm_document(bytes, &disarm_opts) {
             Ok(disarmed) => {
+                kind = disarmed.kind;
                 if disarmed.report.signature_invalidated {
                     diagnostics.push(
                         "original XMLDSig signature was invalidated by CDR reconstruction; verify original bytes before disarming".into(),

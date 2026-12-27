@@ -8,7 +8,8 @@ use roxmltree::{Node, NodeType};
 
 use super::{
     DisarmAction, DisarmActionKind, DisarmOptions, DisarmReport, DisarmedXml, SVG_NS, XML_NS,
-    sha256_hex, svg::reconstruct_svg_node,
+    sha256_hex,
+    svg::{reconstruct_svg_node, sanitize_svg_css},
 };
 use crate::{
     error::GovXmlError,
@@ -21,8 +22,11 @@ use crate::{
 };
 
 const XINCLUDE_NS: &str = "http://www.w3.org/2001/XInclude";
+const XINCLUDE_2003_NS: &str = "http://www.w3.org/2003/XInclude";
+const XHTML_NS: &str = "http://www.w3.org/1999/xhtml";
 const XSI_NS: &str = "http://www.w3.org/2001/XMLSchema-instance";
 const XSLT_NS: &str = "http://www.w3.org/1999/XSL/Transform";
+const XMLDSIG_XSLT_ALG: &str = "http://www.w3.org/TR/1999/REC-xslt-19991116";
 
 const DANGEROUS_XSLT_NS_PREFIXES: &[&str] = &[
     "urn:schemas-microsoft-com:xslt",
@@ -68,14 +72,14 @@ fn disarm_xml_inner(
     };
     let input_audit = audit_xml_security_with_options(data, &audit_opts);
 
-    // Hard-block obfuscated UTF-7 payloads before decoding/parsing.
+    // Hard-block obfuscated UTF-7 or encoding-mismatch payloads before decoding/parsing.
     if input_audit
         .findings
         .iter()
         .any(|f| f.code == SecurityFindingCode::UnsafeXmlEncoding)
     {
         return Err(GovXmlError::Encoding(
-            "blocked unsafe XML encoding (UTF-7) during CDR disarm".into(),
+            "blocked unsafe XML encoding during CDR disarm".into(),
         ));
     }
 
@@ -104,7 +108,12 @@ fn disarm_xml_inner(
         || root.tag_name().namespace() == Some(SVG_NS);
     let is_xslt = root.tag_name().namespace() == Some(XSLT_NS)
         || (matches!(root.tag_name().name(), "stylesheet" | "transform")
-            && root.namespaces().any(|ns| ns.uri() == XSLT_NS));
+            && root.namespaces().any(|ns| ns.uri() == XSLT_NS))
+        || parsed.doc.descendants().any(|n| {
+            n.is_element()
+                && (n.tag_name().namespace() == Some(XSLT_NS)
+                    || n.attributes().any(|a| a.namespace() == Some(XSLT_NS)))
+        });
     if force_svg && !root.tag_name().name().eq_ignore_ascii_case("svg") {
         return Err(GovXmlError::XmlParse(
             "expected <svg> root element for disarm_svg".into(),
@@ -278,9 +287,18 @@ pub(super) fn format_attr_qname(node: Node<'_, '_>, attr: roxmltree::Attribute<'
     local.to_owned()
 }
 
+fn is_xinclude_ns(ns: &str) -> bool {
+    ns == XINCLUDE_NS || ns == XINCLUDE_2003_NS
+}
+
+fn is_stripped_namespace(ns: &str, options: &DisarmOptions) -> bool {
+    (options.strip_xinclude && is_xinclude_ns(ns)) || is_dangerous_xslt_ns(ns)
+}
+
 pub(super) fn write_declared_namespaces(
     node: Node<'_, '_>,
     out: &mut String,
+    options: &DisarmOptions,
     actions: &mut Vec<DisarmAction>,
 ) {
     // Only emit namespace declarations introduced (or overridden) on this element compared to parent.
@@ -294,7 +312,7 @@ pub(super) fn write_declared_namespaces(
         if parent_ns.contains(&pair) {
             continue;
         }
-        if ns.uri() == XINCLUDE_NS || is_dangerous_xslt_ns(ns.uri()) {
+        if is_stripped_namespace(ns.uri(), options) {
             actions.push(DisarmAction {
                 kind: DisarmActionKind::Stripped,
                 rule_id: "CDR-XML-UNSAFE-NS".into(),
@@ -314,17 +332,69 @@ pub(super) fn write_declared_namespaces(
     }
 }
 
+fn has_windows_drive_path(token: &str) -> bool {
+    let b = token.as_bytes();
+    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\')
+}
+
+fn has_any_uri_scheme(value: &str) -> bool {
+    let trimmed = value.trim();
+    if let Some((scheme, _)) = trimmed.split_once(':') {
+        let sb = scheme.as_bytes();
+        if !sb.is_empty()
+            && sb[0].is_ascii_alphabetic()
+            && sb[1..]
+                .iter()
+                .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_unsafe_resource_uri(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    has_any_uri_scheme(trimmed)
+        || has_windows_drive_path(trimmed)
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.split(['/', '\\']).any(|seg| seg == "..")
+}
+
 pub(super) fn contains_external_uri(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
-    lower.contains("http://")
+    if lower.contains("http://")
         || lower.contains("https://")
-        || lower.contains("file://")
+        || lower.contains("file:")
         || lower.contains("ftp://")
+        || lower.contains("ftps://")
+        || lower.contains("sftp://")
+        || lower.contains("tftp://")
         || lower.contains("gopher:")
         || lower.contains("php:")
         || lower.contains("jar:")
         || lower.contains("expect:")
+        || lower.contains("netdoc:")
+        || lower.contains("ldap:")
+        || lower.contains("ldaps:")
+        || lower.contains("dict:")
+        || lower.contains("smb:")
+        || lower.contains("ws://")
+        || lower.contains("wss://")
+        || lower.contains("data:")
+        || lower.contains("javascript:")
+        || lower.contains("vbscript:")
         || lower.trim_start().starts_with("//")
+    {
+        return true;
+    }
+    value
+        .split_whitespace()
+        .any(|tok| tok.starts_with("//") || has_windows_drive_path(tok))
 }
 
 fn is_unsafe_xslt_element(node: Node<'_, '_>) -> bool {
@@ -333,18 +403,20 @@ fn is_unsafe_xslt_element(node: Node<'_, '_>) -> bool {
     if is_dangerous_xslt_ns(ns) {
         return true;
     }
+    if (ns == XMLDSIG_NS || ns.is_empty())
+        && local == "Transform"
+        && node
+            .attribute("Algorithm")
+            .is_some_and(|alg| alg.trim() == XMLDSIG_XSLT_ALG)
+    {
+        return true;
+    }
     if ns == XSLT_NS && matches!(local, "script" | "result-document" | "evaluate") {
         return true;
     }
     if ns == XSLT_NS
         && matches!(local, "include" | "import")
-        && node.attribute("href").is_some_and(|href| {
-            let trimmed = href.trim();
-            contains_external_uri(trimmed)
-                || trimmed.starts_with('/')
-                || trimmed.starts_with('\\')
-                || trimmed.split(['/', '\\']).any(|seg| seg == "..")
-        })
+        && node.attribute("href").is_some_and(is_unsafe_resource_uri)
     {
         return true;
     }
@@ -361,7 +433,7 @@ fn has_unsafe_xslt_document_call(value: &str) -> bool {
             let prev_ok = pos == 0
                 || !matches!(
                     lower_rest.as_bytes()[pos - 1],
-                    b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b':'
+                    b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-'
                 );
             let after = &rest[pos + func.len()..];
             let trimmed = after.trim_start();
@@ -371,13 +443,7 @@ fn has_unsafe_xslt_document_call(value: &str) -> bool {
                     let val_start = &arg[1..];
                     if let Some(end_q) = val_start.find(q) {
                         let uri = val_start[..end_q].trim();
-                        if contains_external_uri(uri)
-                            || uri.starts_with('/')
-                            || uri.starts_with('\\')
-                            || uri.to_ascii_lowercase().starts_with("data:")
-                            || uri.to_ascii_lowercase().starts_with("javascript:")
-                            || uri.split(['/', '\\']).any(|seg| seg == "..")
-                        {
+                        if is_unsafe_resource_uri(uri) {
                             return true;
                         }
                     } else {
@@ -393,6 +459,39 @@ fn has_unsafe_xslt_document_call(value: &str) -> bool {
         }
     }
     false
+}
+
+fn is_disallowed_xhtml_element(local_lower: &str) -> bool {
+    matches!(
+        local_lower,
+        "script"
+            | "iframe"
+            | "object"
+            | "applet"
+            | "embed"
+            | "base"
+            | "frame"
+            | "frameset"
+            | "portal"
+            | "handler"
+            | "listener"
+            | "foreignobject"
+            | "meta"
+            | "link"
+    )
+}
+
+fn is_unsafe_xhtml_uri(val: &str) -> bool {
+    let compact: String = val
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect();
+    compact.starts_with("javascript:")
+        || compact.starts_with("vbscript:")
+        || compact.starts_with("data:")
+        || compact.starts_with("blob:")
+        || contains_external_uri(&compact)
 }
 
 fn reconstruct_xml_node(
@@ -411,7 +510,7 @@ fn reconstruct_xml_node(
             let ns = node.tag_name().namespace().unwrap_or("");
             let local = node.tag_name().name();
 
-            if options.strip_xinclude && ns == XINCLUDE_NS {
+            if options.strip_xinclude && is_xinclude_ns(ns) {
                 actions.push(DisarmAction {
                     kind: DisarmActionKind::Stripped,
                     rule_id: "CDR-XML-XINCLUDE".into(),
@@ -429,16 +528,40 @@ fn reconstruct_xml_node(
                 });
                 return;
             }
+            if ns == SVG_NS {
+                reconstruct_svg_node(node, out, options, actions, depth);
+                return;
+            }
+            let local_lower = local.to_ascii_lowercase();
+            if ns == XHTML_NS && is_disallowed_xhtml_element(&local_lower) {
+                actions.push(DisarmAction {
+                    kind: DisarmActionKind::Stripped,
+                    rule_id: "CDR-XHTML-ELEMENT".into(),
+                    location: Some(local.to_owned()),
+                    detail: format!("stripped active XHTML element <{local}>"),
+                });
+                return;
+            }
 
             let qname = format_qname(node);
             out.push('<');
             out.push_str(&qname);
-            write_declared_namespaces(node, out, actions);
+            write_declared_namespaces(node, out, options, actions);
 
             for attr in node.attributes() {
                 let attr_ns = attr.namespace().unwrap_or("");
                 let attr_name = attr.name();
                 let attr_val = attr.value();
+
+                if !attr_ns.is_empty() && is_stripped_namespace(attr_ns, options) {
+                    actions.push(DisarmAction {
+                        kind: DisarmActionKind::Stripped,
+                        rule_id: "CDR-XML-UNSAFE-NS-ATTR".into(),
+                        location: Some(qname.clone()),
+                        detail: format!("stripped attribute @{attr_name} from stripped namespace"),
+                    });
+                    continue;
+                }
 
                 if options.strip_external_schema_locations
                     && (attr_ns == XSI_NS || attr_name.ends_with("schemaLocation"))
@@ -456,7 +579,7 @@ fn reconstruct_xml_node(
                 if options.strip_external_xml_base
                     && attr_ns == XML_NS
                     && attr_name == "base"
-                    && contains_external_uri(attr_val)
+                    && is_unsafe_resource_uri(attr_val)
                 {
                     actions.push(DisarmAction {
                         kind: DisarmActionKind::Stripped,
@@ -489,9 +612,64 @@ fn reconstruct_xml_node(
                     });
                     continue;
                 }
+                if ns == XHTML_NS {
+                    let alower = attr_name.to_ascii_lowercase();
+                    if alower.starts_with("on") || matches!(alower.as_str(), "srcdoc" | "ping") {
+                        actions.push(DisarmAction {
+                            kind: DisarmActionKind::Stripped,
+                            rule_id: "CDR-XHTML-ATTR".into(),
+                            location: Some(qname.clone()),
+                            detail: format!("stripped active XHTML attribute @{attr_name}"),
+                        });
+                        continue;
+                    }
+                    if matches!(
+                        alower.as_str(),
+                        "href" | "src" | "action" | "formaction" | "data" | "poster" | "cite"
+                    ) && is_unsafe_xhtml_uri(attr_val)
+                    {
+                        actions.push(DisarmAction {
+                            kind: DisarmActionKind::Stripped,
+                            rule_id: "CDR-XHTML-URI".into(),
+                            location: Some(qname.clone()),
+                            detail: format!("stripped unsafe XHTML URI attribute @{attr_name}"),
+                        });
+                        continue;
+                    }
+                    if alower == "style" {
+                        let safe = sanitize_svg_css(attr_val);
+                        if safe.is_empty() && !attr_val.trim().is_empty() {
+                            actions.push(DisarmAction {
+                                kind: DisarmActionKind::Stripped,
+                                rule_id: "CDR-XHTML-CSS".into(),
+                                location: Some(qname.clone()),
+                                detail: "stripped unsafe inline XHTML style".into(),
+                            });
+                            continue;
+                        }
+                        let aqname = format_attr_qname(node, attr);
+                        let _ = write!(out, r#" {aqname}="{}""#, escape_xml(&safe));
+                        continue;
+                    }
+                }
 
                 let aqname = format_attr_qname(node, attr);
                 let _ = write!(out, r#" {aqname}="{}""#, escape_xml(attr_val));
+            }
+
+            if ns == XHTML_NS && local_lower == "style" {
+                let text: String = node.children().filter_map(|c| c.text()).collect();
+                let safe = sanitize_svg_css(&text);
+                if safe.is_empty() && !text.trim().is_empty() {
+                    actions.push(DisarmAction {
+                        kind: DisarmActionKind::Stripped,
+                        rule_id: "CDR-XHTML-CSS".into(),
+                        location: Some(qname.clone()),
+                        detail: "stripped unsafe XHTML <style> block".into(),
+                    });
+                }
+                let _ = write!(out, ">{}</{qname}>", escape_xml(&safe));
+                return;
             }
 
             if !node.has_children() {

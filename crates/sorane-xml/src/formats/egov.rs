@@ -302,12 +302,24 @@ pub(crate) fn inspect_xml_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, 
     }
     let signatures = parsed.signatures();
 
+    let is_issued_doc = root.tag_name().namespace().is_none()
+        && root.has_tag_name("DOC")
+        && root
+            .children()
+            .any(|c| c.is_element() && c.tag_name().name() == "BODY");
+
     let mut metadata = Vec::new();
     for &key in HIGHLIGHT_KEYS {
-        if let Some(found) = fields
-            .iter()
-            .find(|f| f.path.rsplit('/').next().unwrap_or(&f.path) == key)
-        {
+        let leaf_matches = |f: &&FieldEntry| f.path.rsplit('/').next().unwrap_or(&f.path) == key;
+        let found = if is_issued_doc {
+            fields
+                .iter()
+                .find(|f| f.path.starts_with("BODY/") && leaf_matches(f))
+                .or_else(|| fields.iter().find(leaf_matches))
+        } else {
+            fields.iter().find(leaf_matches)
+        };
+        if let Some(found) = found {
             metadata.push(KeyValue {
                 label: key.to_owned(),
                 value: found.value.clone(),

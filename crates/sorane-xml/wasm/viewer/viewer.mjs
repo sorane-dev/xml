@@ -32,7 +32,6 @@ import {
   trustFiles,
   updateTrustSummary,
 } from "./modules/trust.mjs";
-import { registerWebMcpTools } from "./modules/webmcp.mjs";
 import {
   VIEWER_MIB,
   collectDroppedEntries,
@@ -89,6 +88,7 @@ let disarmTimeoutId;
 let disarmGeneration = 0;
 let extractWorker;
 let extractWorkerUrl;
+let extractTimeoutId;
 let extractGeneration = 0;
 let documents = [];
 let attachments = [];
@@ -257,16 +257,18 @@ function showPdfBlob(blob, fileName) {
   $("save-pdf").href = pdfUrl;
   $("save-pdf").download = fileName;
   $("save-pdf").hidden = false;
-  if (navigator.pdfViewerEnabled) {
+  if (!isStrictCspMode && navigator.pdfViewerEnabled) {
     $("pdf-frame").src = `${pdfUrl}#pagemode=none&view=FitH`;
     $("pdf-frame").hidden = false;
   } else {
-    $("preview-message").textContent = "「PDFを別タブで開く」から文書を表示できます。";
+    $("preview-message").textContent = "「PDFを別タブで開く」で表示するか、「PDFを保存」で原本を保存できます。";
   }
 }
 
 function stopExtractWorker() {
   extractGeneration++;
+  clearTimeout(extractTimeoutId);
+  extractTimeoutId = undefined;
   extractWorker?.terminate();
   extractWorker = undefined;
   if (extractWorkerUrl) URL.revokeObjectURL(extractWorkerUrl);
@@ -283,6 +285,11 @@ async function extractZipEntry(entryPath) {
     const spawned = createEngineWorker();
     extractWorker = spawned.worker;
     extractWorkerUrl = spawned.url;
+    extractTimeoutId = setTimeout(() => {
+      if (extractGeneration !== revision) return;
+      stopExtractWorker();
+      reject(new Error("添付ファイルの抽出が制限時間を超えました。"));
+    }, WORKER_TIMEOUT_MS);
     extractWorker.onmessage = ({ data }) => {
       if (extractGeneration !== revision) return;
       stopExtractWorker();
@@ -329,12 +336,7 @@ async function showAttachmentPreview(attachment) {
       }
       html = `<!doctype html><html><body style="margin:0;padding:20px;background:#fff;font-family:monospace;line-height:1.6;"><pre style="margin:0;white-space:pre-wrap;overflow-wrap:anywhere;">${escapeHtmlText(decoded)}</pre></body></html>`;
     }
-    $("preview-frame").srcdoc = buildPreviewSrcdoc({ html, structured: false }, {
-      zoomPercent: $("preview-zoom")?.value || "100",
-      overrideXsltFonts: false,
-    });
-    $("preview-frame").hidden = false;
-    $("print-document").hidden = false;
+    renderDocumentPreview({ html, structured: false });
   } catch (error) {
     $("preview-message").textContent = `添付ファイルを表示できませんでした。 ${error instanceof Error ? error.message : String(error)}`;
   }
@@ -386,6 +388,8 @@ function applyCurrentPrintFit(frame) {
 }
 
 async function showSelectedPreview() {
+  closeExternalLink();
+  const renderToken = ++previewRenderSeq;
   const selectVal = $("preview-select").value;
   updateMarkdownDownload();
   if (selectVal.startsWith("att:")) {
@@ -398,7 +402,6 @@ async function showSelectedPreview() {
   const selected = documents[Number(selectVal)];
   if (!selected?.html) return;
 
-  const renderToken = ++previewRenderSeq;
   const overrideXsltFonts = $("override-xslt-fonts")?.checked ?? false;
   const unifyBunsen = ($("unify-bunsen-font")?.checked ?? false)
     || fontProvider.mode() !== "system-local";
@@ -420,9 +423,13 @@ async function showSelectedPreview() {
     }
   }
 
+  renderDocumentPreview(preparedSelected, overrideXsltFonts, unifiedFontCss);
+}
+
+function renderDocumentPreview(selected, overrideXsltFonts = false, unifiedFontCss = "") {
   const prevPreviewStyleUrl = previewStyleUrl;
   let nextPreviewStyleUrl;
-  $("preview-frame").srcdoc = buildPreviewSrcdoc(preparedSelected, {
+  $("preview-frame").srcdoc = buildPreviewSrcdoc(selected, {
     zoomPercent: $("preview-zoom")?.value || "100",
     overrideXsltFonts,
     unifiedFontCss,
@@ -624,6 +631,8 @@ function clearLtv() {
 }
 
 function clearPreview() {
+  closeExternalLink();
+  previewRenderSeq++;
   clearDisarm();
   clearDiff();
   clearLtv();
@@ -704,7 +713,7 @@ function stopDisarmWorker() {
 }
 
 async function verificationInput(file, time) {
-  await trustReady;
+  const trustError = await trustReady;
   const signerFiles = trustFiles("signer-inputs");
   const tsaFiles = trustFiles("tsa-inputs");
   const requireRevocation = $("require-revocation").checked;
@@ -734,6 +743,7 @@ async function verificationInput(file, time) {
     })),
   };
   try {
+    if (usesPublicTrust && trustError) throw new Error(trustError);
     const budget = { remaining: 32 * VIEWER_MIB };
     const signer = await readTrust(
       signerFiles,
@@ -1092,23 +1102,26 @@ const onPresetChange = () => {
   if (currentFile) verify();
 };
 
-let trustReady = Promise.resolve();
-if (inlineTrustText) {
-  renderTrustPresets(publicTrust, onPresetChange);
-} else if (typeof fetch === "function") {
-  trustReady = fetch("./public-trust.json", { credentials: "same-origin" })
-    .then((response) => {
-      if (!response.ok) throw new Error(`信頼アンカーの読み込みに失敗しました (HTTP ${response.status})`);
-      return response.json();
-    })
-    .then((loaded) => {
-      publicTrust = loaded;
-      renderTrustPresets(publicTrust, onPresetChange);
-    })
-    .catch((error) => {
-      setStatus(error instanceof Error ? error.message : String(error));
+async function loadTrustPresets() {
+  if (!inlineTrustText) {
+    const integrity = document.documentElement?.dataset?.publicTrustIntegrity;
+    if (!isStrictCspMode || !/^sha384-[A-Za-z0-9+/]{64}$/.test(integrity) || !("integrity" in Request.prototype)) {
+      throw new Error("Missing integrity metadata or unsupported browser");
+    }
+    const response = await fetch("./public-trust.json", {
+      integrity, mode: "same-origin", credentials: "same-origin", redirect: "error",
     });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    publicTrust = await response.json();
+  }
+  renderTrustPresets(publicTrust, onPresetChange);
 }
+
+const trustReady = loadTrustPresets().catch(() => {
+  const message = "公文書向けの証明書設定を確認できませんでした。ページを再読み込みしてください。";
+  setStatus(message);
+  return message;
+});
 
 setupRevocationProxy({
   isStrictCspMode,
@@ -1129,7 +1142,7 @@ $("close-details").addEventListener("click", () => {
   $("toggle-details").focus();
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !$("details-panel").hidden) {
+  if (event.key === "Escape" && !$("external-link-dialog")?.open && !$("details-panel").hidden) {
     setDetails(false);
     $("toggle-details").focus();
   }
@@ -1164,19 +1177,60 @@ $("print-layout")?.addEventListener("change", () => {
   if (frame && !frame.hidden) applyCurrentPrintFit(frame);
 });
 
+function closeExternalLink() {
+  const dialog = $("external-link-dialog");
+  if (dialog?.open) dialog.close();
+}
+
+$("external-link-cancel")?.addEventListener("click", closeExternalLink);
+$("external-link-open")?.addEventListener("click", closeExternalLink);
+$("external-link-dialog")?.addEventListener("close", () => {
+  if ($("external-link-dialog").open) return;
+  $("external-link-open").removeAttribute("href");
+  $("external-link-url").textContent = "";
+});
+
+function preparePreviewLink(link) {
+  link.removeAttribute("target");
+  link.removeAttribute("download");
+  link.removeAttribute("ping");
+  if (link.hasAttribute("data-sorane-package-href")) {
+    link.setAttribute("href", "#");
+    return;
+  }
+  const href = link.getAttribute("href").trim();
+  if (href.startsWith("#")) return;
+
+  // Keep navigation out of the document frame. The viewer presents the
+  // normalized address and requires a separate user action to follow it.
+  link.removeAttribute("href");
+  if (!/^https?:\/\//i.test(href)) return;
+  let url;
+  try {
+    url = new URL(href);
+  } catch {
+    return;
+  }
+  if (url.username || url.password) return;
+  link.setAttribute("href", "#");
+  link.setAttribute("aria-haspopup", "dialog");
+  link.addEventListener("click", (event) => {
+    event.preventDefault();
+    if (!event.isTrusted) return;
+    const dialog = $("external-link-dialog");
+    if (!dialog?.showModal || dialog.open) return;
+    $("external-link-url").textContent = url.href;
+    $("external-link-open").href = url.href;
+    dialog.showModal();
+  });
+}
+
 $("preview-frame").addEventListener("load", () => {
   const frame = $("preview-frame");
   const doc = frame.contentDocument;
   if (!doc) return;
   if (!doc.title?.trim()) doc.title = currentDocumentTitle();
-  for (const link of doc.querySelectorAll("a[href]")) {
-    if (link.hasAttribute("data-sorane-package-href")) {
-      link.removeAttribute("target");
-    } else if (/^https?:\/\//i.test(link.getAttribute("href")?.trim() ?? "")) {
-      link.setAttribute("target", "_blank");
-      link.setAttribute("rel", "noopener noreferrer");
-    }
-  }
+  for (const link of doc.querySelectorAll("a[href], area[href]")) preparePreviewLink(link);
   doc.addEventListener("click", (event) => {
     const link = event.target?.closest?.("a[data-sorane-package-href]");
     if (!link) return;
@@ -1300,26 +1354,13 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
   window.addEventListener("blur", resetDragState);
 }
 
-const cdrForm = $("cdr-disarm-form");
-if (cdrForm) {
-  cdrForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const profile = $("disarm-profile")?.value || "gov_document";
-    const task = disarmCurrentDocument(profile).then((disarm) => ({
-      ok: true,
-      kind: disarm.kind,
-      mime_type: disarm.mime_type,
-      extension: disarm.extension,
-      report: disarm.report,
-    })).catch((error) => ({
-      ok: false,
-      error: error instanceof Error ? error.message : String(error),
-    }));
-    if (event.agentInvoked && typeof event.respondWith === "function") {
-      event.respondWith(task);
-    }
+$("cdr-disarm-form")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (event.agentInvoked) return;
+  disarmCurrentDocument().catch((error) => {
+    setStatus(error instanceof Error ? error.message : String(error));
   });
-}
+});
 
 $("unify-bunsen-font")?.addEventListener("change", () => {
   if (documents.length) showSelectedPreview();
@@ -1574,20 +1615,22 @@ $("run-redact")?.addEventListener("click", async () => {
   }
 });
 
-registerWebMcpTools({
-  getCurrentFile: () => currentFile,
-  getCurrentKind: () => currentKind,
-  getCurrentSha256: () => currentSha256,
-  getDocuments: () => documents,
-  getAttachments: () => attachments,
-  getLastResult: () => lastResult,
-  getLastSecurityAudit: () => lastSecurityAudit,
-  getLastDisarm: () => lastDisarm,
-  getFontProviderMode: () => fontProvider.mode(),
-  buildLtvUpgradeRequest,
-  selectDocument: (targetIndex) => {
-    $("preview-select").value = String(targetIndex);
-    showSelectedPreview();
-  },
-  disarmCurrentDocument,
-});
+export function createViewerToolContext() {
+  return {
+    getCurrentFile: () => currentFile,
+    getCurrentKind: () => currentKind,
+    getCurrentSha256: () => currentSha256,
+    getDocuments: () => documents,
+    getAttachments: () => attachments,
+    getLastResult: () => lastResult,
+    getLastSecurityAudit: () => lastSecurityAudit,
+    getLastDisarm: () => lastDisarm,
+    getFontProviderMode: () => fontProvider.mode(),
+    buildLtvUpgradeRequest,
+    selectDocument: (targetIndex) => {
+      $("preview-select").value = String(targetIndex);
+      showSelectedPreview();
+    },
+    disarmCurrentDocument,
+  };
+}

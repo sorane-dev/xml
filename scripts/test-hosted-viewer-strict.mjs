@@ -65,6 +65,7 @@ const catalogXsl = `<?xml version="1.0" encoding="UTF-8"?>
           <p class="mynum"><xsl:value-of select="/CatalogNotice/MyNumber"/></p>
           <p class="email"><xsl:value-of select="/CatalogNotice/Email"/></p>
           <p class="amount"><xsl:value-of select="/CatalogNotice/Amount"/></p>
+          <a id="notice-info" href="https://example.invalid/info">外部案内</a>
         </div>
       </body>
     </html>
@@ -232,6 +233,14 @@ try {
   const sampleXml = `<?xml version="1.0" encoding="UTF-8"?><CatalogNotice><Name>渡邊\u{E0101}</Name><MyNumber>${validMyNumber}</MyNumber><Email>taro@example.go.jp</Email><Amount>10000</Amount></CatalogNotice>`;
 
   const context = await browser.newContext({ timezoneId: "UTC" });
+  const visits = [];
+  await context.route(/^https?:/, (route) => {
+    const request = route.request();
+    if (new URL(request.url()).origin === origin) return route.continue();
+    visits.push([request.method(), request.url(), request.headers().referer]);
+    if (request.url() !== "https://example.invalid/info") return route.abort();
+    return route.fulfill({ contentType: MIME[".html"], body: "<title>確認用の案内</title>" });
+  });
   const page = await context.newPage();
   const pageErrors = [];
   const consoleErrors = [];
@@ -244,7 +253,11 @@ try {
   await page.goto(`${origin}/index.html`);
   await expect(page).toHaveTitle("公文書ビューア");
   const cspMeta = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute("content");
-  assert.ok(cspMeta?.includes("script-src 'self' 'wasm-unsafe-eval'"), `unexpected CSP: ${cspMeta}`);
+  assert.ok(cspMeta?.includes("script-src 'self';"), `unexpected CSP: ${cspMeta}`);
+  assert.ok(cspMeta?.includes("frame-src 'self';"));
+  await expect(page.locator("#preview-frame")).toHaveAttribute("sandbox", "allow-same-origin allow-modals");
+  assert.equal(await page.evaluate(() => "soraneViewerTools" in globalThis), false);
+  await expect(page.locator("form[toolname]")).toHaveCount(0);
   assert.ok(!cspMeta?.includes("unsafe-inline"), `strict-csp must not allow unsafe-inline: ${cspMeta}`);
 
   // 2. XSL catalog auto-completion + static WOFF2 font bundle + zero-content audit telemetry
@@ -306,6 +319,20 @@ try {
   await expect.poll(() => auditEvents.length).toBeGreaterThan(0);
   assert.match(auditEvents[0].sha256, /^[0-9a-f]{64}$/);
 
+  // An explicit approval opens a separate tab with no opener or referrer.
+  await previewBody.locator("#notice-info").click();
+  await expect(page.locator("#external-link-dialog")).toBeVisible();
+  assert.deepEqual(visits, []);
+  const [tab] = await Promise.all([
+    context.waitForEvent("page", { timeout: 5000 }),
+    page.locator("#external-link-open").click(),
+  ]);
+  await expect(tab).toHaveTitle("確認用の案内");
+  assert.equal(await tab.evaluate(() => window.opener === null && document.referrer === ""), true);
+  await tab.close();
+  await expect(page.locator("#external-link-dialog")).toBeHidden();
+  await expect(page.locator("#external-link-url")).toBeEmpty();
+
   // 3. PII pseudonymization export UI (#run-redact)
   await ensureOpen("#cdr-ai-tools");
   await page.locator("#run-redact").click();
@@ -352,6 +379,14 @@ try {
     assert.ok(!reqLog.body.includes("taro@example.go.jp"), `Email leaked to ${reqLog.path}`);
   }
 
+  // The hosted build leaves PDF rendering to a separate user action.
+  await page.locator("#document-file").setInputFiles("crates/sorane-xml/tests/signature-fixtures/timestamp/signed.pdf");
+  await expect(page.locator("#pdf-open")).toHaveAttribute("href", /^blob:/);
+  await expect(page.locator("#pdf-open")).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(page.locator("#pdf-frame")).toBeHidden();
+  await expect(page.locator("#pdf-frame")).not.toHaveAttribute("src");
+  await expect(page.locator("#preview-message")).toContainText("PDFを保存");
+
   // 6. Embeddable Viewer SDK round-trip inside sandboxed iframe
   await page.goto(`${origin}/embed-host.html`);
   const embedLoaded = await page.evaluate(async (xmlStr) => {
@@ -369,7 +404,23 @@ try {
   await expect(embeddedPreviewBody).toContainText("████████████");
   await expect(embeddedPreviewBody).not.toContainText(validMyNumber);
 
+  // A different serialization of the same presets belongs to a different build.
+  // The browser must check the exact bytes before any preset is used.
+  const otherBuild = await context.newPage();
+  const presets = await readFile(join(viewerDir, "public-trust.json"), "utf8");
+  await otherBuild.route(`${origin}/public-trust.json`, (route) => route.fulfill({
+    contentType: MIME[".json"], body: presets + "\n",
+  }));
+  await otherBuild.goto(`${origin}/index.html`);
+  await otherBuild.locator("#document-file").setInputFiles("crates/sorane-xml/tests/signature-fixtures/timestamp/signed.xml");
+  await expect(otherBuild.locator("#status")).toHaveText("署名検証を実行できませんでした。");
+  await expect(otherBuild.locator("#report")).toContainText("公文書向けの証明書設定を確認できませんでした");
+  await expect(otherBuild.locator("#toggle-details")).toHaveAttribute("data-status", "bad");
+  await expect(otherBuild.frameLocator("#preview-frame").locator("body")).toContainText("Synthetic timestamped document");
+  await otherBuild.close();
+
   assert.deepEqual(pageErrors, [], `page errors: ${pageErrors.join("; ")}`);
+  assert.deepEqual(visits, [["GET", "https://example.invalid/info", undefined]]);
   assert.deepEqual(consoleErrors, [], `console errors: ${consoleErrors.join("; ")}`);
   console.log("Hosted Strict-CSP viewer E2E passed (CSP, XSL catalog, WOFF2 bundle, audit telemetry, PII export, LTV bundle round-trip, Embeddable SDK).");
 } finally {

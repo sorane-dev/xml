@@ -6,6 +6,7 @@ repo=$(cd "$(dirname "$0")/../../../.." && pwd)
 viewer="$repo/crates/sorane-xml/wasm/viewer"
 assemble_flags=()
 strict_csp=false
+name=viewer
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --strict-csp)
@@ -13,9 +14,18 @@ while [[ $# -gt 0 ]]; do
       assemble_flags+=("--strict-csp")
       shift
       ;;
+    --webmcp)
+      name=viewer-tools
+      assemble_flags+=("--webmcp")
+      shift
+      ;;
     --revocation-proxy|--tsa-proxy|--font-bundle|--font-proxy|--embed-font|--xsl-catalog|--audit-telemetry|--embed-parent-origin)
       assemble_flags+=("$1" "$2")
       shift 2
+      ;;
+    --*)
+      printf 'Unknown viewer option: %s\n' "$1" >&2
+      exit 2
       ;;
     *)
       break
@@ -24,9 +34,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ "$strict_csp" == true ]]; then
-  output=${1:-"$repo/target/viewer-strict"}
+  output=${1:-"$repo/target/$name-strict"}
 else
-  output=${1:-"$repo/target/viewer.html"}
+  output=${1:-"$repo/target/$name.html"}
 fi
 target=${2:-${CARGO_TARGET_DIR:-"$repo/target"}}
 scratch=$(mktemp -d)

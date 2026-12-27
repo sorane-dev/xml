@@ -4,10 +4,22 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 import { crc32 } from "node:zlib";
-import { chromium, expect } from "@playwright/test";
+import { chromium, expect, firefox, webkit } from "@playwright/test";
 
-const target = process.argv[2] ?? "target/viewer.html";
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    browser: { type: "string", default: "chromium" },
+    webmcp: { type: "boolean", default: false },
+  },
+});
+const engines = { chromium, firefox, webkit };
+assert.ok(Object.hasOwn(engines, values.browser), "Choose chromium, firefox or webkit");
+assert.ok(positionals.length <= 1, "Expected at most one viewer path");
+const webMcp = values.webmcp;
+const target = positionals[0] ?? (webMcp ? "target/viewer-tools.html" : "target/viewer.html");
 const hosted = /^https?:/.test(target);
 const viewer = hosted ? new URL(target) : pathToFileURL(resolve(target));
 const fixtures = new URL("../crates/sorane-xml/tests/signature-fixtures/", import.meta.url);
@@ -48,7 +60,7 @@ function storedZip(entries) {
   return Buffer.concat([...localRecords, directoryBytes, footer]);
 }
 
-const browser = await chromium.launch();
+const browser = await engines[values.browser].launch();
 try {
   const context = await browser.newContext({ offline: !hosted, timezoneId: "UTC" });
   const requests = [];
@@ -66,6 +78,10 @@ try {
     await context.setOffline(true);
   }
   await expect(page).toHaveTitle("公文書ビューア");
+  await expect(page.locator("#preview-frame")).toHaveAttribute("sandbox", "allow-same-origin allow-modals");
+  const hasTools = () => page.evaluate(() => "soraneViewerTools" in globalThis);
+  assert.equal(await hasTools(), webMcp);
+  await expect(page.locator("form[toolname]")).toHaveCount(webMcp ? 1 : 0);
   const favicon = page.locator('link[rel="icon"]');
   await expect(favicon).toHaveAttribute("type", "image/svg+xml");
   await expect(favicon).toHaveAttribute("href", /^data:image\/svg\+xml,/);
@@ -250,6 +266,11 @@ try {
     await expect(page.locator("#pdf-frame")).toBeVisible();
     await expect(page.locator("#pdf-frame")).toHaveAttribute("src", /^blob:/);
   }
+  await page.setViewportSize({ width: 320, height: 568 });
+  for (const selector of ["#pdf-open", "#save-pdf", "#toggle-details"]) {
+    await expect(page.locator(selector)).toBeInViewport({ ratio: 0.99 });
+  }
+  await page.setViewportSize(viewport);
 
   await input.setInputFiles({
     name: "updated.pdf", mimeType: "application/pdf",
@@ -279,6 +300,8 @@ try {
   await expect(report).toContainText("添付.txt");
   await page.locator("#preview-select").selectOption({ label: "kousei.xml" });
   await expect(document).toContainText("合成申請");
+  await page.locator("#preview-select").selectOption({ label: "添付.txt" });
+  await expect(document.locator("pre")).toContainText("Attachment");
   await page.locator("#preview-select").selectOption({ label: "application.xml" });
   await expect(document).toContainText("Example");
 
@@ -427,10 +450,48 @@ try {
   });
   await done();
   await page.locator("#preview-select").selectOption({ label: "cover.xml" });
-  const extLink = document.locator("#ext-link");
-  await expect(extLink).toHaveAttribute("target", "_blank");
-  await expect(extLink).toHaveAttribute("rel", "noopener noreferrer");
-  await document.locator("#pkg-link").click();
+  // Inspect links from the parent so the test does not inject event helpers
+  // into a document whose sandbox intentionally disallows scripts.
+  const previewFrame = page.locator("#preview-frame");
+  const focusPreviewLink = async (id) => {
+    await expect.poll(() => previewFrame.evaluate((frame, id) => {
+      const link = frame.contentDocument?.getElementById(id);
+      link?.focus();
+      return Boolean(link && frame.contentDocument.activeElement === link);
+    }, id)).toBe(true);
+  };
+  await focusPreviewLink("ext-link");
+  assert.deepEqual(await previewFrame.evaluate((frame) => {
+    const link = frame.contentDocument.activeElement;
+    return [link.getAttribute("aria-haspopup"), link.getAttribute("href")];
+  }), ["dialog", "#"]);
+  await page.keyboard.press("Enter");
+  const confirmLink = page.getByRole("dialog", { name: "外部サイトを開きますか？" });
+  await expect(confirmLink).toBeVisible();
+  await expect(page.locator("#external-link-url")).toHaveText("https://example.invalid/info");
+  await expect(page.locator("#external-link-open")).toHaveAttribute("href", "https://example.invalid/info");
+  await expect(page.locator("#external-link-open")).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(page.locator("#external-link-cancel")).toBeFocused();
+  assert.equal(context.pages().length, 1);
+  await page.setViewportSize({ width: 320, height: 568 });
+  for (const selector of ["#external-link-url", "#external-link-cancel", "#external-link-open"]) {
+    await expect(page.locator(selector)).toBeInViewport({ ratio: 0.99 });
+  }
+  await page.setViewportSize(viewport);
+  await page.locator("#external-link-cancel").click();
+  await expect(confirmLink).toBeHidden();
+  await expect(page.locator("#external-link-open")).not.toHaveAttribute("href");
+  await expect(page.locator("#external-link-url")).toBeEmpty();
+  await focusPreviewLink("ext-link");
+  await page.keyboard.press("Enter");
+  await expect(confirmLink).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(confirmLink).toBeHidden();
+  await expect(page.locator("#external-link-open")).not.toHaveAttribute("href");
+  assert.deepEqual(requests.filter((url) => /^https?:/.test(url)), []);
+
+  await focusPreviewLink("pkg-link");
+  await page.keyboard.press("Enter");
   await expect(page.locator("#preview-select")).toHaveValue("1");
   const wrapMetrics = await document.locator("pre.oshirase").evaluate((el) => ({
     scrollWidth: el.scrollWidth,
@@ -524,20 +585,27 @@ try {
   assert.ok(!ltvRaw.includes(validMyNumber), "LTV request must not contain My Number plaintext");
   assert.ok(!ltvRaw.includes("渡邊"), "LTV request must not contain document plaintext");
 
-  const webMcpMd = await page.evaluate(() =>
-    globalThis.soraneViewerTools.invokeTool("get_document_markdown", { redact_pii: "pseudonymize" }),
-  );
-  assert.equal(webMcpMd.ok, true);
-  assert.equal(webMcpMd.trusted_metadata.pii_redacted, "pseudonymize");
-  assert.ok(webMcpMd.untrusted_content.includes("[MYNUMBER_1]"));
-  assert.ok(!webMcpMd.untrusted_content.includes(validMyNumber));
+  await ensureDetailsOpen("#cdr-ai-tools");
+  await page.locator("#run-disarm").click();
+  await expect(page.locator("#download-disarm-json")).toBeVisible();
+  await expect(page.locator("#download-disarmed")).toBeVisible();
+  assert.equal(await hasTools(), webMcp);
+  if (webMcp) {
+    const webMcpMd = await page.evaluate(() =>
+      globalThis.soraneViewerTools.invokeTool("get_document_markdown", { redact_pii: "pseudonymize" }),
+    );
+    assert.equal(webMcpMd.ok, true);
+    assert.equal(webMcpMd.trusted_metadata.pii_redacted, "pseudonymize");
+    assert.ok(webMcpMd.untrusted_content.includes("[MYNUMBER_1]"));
+    assert.ok(!webMcpMd.untrusted_content.includes(validMyNumber));
 
-  const webMcpFont = await page.evaluate(() =>
-    globalThis.soraneViewerTools.invokeTool("get_font_coverage"),
-  );
-  assert.equal(webMcpFont.ok, true);
-  assert.ok(webMcpFont.total_chars > 0);
-  assert.ok(Array.isArray(webMcpFont.unique_variation_sequences) && webMcpFont.unique_variation_sequences.length >= 1);
+    const webMcpFont = await page.evaluate(() =>
+      globalThis.soraneViewerTools.invokeTool("get_font_coverage"),
+    );
+    assert.equal(webMcpFont.ok, true);
+    assert.ok(webMcpFont.total_chars > 0);
+    assert.ok(Array.isArray(webMcpFont.unique_variation_sequences) && webMcpFont.unique_variation_sequences.length >= 1);
+  }
 
   // 1-click built-in sample demos from fresh empty state (political-funds & law-diff)
   await page.reload();
@@ -559,7 +627,7 @@ try {
 
   assert.deepEqual(requests.filter((url) => /^https?:/.test(url)), []);
   assert.deepEqual(errors, []);
-  console.log("Offline file viewer: XML, ZIP, PDF, GML/LandXML/KML, >4 MiB verification, multi-file XML+XSL, A4 print fit, TSA trust, coverage, PII masking, Bunsen Mincho unification, diff UI, LTV request, WebMCP, 1-click sample demos, and export passed.");
+  console.log("Offline file viewer: XML, ZIP, PDF, GML/LandXML/KML, >4 MiB verification, multi-file XML+XSL, A4 print fit, TSA trust, coverage, PII masking, Bunsen Mincho unification, diff UI, LTV request, CDR, tool settings, 1-click sample demos, and export passed.");
 } finally {
   await browser.close();
 }

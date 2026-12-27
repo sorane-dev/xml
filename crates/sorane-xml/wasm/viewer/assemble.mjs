@@ -92,6 +92,7 @@ function validateOrigin(flag, value) {
 
 async function runCli(argv) {
   let strictCsp = false;
+  let webMcp = false;
   let revocationProxy = "";
   let tsaProxy = "";
   let fontBundle = "";
@@ -104,6 +105,8 @@ async function runCli(argv) {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--strict-csp") {
       strictCsp = true;
+    } else if (argv[i] === "--webmcp") {
+      webMcp = true;
     } else if (argv[i] === "--revocation-proxy") {
       revocationProxy = validateSameOriginPath("--revocation-proxy", argv[++i] ?? "");
     } else if (argv[i] === "--tsa-proxy") {
@@ -120,29 +123,40 @@ async function runCli(argv) {
       auditTelemetry = validateSameOriginPath("--audit-telemetry", argv[++i] ?? "");
     } else if (argv[i] === "--embed-parent-origin") {
       embedParentOrigin = validateOrigin("--embed-parent-origin", argv[++i] ?? "");
+    } else if (argv[i].startsWith("--")) {
+      throw new Error(`Unknown viewer option: ${argv[i]}`);
     } else {
       positional.push(argv[i]);
     }
   }
 
   const [scratch, dest] = positional;
-  if (!scratch || !dest) {
+  if (!scratch || !dest || positional.length !== 2) {
     throw new Error(
-      "Usage: assemble.mjs [--strict-csp] [--revocation-proxy /path] [--tsa-proxy /path] [--font-bundle /path] [--font-proxy /path] [--embed-font file.woff2] [--xsl-catalog /path] [--audit-telemetry /path] [--embed-parent-origin https://...] <scratch-dir> <dest>",
+      "Usage: assemble.mjs [--strict-csp] [--webmcp] [--revocation-proxy /path] [--tsa-proxy /path] [--font-bundle /path] [--font-proxy /path] [--embed-font file.woff2] [--xsl-catalog /path] [--audit-telemetry /path] [--embed-parent-origin https://...] <scratch-dir> <dest>",
     );
   }
 
   const source = (name) => readFile(new URL(name, import.meta.url), "utf8");
-  const [html, css, ui, worker, glue, wasm, mit, apache] = await Promise.all([
+  const [template, css, ui, worker, glue, wasm, mit, apache] = await Promise.all([
     source("viewer.html"),
     source("viewer.css"),
-    bundleViewerScript(),
+    bundleViewerScript(webMcp ? join(viewerDir, "viewer-webmcp.mjs") : undefined),
     source("worker.js"),
     readFile(join(scratch, "sorane_xml.js"), "utf8"),
     readFile(join(scratch, "sorane_xml_bg.wasm")),
     source("../../../../LICENSE-MIT"),
     source("../../../../LICENSE-APACHE"),
   ]);
+  const portal = strictCsp && (revocationProxy || tsaProxy || fontBundle || fontProxy
+    || xslCatalog || auditTelemetry || embedParentOrigin);
+  const html = template
+    .replace("<!-- @PRIVACY@ -->", portal
+      ? "文書はブラウザ内で処理します。設定されたサービスとの通信やデータの受け渡しがあります。"
+      : "文書はブラウザ内で処理します。ビューアは原本をサーバーに送信しません。")
+    .replace("<!-- @WEBMCP@ -->", webMcp
+      ? '<span class="empty-note">WebMCP 連携版です。ブラウザのエージェントが文書の内容を読み取れます。</span>'
+      : "");
 
   let embeddedFontBase64 = "";
   let embeddedFontFormat = "woff2";
@@ -191,11 +205,13 @@ async function runCli(argv) {
   if (strictCsp) {
     const outDir = resolve(dest);
     await mkdir(outDir, { recursive: true });
-    const strictCspPolicy = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' blob:; font-src 'self' data:; img-src 'self' data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'";
+    // The hosted worker has its own response policy and runs the Wasm engine.
+    const strictCspPolicy = "default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; style-src 'self' blob:; font-src data:; img-src data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
     const cssSri = sriSha384(css);
     const uiSri = sriSha384(ui);
     const dataAttrs = [
       'data-viewer-mode="strict-csp"',
+      `data-public-trust-integrity="${sriSha384(trustRaw)}"`,
       revocationProxy ? `data-revocation-proxy="${revocationProxy}"` : "",
       tsaProxy ? `data-tsa-proxy="${tsaProxy}"` : "",
       fontBundle ? `data-font-bundle="${fontBundle}"` : "",
@@ -261,6 +277,7 @@ async function runCli(argv) {
       xsl_catalog: xslCatalog || null,
       audit_telemetry: auditTelemetry || null,
       embed_parent_origin: embedParentOrigin || null,
+      webmcp: webMcp,
       files: manifestFiles,
     }, null, 2)}\n`;
     await writeFile(join(outDir, "manifest.json"), manifest);
@@ -277,7 +294,9 @@ async function runCli(argv) {
         throw new Error(`Unsafe script end tag in ${key}`);
       }
     }
-    let standalone = html.replace(/<!-- @([A-Z]+)@ -->/g, (_, key) => {
+    // Browsers normalize line endings before hashing inline script text.
+    const scriptHash = sriSha384(ui.replace(/\r\n?/g, "\n"));
+    let standalone = html.replace("@APP_HASH@", scriptHash).replace(/<!-- @([A-Z]+)@ -->/g, (_, key) => {
       if (!embed.has(key)) throw new Error(`Unknown viewer asset ${key}`);
       return embed.get(key);
     });

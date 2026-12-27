@@ -18,7 +18,7 @@ section: Guides
 | ポップアップ制御 | 複数文書を別タブで開くためポップアップブロック解除が必要 | 単一画面のプルダウン切替＋鑑 XML からのインパッケージ遷移（ポップアップ不要） |
 | 電子署名検証 | 別の「署名検証」ページへ再アップロードが必要 | **閲覧と同時にワンストップ検証**（XMLDSig / XAdES-B/T/C/XL/A / e-Gov ZIP / PDF PAdES `/DSS`） |
 | 長期署名（LTV） | 別途検証ツールが必要 | XAdES `<CertificateValues>` / `<RevocationValues>` / `<ArchiveTimeStamp>` および PDF `/DSS` をオフライン抽出して時刻・失効を評価 |
-| セキュリティ検査・無害化 | 変換のみ | 静的監査（XXE / XInclude / XSLT / Zip Slip / XSW）＋ CDR 無害化再構築（SARIF / JSON 出力） |
+| セキュリティ検査・無害化 | 変換のみ | 文書と添付ファイルの静的監査、CDR による再構築（SARIF / JSON 出力） |
 | 閉域網（LGWAN）・オフライン | インターネット接続・サーバ稼働が前提 | 単一 `viewer.html` を端末に置くだけで完全オフライン動作（`connect-src 'none'`） |
 | 印刷・PDF 保存 | ブラウザ標準印刷に依存 | **A4 自動調整（縦/横の自動判定＋幅に応じた縮小）**、A4 縦/横固定、原寸を選択可能 |
 | 大容量 XML 対応 | サーバ側制約に依存 | 署名検証上限 **16 MiB**（C14N 32 MiB、e-Gov ZIP 64 MiB、PDF 32 MiB） |
@@ -34,7 +34,7 @@ section: Guides
 | e-Gov 公文書鑑（`DOC`）＋入れ子 ZIP | `DOC` / `FRONT` / `BODY` 鑑構造、入れ子 ZIP 展開、添付リンクの `data-sorane-package-href` 書き換え | 対応済み | `egov_cover_nested_zip_and_include_traversal_protection` |
 | 複数スタイルシート構成 | `xsl:include` / `xsl:import`、テンプレート優先度、`xsl:apply-imports`、パストラバーサル（`../`）遮断 | 対応済み | `egov_cover_nested_zip_and_include_traversal_protection` / `xslt_sandbox_hardening.rs` |
 | 法務省・商業登記・国税・地方税 | e-Tax / eLTAX / 登記事項 XML・XSLT・独自スタイルシート | 対応済み | `realworld_egov_and_moj_form_xsl_renders_cleanly_through_sandbox` |
-| セキュリティ防御 | 外部 `document()` 遮断、DTD/XXE 拒否、`javascript:` / `vbscript:` URL 除去、ステップ数・再帰・出力バイト上限 | 対応済み | `xslt_sandbox_hardening.rs` / `xxe_and_security_audit.rs` |
+| セキュリティ防御 | 変換時の外部通信の制限、リンクの検査、ステップ数・再帰・出力バイトの上限 | 対応済み | `xslt_sandbox_hardening.rs` |
 
 ## 3. 長期署名（XAdES / PAdES-LTV）検証マトリクス
 
@@ -56,7 +56,7 @@ section: Guides
 crates/sorane-xml/wasm/viewer/build.sh --strict-csp target/viewer-strict
 
 # 同一オリジンの失効情報（CRL/OCSP）プロキシを有効にする場合（任意）
-crates/sorane-xml/wasm/viewer/build.sh --strict-csp --revocation-proxy /api/revocation target/viewer-strict
+crates/sorane-xml/wasm/viewer/build.sh --strict-csp --revocation-proxy /api/revocation target/viewer-portal
 ```
 
 出力ディレクトリには以下が生成されます。
@@ -65,19 +65,38 @@ crates/sorane-xml/wasm/viewer/build.sh --strict-csp --revocation-proxy /api/revo
 - `viewer.css`、`viewer.mjs`、`worker.js`、`sorane_xml.js`、`sorane_xml_bg.wasm`
 - `public-trust.json`、`licenses.txt`、`manifest.json`、`SHA256SUMS.txt`
 
-### 4.2 推奨 HTTP レスポンスヘッダ
+一般閲覧用には、連携オプションを付けずに生成した `target/viewer-strict` を使います。`manifest.json` の `webmcp` は `false`、プロキシ、フォント、様式カタログ、監査送信、埋め込み先に関する設定はすべて `null` です。ブラウザのエージェントに文書内容の読み取りを許可する場合は、[連携版のビルド方法](gov-xml-guide.md#webmcp-browser-agent-tools)に従い、配布先を分けます。
+
+文書内のウェブリンクを選ぶと、ビューアが宛先を表示します。利用者が確認してから別タブで開きます。ZIP 内の文書はビューア内で切り替えます。分割配備版で PDF を選ぶと、署名の確認後に「PDFを別タブで開く」「PDFを保存」を利用できます。
+
+### 4.2 静的配信の HTTP レスポンスヘッダ
+
+以下は専用の配信元で、ページを単独で開く場合の例です。ログイン用の Cookie を共有せず、版ごとにファイル一式を配置し、切り替え前に `SHA256SUMS.txt` と承認済みの配布記録を照合します。`public-trust.json` は配布時に整形し直さず、ビルド時のバイト列を保ちます。
+
+**画面用の応答**（`index.html`）
 
 ```http
-Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' blob:; font-src 'self' data:; img-src 'self' data:; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'
+Content-Security-Policy: default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; style-src 'self' blob:; font-src data:; img-src data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Resource-Policy: same-origin
 ```
 
+**処理用の応答**（`worker.js`）
+
+```http
+Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'none'; base-uri 'none'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Cross-Origin-Resource-Policy: same-origin
+```
+
+[`frame-ancestors`](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/frame-ancestors) は HTTP 応答ヘッダで設定します。別のページへの埋め込みが必要な場合だけ、許可する親のオリジンを明示し、ビルドの `--embed-parent-origin` と合わせます。[Worker の CSP](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy#csp_in_workers) は `worker.js` の応答に設定します。JavaScript は `text/javascript`、Wasm は `application/wasm` で配信します。
+
 ### 4.3 任意・同一オリジン失効情報プロキシ API 契約
 
-オフライン単一ファイル版 `viewer.html` は `connect-src 'none'` のためネットワーク通信を一切行いません。ポータル配備で最新 CRL/OCSP のオンライン取得を提供したい場合のみ、`--revocation-proxy /api/revocation` を指定します。
+単一ファイル版 `viewer.html` は `connect-src 'none'` を設定し、文書の処理にネットワーク接続を必要としません。確認後に別タブで開くリンク先への通信は別途発生します。ポータル配備で最新 CRL/OCSP のオンライン取得を提供したい場合のみ、`--revocation-proxy /api/revocation` を指定します。
 
 - ビューアは `url.origin === window.location.origin` を厳格に検証し、クロスオリジン URL は無視します。
 - 利用者が「ポータル経由で最新の失効情報（CRL/OCSP）を取得」ボタンを押した場合のみ、文書本体ではなく証明書の SHA-256 フィンガープリントのみを送信します。

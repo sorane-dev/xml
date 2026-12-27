@@ -25,6 +25,16 @@ try {
   const standaloneOut = join(workDir, "viewer.html");
   execFileSync(process.execPath, [assembleScript, scratch, standaloneOut], { stdio: "pipe" });
   const standaloneHtml = await readFile(standaloneOut, "utf8");
+  function checkOfflineScriptPolicy(html) {
+    const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)?.[1];
+    assert.ok(script);
+    const hash = createHash("sha384").update(script.replace(/\r\n?/g, "\n")).digest("base64");
+    assert.ok(html.includes(`script-src 'sha384-${hash}' 'wasm-unsafe-eval';`));
+    assert.ok(!html.includes("@APP_HASH@"));
+  }
+  checkOfflineScriptPolicy(standaloneHtml);
+  assert.doesNotMatch(standaloneHtml, /soraneViewerTools|registerWebMcpTools|toolautosubmit|toolname=/);
+  assert.match(standaloneHtml, /id="preview-frame"[^>]*sandbox="allow-same-origin allow-modals"/);
   assert.ok(standaloneHtml.includes("connect-src 'none'"), "offline viewer.html must enforce connect-src 'none'");
   assert.ok(!/<!-- @[A-Z]+@ -->/.test(standaloneHtml), "no unreplaced placeholder may remain in viewer.html");
   assert.ok(standaloneHtml.includes('id="document-folder"'), "folder input must be present");
@@ -42,7 +52,10 @@ try {
   assert.ok(!indexHtml.includes("unsafe-inline"), "strict-CSP index.html must contain zero unsafe-inline");
   assert.ok(indexHtml.includes('data-viewer-mode="strict-csp"'), "strict-CSP mode attribute required");
   assert.ok(indexHtml.includes('data-revocation-proxy="/api/revocation"'), "revocation proxy attribute required");
-  assert.ok(indexHtml.includes("script-src 'self' 'wasm-unsafe-eval'"), "strict script-src required");
+  assert.ok(indexHtml.includes("script-src 'self';"), "only the worker runs WebAssembly");
+  assert.ok(indexHtml.includes("frame-src 'self';"), "hosted PDF viewing uses a separate tab");
+  assert.ok(!indexHtml.includes("@APP_HASH@"));
+  assert.match(indexHtml, /設定されたサービス/);
   assert.ok(indexHtml.includes("worker-src 'self'"), "strict worker-src required");
   assert.ok(indexHtml.includes("style-src 'self'"), "strict style-src required");
   assert.ok(!/<style[\s>]/i.test(indexHtml), "strict-CSP index.html must not contain inline <style>");
@@ -50,6 +63,8 @@ try {
   const css = await readFile(join(strictDir, "viewer.css"));
   const ui = await readFile(join(strictDir, "viewer.mjs"));
   const uiText = ui.toString("utf8");
+  assert.doesNotMatch(indexHtml + uiText, /soraneViewerTools|registerWebMcpTools|toolautosubmit|toolname=/);
+  assert.match(indexHtml, /id="preview-frame"[^>]*sandbox="allow-same-origin allow-modals"/);
   assert.ok(!/^(?:import|export)\s/m.test(uiText), "bundled viewer.mjs must not contain raw import/export statements");
   execFileSync(process.execPath, ["--check", join(strictDir, "viewer.mjs")], { stdio: "pipe" });
   const expectedCssSri = `sha384-${createHash("sha384").update(css).digest("base64")}`;
@@ -59,9 +74,11 @@ try {
 
   const manifest = JSON.parse(await readFile(join(strictDir, "manifest.json"), "utf8"));
   assert.equal(manifest.mode, "strict-csp");
+  assert.equal(manifest.webmcp, false);
   assert.equal(manifest.revocation_proxy, "/api/revocation");
   assert.equal(manifest.files["viewer.css"].integrity, expectedCssSri);
   assert.equal(manifest.files["viewer.mjs"].integrity, expectedUiSri);
+  assert.ok(indexHtml.includes(`data-public-trust-integrity="${manifest.files["public-trust.json"].integrity}"`));
 
   const sums = (await readFile(join(strictDir, "SHA256SUMS.txt"), "utf8")).trim().split("\n");
   assert.equal(sums.length, 9, "expected 8 bundle files + manifest.json in SHA256SUMS.txt");
@@ -80,7 +97,35 @@ try {
     );
   });
 
-  console.log("Viewer assembly self-test passed (offline + strict-CSP + SRI + SHA256SUMS).");
+  // 4. Both formats include the document tools only on request.
+  for (const strict of [false, true]) {
+    const dest = join(workDir, strict ? "tools-strict" : "tools.html");
+    execFileSync(process.execPath, [
+      assembleScript, "--webmcp", ...(strict ? ["--strict-csp"] : []), scratch, dest,
+    ], { stdio: "pipe" });
+    const page = await readFile(strict ? join(dest, "index.html") : dest, "utf8");
+    const code = strict ? await readFile(join(dest, "viewer.mjs"), "utf8") : page;
+    assert.match(page, /WebMCP 連携版/);
+    assert.match(code, /globalThis\.soraneViewerTools/);
+    assert.match(code, /disarm_current_document_form/);
+    if (strict) assert.equal(JSON.parse(await readFile(join(dest, "manifest.json"), "utf8")).webmcp, true);
+    else checkOfflineScriptPolicy(page);
+  }
+
+  // 5. Public static bundle defaults must be independent of portal options.
+  const defaults = join(workDir, "static");
+  execFileSync(process.execPath, [assembleScript, "--strict-csp", scratch, defaults]);
+  const config = JSON.parse(await readFile(join(defaults, "manifest.json"), "utf8"));
+  assert.equal(config.webmcp, false);
+  for (const key of ["revocation_proxy", "tsa_proxy", "font_bundle", "font_proxy",
+    "xsl_catalog", "audit_telemetry", "embed_parent_origin"]) {
+    assert.equal(config[key], null, key);
+  }
+  const publicPage = await readFile(join(defaults, "index.html"), "utf8");
+  assert.match(publicPage, /<html lang="ja" data-viewer-mode="strict-csp" data-public-trust-integrity="sha384-[^"]+">/);
+  assert.doesNotMatch(publicPage, /WebMCP 連携版|設定されたサービス/);
+
+  console.log("Viewer assembly self-test passed (offline + strict-CSP + SRI + SHA256SUMS + WebMCP opt-in).");
 } finally {
   await rm(workDir, { recursive: true, force: true });
 }

@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { Script, createContext } from "node:vm";
 import { bundleViewerScript } from "../crates/sorane-xml/wasm/viewer/assemble.mjs";
 import { buildPreviewSrcdoc } from "../crates/sorane-xml/wasm/viewer/modules/print-fit.mjs";
@@ -310,8 +311,9 @@ async function testWorkerDispatch() {
   assert.equal(posted[8].redacted.finding_count, 1);
 }
 
-async function testViewerWebMcp() {
-  const viewerSource = await bundleViewerScript();
+async function testViewerWebMcp(enabled) {
+  const entry = new URL("../crates/sorane-xml/wasm/viewer/viewer-webmcp.mjs", import.meta.url);
+  const viewerSource = await bundleViewerScript(enabled ? fileURLToPath(entry) : undefined);
   assert.ok(!/<\/script/i.test(viewerSource), "bundled viewer.mjs must not contain </script");
 
   const elements = new Map();
@@ -502,6 +504,21 @@ async function testViewerWebMcp() {
   sandbox.globalThis = sandbox;
   const ctx = createContext(sandbox);
   new Script(viewerSource).runInContext(ctx);
+
+  const cdr = elements.get("cdr-disarm-form");
+  if (!enabled) {
+    assert.equal(registeredTools.length, 0);
+    assert.equal("soraneViewerTools" in sandbox, false);
+    assert.equal(cdr.hasAttribute("toolname"), false);
+    cdr.dispatchEvent({
+      type: "submit", agentInvoked: true, preventDefault() {},
+      respondWith() { assert.fail("Agent response in the default build"); },
+    });
+    assert.equal(lastWorker, undefined);
+    return;
+  }
+  assert.equal(cdr.getAttribute("toolname"), "disarm_current_document_form");
+  assert.equal(cdr.hasAttribute("toolautosubmit"), true);
 
   // Verify WebMCP tool registration on document.modelContext and globalThis.soraneViewerTools
   assert.equal(registeredTools.length, 9);
@@ -952,5 +969,6 @@ testViewerPureModules();
 await testViewerSamples();
 await testRevocationProxy();
 await testWorkerDispatch();
-await testViewerWebMcp();
+await testViewerWebMcp(false);
+await testViewerWebMcp(true);
 console.log("Viewer pure module, Sample Demos, Revocation Proxy, WebMCP & Worker tests passed.");

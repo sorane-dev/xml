@@ -396,7 +396,8 @@ p { margin: 0; }
   position: absolute;
   inset: 0;
   display: grid;
-  place-content: center;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
   align-content: safe center;
   text-align: center;
   padding: 24px;
@@ -407,7 +408,7 @@ p { margin: 0; }
   display: grid;
   justify-items: center;
   gap: 10px;
-  width: min(100%, 540px);
+  width: min(100%, 640px);
   padding: 36px 32px;
   background: var(--paper);
   border: 2px dashed var(--line-strong);
@@ -449,14 +450,19 @@ p { margin: 0; }
 }
 .sample-demos-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 8px;
 }
 .sample-btn {
   justify-content: center;
   width: 100%;
+  padding: 8px 10px;
   font-size: 0.875rem;
-  min-height: 36px;
+  line-height: 1.35;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-height: 40px;
 }
 .stage-message:empty { display: none; }
 

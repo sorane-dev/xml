@@ -31,6 +31,7 @@ const DATA: der::asn1::ObjectIdentifier = oid("1.2.840.113549.1.7.1");
 const SIGNATURE_TIMESTAMP: der::asn1::ObjectIdentifier = oid("1.2.840.113549.1.9.16.2.14");
 
 /// Revision coverage established from the original PDF bytes.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PdfCoverage {

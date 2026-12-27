@@ -96,6 +96,7 @@ pub fn is_configuration_xml(name: &str) -> bool {
 
 /// Classification of a ZIP archive for official document / XML package detection.
 #[cfg(feature = "zip")]
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ZipPackageKind {
     /// Known non-official container (OOXML/XPS/VSDX/MDBX, ODF/EPUB/HWPX/IDML,

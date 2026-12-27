@@ -55,6 +55,7 @@ const MAX_CERTIFICATE_TEXT_BYTES: usize = 32 * 1024;
 const MAX_XML_DEPTH: usize = 128;
 
 /// The local data selected by a checked XMLDSig reference.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum XmlReferenceTarget {

@@ -62,6 +62,15 @@
           <strong>ここに文書・フォルダをドロップ</strong>
           <span class="empty-formats">XML (+XSL複数選択) / フォルダ / GML / XTX / XBRL / ZIP / PDF</span>
           <span class="empty-note">ファイルはブラウザ内のみで処理され、外部に送信されません</span>
+          <div id="sample-demos" class="sample-demos" aria-label="サンプル文書で試す">
+            <span class="sample-demos-label">手元にファイルがない場合はサンプルで試す（完全オフライン処理）</span>
+            <div class="sample-demos-grid">
+              <button type="button" class="button sample-btn" data-sample-id="political-funds">政治資金収支報告書 XML</button>
+              <button type="button" class="button sample-btn" data-sample-id="moj-map">法務局地図 XML（筆界図）</button>
+              <button type="button" class="button sample-btn" data-sample-id="pii-ivs-notice">PII 墨塗り &amp; IVS 外字デモ</button>
+              <button type="button" class="button sample-btn" data-sample-id="law-diff">改正前後 2 文書 Diff デモ</button>
+            </div>
+          </div>
         </div>
       </div>
       <iframe id="preview-frame" title="文書の内容" sandbox="allow-same-origin allow-modals allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" hidden></iframe>

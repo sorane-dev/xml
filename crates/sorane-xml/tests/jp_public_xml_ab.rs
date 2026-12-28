@@ -2,18 +2,18 @@
 
 //! Integration tests covering Group A & Group B Japanese public XML format readers.
 
-use sorane_xml::{
-    DocKind, FormatRegistry, detect_kind,
-    formats::nta_public_api::{verify_corporate_number, verify_invoice_registration_number},
-    inspect,
-};
+use sorane_xml::{DocKind, FormatRegistry, detect_kind, inspect};
 
 // ---------------------------------------------------------------------------
 // Group A: High-priority Japanese public XML formats
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "jp-gov")]
 #[test]
 fn group_a1_nta_corporate_number_and_invoice_api() {
+    use sorane_xml::formats::nta_public_api::{
+        verify_corporate_number, verify_invoice_registration_number,
+    };
     // NTA official corporate number for 国税庁: 7000012050002 (valid mod-9 check digit)
     assert!(verify_corporate_number("7000012050002"));
     assert!(!verify_corporate_number("8000012050002"));
@@ -83,6 +83,7 @@ fn group_a1_nta_corporate_number_and_invoice_api() {
     assert_eq!(idoc.sections[0].rows[0][7], "正常");
 }
 
+#[cfg(feature = "jp-gov")]
 #[test]
 fn group_a2_jp_procurement_geps_and_jacic() {
     let geps_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -140,6 +141,7 @@ fn group_a2_jp_procurement_geps_and_jacic() {
     assert_eq!(jdoc.sections[0].rows.len(), 2);
 }
 
+#[cfg(feature = "jp-gov")]
 #[test]
 fn group_a3_myna_personal_record_without_breaking_cda_or_medical_expense() {
     let vac_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -176,6 +178,7 @@ fn group_a3_myna_personal_record_without_breaking_cda_or_medical_expense() {
     assert_eq!(detect_kind(med_xml), Some(DocKind::MynaMedicalExpense));
 }
 
+#[cfg(feature = "jp-gov")]
 #[test]
 fn group_a4_building_confirmation_icba() {
     let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -413,6 +416,7 @@ fn group_b2_naccs_wco_and_ephyto() {
     assert_eq!(edoc.sections[0].rows[0][2], "Malus domestica");
 }
 
+#[cfg(feature = "jp-gov")]
 #[test]
 fn group_b3_prtr_jwnet_and_radiation_monitoring() {
     let prtr_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -551,6 +555,7 @@ fn group_b4_bridge_inspection_waterml_and_iwxxm() {
     assert!(adoc.metadata.iter().any(|kv| kv.value == "1018 hPa"));
 }
 
+#[cfg(feature = "jp-gov")]
 #[test]
 fn group_b5_kakenhi_welfare_and_election() {
     let kaken_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -636,31 +641,44 @@ fn registry_fences_resolve_all_group_ab_formats() {
     let reg = FormatRegistry::default_builtin();
     let all_fences = reg.all_fence_languages();
     for fence in [
-        "nta-houjin",
-        "nta-invoice-api",
-        "geps-xml",
-        "jacic-bid",
-        "myna-record",
-        "icba-xml",
         "diet-xml",
         "jpcoar-xml",
         "ead-xml",
         "ectd-xml",
         "naccs-xml",
         "ephyto-xml",
-        "prtr-xml",
-        "jwnet-xml",
-        "radiation-xml",
         "bridge-inspection",
         "waterml-xml",
         "iwxxm-xml",
+    ] {
+        assert!(
+            reg.supports_fence_language(fence),
+            "missing built-in fence handler for {fence}"
+        );
+        assert!(
+            all_fences.iter().any(|f| f == fence),
+            "fence {fence} missing from all_fence_languages()"
+        );
+    }
+
+    #[cfg(feature = "jp-gov")]
+    for fence in [
+        "nta-houjin",
+        "nta-invoice-api",
+        "geps-xml",
+        "jacic-bid",
+        "myna-record",
+        "icba-xml",
+        "prtr-xml",
+        "jwnet-xml",
+        "radiation-xml",
         "kakenhi-xml",
         "kaigo-life",
         "election-xml",
     ] {
         assert!(
             reg.supports_fence_language(fence),
-            "missing built-in fence handler for {fence}"
+            "missing built-in jp-gov fence handler for {fence}"
         );
         assert!(
             all_fences.iter().any(|f| f == fence),

@@ -10,12 +10,13 @@
 
 use std::{collections::BTreeMap, fmt::Write as _};
 
-use lopdf::{Dictionary, Document, Encoding, Object, ObjectId, Stream, content::Content};
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream, content::Content};
 use serde::{Deserialize, Serialize};
 
 use super::{
     ccitt::{CcittParams, decode_ccitt_to_1bit},
     cff::CffFont,
+    cmap::FontTextDecoder,
 };
 use crate::xml_util::escape_xml;
 
@@ -130,7 +131,7 @@ impl Default for GraphicsState {
 }
 
 struct FontInfo<'a> {
-    encoding: Option<Encoding<'a>>,
+    decoder: FontTextDecoder<'a>,
     css_family: &'static str,
     bold: bool,
     italic: bool,
@@ -1345,7 +1346,7 @@ fn classify_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> FontInfo<'a> {
     } else {
         r#""Bunsen Mincho", "Hiragino Mincho ProN", "Yu Mincho", Georgia, serif"#
     };
-    let encoding = dict.get_font_encoding(doc).ok();
+    let decoder = FontTextDecoder::from_font_dict(doc, dict, MAX_PAGE_CONTENT_BYTES);
 
     let mut is_identity_cid = false;
     let mut default_w0 = 1000.0;
@@ -1392,7 +1393,7 @@ fn classify_font<'a>(doc: &'a Document, dict: &'a Dictionary) -> FontInfo<'a> {
     };
 
     FontInfo {
-        encoding,
+        decoder,
         css_family,
         bold,
         italic,
@@ -1517,12 +1518,14 @@ fn parse_cid_widths_v(doc: &Document, arr: &[Object], out: &mut BTreeMap<u16, (f
 }
 
 fn decode_pdf_run(bytes: &[u8], font: Option<&FontInfo<'_>>) -> String {
-    if let Some(f) = font
-        && let Some(ref enc) = f.encoding
-        && let Ok(decoded) = Document::decode_text(enc, bytes)
-        && !decoded.is_empty()
-    {
-        return strip_control_chars(&decoded);
+    if let Some(f) = font {
+        let decoded = f.decoder.decode_to_string(bytes);
+        if !decoded.is_empty() {
+            return strip_control_chars(&decoded);
+        }
+        if f.is_cid {
+            return String::new();
+        }
     }
     // Fallback: UTF-16BE with BOM or 2-byte CID UCS-2, else UTF-8 / Latin-1
     if bytes.starts_with(&[0xFE, 0xFF]) && bytes.len() >= 4 {

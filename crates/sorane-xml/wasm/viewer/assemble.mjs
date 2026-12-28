@@ -141,7 +141,7 @@ async function runCli(argv) {
   }
 
   const source = (name) => readFile(new URL(name, import.meta.url), "utf8");
-  const [template, css, ui, worker, glue, wasm, mit, apache] = await Promise.all([
+  const [template, css, ui, worker, glue, wasm, mit, apache, adobeCmap] = await Promise.all([
     source("viewer.html"),
     source("viewer.css"),
     bundleViewerScript(webMcp ? join(viewerDir, "viewer-webmcp.mjs") : undefined),
@@ -150,6 +150,7 @@ async function runCli(argv) {
     readFile(join(scratch, "sorane_xml_bg.wasm")),
     source("../../../../LICENSE-MIT"),
     source("../../../../LICENSE-APACHE"),
+    source("../../assets/cmap/LICENSE-Adobe-CMap.txt"),
   ]);
   const portal = strictCsp && (revocationProxy || tsaProxy || fontBundle || fontProxy
     || xslCatalog || auditTelemetry || ingestEndpoint || embedParentOrigin);
@@ -195,7 +196,7 @@ async function runCli(argv) {
   })));
   const trustRaw = JSON.stringify({ ...preset, anchors, intermediates, optional_presets, tsa_presets });
   const trustEmbedded = trustRaw.replaceAll("<", "\\u003c");
-  const licenses = `${mit}\n${apache}`;
+  const licenses = `${mit}\n${apache}\n${adobeCmap}`;
 
   function sha256Hex(data) {
     return createHash("sha256").update(data).digest("hex");

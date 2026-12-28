@@ -14,7 +14,9 @@ mod ccitt;
 mod cff;
 mod cmap;
 pub mod disarm;
+pub mod embed;
 pub mod error;
+mod incremental;
 pub mod inspect;
 #[cfg(feature = "pades")]
 pub mod pades;
@@ -33,6 +35,9 @@ pub use disarm::{
     DisarmedPdf, PdfDisarmAction, PdfDisarmActionKind, PdfDisarmOptions, PdfDisarmReport,
     disarm_pdf,
 };
+pub use embed::{
+    PdfAfRelationship, PdfAttachmentSpec, embed_pdf_a3_hybrid, embed_pdf_attachments, embed_pdf_xmp,
+};
 pub use error::PdfError;
 pub use inspect::{
     PdfEmbeddedFile, PdfInspection, inspect_and_render_first_page, inspect_pdf,
@@ -45,8 +50,8 @@ pub use pades::{
 };
 #[cfg(feature = "pades")]
 pub use pades_sign::{
-    PadesSignOptions, PdfDocTimestampOptions, PdfDssData, PdfVriEntry, PreparedPadesSignature,
-    PreparedPdfDocTimestamp, append_pdf_dss, prepare_pades_signature, prepare_pdf_doc_timestamp,
-    sign_pdf_pades,
+    PadesSignOptions, PdfDocTimestampOptions, PdfDssData, PdfVisibleSignature, PdfVriEntry,
+    PreparedPadesSignature, PreparedPdfDocTimestamp, append_pdf_dss, prepare_pades_signature,
+    prepare_pdf_doc_timestamp, sign_pdf_pades,
 };
 pub use render::PdfRenderedPage;

@@ -819,6 +819,80 @@ impl FormatRegistry {
         infos.into_values().collect()
     }
 
+    /// Render a deterministic Markdown specification catalog covering every registered handler,
+    /// its `DocKind`, dispatch priority, and every supported Markdown fence language.
+    pub fn to_markdown_catalog(&self) -> String {
+        use std::collections::BTreeSet;
+        use std::fmt::Write as _;
+
+        let fence_infos = self.fence_language_infos();
+        let mut unique_kinds = BTreeSet::new();
+        for entry in &self.handlers {
+            unique_kinds.insert(entry.handler.doc_kind().as_str());
+        }
+        unique_kinds.insert(DocKind::GenericXml.as_str());
+
+        let mut out = String::new();
+        let _ = writeln!(out, "## Supported XML Formats\n");
+        let _ = writeln!(out, "- Registered handlers: **{}**", self.handlers.len());
+        let _ = writeln!(
+            out,
+            "- Distinct `DocKind` domains (including fallback `GenericXml`): **{}**",
+            unique_kinds.len()
+        );
+        let _ = writeln!(
+            out,
+            "- Supported Markdown fence languages: **{}**\n",
+            fence_infos.len()
+        );
+        out.push_str("| Priority | Handler ID | `DocKind` | Fence languages | Label |\n");
+        out.push_str("| ---: | --- | --- | --- | --- |\n");
+        for entry in &self.handlers {
+            let h = &entry.handler;
+            let langs = if h.fence_languages().is_empty() {
+                "—".to_owned()
+            } else {
+                h.fence_languages()
+                    .iter()
+                    .map(|l| format!("`{}`", l.trim()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let label = h.label().replace('|', "\\|");
+            let _ = writeln!(
+                out,
+                "| {} | `{}` | `{}` | {} | {} |",
+                h.priority(),
+                h.id(),
+                h.doc_kind().as_str(),
+                langs,
+                label
+            );
+        }
+        let _ = writeln!(
+            out,
+            "| Fallback | `generic` | `{}` | `gov-xml` | Generic XML |\n",
+            DocKind::GenericXml.as_str()
+        );
+
+        out.push_str("## Supported Markdown Fence Languages\n\n");
+        out.push_str("| Fence language | Handler ID | `DocKind` | Label |\n");
+        out.push_str("| --- | --- | --- | --- |\n");
+        for info in &fence_infos {
+            let kind = info
+                .doc_kind
+                .map(|k| format!("`{}`", k.as_str()))
+                .unwrap_or_else(|| "`auto`".to_owned());
+            let label = info.label.replace('|', "\\|");
+            let _ = writeln!(
+                out,
+                "| `{}` | `{}` | {} | {} |",
+                info.language, info.handler_id, kind, label
+            );
+        }
+        out
+    }
+
     /// Look up canonical [`FenceLanguageInfo`] for a fence language identifier (case-insensitive).
     pub fn fence_language_info(&self, lang: &str) -> Option<FenceLanguageInfo> {
         let lower = lang.trim().to_ascii_lowercase();

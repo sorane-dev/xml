@@ -506,9 +506,7 @@ fn collect_leaves(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
     }
 }
 
-fn collapse_ws(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
+use crate::xml_util::collapse_ws;
 
 fn inspect_personal_record(
     root: Node<'_, '_>,

@@ -12,23 +12,22 @@ use crate::signature::pki::{
 
 /// Verify the XMLDSig signature values and same-document reference digests.
 #[cfg(feature = "signature-verification")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn verify_xml_signatures_json(bytes: &[u8]) -> Result<String, JsValue> {
     let report =
         crate::verify_xml_signatures(bytes).map_err(|err| JsValue::from_str(&err.to_string()))?;
     serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
 }
 
-/// Verify XMLDSig integrity and certificate paths using offline DER inputs.
 #[cfg(feature = "signature-verification")]
-pub fn verify_xml_signatures_with_trust_json(
-    bytes: &[u8],
+fn build_validator_from_js(
     trust_anchors: js_sys::Array,
     intermediates: js_sys::Array,
     crls: js_sys::Array,
     ocsp_responses: js_sys::Array,
     verification_time_unix_seconds: u64,
     require_revocation: bool,
-) -> Result<String, JsValue> {
+) -> Result<CertificateValidator, JsValue> {
     let mut remaining = MAX_TOTAL_TRUST_INPUT_BYTES;
     let options = CertificateValidationOptions {
         verification_time_unix_seconds,
@@ -42,8 +41,29 @@ pub fn verify_xml_signatures_with_trust_json(
         )?,
         require_revocation,
     };
-    let validator =
-        CertificateValidator::new(&options).map_err(|err| JsValue::from_str(&err.to_string()))?;
+    CertificateValidator::new(&options).map_err(|err| JsValue::from_str(&err.to_string()))
+}
+
+/// Verify XMLDSig integrity and certificate paths using offline DER inputs.
+#[cfg(feature = "signature-verification")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn verify_xml_signatures_with_trust_json(
+    bytes: &[u8],
+    trust_anchors: js_sys::Array,
+    intermediates: js_sys::Array,
+    crls: js_sys::Array,
+    ocsp_responses: js_sys::Array,
+    verification_time_unix_seconds: u64,
+    require_revocation: bool,
+) -> Result<String, JsValue> {
+    let validator = build_validator_from_js(
+        trust_anchors,
+        intermediates,
+        crls,
+        ocsp_responses,
+        verification_time_unix_seconds,
+        require_revocation,
+    )?;
     let report = crate::verify_xml_signatures_with_trust(bytes, &validator)
         .map_err(|err| JsValue::from_str(&err.to_string()))?;
     serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
@@ -79,6 +99,7 @@ pub fn trust_buffers(
 }
 
 /// Return the static security audit for XML, XSL, SVG, ZIP, or PDF content as JSON.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn audit_xml_security_json(bytes: &[u8]) -> Result<String, JsValue> {
     #[cfg(feature = "zip")]
     if crate::zip::is_zip_bytes(bytes) {
@@ -95,30 +116,35 @@ pub fn audit_xml_security_json(bytes: &[u8]) -> Result<String, JsValue> {
 }
 
 /// Inspect raw XML or ZIP bytes and return a JSON-serialized [`crate::GovDocument`].
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_xml_json(bytes: &[u8]) -> Result<String, JsValue> {
     let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
     serde_json::to_string(&doc).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 /// Inspect raw XML or ZIP bytes and return rendered Markdown.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_xml_markdown(bytes: &[u8]) -> Result<String, JsValue> {
     let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
     Ok(doc.to_markdown())
 }
 
 /// Inspect raw XML or ZIP bytes and return rendered HTML summary markup.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_xml_html(bytes: &[u8]) -> Result<String, JsValue> {
     let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
     Ok(doc.to_html())
 }
 
 /// Inspect raw XML or ZIP bytes and return a standalone printable HTML document with `@page` print CSS.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_xml_printable_html(bytes: &[u8]) -> Result<String, JsValue> {
     let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
     Ok(doc.to_printable_html())
 }
 
 /// Inspect raw XML or ZIP bytes and return a summary SVG card.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_xml_svg(bytes: &[u8]) -> Result<String, JsValue> {
     let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
     Ok(doc.to_summary_svg())
@@ -139,22 +165,26 @@ fn inspect_with_views_inner(bytes: &[u8], views_json: &str) -> Result<crate::Gov
 
 /// Inspect raw XML or ZIP bytes with one or more custom JSON view definitions (object or array)
 /// and return a JSON-serialized [`crate::GovDocument`].
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_xml_with_views_json(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
     let doc = inspect_with_views_inner(bytes, views_json)?;
     serde_json::to_string(&doc).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 /// Inspect raw XML or ZIP bytes with custom JSON view definitions and return rendered Markdown.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_xml_with_views_markdown(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
     Ok(inspect_with_views_inner(bytes, views_json)?.to_markdown())
 }
 
 /// Inspect raw XML or ZIP bytes with custom JSON view definitions and return rendered HTML summary markup.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_xml_with_views_html(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
     Ok(inspect_with_views_inner(bytes, views_json)?.to_html())
 }
 
 /// Inspect raw XML or ZIP bytes with custom JSON view definitions and return a standalone printable HTML document.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_xml_with_views_printable_html(
     bytes: &[u8],
     views_json: &str,
@@ -164,6 +194,7 @@ pub fn inspect_xml_with_views_printable_html(
 
 /// List registered format handlers (optionally including custom JSON view definitions)
 /// as a JSON array matching `sorane-xml list-formats --json`.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn list_formats_json(views_json: Option<String>) -> Result<String, JsValue> {
     let mut reg = crate::FormatRegistry::builtin();
     if let Some(json) = views_json.as_deref()
@@ -188,6 +219,7 @@ pub fn list_formats_json(views_json: Option<String>) -> Result<String, JsValue> 
 
 /// Validate one or more declarative JSON view definitions (object or array) and return
 /// a JSON summary `{ "valid": true, "count": N, "ids": [...] }`.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn validate_view_json(views_json: &str) -> Result<String, JsValue> {
     let mut reg = crate::FormatRegistry::empty();
     let count = reg
@@ -204,6 +236,7 @@ pub fn validate_view_json(views_json: &str) -> Result<String, JsValue> {
 
 /// Match raw XML bytes against one or more declarative JSON view definitions (object or array),
 /// returning a discriminated JSON object with `status` set to `"none"`, `"unique"`, or `"multiple"`.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn match_views_json(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
     let mut reg = crate::FormatRegistry::empty();
     reg.register_views_json_str(views_json)
@@ -245,6 +278,7 @@ fn rendered_form_to_json(doc: crate::RenderedFormDocument) -> serde_json::Value 
 
 /// Transform a single XML document using an explicit XSL stylesheet and return a JSON summary.
 #[cfg(feature = "xslt")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn render_xml_with_xsl_json(xml_bytes: &[u8], xsl_bytes: &[u8]) -> Result<String, JsValue> {
     let engine = crate::xslt::PureRustXslt1Engine::new();
     let doc = crate::package::render_xml_with_xsl(
@@ -264,6 +298,7 @@ pub fn render_xml_with_xsl_json(xml_bytes: &[u8], xsl_bytes: &[u8]) -> Result<St
 /// Transform a single XML document using an explicit XSL stylesheet and custom JSON view
 /// definitions, returning a JSON summary.
 #[cfg(feature = "xslt")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn render_xml_with_xsl_with_views_json(
     xml_bytes: &[u8],
     xsl_bytes: &[u8],
@@ -302,6 +337,7 @@ fn rendered_package_to_json(pkg: crate::RenderedPackage) -> serde_json::Value {
 
 /// Transform and sanitize an official document ZIP package and return a JSON summary object.
 #[cfg(all(feature = "xslt", feature = "zip"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn render_package_json(bytes: &[u8]) -> Result<String, JsValue> {
     let engine = crate::xslt::PureRustXslt1Engine::new();
     let pkg = crate::package::render_official_package(
@@ -319,6 +355,7 @@ pub fn render_package_json(bytes: &[u8]) -> Result<String, JsValue> {
 /// Transform and sanitize an official document ZIP package using custom JSON view definitions
 /// and return a JSON summary object.
 #[cfg(all(feature = "xslt", feature = "zip"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn render_package_with_views_json(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
     let reg = registry_with_views(views_json)?;
     let engine = crate::xslt::PureRustXslt1Engine::new();
@@ -336,6 +373,7 @@ pub fn render_package_with_views_json(bytes: &[u8], views_json: &str) -> Result<
 }
 
 #[cfg(feature = "local-viewer")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn verify_local_document_json(
     bytes: &[u8],
     kind: &str,
@@ -432,6 +470,7 @@ pub fn verify_local_document_json(
 /// Disarm and reconstruct raw XML, SVG, or ZIP bytes using Content Disarm & Reconstruction (CDR),
 /// returning a JSON object with `kind`, `mime_type`, `extension`, `report`, optional `output_base64`,
 /// and optional `sarif_json`.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn disarm_document_json(bytes: &[u8], options_json: Option<String>) -> Result<String, JsValue> {
     crate::pipeline::disarm_document_json_string(bytes, options_json.as_deref())
         .map_err(|e| JsValue::from_str(&e.to_string()))
@@ -439,6 +478,7 @@ pub fn disarm_document_json(bytes: &[u8], options_json: Option<String>) -> Resul
 
 /// Run the unified one-shot security audit, inspection/Markdown extraction, and CDR pipeline
 /// over raw XML, SVG, or ZIP bytes, returning a JSON-serialized [`crate::ProcessedDocument`].
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn process_document_json(
     bytes: &[u8],
     options_json: Option<String>,
@@ -448,12 +488,14 @@ pub fn process_document_json(
 }
 
 #[cfg(feature = "local-viewer")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn preview_local_document_json(bytes: &[u8], kind: &str) -> Result<String, JsValue> {
     crate::pipeline::preview_local_document_json_string(bytes, kind)
         .map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 #[cfg(feature = "local-viewer")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn disarm_local_document_json(
     bytes: &[u8],
     kind: &str,
@@ -464,6 +506,7 @@ pub fn disarm_local_document_json(
 }
 
 #[cfg(feature = "local-viewer")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn extract_local_zip_entry_bytes(bytes: &[u8], entry_path: &str) -> Result<Vec<u8>, JsValue> {
     crate::pipeline::extract_local_zip_entry_bytes(bytes, entry_path)
         .map_err(|e| JsValue::from_str(&e.to_string()))
@@ -471,6 +514,7 @@ pub fn extract_local_zip_entry_bytes(bytes: &[u8], entry_path: &str) -> Result<V
 
 /// Extract full-document character and IVS coverage from raw XML bytes (for unified Bunsen Mincho
 /// static chunk loading or dynamic `sorane-font` subsetting).
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn extract_font_coverage_xml_json(bytes: &[u8]) -> Result<String, JsValue> {
     let cov = crate::ivs::extract_font_coverage_xml(bytes)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -478,12 +522,14 @@ pub fn extract_font_coverage_xml_json(bytes: &[u8]) -> Result<String, JsValue> {
 }
 
 /// Extract full-document character and IVS coverage from rendered HTML.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn extract_font_coverage_html_json(html: &str) -> Result<String, JsValue> {
     let cov = crate::ivs::extract_font_coverage_html(html);
     serde_json::to_string(&cov).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 /// Detect and redact or pseudonymize PII in an inspected XML document (`mode`: `"mask"` or `"pseudonymize"`).
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn redact_document_json(bytes: &[u8], mode: Option<String>) -> Result<String, JsValue> {
     let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
     let redaction_mode = match mode.as_deref() {
@@ -500,6 +546,7 @@ pub fn redact_document_json(bytes: &[u8], mode: Option<String>) -> Result<String
 }
 
 /// Compute a semantic XML diff report comparing two XML documents.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn diff_xml_json(before_bytes: &[u8], after_bytes: &[u8]) -> Result<String, JsValue> {
     let report = crate::diff::diff_xml(before_bytes, after_bytes)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -507,6 +554,7 @@ pub fn diff_xml_json(before_bytes: &[u8], after_bytes: &[u8]) -> Result<String, 
 }
 
 /// Build a zero-upload LTV upgrade request (SHA-256 digests + RFC 3161 TimeStampReq DER only).
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn build_ltv_upgrade_request_json(bytes: &[u8]) -> Result<String, JsValue> {
     let req = crate::ltv_bundle::build_ltv_upgrade_request(bytes)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -515,6 +563,7 @@ pub fn build_ltv_upgrade_request_json(bytes: &[u8]) -> Result<String, JsValue> {
 
 /// Extract a compact local-metric 3D scene JSON for interactive client-side PLATEAU rendering.
 #[cfg(feature = "jp-gov")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_plateau_3d_scene_json(bytes: &[u8]) -> Result<String, JsValue> {
     let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -525,6 +574,7 @@ pub fn inspect_plateau_3d_scene_json(bytes: &[u8]) -> Result<String, JsValue> {
 
 /// Render an isometric 3D SVG for a PLATEAU CityGML document with optional JSON camera/color options.
 #[cfg(feature = "jp-gov")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn render_plateau_isometric_svg(
     bytes: &[u8],
     options_json: Option<String>,
@@ -543,6 +593,7 @@ pub fn render_plateau_isometric_svg(
 
 /// Export a PLATEAU CityGML document as an RFC 7946 GeoJSON FeatureCollection string.
 #[cfg(feature = "jp-gov")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn export_plateau_geojson(bytes: &[u8]) -> Result<String, JsValue> {
     let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -553,6 +604,7 @@ pub fn export_plateau_geojson(bytes: &[u8]) -> Result<String, JsValue> {
 
 /// Export a PLATEAU CityGML document as a Wavefront OBJ 3D mesh string.
 #[cfg(feature = "jp-gov")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn export_plateau_obj(bytes: &[u8]) -> Result<String, JsValue> {
     let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -562,6 +614,7 @@ pub fn export_plateau_obj(bytes: &[u8]) -> Result<String, JsValue> {
 
 /// Export a PLATEAU CityGML document as a binary glTF 2.0 (GLB) byte buffer.
 #[cfg(feature = "jp-gov")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn export_plateau_glb(bytes: &[u8], color_mode: Option<String>) -> Result<Vec<u8>, JsValue> {
     let mode = color_mode
         .as_deref()
@@ -574,6 +627,7 @@ pub fn export_plateau_glb(bytes: &[u8], color_mode: Option<String>) -> Result<Ve
 }
 
 /// Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML or ZIP) and return a unified tagged 3D scene JSON.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_3d_scene_json(bytes: &[u8]) -> Result<String, JsValue> {
     let scene = crate::scene3d::build_3d_scene_from_bytes(bytes)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -581,11 +635,13 @@ pub fn inspect_3d_scene_json(bytes: &[u8]) -> Result<String, JsValue> {
 }
 
 /// Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML or ZIP) and export as Wavefront OBJ.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn export_3d_obj(bytes: &[u8]) -> Result<String, JsValue> {
     crate::scene3d::export_3d_obj_from_bytes(bytes).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
 /// Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML or ZIP) and export as Binary glTF 2.0 (GLB).
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn export_3d_glb(bytes: &[u8], color_mode: Option<String>) -> Result<Vec<u8>, JsValue> {
     crate::scene3d::export_3d_glb_from_bytes(bytes, color_mode.as_deref())
         .map_err(|e| JsValue::from_str(&e.to_string()))
@@ -593,6 +649,7 @@ pub fn export_3d_glb(bytes: &[u8], color_mode: Option<String>) -> Result<Vec<u8>
 
 /// Statically audit raw PDF bytes for JS, active actions, XFA, URIs, embedded files, and Shadow Attacks.
 #[cfg(feature = "pdf")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn audit_pdf_security_json(bytes: &[u8]) -> Result<String, JsValue> {
     let report = crate::audit_pdf_security(bytes);
     serde_json::to_string(&report).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -600,6 +657,7 @@ pub fn audit_pdf_security_json(bytes: &[u8]) -> Result<String, JsValue> {
 
 /// Inspect raw PDF bytes and return structured metadata, XMP, text, and embedded file list as JSON.
 #[cfg(feature = "pdf")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_pdf_json(bytes: &[u8]) -> Result<String, JsValue> {
     let info = crate::pdf::inspect_pdf(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
     serde_json::to_string(&info).map_err(|e| JsValue::from_str(&e.to_string()))
@@ -607,6 +665,7 @@ pub fn inspect_pdf_json(bytes: &[u8]) -> Result<String, JsValue> {
 
 /// Render up to `max_pages` (default 16) PDF pages into pure-Rust Strict-CSP-safe SVG markup as JSON.
 #[cfg(feature = "pdf")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn render_pdf_pages_svg_json(
     bytes: &[u8],
     max_pages: Option<usize>,
@@ -619,6 +678,7 @@ pub fn render_pdf_pages_svg_json(
 
 /// Render a single 1-indexed PDF page into a pure-Rust Strict-CSP-safe SVG string.
 #[cfg(feature = "pdf")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn render_pdf_page_svg(bytes: &[u8], page_number: u32) -> Result<String, JsValue> {
     let page = crate::pdf::render_pdf_page_svg(bytes, page_number)
         .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -627,6 +687,7 @@ pub fn render_pdf_page_svg(bytes: &[u8], page_number: u32) -> Result<String, JsV
 
 /// Extract a single embedded file payload from a PDF document for the local viewer.
 #[cfg(feature = "local-viewer")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn extract_local_pdf_embedded_bytes(
     bytes: &[u8],
     entry_name: &str,
@@ -637,6 +698,7 @@ pub fn extract_local_pdf_embedded_bytes(
 
 /// Verify PDF / PAdES signatures (ByteRange, CMS/CAdES, RFC 3161 DocTimeStamp, Shadow Attack check) as JSON.
 #[cfg(feature = "pdf-signature-verification")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn verify_pdf_signatures_json(bytes: &[u8]) -> Result<String, JsValue> {
     let report =
         crate::verify_pdf_signatures(bytes, crate::signature::SignatureValidation::default())
@@ -646,6 +708,7 @@ pub fn verify_pdf_signatures_json(bytes: &[u8]) -> Result<String, JsValue> {
 
 /// Verify PDF / PAdES signatures and certificate paths using offline DER inputs.
 #[cfg(feature = "pdf-signature-verification")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn verify_pdf_signatures_with_trust_json(
     bytes: &[u8],
     trust_anchors: js_sys::Array,
@@ -655,21 +718,14 @@ pub fn verify_pdf_signatures_with_trust_json(
     verification_time_unix_seconds: u64,
     require_revocation: bool,
 ) -> Result<String, JsValue> {
-    let mut remaining = MAX_TOTAL_TRUST_INPUT_BYTES;
-    let options = CertificateValidationOptions {
+    let validator = build_validator_from_js(
+        trust_anchors,
+        intermediates,
+        crls,
+        ocsp_responses,
         verification_time_unix_seconds,
-        trust_anchors: trust_buffers(trust_anchors, MAX_CERTIFICATE_BYTES, &mut remaining)?,
-        intermediates: trust_buffers(intermediates, MAX_CERTIFICATE_BYTES, &mut remaining)?,
-        crls: trust_buffers(crls, MAX_REVOCATION_EVIDENCE_BYTES, &mut remaining)?,
-        ocsp_responses: trust_buffers(
-            ocsp_responses,
-            MAX_REVOCATION_EVIDENCE_BYTES,
-            &mut remaining,
-        )?,
         require_revocation,
-    };
-    let validator =
-        CertificateValidator::new(&options).map_err(|err| JsValue::from_str(&err.to_string()))?;
+    )?;
     let policy = crate::signature::SignatureValidation {
         signer: Some(&validator),
         tsa: None,
@@ -677,443 +733,4 @@ pub fn verify_pdf_signatures_with_trust_json(
     let report = crate::verify_pdf_signatures(bytes, policy)
         .map_err(|err| JsValue::from_str(&err.to_string()))?;
     serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
-}
-
-/// Generate the `#[wasm_bindgen]` wrapper functions delegating to the specified `wasm_api` path.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! define_wasm_bindgen_exports {
-    ($api:path) => {
-        use wasm_bindgen::prelude::*;
-
-        /// Verify the XMLDSig signature values and same-document reference digests.
-        #[cfg(feature = "signature-verification")]
-        #[wasm_bindgen]
-        pub fn verify_xml_signatures_json(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::verify_xml_signatures_json(bytes)
-        }
-
-        /// Verify XMLDSig integrity and certificate paths using offline DER inputs.
-        #[cfg(feature = "signature-verification")]
-        #[wasm_bindgen]
-        pub fn verify_xml_signatures_with_trust_json(
-            bytes: &[u8],
-            trust_anchors: js_sys::Array,
-            intermediates: js_sys::Array,
-            crls: js_sys::Array,
-            ocsp_responses: js_sys::Array,
-            verification_time_unix_seconds: u64,
-            require_revocation: bool,
-        ) -> Result<String, JsValue> {
-            use $api as api;
-            api::verify_xml_signatures_with_trust_json(
-                bytes,
-                trust_anchors,
-                intermediates,
-                crls,
-                ocsp_responses,
-                verification_time_unix_seconds,
-                require_revocation,
-            )
-        }
-
-        /// Return the static security audit for XML, XSL, SVG, or ZIP content as JSON.
-        #[wasm_bindgen]
-        pub fn audit_xml_security_json(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::audit_xml_security_json(bytes)
-        }
-
-        /// Inspect raw XML or ZIP bytes and return a JSON-serialized document summary.
-        #[wasm_bindgen]
-        pub fn inspect_xml_json(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::inspect_xml_json(bytes)
-        }
-
-        /// Inspect raw XML or ZIP bytes and return rendered Markdown.
-        #[wasm_bindgen]
-        pub fn inspect_xml_markdown(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::inspect_xml_markdown(bytes)
-        }
-
-        /// Inspect raw XML or ZIP bytes and return rendered HTML summary markup.
-        #[wasm_bindgen]
-        pub fn inspect_xml_html(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::inspect_xml_html(bytes)
-        }
-
-        /// Inspect raw XML or ZIP bytes and return a standalone printable HTML document.
-        #[wasm_bindgen]
-        pub fn inspect_xml_printable_html(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::inspect_xml_printable_html(bytes)
-        }
-
-        /// Inspect raw XML or ZIP bytes and return a summary SVG card.
-        #[wasm_bindgen]
-        pub fn inspect_xml_svg(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::inspect_xml_svg(bytes)
-        }
-
-        /// Inspect raw XML or ZIP bytes with custom JSON view definitions and return JSON.
-        #[wasm_bindgen]
-        pub fn inspect_xml_with_views_json(
-            bytes: &[u8],
-            views_json: &str,
-        ) -> Result<String, JsValue> {
-            use $api as api;
-            api::inspect_xml_with_views_json(bytes, views_json)
-        }
-
-        /// Inspect raw XML or ZIP bytes with custom JSON view definitions and return Markdown.
-        #[wasm_bindgen]
-        pub fn inspect_xml_with_views_markdown(
-            bytes: &[u8],
-            views_json: &str,
-        ) -> Result<String, JsValue> {
-            use $api as api;
-            api::inspect_xml_with_views_markdown(bytes, views_json)
-        }
-
-        /// Inspect raw XML or ZIP bytes with custom JSON view definitions and return HTML summary markup.
-        #[wasm_bindgen]
-        pub fn inspect_xml_with_views_html(
-            bytes: &[u8],
-            views_json: &str,
-        ) -> Result<String, JsValue> {
-            use $api as api;
-            api::inspect_xml_with_views_html(bytes, views_json)
-        }
-
-        /// Inspect raw XML or ZIP bytes with custom JSON view definitions and return printable HTML.
-        #[wasm_bindgen]
-        pub fn inspect_xml_with_views_printable_html(
-            bytes: &[u8],
-            views_json: &str,
-        ) -> Result<String, JsValue> {
-            use $api as api;
-            api::inspect_xml_with_views_printable_html(bytes, views_json)
-        }
-
-        /// List registered format handlers as a JSON array.
-        #[wasm_bindgen]
-        pub fn list_formats_json(views_json: Option<String>) -> Result<String, JsValue> {
-            use $api as api;
-            api::list_formats_json(views_json)
-        }
-
-        /// Validate one or more declarative JSON view definitions and return a JSON summary.
-        #[wasm_bindgen]
-        pub fn validate_view_json(views_json: &str) -> Result<String, JsValue> {
-            use $api as api;
-            api::validate_view_json(views_json)
-        }
-
-        /// Match raw XML bytes against declarative JSON view definitions.
-        #[wasm_bindgen]
-        pub fn match_views_json(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
-            use $api as api;
-            api::match_views_json(bytes, views_json)
-        }
-
-        /// Transform a single XML document using an explicit XSL stylesheet and return a JSON summary.
-        #[cfg(feature = "xslt")]
-        #[wasm_bindgen]
-        pub fn render_xml_with_xsl_json(
-            xml_bytes: &[u8],
-            xsl_bytes: &[u8],
-        ) -> Result<String, JsValue> {
-            use $api as api;
-            api::render_xml_with_xsl_json(xml_bytes, xsl_bytes)
-        }
-
-        /// Transform a single XML document using an explicit XSL stylesheet and custom JSON views.
-        #[cfg(feature = "xslt")]
-        #[wasm_bindgen]
-        pub fn render_xml_with_xsl_with_views_json(
-            xml_bytes: &[u8],
-            xsl_bytes: &[u8],
-            views_json: &str,
-        ) -> Result<String, JsValue> {
-            use $api as api;
-            api::render_xml_with_xsl_with_views_json(xml_bytes, xsl_bytes, views_json)
-        }
-
-        /// Transform and sanitize a document ZIP package and return a JSON summary object.
-        #[cfg(all(feature = "xslt", feature = "zip"))]
-        #[wasm_bindgen]
-        pub fn render_package_json(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::render_package_json(bytes)
-        }
-
-        /// Transform and sanitize a document ZIP package using custom JSON view definitions.
-        #[cfg(all(feature = "xslt", feature = "zip"))]
-        #[wasm_bindgen]
-        pub fn render_package_with_views_json(
-            bytes: &[u8],
-            views_json: &str,
-        ) -> Result<String, JsValue> {
-            use $api as api;
-            api::render_package_with_views_json(bytes, views_json)
-        }
-
-        /// Verify original document bytes with separate local signer and TSA inputs.
-        #[cfg(feature = "local-viewer")]
-        #[wasm_bindgen]
-        pub fn verify_local_document_json(
-            bytes: &[u8],
-            kind: &str,
-            signer_inputs: JsValue,
-            tsa_inputs: JsValue,
-            verification_time: u64,
-            require_revocation: bool,
-        ) -> Result<String, JsValue> {
-            use $api as api;
-            api::verify_local_document_json(
-                bytes,
-                kind,
-                signer_inputs,
-                tsa_inputs,
-                verification_time,
-                require_revocation,
-            )
-        }
-
-        /// Disarm and reconstruct raw XML, SVG, or ZIP bytes using CDR and return a JSON manifest.
-        #[wasm_bindgen]
-        pub fn disarm_document_json(
-            bytes: &[u8],
-            options_json: Option<String>,
-        ) -> Result<String, JsValue> {
-            use $api as api;
-            api::disarm_document_json(bytes, options_json)
-        }
-
-        /// Run the one-shot security audit, structured IR/Markdown extraction, and CDR pipeline.
-        #[wasm_bindgen]
-        pub fn process_document_json(
-            bytes: &[u8],
-            options_json: Option<String>,
-        ) -> Result<String, JsValue> {
-            use $api as api;
-            api::process_document_json(bytes, options_json)
-        }
-
-        /// Render document content for the standalone offline viewer.
-        #[cfg(feature = "local-viewer")]
-        #[wasm_bindgen]
-        pub fn preview_local_document_json(bytes: &[u8], kind: &str) -> Result<String, JsValue> {
-            use $api as api;
-            api::preview_local_document_json(bytes, kind)
-        }
-
-        /// Disarm and reconstruct a document for the standalone offline viewer.
-        #[cfg(feature = "local-viewer")]
-        #[wasm_bindgen]
-        pub fn disarm_local_document_json(
-            bytes: &[u8],
-            kind: &str,
-            profile: &str,
-        ) -> Result<String, JsValue> {
-            use $api as api;
-            api::disarm_local_document_json(bytes, kind, profile)
-        }
-
-        /// Extract a single attachment entry from a ZIP package for the local viewer.
-        #[cfg(feature = "local-viewer")]
-        #[wasm_bindgen]
-        pub fn extract_local_zip_entry_bytes(
-            bytes: &[u8],
-            entry_path: &str,
-        ) -> Result<Vec<u8>, JsValue> {
-            use $api as api;
-            api::extract_local_zip_entry_bytes(bytes, entry_path)
-        }
-
-        /// Extract full-document character and IVS coverage from raw XML bytes.
-        #[wasm_bindgen]
-        pub fn extract_font_coverage_xml_json(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::extract_font_coverage_xml_json(bytes)
-        }
-
-        /// Extract full-document character and IVS coverage from rendered HTML.
-        #[wasm_bindgen]
-        pub fn extract_font_coverage_html_json(html: &str) -> Result<String, JsValue> {
-            use $api as api;
-            api::extract_font_coverage_html_json(html)
-        }
-
-        /// Detect and redact or pseudonymize PII in an XML document.
-        #[wasm_bindgen]
-        pub fn redact_document_json(bytes: &[u8], mode: Option<String>) -> Result<String, JsValue> {
-            use $api as api;
-            api::redact_document_json(bytes, mode)
-        }
-
-        /// Compute a semantic diff comparing two XML documents.
-        #[wasm_bindgen]
-        pub fn diff_xml_json(before_bytes: &[u8], after_bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::diff_xml_json(before_bytes, after_bytes)
-        }
-
-        /// Build a zero-upload LTV upgrade request (digests + RFC 3161 TimeStampReq DER).
-        #[wasm_bindgen]
-        pub fn build_ltv_upgrade_request_json(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::build_ltv_upgrade_request_json(bytes)
-        }
-
-        /// Extract a compact local-metric 3D scene JSON for interactive PLATEAU rendering.
-        #[cfg(feature = "jp-gov")]
-        #[wasm_bindgen]
-        pub fn inspect_plateau_3d_scene_json(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::inspect_plateau_3d_scene_json(bytes)
-        }
-
-        /// Render an isometric 3D SVG for a PLATEAU CityGML document.
-        #[cfg(feature = "jp-gov")]
-        #[wasm_bindgen]
-        pub fn render_plateau_isometric_svg(
-            bytes: &[u8],
-            options_json: Option<String>,
-        ) -> Result<String, JsValue> {
-            use $api as api;
-            api::render_plateau_isometric_svg(bytes, options_json)
-        }
-
-        /// Export a PLATEAU CityGML document as an RFC 7946 GeoJSON FeatureCollection string.
-        #[cfg(feature = "jp-gov")]
-        #[wasm_bindgen]
-        pub fn export_plateau_geojson(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::export_plateau_geojson(bytes)
-        }
-
-        /// Export a PLATEAU CityGML document as a Wavefront OBJ 3D mesh string.
-        #[cfg(feature = "jp-gov")]
-        #[wasm_bindgen]
-        pub fn export_plateau_obj(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::export_plateau_obj(bytes)
-        }
-
-        /// Export a PLATEAU CityGML document as a binary glTF 2.0 (GLB) byte buffer.
-        #[cfg(feature = "jp-gov")]
-        #[wasm_bindgen]
-        pub fn export_plateau_glb(
-            bytes: &[u8],
-            color_mode: Option<String>,
-        ) -> Result<Vec<u8>, JsValue> {
-            use $api as api;
-            api::export_plateau_glb(bytes, color_mode)
-        }
-
-        /// Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML/ZIP) and return a unified 3D scene JSON.
-        #[wasm_bindgen]
-        pub fn inspect_3d_scene_json(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::inspect_3d_scene_json(bytes)
-        }
-
-        /// Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML/ZIP) and export as Wavefront OBJ.
-        #[wasm_bindgen]
-        pub fn export_3d_obj(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::export_3d_obj(bytes)
-        }
-
-        /// Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML/ZIP) and export as Binary glTF 2.0 (GLB).
-        #[wasm_bindgen]
-        pub fn export_3d_glb(bytes: &[u8], color_mode: Option<String>) -> Result<Vec<u8>, JsValue> {
-            use $api as api;
-            api::export_3d_glb(bytes, color_mode)
-        }
-
-        /// Statically audit raw PDF bytes for JS, active actions, XFA, URIs, embedded files, and Shadow Attacks.
-        #[cfg(feature = "pdf")]
-        #[wasm_bindgen]
-        pub fn audit_pdf_security_json(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::audit_pdf_security_json(bytes)
-        }
-
-        /// Inspect raw PDF bytes and return structured metadata, XMP, text, and embedded file list as JSON.
-        #[cfg(feature = "pdf")]
-        #[wasm_bindgen]
-        pub fn inspect_pdf_json(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::inspect_pdf_json(bytes)
-        }
-
-        /// Render up to `max_pages` (default 16) PDF pages into pure-Rust Strict-CSP-safe SVG markup as JSON.
-        #[cfg(feature = "pdf")]
-        #[wasm_bindgen]
-        pub fn render_pdf_pages_svg_json(
-            bytes: &[u8],
-            max_pages: Option<usize>,
-        ) -> Result<String, JsValue> {
-            use $api as api;
-            api::render_pdf_pages_svg_json(bytes, max_pages)
-        }
-
-        /// Render a single 1-indexed PDF page into a pure-Rust Strict-CSP-safe SVG string.
-        #[cfg(feature = "pdf")]
-        #[wasm_bindgen]
-        pub fn render_pdf_page_svg(bytes: &[u8], page_number: u32) -> Result<String, JsValue> {
-            use $api as api;
-            api::render_pdf_page_svg(bytes, page_number)
-        }
-
-        /// Extract a single embedded file payload from a PDF document for the local viewer.
-        #[cfg(feature = "local-viewer")]
-        #[wasm_bindgen]
-        pub fn extract_local_pdf_embedded_bytes(
-            bytes: &[u8],
-            entry_name: &str,
-        ) -> Result<Vec<u8>, JsValue> {
-            use $api as api;
-            api::extract_local_pdf_embedded_bytes(bytes, entry_name)
-        }
-
-        /// Verify PDF / PAdES signatures (ByteRange, CMS/CAdES, RFC 3161 DocTimeStamp, Shadow Attack check) as JSON.
-        #[cfg(feature = "pdf-signature-verification")]
-        #[wasm_bindgen]
-        pub fn verify_pdf_signatures_json(bytes: &[u8]) -> Result<String, JsValue> {
-            use $api as api;
-            api::verify_pdf_signatures_json(bytes)
-        }
-
-        /// Verify PDF / PAdES signatures and certificate paths using offline DER inputs.
-        #[cfg(feature = "pdf-signature-verification")]
-        #[wasm_bindgen]
-        pub fn verify_pdf_signatures_with_trust_json(
-            bytes: &[u8],
-            trust_anchors: js_sys::Array,
-            intermediates: js_sys::Array,
-            crls: js_sys::Array,
-            ocsp_responses: js_sys::Array,
-            verification_time_unix_seconds: u64,
-            require_revocation: bool,
-        ) -> Result<String, JsValue> {
-            use $api as api;
-            api::verify_pdf_signatures_with_trust_json(
-                bytes,
-                trust_anchors,
-                intermediates,
-                crls,
-                ocsp_responses,
-                verification_time_unix_seconds,
-                require_revocation,
-            )
-        }
-    };
 }

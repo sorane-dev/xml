@@ -24,20 +24,7 @@ const FHIR_ROOT_TAGS: &[(&str, &str)] = &[
     ("DocumentReference", "HL7 FHIR 文書参照"),
 ];
 
-fn contains_tag_at_boundary(haystack: &str, tag: &str) -> bool {
-    let mut start = 0;
-    while let Some(rel) = haystack[start..].find(tag) {
-        let end = start + rel + tag.len();
-        if matches!(
-            haystack.as_bytes().get(end),
-            Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')
-        ) {
-            return true;
-        }
-        start = end;
-    }
-    false
-}
+use crate::xml_util::contains_tag_at_boundary;
 
 /// Return true if bytes look like an HL7 FHIR R4 / JP Core clinical XML document.
 pub fn is_fhir_xml(data: &[u8]) -> bool {

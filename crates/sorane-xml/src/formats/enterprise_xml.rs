@@ -692,15 +692,4 @@ pub(crate) fn inspect_office_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocumen
     })
 }
 
-fn push_kv(out: &mut Vec<KeyValue>, label: &str, value: Option<String>) {
-    if let Some(v) = value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
-        out.push(KeyValue {
-            label: label.into(),
-            value: v,
-        });
-    }
-}
-
-fn collapse_ws(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
+use crate::xml_util::{collapse_ws, push_kv};

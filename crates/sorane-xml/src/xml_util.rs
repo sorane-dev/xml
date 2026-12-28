@@ -1573,3 +1573,54 @@ fn collect_row_kv(
         }
     }
 }
+
+/// Return true if `tag` appears in `haystack` immediately followed by an XML tag delimiter.
+pub(crate) fn contains_tag_at_boundary(haystack: &str, tag: &str) -> bool {
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(tag) {
+        let end = start + rel + tag.len();
+        if matches!(
+            haystack.as_bytes().get(end),
+            Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')
+        ) {
+            return true;
+        }
+        start = end;
+    }
+    false
+}
+
+/// Append a trimmed, non-empty key-value entry to `out`.
+pub(crate) fn push_kv(out: &mut Vec<crate::ir::KeyValue>, label: &str, value: Option<String>) {
+    if let Some(v) = value.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+        out.push(crate::ir::KeyValue {
+            label: label.into(),
+            value: v,
+        });
+    }
+}
+
+/// Collapse runs of Unicode whitespace into single ASCII spaces.
+pub(crate) fn collapse_ws(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Compute IEEE 802.3 CRC-32 over a prefix followed by a payload slice.
+#[cfg(feature = "zip")]
+pub(crate) fn crc32_ieee_chunks(prefix: &[u8], data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in prefix.iter().chain(data.iter()) {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+/// Compute IEEE 802.3 CRC-32 over a single byte slice.
+#[cfg(feature = "zip")]
+pub(crate) fn crc32_ieee(data: &[u8]) -> u32 {
+    crc32_ieee_chunks(&[], data)
+}

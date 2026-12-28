@@ -1,11 +1,34 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const viewerDir = dirname(fileURLToPath(import.meta.url));
+let cachedCargoPackages = null;
+
+function resolveCrateDir(crateName, localRelPath) {
+  const localDir = resolve(viewerDir, localRelPath);
+  if (existsSync(localDir)) {
+    return localDir;
+  }
+  if (!cachedCargoPackages) {
+    const repoRoot = resolve(viewerDir, "../../../..");
+    const raw = execFileSync("cargo", ["metadata", "--locked", "--format-version", "1"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    });
+    cachedCargoPackages = JSON.parse(raw).packages ?? [];
+  }
+  const pkg = cachedCargoPackages.find((p) => p.name === crateName);
+  if (!pkg?.manifest_path) {
+    throw new Error(`Could not locate crate '${crateName}' in local workspace or cargo metadata`);
+  }
+  return dirname(pkg.manifest_path);
+}
 const STATIC_IMPORT_RE = /^import\s+[\s\S]*?\s+from\s+["'](\.[^"']+)["'];?\r?\n/gm;
 const TOP_LEVEL_DECL_RE = /^(?:async\s+)?function\s+([A-Za-z_$][\w$]*)|^(?:const|let|var|class)\s+([A-Za-z_$][\w$]*)/gm;
 
@@ -141,6 +164,8 @@ async function runCli(argv) {
   }
 
   const source = (name) => readFile(new URL(name, import.meta.url), "utf8");
+  const pdfCrateDir = resolveCrateDir("sorane-pdf", "../../../sorane-pdf");
+  const trustCrateDir = resolveCrateDir("sorane-trust", "../../../sorane-trust");
   const [template, css, ui, worker, glue, wasm, mit, apache, adobeCmap] = await Promise.all([
     source("viewer.html"),
     source("viewer.css"),
@@ -150,7 +175,7 @@ async function runCli(argv) {
     readFile(join(scratch, "sorane_xml_bg.wasm")),
     source("../../../../LICENSE-MIT"),
     source("../../../../LICENSE-APACHE"),
-    source("../../../sorane-pdf/assets/cmap/LICENSE-Adobe-CMap.txt"),
+    readFile(join(pdfCrateDir, "assets/cmap/LICENSE-Adobe-CMap.txt"), "utf8"),
   ]);
   const portal = strictCsp && (revocationProxy || tsaProxy || fontBundle || fontProxy
     || xslCatalog || auditTelemetry || ingestEndpoint || embedParentOrigin);
@@ -173,7 +198,7 @@ async function runCli(argv) {
 
   async function loadCerts(list = []) {
     return Promise.all(list.map(async (entry) => {
-      const der = await readFile(new URL(`../../../sorane-trust/assets/trust_anchors/${entry.file}`, import.meta.url));
+      const der = await readFile(join(trustCrateDir, "assets/trust_anchors", entry.file));
       if (createHash("sha256").update(der).digest("hex") !== entry.sha256) {
         throw new Error(`Trust-anchor fingerprint mismatch for ${entry.file}`);
       }
@@ -181,7 +206,7 @@ async function runCli(argv) {
     }));
   }
 
-  const preset = JSON.parse(await source("../../../sorane-trust/assets/trust_anchors/public-documents.json"));
+  const preset = JSON.parse(await readFile(join(trustCrateDir, "assets/trust_anchors/public-documents.json"), "utf8"));
   const anchors = await loadCerts(preset.anchors);
   const intermediates = await loadCerts(preset.intermediates ?? []);
   const optional_presets = await Promise.all((preset.optional_presets ?? []).map(async (opt) => ({

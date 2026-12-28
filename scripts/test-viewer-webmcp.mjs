@@ -309,6 +309,17 @@ async function testWorkerDispatch() {
   assert.equal(posted[8].mode, "redact_document");
   assert.equal(posted[8].redacted.mode, "mask");
   assert.equal(posted[8].redacted.finding_count, 1);
+
+  // 8. Preview PDF mode (for ZIP-attached / embedded PDFs)
+  await ctx.self.onmessage({
+    data: {
+      mode: "preview_pdf",
+      bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]),
+    },
+  });
+  assert.equal(posted.length, 10);
+  assert.equal(posted[9].mode, "preview_pdf");
+  assert.equal(posted[9].preview.documents.length, 1);
 }
 
 async function testViewerWebMcp(enabled) {
@@ -320,7 +331,7 @@ async function testViewerWebMcp(enabled) {
   const ids = [
     "public-trust", "engine", "engine-bytes", "engine-worker",
     "document-file", "file-name", "preview-picker", "preview-select",
-    "pdf-open", "print-document", "save-pdf", "toggle-details",
+    "print-document", "download-original-pdf", "toggle-details",
     "toggle-details-icon", "toggle-details-label", "workspace",
     "drop-zone", "empty-state", "preview-frame", "pdf-frame",
     "preview-message", "status", "cancel", "details-panel",

@@ -12,12 +12,48 @@ import { createServer } from "node:http";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, normalize, resolve } from "node:path";
+import { crc32 } from "node:zlib";
 import { chromium, expect } from "@playwright/test";
 import { buildXslCatalogManifest, computeSha384Sri } from "./build-xsl-catalog.mjs";
 import {
   createRevocationProxyHandler,
   createTsaProxyHandler,
 } from "../examples/revocation-proxy/worker.mjs";
+
+function storedZip(entries) {
+  const localRecords = [];
+  const directory = [];
+  let offset = 0;
+  for (const [path, body] of entries) {
+    const name = Buffer.from(path);
+    const checksum = crc32(body);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt32LE(checksum, 14);
+    local.writeUInt32LE(body.length, 18);
+    local.writeUInt32LE(body.length, 22);
+    local.writeUInt16LE(name.length, 26);
+
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt16LE(20, 4);
+    local.copy(entry, 6, 4, 30);
+    entry.writeUInt32LE(offset, 42);
+    offset += local.length + name.length + body.length;
+    localRecords.push(local, name, body);
+    directory.push(entry, name);
+  }
+  const directoryBytes = Buffer.concat(directory);
+  const footer = Buffer.alloc(22);
+  footer.writeUInt32LE(0x06054b50, 0);
+  footer.writeUInt16LE(entries.length, 8);
+  footer.writeUInt16LE(entries.length, 10);
+  footer.writeUInt32LE(directoryBytes.length, 12);
+  footer.writeUInt32LE(offset, 16);
+  return Buffer.concat([...localRecords, directoryBytes, footer]);
+}
 
 const viewerDir = resolve(process.argv[2] ?? "target/viewer-strict");
 const port = Number(process.argv[3] ?? "4173");
@@ -383,16 +419,47 @@ try {
   }
 
   // Under Strict-CSP, PDF pages are rendered inline via Pure-Rust SVG inside the
-  // sandboxed #preview-frame without relying on browser PDF plugins (#pdf-frame).
+  // sandboxed #preview-frame without cluttering the toolbar or relying on browser PDF plugins (#pdf-frame).
+  const signedPdfBytes = await readFile("crates/sorane-xml/tests/signature-fixtures/timestamp/signed.pdf");
   await page.locator("#document-file").setInputFiles("crates/sorane-xml/tests/signature-fixtures/timestamp/signed.pdf");
-  await expect(page.locator("#pdf-open")).toHaveAttribute("href", /^blob:/);
-  await expect(page.locator("#pdf-open")).toHaveAttribute("rel", "noopener noreferrer");
-  await expect(page.locator("#save-pdf")).toHaveAttribute("href", /^blob:/);
+  await expect(page.locator("#pdf-open")).toHaveCount(0);
+  await expect(page.locator("#save-pdf")).toHaveCount(0);
   await expect(page.locator("#pdf-frame")).toBeHidden();
   await expect(page.locator("#pdf-frame")).not.toHaveAttribute("src");
-  await expect(page.locator("#pdf-open")).toHaveText("PDFを開く");
+  await expect(page.locator("#print-document")).toBeVisible();
   await expect(page.locator("#preview-frame")).toBeVisible();
   await page.waitForFunction(() => Boolean(document.getElementById("preview-frame")?.contentDocument?.querySelector("svg")));
+  await ensureOpen("#cdr-ai-tools");
+  await expect(page.locator("#download-original-pdf")).toHaveAttribute("href", /^blob:/);
+  await expect(page.locator("#download-original-pdf")).toHaveAttribute("download", "signed.pdf");
+
+  // ZIP-attached PDF also renders inline via Pure-Rust SVG under Strict-CSP.
+  await page.locator("#document-file").setInputFiles({
+    name: "strict-with-pdf.zip",
+    mimeType: "application/zip",
+    buffer: storedZip([
+      ["notice.xml", Buffer.from("<Notice>StrictZipPdf</Notice>")],
+      ["attachments/signed.pdf", signedPdfBytes],
+    ]),
+  });
+  await expect(page.locator("#status")).toHaveText("処理が完了しました。");
+  await page.locator("#preview-select").selectOption({ label: "attachments/signed.pdf" });
+  await expect(page.locator("#pdf-frame")).toBeHidden();
+  await expect(page.locator("#preview-frame")).toBeVisible();
+  await page.waitForFunction(() => Boolean(document.getElementById("preview-frame")?.contentDocument?.querySelector("svg")));
+  await expect(page.locator("#download-original-pdf")).toHaveAttribute("download", "signed.pdf");
+
+  // Unrenderable PDF falls back to inline actions inside #preview-message (never toolbar).
+  await page.locator("#document-file").setInputFiles({
+    name: "broken.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.7\nnot a valid pdf body\n"),
+  });
+  await expect(page.locator("#preview-message")).toContainText("このPDFはビューア内で直接表示できませんでした");
+  await expect(page.locator("#preview-frame")).toBeHidden();
+  await expect(page.locator("#pdf-frame")).toBeHidden();
+  await expect(page.locator("#preview-message a[target='_blank']")).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(page.locator("#preview-message a[download='broken.pdf']")).toHaveAttribute("href", /^blob:/);
 
   // 6. Embeddable Viewer SDK round-trip inside sandboxed iframe
   await page.goto(`${origin}/embed-host.html`);

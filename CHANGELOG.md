@@ -2,6 +2,21 @@
 
 All notable changes to `sorane-xml`, `@sorane/xml`, and the public document viewer are documented here.
 
+## 1.1.0 (2026-12-28)
+
+- **Expanded Japanese Public & Institutional XML Coverage (10 New `DocKind` Domains, 56 Total, 122 Fence Languages)**:
+  - **National Tax Agency Public Web-API XML (`nta-public-api` / `NtaPublicApi`)**: Added readers for the NTA Corporate Number System Web-API (`<corporations>`) and Qualified Invoice Issuer Registry Web-API (`<announcement>`), including official 13-digit mod-9 check-digit validation (`verify_corporate_number`, `verify_invoice_registration_number`) and official corporate kind / process code decoding.
+  - **Domestic Public Procurement & Electronic Bidding (`jp-procurement` / `JpProcurement`)**: Added readers for Digital Agency Procurement Portal (GEPS) notices / award results and JACIC Electronic Bidding Core System (`入札書`, `工事費内訳書`, `競争参加資格確認申請書`).
+  - **MynaPortal Self-Service Personal Records (`myna-personal-record` / `MynaPersonalRecord`)**: Extended `formats::myna` to inspect vaccination history (`予防接種`), maternal & child health checkups (`妊婦健診`/`乳幼児健診`), medications (`薬剤情報`), tax/income, pension records, and child allowance XML alongside existing HL7 CDA and medical expense notices.
+  - **Building Confirmation Electronic Applications (`building-confirmation` / `BuildingConfirmation`)**: Added reader for MLIT / ICBA building confirmation and inspection XML (`確認申請書`, `完了検査申請書`, `中間検査申請書`, `建築計画概要書`, `建築工事届`) summarizing site/floor areas, BCR/FAR ratios, and floor-by-floor schedules.
+  - **Diet Minutes, Academic Repositories & Archives (`jp-archive-diet` / `JpArchiveDiet`)**: Added readers for NDL National Diet Minutes Search API (`<speechRecord>`/`<meetingRecord>`), JPCOAR 2.0 / OAI-PMH 2.0 institutional repository metadata, and National Archives EAD 2002 / EAD3 / EAC-CPF finding aids.
+  - **PMDA / ICH eCTD Backbone XML (`pmda-ectd` / `PmdaEctd`)**: Added reader for ICH eCTD v3.2.2 (`index.xml` / `jp-regional.xml`) and eCTD v4.0 RPS (`PORP_IN000001UV` / `submissionUnit`) with M1–M5 module counts, lifecycle operation summaries, and leaf checksum inventories.
+  - **Trade, Customs & Quarantine (`jp-trade-customs` / `JpTradeCustoms`)**: Added readers for NACCS / WCO Data Model customs declarations, EPA/RCEP certificates of origin, and UN/CEFACT ePhyto SPS Certificates.
+  - **Environment, Industrial Waste & Radiation Monitoring (`jp-env-monitoring` / `JpEnvMonitoring`)**: Added readers for PRTR chemical release reports (化管法), JWNET electronic industrial waste manifests, and NRA radiation monitoring post feeds.
+  - **Infrastructure Maintenance, Hydrology & Aviation (`jp-infra-aviation` / `JpInfraAviation`)**: Added readers for MLIT bridge/tunnel periodic inspection records (soundness grades I–IV) & DRM-GML, OGC WaterML 2.0 / river hydrology surveys, and ICAO AIXM 5.1 / IWXXM (METAR / TAF / SIGMET / SPECI).
+  - **Research Grants, Welfare & Election Bulletins (`jp-research-welfare-election` / `JpResearchWelfareElection`)**: Added readers for e-Rad / KAKENHI applications and reports, Long-Term Care LIFE & designated intractable disease clinical records (`臨床調査個人票`), and Election Commission vote counting bulletins (`開票速報`).
+  - Updated `schemas/gov-document.schema.json` (56 `DocKind` values) and `mark_adapter::SUPPORTED_FENCE_LANGUAGES` (122 fence languages).
+
 ## 1.0.1 (2026-12-27)
 
 - **Kanpo-Grade Pure-Rust PDF Viewer (CFF 1.0, CCITT Fax & Interactive Pagination)**:

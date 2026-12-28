@@ -1470,6 +1470,7 @@ version = "0.1.0"
 dependencies = [
  "der",
  "hex",
+ "js-sys",
  "lopdf",
  "miniz_oxide",
  "p256",
@@ -1478,6 +1479,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "sorane-trust",
+ "wasm-bindgen",
 ]
 
 [[package]]

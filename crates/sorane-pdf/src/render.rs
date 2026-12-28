@@ -18,7 +18,7 @@ use super::{
     cff::CffFont,
     cmap::FontTextDecoder,
 };
-use crate::xml_util::escape_xml;
+use crate::util::escape_xml;
 
 const MAX_PAGE_CONTENT_BYTES: usize = 8 * 1024 * 1024;
 const MAX_IMAGE_BYTES: usize = 24 * 1024 * 1024;
@@ -2055,42 +2055,8 @@ fn crc32_ieee(prefix: &[u8], data: &[u8]) -> u32 {
     !crc
 }
 
-#[cfg(feature = "zip")]
 fn zlib_compress(data: &[u8]) -> Vec<u8> {
     miniz_oxide::deflate::compress_to_vec_zlib(data, 6)
-}
-
-#[cfg(not(feature = "zip"))]
-fn zlib_compress(data: &[u8]) -> Vec<u8> {
-    // Uncompressed RFC 1950 zlib wrapper (stored DEFLATE blocks) when zip/miniz_oxide is disabled
-    let mut out = Vec::with_capacity(data.len() + 16);
-    out.push(0x78);
-    out.push(0x01);
-    let mut offset = 0usize;
-    while offset < data.len() || offset == 0 {
-        let end = (offset + 65_535).min(data.len());
-        let chunk = &data[offset..end];
-        let is_final = end == data.len();
-        out.push(u8::from(is_final));
-        let len = chunk.len() as u16;
-        out.extend_from_slice(&len.to_le_bytes());
-        out.extend_from_slice(&(!len).to_le_bytes());
-        out.extend_from_slice(chunk);
-        offset = end;
-        if is_final {
-            break;
-        }
-    }
-    // Adler-32 checksum
-    let mut s1 = 1u32;
-    let mut s2 = 0u32;
-    for &b in data {
-        s1 = (s1 + u32::from(b)) % 65_521;
-        s2 = (s2 + s1) % 65_521;
-    }
-    let adler = (s2 << 16) | s1;
-    out.extend_from_slice(&adler.to_be_bytes());
-    out
 }
 
 fn encode_base64(input: &[u8]) -> String {

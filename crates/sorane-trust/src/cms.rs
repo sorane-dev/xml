@@ -27,12 +27,13 @@ use x509_cert::{
     spki::AlgorithmIdentifierOwned,
 };
 
-use super::{
-    SignatureCheck,
+use crate::{
     pki::{MAX_CERTIFICATE_BYTES, MAX_TRUST_INPUTS_PER_TYPE},
+    validation::SignatureCheck,
 };
 
-pub(super) const MAX_CMS_BYTES: usize = 1024 * 1024;
+/// Maximum CMS `SignedData` input size accepted.
+pub const MAX_CMS_BYTES: usize = 1024 * 1024;
 const MAX_ASN1_DEPTH: usize = 32;
 const MAX_ASN1_NODES: usize = 16_384;
 const SIGNED_DATA: ObjectIdentifier = oid("1.2.840.113549.1.7.2");
@@ -59,14 +60,16 @@ const ECDSA_SHA256: ObjectIdentifier = oid("1.2.840.10045.4.3.2");
 const ECDSA_SHA384: ObjectIdentifier = oid("1.2.840.10045.4.3.3");
 const ECDSA_SHA512: ObjectIdentifier = oid("1.2.840.10045.4.3.4");
 
-pub(super) const fn oid(s: &str) -> ObjectIdentifier {
+/// Construct a compile-time `ObjectIdentifier` from a dotted string.
+pub const fn oid(s: &str) -> ObjectIdentifier {
     ObjectIdentifier::new_unwrap(s)
 }
 
 /// Decoded CMS `SignedData` plus any preserved raw `signedAttrs` encodings (with the
 /// outer `[0]` IMPLICIT tag replaced by `SET OF` `0x31`) needed when the signer signed
 /// non-canonically ordered attributes.
-pub(super) struct DecodedSignedData {
+pub struct DecodedSignedData {
+    /// Decoded CMS `SignedData` structure.
     pub data: SignedData,
     raw_signed_attrs: Vec<Vec<u8>>,
 }
@@ -79,10 +82,8 @@ impl Deref for DecodedSignedData {
     }
 }
 
-pub(super) fn decode_signed_data(
-    bytes: &[u8],
-    padded: bool,
-) -> Result<DecodedSignedData, SignatureCheck> {
+/// Decode a DER or BER-encoded CMS `ContentInfo` containing `SignedData`.
+pub fn decode_signed_data(bytes: &[u8], padded: bool) -> Result<DecodedSignedData, SignatureCheck> {
     if bytes.len() > MAX_CMS_BYTES {
         return Err(unsupported("CMS input exceeds the size limit"));
     }
@@ -421,14 +422,20 @@ struct AlgorithmProtection {
     signature_algorithm: AlgorithmIdentifierOwned,
 }
 
-pub(super) struct VerifiedSigner<'a> {
+/// Cryptographically verified CMS signer certificate and extracted chain intermediates.
+pub struct VerifiedSigner<'a> {
+    /// Parsed signer X.509 certificate.
     pub cert: &'a Certificate,
+    /// Raw DER bytes of the signer certificate.
     pub certificate: Vec<u8>,
+    /// Raw DER bytes of any auxiliary embedded certificates.
     pub intermediates: Vec<Vec<u8>>,
+    /// Whether an ESS `signing-certificate` / `signing-certificate-v2` binding was present.
     pub has_certificate_binding: bool,
 }
 
-pub(super) fn verify_signer<'a>(
+/// Verify a CMS `SignerInfo` against the supplied content slices.
+pub fn verify_signer<'a>(
     decoded: &'a DecodedSignedData,
     signer: &SignerInfo,
     content: &[&[u8]],
@@ -538,7 +545,8 @@ pub(super) fn verify_signer<'a>(
     })
 }
 
-pub(super) fn attribute(
+/// Return the single attribute value matching `oid`, or `Err(malformed)` if duplicated.
+pub fn attribute(
     attrs: &Attributes,
     oid: ObjectIdentifier,
 ) -> Result<Option<&Any>, SignatureCheck> {
@@ -550,8 +558,8 @@ pub(super) fn attribute(
     }
 }
 
-#[cfg(feature = "pdf-signature-verification")]
-pub(super) fn attribute_values(attrs: &Attributes, oid: ObjectIdentifier) -> Vec<&Any> {
+/// Return all attribute values matching `oid` across the given attribute set.
+pub fn attribute_values(attrs: &Attributes, oid: ObjectIdentifier) -> Vec<&Any> {
     attrs
         .iter()
         .filter(|attribute| attribute.oid == oid)
@@ -730,7 +738,8 @@ fn certificate_binding(
     Ok(false)
 }
 
-pub(super) fn valid_digest_params(algorithm: &AlgorithmIdentifierOwned) -> bool {
+/// Validate algorithm parameters for supported digest algorithms.
+pub fn valid_digest_params(algorithm: &AlgorithmIdentifierOwned) -> bool {
     if matches!(algorithm.oid, SHAKE128 | SHAKE256) {
         // RFC 8702 Section 2: parameters MUST be absent for id-shake128 / id-shake256.
         algorithm.parameters.is_none()
@@ -739,14 +748,16 @@ pub(super) fn valid_digest_params(algorithm: &AlgorithmIdentifierOwned) -> bool 
     }
 }
 
-pub(super) fn null_or_absent(algorithm: &AlgorithmIdentifierOwned) -> bool {
+/// Return `true` when `algorithm.parameters` is absent or ASN.1 `NULL`.
+pub fn null_or_absent(algorithm: &AlgorithmIdentifierOwned) -> bool {
     algorithm
         .parameters
         .as_ref()
         .is_none_or(|value| value.tag() == Tag::Null && value.value().is_empty())
 }
 
-pub(super) fn digest(oid: ObjectIdentifier, parts: &[&[u8]]) -> Result<Vec<u8>, SignatureCheck> {
+/// Hash one or more byte slices using the SHA-2, SHA-3, or SHAKE algorithm identified by `oid`.
+pub fn digest(oid: ObjectIdentifier, parts: &[&[u8]]) -> Result<Vec<u8>, SignatureCheck> {
     fn hash<D: Digest>(parts: &[&[u8]]) -> Vec<u8> {
         let mut digest = D::new();
         for bytes in parts {
@@ -777,14 +788,17 @@ pub(super) fn digest(oid: ObjectIdentifier, parts: &[&[u8]]) -> Result<Vec<u8>, 
     }
 }
 
-pub(super) fn malformed() -> SignatureCheck {
+/// Return an unavailable check result for malformed CMS `SignedData`.
+pub fn malformed() -> SignatureCheck {
     unavailable("malformed CMS SignedData")
 }
 
-pub(super) fn unsupported(reason: &str) -> SignatureCheck {
+/// Return an unsupported check result with `reason`.
+pub fn unsupported(reason: &str) -> SignatureCheck {
     SignatureCheck::Unsupported(reason.into())
 }
 
-pub(super) fn unavailable(reason: &str) -> SignatureCheck {
+/// Return an unavailable check result with `reason`.
+pub fn unavailable(reason: &str) -> SignatureCheck {
     SignatureCheck::Unavailable(reason.into())
 }

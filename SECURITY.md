@@ -29,7 +29,7 @@ Please **do not** report security vulnerabilities through public GitHub issues o
 
 `sorane-xml` enforces the following defense-in-depth invariants across CLI, Rust library, and WebAssembly builds:
 
-- **Memory safety**: `#![forbid(unsafe_code)]` across `sorane-xml`.
+- **Memory safety**: `#![forbid(unsafe_code)]` across `sorane-trust`, `sorane-pdf`, and `sorane-xml`.
 - **Zero-upload offline processing**: The standalone `viewer.html` enforces `connect-src 'none'` and performs all XSLT rendering, cryptographic verification, static security auditing, and CDR reconstruction locally inside an isolated Web Worker.
 - **Strict-CSP hosted deployment**: `assemble.mjs --strict-csp` outputs an externalized bundle with zero `'unsafe-inline'`, `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self'`, SHA-384 Subresource Integrity (`integrity`), and `SHA256SUMS.txt`. Any optional portal revocation proxy (`data-revocation-proxy`) is strictly same-origin and opt-in.
 - **Parser & archive hardening**: DTD / XXE / XInclude / external entity rejection, bounded XML depth (128), bounded XML signature verification input (16 MiB) and C14N output (32 MiB per reference / 64 MiB cumulative), ZIP bomb / Zip Slip / nested-ZIP depth guards, and XPath AST / XSLT step, recursion, working-memory, and output limits.
@@ -39,7 +39,7 @@ Please **do not** report security vulnerabilities through public GitHub issues o
 
 ## Trust-Anchor Governance
 
-Bundled Japanese government CA presets (`crates/sorane-xml/assets/trust_anchors/public-documents.json`) pin DER certificates with SHA-256 fingerprints and official source URLs (GPKI, Japan Government Root CA, LGPKI, MOJ Commercial Registration CA, JPKI). Trust-anchor updates require:
+Bundled Japanese government CA presets (`crates/sorane-trust/assets/trust_anchors/public-documents.json`) pin DER certificates with SHA-256 fingerprints and official source URLs (GPKI, Japan Government Root CA, LGPKI, MOJ Commercial Registration CA, JPKI). Trust-anchor updates require:
 
 1. Verification against the issuing authority's published fingerprint page (`fingerprint_source`)
 2. Passing SHA-256 integrity verification during both Rust compilation and `assemble.mjs` builds

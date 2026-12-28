@@ -28,30 +28,8 @@ use crate::{
 #[cfg(feature = "zip")]
 use crate::{disarm::disarm_zip, security_audit::audit_zip_security_with_options};
 
-/// Pure-Rust standard Base64 encoder (RFC 4648) with zero optional crate dependencies.
-pub(crate) fn base64_encode(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = chunk[0] as u32;
-        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
-        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
-        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(TABLE[(triple & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
-}
+/// Pure-Rust standard Base64 encoder (RFC 4648) re-exported from `sorane-trust`.
+pub(crate) use sorane_trust::base64_encode;
 
 fn default_true() -> bool {
     true

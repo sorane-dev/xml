@@ -331,32 +331,7 @@ pub struct SignatureReference {
     pub transforms: Vec<String>,
 }
 
-/// Non-cryptographic display metadata parsed from an embedded X.509 DER certificate.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct X509CertSummary {
-    /// Certificate serial number as colon-separated uppercase hex.
-    pub serial_number: Option<String>,
-    /// Formatted Subject Distinguished Name (e.g., `CN=..., O=..., C=JP`).
-    pub subject: Option<String>,
-    /// Subject Common Name (`CN`).
-    pub subject_cn: Option<String>,
-    /// Subject Organization (`O`).
-    pub subject_org: Option<String>,
-    /// Formatted Issuer Distinguished Name.
-    pub issuer: Option<String>,
-    /// Issuer Common Name (`CN`).
-    pub issuer_cn: Option<String>,
-    /// Issuer Organization (`O`).
-    pub issuer_org: Option<String>,
-    /// Recognized Japanese public / government CA label, if matched.
-    pub authority_hint: Option<String>,
-    /// Validity start timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
-    pub not_before: Option<String>,
-    /// Validity end timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
-    pub not_after: Option<String>,
-    /// Certificate signature algorithm name or dotted OID.
-    pub signature_algorithm: Option<String>,
-}
+pub use sorane_trust::X509CertSummary;
 
 /// Cryptographic integrity and trust-path summary attached to [`SignatureSummary`]
 /// when inspected with [`crate::InspectOptions`] carrying verification options.

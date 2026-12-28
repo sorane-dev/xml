@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/sorane-xml"]
+members = ["crates/sorane-trust", "crates/sorane-pdf", "crates/sorane-xml"]
 resolver = "3"
 
 [profile.wasm-release]

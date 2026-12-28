@@ -78,12 +78,12 @@ pub mod scene3d;
 pub mod security_audit;
 #[cfg(feature = "signature-verification")]
 pub mod signature;
-pub mod trust_anchors;
+pub use sorane_trust::trust_anchors;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub mod wasm;
 #[cfg(all(feature = "wasm-api", target_arch = "wasm32"))]
 pub mod wasm_api;
-pub mod x509;
+pub use sorane_trust::x509;
 pub mod xml_util;
 #[cfg(feature = "xslt")]
 pub mod xslt;

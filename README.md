@@ -4,13 +4,15 @@ Clean-room, `#![forbid(unsafe_code)]`, permissive-licensed (`MIT OR Apache-2.0`)
 
 Extracted from [`sorane-dev/mark`](https://github.com/sorane-dev/mark) so that XML processing, cryptographic signature verification, SBOMs, and the public document viewer evolve with a focused, minimal supply chain and independent release cycle.
 
-## Crate & Package
+## Crates & Packages
 
 | Crate / Package | Purpose |
 | --- | --- |
-| [`crates/sorane-xml`](crates/sorane-xml/README.md) (`@sorane/xml`) | Unified XML security auditor (`audit_xml_security`), CDR disarmer (`disarm_xml` / `disarm_svg` / `disarm_zip`), pure-Rust XSLT 1.0 renderer, XMLDSig / XAdES / RFC 3161 / PDF (PAdES) verifier, international XML formats (ISO 20022, UBL/Peppol/JP PINT, FHIR, XBRL/iXBRL, LandXML/KML/GPX, CycloneDX/SPDX/JVN/SCAP, JATS/TEI/EPUB, SAML/XACML), Japanese public-document formats & CA trust anchors (`jp-gov`, `jp-trust-anchors`: e-Gov, e-Tax, eLTAX, MynaPortal, MOJ, JMA, PMDA, GPKI/LGPKI/MOJ CRCA/JPKI), CLI (`sorane-xml`), optional `sorane-mark` `FenceRenderer` adapter, and the offline / Strict-CSP **公文書ビューア** (`viewer.html` & `viewer-strict`). |
+| [`crates/sorane-trust`](crates/sorane-trust/README.md) (`sorane-trust`) | Clean-room, Sans-IO X.509 metadata parser, PKI path & revocation validator (`certval`), CMS `SignedData` & RFC 3161 timestamp verifier, experimental PQC (ML-DSA / SLH-DSA), zero-upload LTV evidence bundles, and Japanese public CA trust anchors (`jp-trust-anchors`: GPKI / LGPKI / MOJ CRCA / JPKI). |
+| [`crates/sorane-pdf`](crates/sorane-pdf/README.md) (`sorane-pdf`) | Pure-Rust PDF inspector, bounded text extractor, Strict-CSP-safe PDF-to-SVG renderer (CFF 1.0 glyphs, CCITT G4 fax, Adobe-Japan1 CMap, vertical writing), static PDF security auditor & Shadow Attack detector, PDF CDR disarmer, and PAdES signature verifier (`pades` feature, built on `sorane-trust`). |
+| [`crates/sorane-xml`](crates/sorane-xml/README.md) (`@sorane/xml`) | Unified XML security auditor (`audit_xml_security`), CDR disarmer (`disarm_xml` / `disarm_svg` / `disarm_zip` / `disarm_pdf`), pure-Rust XSLT 1.0 renderer, XMLDSig / XAdES / RFC 3161 / PAdES verifier (re-exporting `sorane-trust` and `sorane-pdf` for full v1.x compatibility), international & Japanese public-document formats (`jp-gov`), CLI (`sorane-xml`), optional `sorane-mark` `FenceRenderer` adapter, and the offline / Strict-CSP **公文書ビューア** (`viewer.html` & `viewer-strict`). |
 
-> Note: The legacy `sorane-gov-xml` / `@sorane/gov-xml` facade crate has been merged into `sorane-xml` / `@sorane/xml`.
+> Note: The legacy `sorane-gov-xml` / `@sorane/gov-xml` facade crate has been merged into `sorane-xml` / `@sorane/xml`. See [ADR-001](docs/adr-001-trust-pdf-workspace-split.md) for the workspace split and staged repository extraction plan.
 
 ## Quick Start
 
@@ -41,6 +43,7 @@ node scripts/generate-sbom.mjs --package sorane-xml --features local-viewer --ta
 ## Documentation
 
 - [`sorane-xml` Guide (General-Purpose & Japanese Official XML)](docs/gov-xml-guide.md)
+- [ADR-001: `sorane-trust`・`sorane-pdf`・`sorane-xml` の3クレート分割と段階的リポジトリ分離計画](docs/adr-001-trust-pdf-workspace-split.md)
 - [アーキテクチャ・セキュリティ設計書（Pure Rust / Wasm 構成と Xalan-J 等との安全性比較）](docs/architecture-and-security-design.md)
 - [e-Gov・行政ポータル向け公文書ビューア導入ガイド（Adoption Readiness）](docs/egov-adoption-readiness.md)
 - [改善ロードマップ & ブラウザ×サーバー連携アーキテクチャ設計（v0.14–v1.0）](docs/roadmap-v0.14-v1.0.md)

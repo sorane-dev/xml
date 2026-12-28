@@ -488,7 +488,8 @@ fn sorane_mark_adapter_renders_tax_deduction_and_moj_touki_fences() {
 fn bundled_viewer_trust_anchors_parse_and_identify_japanese_cas() {
     use std::{fs, path::Path};
 
-    let anchors_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/trust_anchors");
+    let anchors_dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../sorane-trust/assets/trust_anchors");
     let manifest_text = fs::read_to_string(anchors_dir.join("public-documents.json"))
         .expect("read public-documents.json");
     let manifest: serde_json::Value =

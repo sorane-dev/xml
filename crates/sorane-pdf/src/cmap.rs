@@ -10,7 +10,7 @@
 
 use lopdf::{Dictionary, Document, Encoding, Object};
 
-const AJ1_UCS2_BIN: &[u8] = include_bytes!("../../assets/cmap/adobe_japan1_ucs2.bin");
+const AJ1_UCS2_BIN: &[u8] = include_bytes!("../assets/cmap/adobe_japan1_ucs2.bin");
 const AJ1_HEADER_LEN: usize = 16;
 const AJ1_OVERFLOW_SENTINEL: u16 = 0xD800;
 

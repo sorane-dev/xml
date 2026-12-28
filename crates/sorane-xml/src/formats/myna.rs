@@ -34,14 +34,40 @@ pub fn is_medical_expense_xml(data: &[u8]) -> bool {
             && (head.contains("支払金額") || head.contains("支払った医療費の額")))
 }
 
-/// Inspect a MynaPortal health check CDA or medical expense notice XML.
+const MYNA_PERSONAL_MARKERS: &[&str] = &[
+    "<自己情報取得結果",
+    "<わたしの情報",
+    "<MynaPersonalRecord",
+    "<予防接種情報",
+    "<母子保健情報",
+    "<妊婦健診情報",
+    "<乳幼児健診情報",
+    "<薬剤情報",
+    "<所得・個人住民税情報",
+    "<地方税情報",
+    "<年金記録情報",
+    "<児童手当情報",
+    "myna.go.jp",
+];
+
+/// Return true if bytes look like a MynaPortal self-service personal record XML
+/// (予防接種・母子保健・薬剤情報・税/所得・年金記録・児童手当).
+pub fn is_personal_record_xml(data: &[u8]) -> bool {
+    if !looks_like_xml(data) || is_health_check_xml(data) || is_medical_expense_xml(data) {
+        return false;
+    }
+    let head = sniff_head(data, 4096);
+    MYNA_PERSONAL_MARKERS.iter().any(|m| head.contains(m))
+}
+
+/// Inspect a MynaPortal health check CDA, medical expense notice, or personal record XML.
 pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
     let prepared = PreparedXml::from_bytes(data)?;
     let parsed = prepared.parse(data)?;
     inspect_parsed(&parsed)
 }
 
-/// Inspect a pre-parsed MynaPortal health check CDA or medical expense notice XML.
+/// Inspect a pre-parsed MynaPortal XML document.
 pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
     let root = parsed.root();
     let signatures = parsed.signatures();
@@ -49,8 +75,10 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
 
     if is_health_check_xml(parsed.bytes) {
         Ok(inspect_cda(root, stylesheet_href, signatures))
-    } else {
+    } else if is_medical_expense_xml(parsed.bytes) {
         Ok(inspect_medical(root, signatures))
+    } else {
+        Ok(inspect_personal_record(root, stylesheet_href, signatures))
     }
 }
 
@@ -480,4 +508,294 @@ fn collect_leaves(node: Node<'_, '_>, prefix: &str, out: &mut Vec<FieldEntry>) {
 
 fn collapse_ws(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn inspect_personal_record(
+    root: Node<'_, '_>,
+    stylesheet_href: Option<String>,
+    signatures: Vec<crate::ir::SignatureSummary>,
+) -> GovDocument {
+    let category = detect_personal_category(root);
+    let holder = first_descendant_text(
+        root,
+        &[
+            "氏名",
+            "本人氏名",
+            "受診者氏名",
+            "被保険者氏名",
+            "対象者氏名",
+            "HolderName",
+        ],
+    );
+    let issued_at = first_descendant_text(
+        root,
+        &["取得日時", "照会日時", "作成年月日", "発行日", "IssuedAt"],
+    );
+    let municipality = first_descendant_text(
+        root,
+        &[
+            "自治体名",
+            "市区町村名",
+            "提供機関名",
+            "実施機関",
+            "Municipality",
+        ],
+    );
+    let fiscal_year = first_descendant_text(root, &["年度", "対象年度", "年分", "FiscalYear"]);
+
+    let title = match holder.as_deref() {
+        Some(name) => format!("マイナポータル {category}（{name}）"),
+        None => format!("マイナポータル {category}"),
+    };
+
+    let mut metadata = vec![KeyValue {
+        label: "情報区分".into(),
+        value: category.into(),
+    }];
+    if let Some(v) = holder {
+        metadata.push(KeyValue {
+            label: "対象者氏名".into(),
+            value: v,
+        });
+    }
+    if let Some(v) = municipality {
+        metadata.push(KeyValue {
+            label: "提供機関・自治体".into(),
+            value: v,
+        });
+    }
+    if let Some(v) = fiscal_year {
+        metadata.push(KeyValue {
+            label: "対象年度".into(),
+            value: v,
+        });
+    }
+    if let Some(v) = issued_at {
+        metadata.push(KeyValue {
+            label: "取得・作成日時".into(),
+            value: v,
+        });
+    }
+
+    let mut sections = Vec::new();
+
+    // 1. Vaccinations (予防接種)
+    let mut vac_rows = Vec::new();
+    for node in root.descendants().filter(|n| {
+        n.is_element()
+            && matches!(
+                n.tag_name().name(),
+                "予防接種" | "接種記録" | "Vaccination" | "VaccinationRecord"
+            )
+    }) {
+        let vaccine = first_descendant_text(
+            node,
+            &["ワクチン名", "接種種別", "予防接種名", "VaccineName"],
+        )
+        .unwrap_or_default();
+        let date = first_descendant_text(node, &["接種年月日", "接種日", "実施日", "Date"])
+            .unwrap_or_default();
+        let dose =
+            first_descendant_text(node, &["接種回数", "回数", "DoseNumber"]).unwrap_or_default();
+        let lot = first_descendant_text(node, &["ロット番号", "製造番号", "LotNumber"])
+            .unwrap_or_default();
+        let org =
+            first_descendant_text(node, &["接種機関", "実施自治体", "医療機関名", "Provider"])
+                .unwrap_or_default();
+        if !vaccine.is_empty() || !date.is_empty() {
+            vac_rows.push(vec![date, vaccine, dose, lot, org]);
+        }
+    }
+    if !vac_rows.is_empty() {
+        sections.push(TableSection {
+            title: "予防接種履歴".into(),
+            headers: vec![
+                "接種日".into(),
+                "ワクチン・種別".into(),
+                "回数".into(),
+                "ロット番号".into(),
+                "接種機関・自治体".into(),
+            ],
+            rows: vac_rows,
+        });
+    }
+
+    // 2. Maternal & child health checkups (母子保健・妊婦/乳幼児健診)
+    let mut mch_rows = Vec::new();
+    for node in root.descendants().filter(|n| {
+        n.is_element()
+            && matches!(
+                n.tag_name().name(),
+                "健診記録" | "妊婦健診" | "乳幼児健診" | "CheckupRecord"
+            )
+    }) {
+        let dt = first_descendant_text(node, &["受診年月日", "健診日", "実施日", "Date"])
+            .unwrap_or_default();
+        let kind = first_descendant_text(
+            node,
+            &["健診区分", "種別", "月齢", "妊娠週数", "CheckupType"],
+        )
+        .unwrap_or_default();
+        let metrics = [
+            first_descendant_text(node, &["身長", "Height"]).map(|v| format!("身長:{v}")),
+            first_descendant_text(node, &["体重", "Weight"]).map(|v| format!("体重:{v}")),
+            first_descendant_text(node, &["血圧", "BloodPressure"]).map(|v| format!("血圧:{v}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" / ");
+        let finding =
+            first_descendant_text(node, &["所見", "判定", "結果", "Finding"]).unwrap_or_default();
+        if !dt.is_empty() || !kind.is_empty() || !metrics.is_empty() {
+            mch_rows.push(vec![dt, kind, metrics, finding]);
+        }
+    }
+    if !mch_rows.is_empty() {
+        sections.push(TableSection {
+            title: "母子保健・健診記録".into(),
+            headers: vec![
+                "受診日".into(),
+                "健診区分・時期".into(),
+                "計測値".into(),
+                "所見・判定".into(),
+            ],
+            rows: mch_rows,
+        });
+    }
+
+    // 3. Medications (薬剤情報)
+    let mut med_rows = Vec::new();
+    for node in root.descendants().filter(|n| {
+        n.is_element()
+            && matches!(
+                n.tag_name().name(),
+                "薬剤" | "処方薬" | "調剤情報" | "Medication" | "DrugRecord"
+            )
+    }) {
+        let dt = first_descendant_text(node, &["調剤年月日", "処方年月日", "診療年月", "Date"])
+            .unwrap_or_default();
+        let drug = first_descendant_text(node, &["医薬品名", "薬剤名", "薬品名", "DrugName"])
+            .unwrap_or_default();
+        let dosage = first_descendant_text(node, &["用量", "用法用量", "数量", "Dosage"])
+            .unwrap_or_default();
+        let days = first_descendant_text(node, &["日数", "処方日数", "Days"]).unwrap_or_default();
+        let inst =
+            first_descendant_text(node, &["薬局名", "医療機関名", "Pharmacy"]).unwrap_or_default();
+        if !drug.is_empty() {
+            med_rows.push(vec![dt, drug, dosage, days, inst]);
+        }
+    }
+    if !med_rows.is_empty() {
+        sections.push(TableSection {
+            title: "薬剤・調剤情報".into(),
+            headers: vec![
+                "調剤・診療日".into(),
+                "医薬品名".into(),
+                "用法・用量".into(),
+                "日数".into(),
+                "薬局・医療機関".into(),
+            ],
+            rows: med_rows,
+        });
+    }
+
+    // 4. Tax/Income, Pension, or Child Allowance items
+    let mut generic_rows = Vec::new();
+    for node in root.descendants().filter(|n| {
+        n.is_element()
+            && matches!(
+                n.tag_name().name(),
+                "所得明細" | "税額明細" | "年金加入記録" | "支給記録" | "Record" | "Item"
+            )
+    }) {
+        let period = first_descendant_text(node, &["年度", "年月", "期間", "支給月", "Period"])
+            .unwrap_or_default();
+        let label = first_descendant_text(node, &["区分", "種別", "項目", "制度区分", "Category"])
+            .unwrap_or_default();
+        let val = first_descendant_text(
+            node,
+            &["金額", "所得金額", "税額", "支給額", "加入月数", "Value"],
+        )
+        .unwrap_or_default();
+        let note =
+            first_descendant_text(node, &["摘要", "備考", "事業所名", "Note"]).unwrap_or_default();
+        if !label.is_empty() || !val.is_empty() {
+            generic_rows.push(vec![period, label, val, note]);
+        }
+    }
+    if !generic_rows.is_empty() {
+        sections.push(TableSection {
+            title: "明細一覧".into(),
+            headers: vec![
+                "対象期間".into(),
+                "区分・項目".into(),
+                "金額・値".into(),
+                "備考".into(),
+            ],
+            rows: generic_rows,
+        });
+    }
+
+    let mut fields = Vec::new();
+    for child in root.children().filter(Node::is_element) {
+        collect_leaves(child, "", &mut fields);
+    }
+
+    GovDocument {
+        kind: DocKind::MynaPersonalRecord,
+        format_id: Some("myna-personal-record".into()),
+        title,
+        root_element: root.tag_name().name().to_owned(),
+        namespace: root.default_namespace().map(str::to_owned),
+        stylesheet_href,
+        metadata,
+        sections,
+        fields,
+        signatures,
+        package_entries: Vec::new(),
+        preview_svg: None,
+        diagnostics: Vec::new(),
+    }
+}
+
+fn detect_personal_category(root: Node<'_, '_>) -> &'static str {
+    let name = root.tag_name().name();
+    if name.contains("予防接種")
+        || root.descendants().any(|n| {
+            n.is_element()
+                && matches!(
+                    n.tag_name().name(),
+                    "予防接種" | "ワクチン名" | "Vaccination"
+                )
+        })
+    {
+        return "予防接種履歴情報";
+    }
+    if name.contains("母子")
+        || name.contains("妊婦")
+        || name.contains("乳幼児")
+        || root.descendants().any(|n| {
+            n.is_element() && matches!(n.tag_name().name(), "妊婦健診" | "乳幼児健診" | "健診記録")
+        })
+    {
+        return "母子保健・健診情報";
+    }
+    if name.contains("薬剤")
+        || root.descendants().any(|n| {
+            n.is_element() && matches!(n.tag_name().name(), "薬剤" | "医薬品名" | "Medication")
+        })
+    {
+        return "薬剤情報";
+    }
+    if name.contains("所得") || name.contains("地方税") || name.contains("税") {
+        return "税・所得情報";
+    }
+    if name.contains("年金") {
+        return "年金記録情報";
+    }
+    if name.contains("児童手当") {
+        return "児童手当情報";
+    }
+    "自己情報取得データ"
 }

@@ -515,6 +515,102 @@ impl FormatRegistry {
             match_fn: formats::egov::is_egov_xml,
             inspect_fn: formats::egov::inspect_xml_parsed,
         });
+        #[cfg(feature = "jp-gov")]
+        reg.register(BuiltinHandler {
+            id: "nta-public-api",
+            label: "国税庁 公表 API XML (法人番号 / 適格請求書発行事業者)",
+            kind: DocKind::NtaPublicApi,
+            priority: 115,
+            fences: &["nta-houjin", "nta-invoice-api", "houjin-bango"],
+            match_fn: formats::nta_public_api::is_nta_public_api_xml,
+            inspect_fn: formats::nta_public_api::inspect_parsed,
+        });
+        #[cfg(feature = "jp-gov")]
+        reg.register(BuiltinHandler {
+            id: "jp-procurement",
+            label: "国内公共調達・電子入札 XML (GEPS / JACIC)",
+            kind: DocKind::JpProcurement,
+            priority: 205,
+            fences: &["geps-xml", "jacic-bid", "jp-procurement"],
+            match_fn: formats::jp_procurement::is_jp_procurement_xml,
+            inspect_fn: formats::jp_procurement::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "jp-trade-customs",
+            label: "貿易・税関・検疫 XML (NACCS / WCO / ePhyto)",
+            kind: DocKind::JpTradeCustoms,
+            priority: 206,
+            fences: &["naccs-xml", "wco-xml", "ephyto-xml"],
+            match_fn: formats::jp_trade_customs::is_jp_trade_customs_xml,
+            inspect_fn: formats::jp_trade_customs::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "pmda-ectd",
+            label: "PMDA / ICH eCTD 承認申請バックボーン XML",
+            kind: DocKind::PmdaEctd,
+            priority: 217,
+            fences: &["ectd-xml", "pmda-ectd"],
+            match_fn: formats::pmda_ectd::is_pmda_ectd_xml,
+            inspect_fn: formats::pmda_ectd::inspect_parsed,
+        });
+        #[cfg(feature = "jp-gov")]
+        reg.register(BuiltinHandler {
+            id: "myna-personal-record",
+            label: "マイナポータル 自己情報取得 XML",
+            kind: DocKind::MynaPersonalRecord,
+            priority: 222,
+            fences: &["myna-record", "myna-self-info"],
+            match_fn: formats::myna::is_personal_record_xml,
+            inspect_fn: formats::myna::inspect_parsed,
+        });
+        #[cfg(feature = "jp-gov")]
+        reg.register(BuiltinHandler {
+            id: "jp-research-welfare-election",
+            label: "研究助成・介護/難病・選挙速報 XML (e-Rad / LIFE・難病 / 開票速報)",
+            kind: DocKind::JpResearchWelfareElection,
+            priority: 226,
+            fences: &["kakenhi-xml", "kaigo-life", "election-xml"],
+            match_fn: formats::jp_research_welfare_election::is_jp_research_welfare_election_xml,
+            inspect_fn: formats::jp_research_welfare_election::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "jp-infra-aviation",
+            label: "インフラ点検・河川水文・航空情報 XML (点検調書 / WaterML / AIXM・IWXXM)",
+            kind: DocKind::JpInfraAviation,
+            priority: 263,
+            fences: &["bridge-inspection", "waterml-xml", "aixm-xml", "iwxxm-xml"],
+            match_fn: formats::jp_infra_aviation::is_jp_infra_aviation_xml,
+            inspect_fn: formats::jp_infra_aviation::inspect_parsed,
+        });
+        #[cfg(feature = "jp-gov")]
+        reg.register(BuiltinHandler {
+            id: "building-confirmation",
+            label: "建築確認・完了検査電子申請 XML (ICBA / 国土交通省)",
+            kind: DocKind::BuildingConfirmation,
+            priority: 266,
+            fences: &["icba-xml", "kenchiku-kakunin"],
+            match_fn: formats::building_confirmation::is_building_confirmation_xml,
+            inspect_fn: formats::building_confirmation::inspect_parsed,
+        });
+        #[cfg(feature = "jp-gov")]
+        reg.register(BuiltinHandler {
+            id: "jp-env-monitoring",
+            label: "環境・産廃・放射線モニタリング XML (PRTR / JWNET / 原子力規制委)",
+            kind: DocKind::JpEnvMonitoring,
+            priority: 282,
+            fences: &["prtr-xml", "jwnet-xml", "radiation-xml"],
+            match_fn: formats::jp_env_monitoring::is_jp_env_monitoring_xml,
+            inspect_fn: formats::jp_env_monitoring::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "jp-archive-diet",
+            label: "国会会議録・公文書目録・リポジトリ XML (NDL / JPCOAR / EAD)",
+            kind: DocKind::JpArchiveDiet,
+            priority: 334,
+            fences: &["diet-xml", "jpcoar-xml", "oai-pmh", "ead-xml"],
+            match_fn: formats::jp_archive_diet::is_jp_archive_diet_xml,
+            inspect_fn: formats::jp_archive_diet::inspect_parsed,
+        });
         reg.register(GenericFallbackHandler);
         reg
     }

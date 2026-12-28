@@ -41,6 +41,7 @@ node scripts/generate-sbom.mjs --package sorane-xml --features local-viewer --ta
 ## Documentation
 
 - [`sorane-xml` Guide (General-Purpose & Japanese Official XML)](docs/gov-xml-guide.md)
+- [アーキテクチャ・セキュリティ設計書（Pure Rust / Wasm 構成と Xalan-J 等との安全性比較）](docs/architecture-and-security-design.md)
 - [e-Gov・行政ポータル向け公文書ビューア導入ガイド（Adoption Readiness）](docs/egov-adoption-readiness.md)
 - [改善ロードマップ & ブラウザ×サーバー連携アーキテクチャ設計（v0.14–v1.0）](docs/roadmap-v0.14-v1.0.md)
 - [v1.0 Stability & SemVer Policy](docs/v1-stability-policy.md)

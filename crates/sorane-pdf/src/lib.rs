@@ -25,6 +25,10 @@ pub mod pades_sign;
 pub mod render;
 mod text;
 mod util;
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+pub mod wasm;
+#[doc(hidden)]
+pub mod wasm_bridge;
 
 pub use audit::{
     PdfAuditOptions, PdfAuditSeverity, PdfFindingCode, PdfSecurityAuditReport, PdfSecurityFinding,

@@ -183,6 +183,7 @@ struct PageRenderer<'a, 'c> {
     diagnostics: Vec<String>,
     ops_executed: usize,
     clip_seq: usize,
+    shade_seq: usize,
     state: GraphicsState,
     stack: Vec<GraphicsState>,
     path: String,
@@ -218,6 +219,7 @@ impl<'a, 'c> PageRenderer<'a, 'c> {
             diagnostics: Vec::new(),
             ops_executed: 0,
             clip_seq: 0,
+            shade_seq: 0,
             state: GraphicsState::default(),
             stack: Vec::new(),
             path: String::new(),
@@ -575,10 +577,209 @@ impl<'a, 'c> PageRenderer<'a, 'c> {
                     }
                 }
                 "sh" => {
-                    self.note("グラデーション塗潰し (/Shading) は簡略表示されています");
+                    if let Some(name) = args.first().and_then(|o| o.as_name().ok()) {
+                        self.draw_shading(resources, name);
+                    } else {
+                        self.note("グラデーション塗潰し (/Shading) は簡略表示されています");
+                    }
                 }
                 _ => {}
             }
+        }
+    }
+
+    fn draw_shading(&mut self, resources: Option<&Dictionary>, name: &[u8]) {
+        let Some(res) = resources else {
+            self.note("グラデーション塗潰し (/Shading) は簡略表示されています");
+            return;
+        };
+        let Ok(shading_map) = res
+            .get_deref(b"Shading", self.doc)
+            .and_then(Object::as_dict)
+        else {
+            self.note("グラデーション塗潰し (/Shading) は簡略表示されています");
+            return;
+        };
+        let Ok(shading_obj) = shading_map.get_deref(name, self.doc) else {
+            self.note("グラデーション塗潰し (/Shading) は簡略表示されています");
+            return;
+        };
+        let shading_dict = match shading_obj {
+            Object::Dictionary(d) => d,
+            Object::Stream(s) => &s.dict,
+            _ => {
+                self.note("グラデーション塗潰し (/Shading) は簡略表示されています");
+                return;
+            }
+        };
+
+        let shading_type = shading_dict
+            .get_deref(b"ShadingType", self.doc)
+            .and_then(Object::as_i64)
+            .unwrap_or(0);
+        if shading_type != 2 && shading_type != 3 {
+            self.note("グラデーション塗潰し (/Shading) は簡略表示されています");
+            return;
+        }
+
+        let Some(cs) = resolve_shading_color_space(self.doc, shading_dict) else {
+            self.note("グラデーション塗潰し (/Shading) は簡略表示されています");
+            return;
+        };
+        let Ok(coords_arr) = shading_dict
+            .get_deref(b"Coords", self.doc)
+            .and_then(Object::as_array)
+        else {
+            self.note("グラデーション塗潰し (/Shading) は簡略表示されています");
+            return;
+        };
+        let Ok(func_obj) = shading_dict.get_deref(b"Function", self.doc) else {
+            self.note("グラデーション塗潰し (/Shading) は簡略表示されています");
+            return;
+        };
+
+        let (t0, t1) = shading_dict
+            .get_deref(b"Domain", self.doc)
+            .and_then(Object::as_array)
+            .ok()
+            .and_then(|arr| Some((obj_f64(arr.first()?)?, obj_f64(arr.get(1)?)?)))
+            .filter(|(a, b)| (b - a).abs() > f64::EPSILON)
+            .unwrap_or((0.0, 1.0));
+
+        let Some(stops) = sample_shading_stops(self.doc, func_obj, &cs, t0, t1) else {
+            self.note("グラデーション塗潰し (/Shading) は簡略表示されています");
+            return;
+        };
+        if stops.is_empty() {
+            self.note("グラデーション塗潰し (/Shading) は簡略表示されています");
+            return;
+        }
+
+        self.shade_seq += 1;
+        let gid = format!("sh{}", self.shade_seq);
+
+        if shading_type == 2 {
+            let (Some(x0), Some(y0), Some(x1), Some(y1)) = (
+                coords_arr.first().and_then(obj_f64),
+                coords_arr.get(1).and_then(obj_f64),
+                coords_arr.get(2).and_then(obj_f64),
+                coords_arr.get(3).and_then(obj_f64),
+            ) else {
+                self.note("グラデーション塗潰し (/Shading) は簡略表示されています");
+                return;
+            };
+            let (sx0, sy0) = self.to_svg(x0, y0);
+            let (sx1, sy1) = self.to_svg(x1, y1);
+            let _ = write!(
+                self.defs,
+                r#"<linearGradient id="{gid}" gradientUnits="userSpaceOnUse" x1="{sx0:.2}" y1="{sy0:.2}" x2="{sx1:.2}" y2="{sy1:.2}">"#
+            );
+            for (offset, [r, g, b]) in &stops {
+                let pct = (offset.clamp(0.0, 1.0) * 100.0 * 100.0).round() / 100.0;
+                let _ = write!(
+                    self.defs,
+                    r#"<stop offset="{pct}%" stop-color="rgb({r},{g},{b})"/>"#
+                );
+            }
+            let _ = writeln!(self.defs, "</linearGradient>");
+        } else {
+            let (Some(x0), Some(y0), Some(r0), Some(x1), Some(y1), Some(r1)) = (
+                coords_arr.first().and_then(obj_f64),
+                coords_arr.get(1).and_then(obj_f64),
+                coords_arr.get(2).and_then(obj_f64),
+                coords_arr.get(3).and_then(obj_f64),
+                coords_arr.get(4).and_then(obj_f64),
+                coords_arr.get(5).and_then(obj_f64),
+            ) else {
+                self.note("グラデーション塗潰し (/Shading) は簡略表示されています");
+                return;
+            };
+            let scale = self.state.ctm.scale_mag();
+            let (fx, fy) = self.to_svg(x0, y0);
+            let (cx, cy) = self.to_svg(x1, y1);
+            let fr = (r0.abs() * scale).max(0.0);
+            let r = (r1.abs() * scale).max(0.01);
+            let _ = write!(
+                self.defs,
+                r#"<radialGradient id="{gid}" gradientUnits="userSpaceOnUse" cx="{cx:.2}" cy="{cy:.2}" r="{r:.2}" fx="{fx:.2}" fy="{fy:.2}""#
+            );
+            if fr > 0.001 {
+                let _ = write!(self.defs, r#" fr="{fr:.2}""#);
+            }
+            self.defs.push('>');
+            for (offset, [r, g, b]) in &stops {
+                let pct = (offset.clamp(0.0, 1.0) * 100.0 * 100.0).round() / 100.0;
+                let _ = write!(
+                    self.defs,
+                    r#"<stop offset="{pct}%" stop-color="rgb({r},{g},{b})"/>"#
+                );
+            }
+            let _ = writeln!(self.defs, "</radialGradient>");
+        }
+
+        let clip_attr = self
+            .state
+            .clip_id
+            .as_deref()
+            .map(|cid| format!(r#" clip-path="url(#{cid})""#))
+            .unwrap_or_default();
+        let opacity_attr = if (self.state.fill_alpha - 1.0).abs() > 0.005 {
+            format!(r#" fill-opacity="{:.3}""#, self.state.fill_alpha)
+        } else {
+            String::new()
+        };
+
+        // Optional /Background fill behind the shading region (ISO 32000-1 §8.7.4.5.2)
+        let bg_rgb = shading_dict
+            .get_deref(b"Background", self.doc)
+            .and_then(Object::as_array)
+            .ok()
+            .and_then(|arr| {
+                let comps: Vec<f64> = arr.iter().filter_map(obj_f64).collect();
+                cs.to_rgb(&comps)
+            });
+
+        // Paint either the transformed /BBox polygon or the full page rect (clipped by active clip_id)
+        if let Ok(bbox_arr) = shading_dict
+            .get_deref(b"BBox", self.doc)
+            .and_then(Object::as_array)
+            && let (Some(bx0), Some(by0), Some(bx1), Some(by1)) = (
+                bbox_arr.first().and_then(obj_f64),
+                bbox_arr.get(1).and_then(obj_f64),
+                bbox_arr.get(2).and_then(obj_f64),
+                bbox_arr.get(3).and_then(obj_f64),
+            )
+        {
+            let (p0x, p0y) = self.to_svg(bx0, by0);
+            let (p1x, p1y) = self.to_svg(bx1, by0);
+            let (p2x, p2y) = self.to_svg(bx1, by1);
+            let (p3x, p3y) = self.to_svg(bx0, by1);
+            let d = format!(
+                "M{p0x:.2},{p0y:.2} L{p1x:.2},{p1y:.2} L{p2x:.2},{p2y:.2} L{p3x:.2},{p3y:.2} Z"
+            );
+            if let Some([br, bg, bb]) = bg_rgb {
+                let _ = writeln!(
+                    self.body,
+                    r#"<path d="{d}" fill="rgb({br},{bg},{bb})"{opacity_attr}{clip_attr}/>"#
+                );
+            }
+            let _ = writeln!(
+                self.body,
+                r#"<path d="{d}" fill="url(#{gid})"{opacity_attr}{clip_attr}/>"#
+            );
+        } else {
+            if let Some([br, bg, bb]) = bg_rgb {
+                let _ = writeln!(
+                    self.body,
+                    r#"<rect x="0" y="0" width="{:.2}" height="{:.2}" fill="rgb({br},{bg},{bb})"{opacity_attr}{clip_attr}/>"#,
+                    self.width_pt, self.height_pt
+                );
+            }
+            let _ = writeln!(
+                self.body,
+                r#"<rect x="0" y="0" width="{:.2}" height="{:.2}" fill="url(#{gid})"{opacity_attr}{clip_attr}/>"#,
+                self.width_pt, self.height_pt
+            );
         }
     }
 
@@ -1209,9 +1410,14 @@ fn render_page_with_cache<'a, 'c>(
     let content_bytes = doc
         .get_page_content_with_limit(page_id, MAX_PAGE_CONTENT_BYTES)
         .unwrap_or_default();
-    let (res_dict, _) = doc
+    let (res_dict, res_ids) = doc
         .get_page_resources(page_id)
         .unwrap_or((None, Vec::new()));
+    let res_dict = res_dict.or_else(|| {
+        res_ids
+            .into_iter()
+            .find_map(|id| doc.get_dictionary(id).ok())
+    });
 
     let mut renderer = PageRenderer::new(doc, cff_fonts, x0.min(x1), y0.min(y1), w, h);
     renderer.run_stream(&content_bytes, res_dict, fonts, 0);
@@ -1775,28 +1981,56 @@ fn operands_auto_color(args: &[Object]) -> Option<[u8; 3]> {
 }
 
 // ---------------------------------------------------------------------------
-// Zero-dependency pure-Rust PNG encoder & CCITT / Flate / CMYK / Grayscale
-// Image XObject renderer
+// PDF Shading ColorSpace & Function evaluator (ISO 32000-1 §7.10, §8.7.4)
 // ---------------------------------------------------------------------------
 
-enum ImageRender {
-    SolidRgb([u8; 3]),
-    DataUri(String),
-}
+const MAX_SHADING_FUNC_DEPTH: usize = 4;
+const MAX_SAMPLED_FUNC_BYTES: usize = 256 * 1024;
+const MAX_SHADING_STOPS: usize = 64;
 
-enum ColorMode {
+enum ShadingColorSpace {
     Gray,
     Rgb,
     Cmyk,
 }
 
-fn resolve_image_color_mode(doc: &Document, stream: &Stream) -> Option<ColorMode> {
-    let cs_obj = stream.dict.get_deref(b"ColorSpace", doc).ok()?;
+impl ShadingColorSpace {
+    fn to_rgb(&self, comps: &[f64]) -> Option<[u8; 3]> {
+        match self {
+            Self::Gray => {
+                let g = unit_to_u8(*comps.first()?);
+                Some([g, g, g])
+            }
+            Self::Rgb => Some([
+                unit_to_u8(*comps.first()?),
+                unit_to_u8(*comps.get(1)?),
+                unit_to_u8(*comps.get(2)?),
+            ]),
+            Self::Cmyk => {
+                let c = comps.first()?.clamp(0.0, 1.0);
+                let m = comps.get(1)?.clamp(0.0, 1.0);
+                let y = comps.get(2)?.clamp(0.0, 1.0);
+                let k = comps.get(3)?.clamp(0.0, 1.0);
+                Some([
+                    unit_to_u8((1.0 - c) * (1.0 - k)),
+                    unit_to_u8((1.0 - m) * (1.0 - k)),
+                    unit_to_u8((1.0 - y) * (1.0 - k)),
+                ])
+            }
+        }
+    }
+}
+
+fn resolve_base_color_space(doc: &Document, cs_obj: &Object) -> Option<ShadingColorSpace> {
+    let cs_obj = match cs_obj {
+        Object::Reference(id) => doc.get_object(*id).ok()?,
+        other => other,
+    };
     match cs_obj {
         Object::Name(n) => match n.as_slice() {
-            b"DeviceGray" | b"G" => Some(ColorMode::Gray),
-            b"DeviceRGB" | b"RGB" => Some(ColorMode::Rgb),
-            b"DeviceCMYK" | b"CMYK" => Some(ColorMode::Cmyk),
+            b"DeviceGray" | b"G" => Some(ShadingColorSpace::Gray),
+            b"DeviceRGB" | b"RGB" => Some(ShadingColorSpace::Rgb),
+            b"DeviceCMYK" | b"CMYK" => Some(ShadingColorSpace::Cmyk),
             _ => None,
         },
         Object::Array(arr) => {
@@ -1811,19 +2045,442 @@ fn resolve_image_color_mode(doc: &Document, stream: &Stream) -> Option<ColorMode
                         })
                         .and_then(|o| o.as_stream().ok())?;
                     match prof.dict.get(b"N").and_then(Object::as_i64).ok()? {
-                        1 => Some(ColorMode::Gray),
-                        3 => Some(ColorMode::Rgb),
-                        4 => Some(ColorMode::Cmyk),
+                        1 => Some(ShadingColorSpace::Gray),
+                        3 => Some(ShadingColorSpace::Rgb),
+                        4 => Some(ShadingColorSpace::Cmyk),
                         _ => None,
                     }
                 }
-                b"CalGray" | b"Separation" => Some(ColorMode::Gray),
-                b"CalRGB" => Some(ColorMode::Rgb),
+                b"CalGray" | b"Separation" => Some(ShadingColorSpace::Gray),
+                b"CalRGB" => Some(ShadingColorSpace::Rgb),
                 _ => None,
             }
         }
         _ => None,
     }
+}
+
+fn resolve_shading_color_space(doc: &Document, dict: &Dictionary) -> Option<ShadingColorSpace> {
+    let cs_obj = dict.get_deref(b"ColorSpace", doc).ok()?;
+    resolve_base_color_space(doc, cs_obj)
+}
+
+fn sample_shading_stops(
+    doc: &Document,
+    func_obj: &Object,
+    cs: &ShadingColorSpace,
+    t0: f64,
+    t1: f64,
+) -> Option<Vec<(f64, [u8; 3])>> {
+    // Collect candidate parameter values in [0.0, 1.0] (mapped to [t0, t1]).
+    let mut u_points: Vec<f64> = Vec::new();
+    let is_simple_linear = is_linear_type2_function(doc, func_obj);
+    if is_simple_linear {
+        u_points.push(0.0);
+        u_points.push(1.0);
+    } else {
+        let steps = 16usize;
+        for i in 0..=steps {
+            u_points.push(i as f64 / steps as f64);
+        }
+        // Include exact stitching boundaries from FunctionType 3 if present
+        collect_stitching_bounds(doc, func_obj, t0, t1, &mut u_points);
+    }
+
+    u_points.sort_by(|a, b| a.total_cmp(b));
+    let mut deduped: Vec<f64> = Vec::with_capacity(u_points.len());
+    for u in u_points {
+        let clamped = u.clamp(0.0, 1.0);
+        if deduped
+            .last()
+            .is_none_or(|&prev| (clamped - prev).abs() > 1e-4)
+        {
+            deduped.push(clamped);
+            if deduped.len() >= MAX_SHADING_STOPS {
+                break;
+            }
+        }
+    }
+    if deduped.last().is_none_or(|&v| v < 0.9999) {
+        deduped.push(1.0);
+    }
+
+    let mut stops = Vec::with_capacity(deduped.len());
+    for u in deduped {
+        let t = t0 + u * (t1 - t0);
+        let comps = eval_shading_function_obj(doc, func_obj, t, 0)?;
+        let rgb = cs.to_rgb(&comps)?;
+        stops.push((u, rgb));
+    }
+    Some(stops)
+}
+
+fn is_linear_type2_function(doc: &Document, func_obj: &Object) -> bool {
+    let resolved = match func_obj {
+        Object::Reference(id) => match doc.get_object(*id) {
+            Ok(o) => o,
+            Err(_) => return false,
+        },
+        other => other,
+    };
+    let dict = match resolved {
+        Object::Dictionary(d) => d,
+        Object::Stream(s) => &s.dict,
+        _ => return false,
+    };
+    let ftype = dict
+        .get_deref(b"FunctionType", doc)
+        .and_then(Object::as_i64)
+        .unwrap_or(-1);
+    let n = dict.get_deref(b"N", doc).ok().and_then(obj_f64);
+    ftype == 2 && n.is_some_and(|exp| (exp - 1.0).abs() < 1e-6)
+}
+
+fn collect_stitching_bounds(
+    doc: &Document,
+    func_obj: &Object,
+    t0: f64,
+    t1: f64,
+    out: &mut Vec<f64>,
+) {
+    let resolved = match func_obj {
+        Object::Reference(id) => match doc.get_object(*id) {
+            Ok(o) => o,
+            Err(_) => return,
+        },
+        other => other,
+    };
+    let dict = match resolved {
+        Object::Dictionary(d) => d,
+        Object::Stream(s) => &s.dict,
+        _ => return,
+    };
+    if dict
+        .get_deref(b"FunctionType", doc)
+        .and_then(Object::as_i64)
+        .unwrap_or(-1)
+        != 3
+    {
+        return;
+    }
+    let Ok(bounds) = dict.get_deref(b"Bounds", doc).and_then(Object::as_array) else {
+        return;
+    };
+    let span = t1 - t0;
+    if span.abs() <= f64::EPSILON {
+        return;
+    }
+    for b in bounds.iter().take(32) {
+        if let Some(bv) = obj_f64(b) {
+            let u = (bv - t0) / span;
+            if (0.0..=1.0).contains(&u) {
+                out.push(u);
+            }
+        }
+    }
+}
+
+fn eval_shading_function_obj(
+    doc: &Document,
+    func_obj: &Object,
+    x: f64,
+    depth: usize,
+) -> Option<Vec<f64>> {
+    if depth > MAX_SHADING_FUNC_DEPTH || !x.is_finite() {
+        return None;
+    }
+    let resolved = match func_obj {
+        Object::Reference(id) => doc.get_object(*id).ok()?,
+        other => other,
+    };
+    match resolved {
+        Object::Array(funcs) => {
+            if funcs.is_empty() || funcs.len() > 8 {
+                return None;
+            }
+            let mut out = Vec::with_capacity(funcs.len());
+            for f in funcs {
+                let vals = eval_shading_function_obj(doc, f, x, depth + 1)?;
+                out.extend_from_slice(&vals);
+            }
+            Some(out)
+        }
+        Object::Dictionary(dict) => eval_pdf_function_dict(doc, dict, None, x, depth),
+        Object::Stream(stream) => eval_pdf_function_dict(doc, &stream.dict, Some(stream), x, depth),
+        _ => None,
+    }
+}
+
+fn eval_pdf_function_dict(
+    doc: &Document,
+    dict: &Dictionary,
+    stream: Option<&Stream>,
+    x: f64,
+    depth: usize,
+) -> Option<Vec<f64>> {
+    let ftype = dict
+        .get_deref(b"FunctionType", doc)
+        .and_then(Object::as_i64)
+        .ok()?;
+    let (dom0, dom1) = dict
+        .get_deref(b"Domain", doc)
+        .and_then(Object::as_array)
+        .ok()
+        .and_then(|arr| Some((obj_f64(arr.first()?)?, obj_f64(arr.get(1)?)?)))
+        .unwrap_or((0.0, 1.0));
+    let x_clamped = x.clamp(dom0.min(dom1), dom0.max(dom1));
+
+    let raw_out = match ftype {
+        // FunctionType 0: Sampled 1D function (ISO 32000-1 §7.10.2)
+        0 => {
+            let s = stream?;
+            let size = dict
+                .get_deref(b"Size", doc)
+                .and_then(Object::as_array)
+                .ok()
+                .and_then(|arr| arr.first().and_then(|o| o.as_i64().ok()))
+                .filter(|&n| (2..=4096).contains(&n))? as usize;
+            let bps = dict
+                .get_deref(b"BitsPerSample", doc)
+                .and_then(Object::as_i64)
+                .ok()?;
+            if bps != 8 && bps != 16 {
+                return None;
+            }
+            let range_arr = dict
+                .get_deref(b"Range", doc)
+                .and_then(Object::as_array)
+                .ok()?;
+            let range_vals: Vec<f64> = range_arr.iter().filter_map(obj_f64).collect();
+            if range_vals.len() < 2 || !range_vals.len().is_multiple_of(2) {
+                return None;
+            }
+            let channels = range_vals.len() / 2;
+            let (enc0, enc1) = dict
+                .get_deref(b"Encode", doc)
+                .and_then(Object::as_array)
+                .ok()
+                .and_then(|arr| Some((obj_f64(arr.first()?)?, obj_f64(arr.get(1)?)?)))
+                .unwrap_or((0.0, (size - 1) as f64));
+            let decode_vals: Vec<f64> = dict
+                .get_deref(b"Decode", doc)
+                .and_then(Object::as_array)
+                .ok()
+                .map(|arr| arr.iter().filter_map(obj_f64).collect())
+                .filter(|v: &Vec<f64>| v.len() == range_vals.len())
+                .unwrap_or_else(|| range_vals.clone());
+
+            let data = s
+                .decompressed_content_with_limit(MAX_SAMPLED_FUNC_BYTES)
+                .ok()?;
+            let bytes_per_sample = (bps / 8) as usize;
+            let needed = size.checked_mul(channels)?.checked_mul(bytes_per_sample)?;
+            if data.len() < needed {
+                return None;
+            }
+            let denom = if (dom1 - dom0).abs() > f64::EPSILON {
+                dom1 - dom0
+            } else {
+                1.0
+            };
+            let e =
+                (enc0 + ((x_clamped - dom0) / denom) * (enc1 - enc0)).clamp(0.0, (size - 1) as f64);
+            let idx0 = (e.floor() as usize).min(size - 1);
+            let idx1 = (e.ceil() as usize).min(size - 1);
+            let frac = e - idx0 as f64;
+            let max_sample = if bps == 8 { 255.0 } else { 65_535.0 };
+
+            let read_sample = |idx: usize, ch: usize| -> f64 {
+                let offset = (idx * channels + ch) * bytes_per_sample;
+                let raw_val = if bps == 8 {
+                    f64::from(data[offset])
+                } else {
+                    f64::from(u16::from_be_bytes([data[offset], data[offset + 1]]))
+                };
+                let d0 = decode_vals[ch * 2];
+                let d1 = decode_vals[ch * 2 + 1];
+                d0 + (raw_val / max_sample) * (d1 - d0)
+            };
+
+            let mut out = Vec::with_capacity(channels);
+            for ch in 0..channels {
+                let v0 = read_sample(idx0, ch);
+                let v1 = read_sample(idx1, ch);
+                out.push(v0 + frac * (v1 - v0));
+            }
+            out
+        }
+        // FunctionType 2: Exponential Interpolation (ISO 32000-1 §7.10.3)
+        2 => {
+            let n = dict.get_deref(b"N", doc).ok().and_then(obj_f64)?;
+            let c0: Vec<f64> = dict
+                .get_deref(b"C0", doc)
+                .and_then(Object::as_array)
+                .ok()
+                .map(|arr| arr.iter().filter_map(obj_f64).collect())
+                .filter(|v: &Vec<f64>| !v.is_empty())
+                .unwrap_or_else(|| vec![0.0]);
+            let c1: Vec<f64> = dict
+                .get_deref(b"C1", doc)
+                .and_then(Object::as_array)
+                .ok()
+                .map(|arr| arr.iter().filter_map(obj_f64).collect())
+                .filter(|v: &Vec<f64>| v.len() == c0.len())
+                .unwrap_or_else(|| vec![1.0; c0.len()]);
+            let t = x_clamped.clamp(0.0, 1.0).powf(n);
+            c0.iter()
+                .zip(c1.iter())
+                .map(|(&a, &b)| a + t * (b - a))
+                .collect()
+        }
+        // FunctionType 3: Stitching Function (ISO 32000-1 §7.10.4)
+        3 => {
+            let sub_funcs = dict
+                .get_deref(b"Functions", doc)
+                .and_then(Object::as_array)
+                .ok()?;
+            let k = sub_funcs.len();
+            if k == 0 || k > 64 {
+                return None;
+            }
+            let bounds: Vec<f64> = dict
+                .get_deref(b"Bounds", doc)
+                .and_then(Object::as_array)
+                .ok()?
+                .iter()
+                .filter_map(obj_f64)
+                .collect();
+            let encode: Vec<f64> = dict
+                .get_deref(b"Encode", doc)
+                .and_then(Object::as_array)
+                .ok()?
+                .iter()
+                .filter_map(obj_f64)
+                .collect();
+            if bounds.len() + 1 != k || encode.len() < k * 2 {
+                return None;
+            }
+            let mut seg = k - 1;
+            for (i, &b) in bounds.iter().enumerate() {
+                if x_clamped < b {
+                    seg = i;
+                    break;
+                }
+            }
+            let seg_lo = if seg == 0 { dom0 } else { bounds[seg - 1] };
+            let seg_hi = if seg + 1 == k { dom1 } else { bounds[seg] };
+            let enc_lo = encode[seg * 2];
+            let enc_hi = encode[seg * 2 + 1];
+            let sub_x = if (seg_hi - seg_lo).abs() > f64::EPSILON {
+                enc_lo + ((x_clamped - seg_lo) / (seg_hi - seg_lo)) * (enc_hi - enc_lo)
+            } else {
+                enc_lo
+            };
+            eval_shading_function_obj(doc, &sub_funcs[seg], sub_x, depth + 1)?
+        }
+        _ => return None,
+    };
+
+    // Clamp outputs by optional /Range
+    if let Ok(range_arr) = dict.get_deref(b"Range", doc).and_then(Object::as_array) {
+        let range_vals: Vec<f64> = range_arr.iter().filter_map(obj_f64).collect();
+        if range_vals.len() == raw_out.len() * 2 {
+            return Some(
+                raw_out
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, v)| v.clamp(range_vals[i * 2], range_vals[i * 2 + 1]))
+                    .collect(),
+            );
+        }
+    }
+    Some(raw_out)
+}
+
+// ---------------------------------------------------------------------------
+// Zero-dependency pure-Rust PNG encoder & CCITT / Flate / CMYK / Grayscale /
+// Indexed Image XObject renderer
+// ---------------------------------------------------------------------------
+
+enum ImageRender {
+    SolidRgb([u8; 3]),
+    DataUri(String),
+}
+
+enum ColorMode {
+    Gray,
+    Rgb,
+    Cmyk,
+    Indexed { palette_rgb: Vec<[u8; 3]> },
+}
+
+fn resolve_image_color_mode(doc: &Document, stream: &Stream) -> Option<ColorMode> {
+    let cs_obj = stream.dict.get_deref(b"ColorSpace", doc).ok()?;
+    if let Object::Array(arr) = cs_obj
+        && let Some(tag) = arr.first().and_then(|o| o.as_name().ok())
+        && (tag == b"Indexed" || tag == b"I")
+    {
+        return resolve_indexed_color_mode(doc, arr);
+    }
+    match resolve_base_color_space(doc, cs_obj)? {
+        ShadingColorSpace::Gray => Some(ColorMode::Gray),
+        ShadingColorSpace::Rgb => Some(ColorMode::Rgb),
+        ShadingColorSpace::Cmyk => Some(ColorMode::Cmyk),
+    }
+}
+
+fn resolve_indexed_color_mode(doc: &Document, arr: &[Object]) -> Option<ColorMode> {
+    let base_cs = resolve_base_color_space(doc, arr.get(1)?)?;
+    let hival = arr
+        .get(2)
+        .and_then(|o| o.as_i64().ok())
+        .filter(|&v| (0..=255).contains(&v))? as usize;
+    let lookup_obj = match arr.get(3)? {
+        Object::Reference(id) => doc.get_object(*id).ok()?,
+        other => other,
+    };
+    let lookup_bytes = match lookup_obj {
+        Object::String(bytes, _) => bytes.clone(),
+        Object::Stream(s) => s.decompressed_content_with_limit(4096).ok()?,
+        _ => return None,
+    };
+    let count = hival + 1;
+    let bpe = match base_cs {
+        ShadingColorSpace::Gray => 1,
+        ShadingColorSpace::Rgb => 3,
+        ShadingColorSpace::Cmyk => 4,
+    };
+    if lookup_bytes.len() < count * bpe {
+        return None;
+    }
+    let mut palette_rgb = Vec::with_capacity(count);
+    for i in 0..count {
+        let base = i * bpe;
+        let rgb = match base_cs {
+            ShadingColorSpace::Gray => {
+                let g = lookup_bytes[base];
+                [g, g, g]
+            }
+            ShadingColorSpace::Rgb => [
+                lookup_bytes[base],
+                lookup_bytes[base + 1],
+                lookup_bytes[base + 2],
+            ],
+            ShadingColorSpace::Cmyk => {
+                let c = f64::from(lookup_bytes[base]) / 255.0;
+                let m = f64::from(lookup_bytes[base + 1]) / 255.0;
+                let y = f64::from(lookup_bytes[base + 2]) / 255.0;
+                let k = f64::from(lookup_bytes[base + 3]) / 255.0;
+                [
+                    unit_to_u8((1.0 - c) * (1.0 - k)),
+                    unit_to_u8((1.0 - m) * (1.0 - k)),
+                    unit_to_u8((1.0 - y) * (1.0 - k)),
+                ]
+            }
+        };
+        palette_rgb.push(rgb);
+    }
+    Some(ColorMode::Indexed { palette_rgb })
 }
 
 fn is_decode_inverted(doc: &Document, stream: &Stream) -> bool {
@@ -1936,6 +2593,13 @@ fn raster_stream_to_image(
     let raw = stream
         .decompressed_content_with_limit(MAX_IMAGE_BYTES)
         .ok()?;
+
+    // Handle /Indexed palette images (1, 2, 4, or 8 bpc) before 1-bit grayscale fallback.
+    if !is_image_mask
+        && let Some(ColorMode::Indexed { palette_rgb }) = resolve_image_color_mode(doc, stream)
+    {
+        return decode_indexed_raster(width, height, bpc, &raw, &palette_rgb);
+    }
 
     if bpc == 1 {
         let row_bytes = (width as usize).div_ceil(8);
@@ -2050,7 +2714,64 @@ fn raster_stream_to_image(
                 encode_base64(&png)
             )))
         }
+        ColorMode::Indexed { palette_rgb } => {
+            decode_indexed_raster(width, height, bpc, &raw, &palette_rgb)
+        }
     }
+}
+
+fn decode_indexed_raster(
+    width: u32,
+    height: u32,
+    bpc: i64,
+    raw: &[u8],
+    palette_rgb: &[[u8; 3]],
+) -> Option<ImageRender> {
+    if palette_rgb.is_empty() || !matches!(bpc, 1 | 2 | 4 | 8) {
+        return None;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let bpc_usize = bpc as usize;
+    let row_bits = w.checked_mul(bpc_usize)?;
+    let row_bytes = row_bits.div_ceil(8);
+    let expected = row_bytes.checked_mul(h)?;
+    if raw.len() < expected {
+        return None;
+    }
+    let mask = ((1u16 << bpc_usize) - 1) as u8;
+    let max_idx = palette_rgb.len() - 1;
+    let mut rgb = Vec::with_capacity(w.checked_mul(h)?.checked_mul(3)?);
+    let mut uniform: Option<[u8; 3]> = None;
+    let mut all_same = true;
+
+    for y in 0..h {
+        let row = &raw[y * row_bytes..(y + 1) * row_bytes];
+        for x in 0..w {
+            let bit_pos = x * bpc_usize;
+            let byte = row[bit_pos >> 3];
+            let shift = 8 - bpc_usize - (bit_pos & 7);
+            let idx = ((byte >> shift) & mask) as usize;
+            let color = palette_rgb[idx.min(max_idx)];
+            match uniform {
+                None => uniform = Some(color),
+                Some(first) if first != color => all_same = false,
+                _ => {}
+            }
+            rgb.extend_from_slice(&color);
+        }
+    }
+
+    if all_same && let Some(solid) = uniform {
+        return Some(ImageRender::SolidRgb(solid));
+    }
+
+    let (out_w, out_h, out_pixels) = downsample_if_large(width, height, 3, &rgb, false);
+    let png = encode_minimal_png(out_w, out_h, 8, 2, out_w as usize * 3, &out_pixels);
+    Some(ImageRender::DataUri(format!(
+        "data:image/png;base64,{}",
+        encode_base64(&png)
+    )))
 }
 
 fn extract_decode_parms<'a>(doc: &'a Document, stream: &'a Stream) -> Option<&'a Dictionary> {

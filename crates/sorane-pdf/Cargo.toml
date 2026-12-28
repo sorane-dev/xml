@@ -10,9 +10,13 @@ repository = "https://github.com/sorane-dev/xml"
 readme = "README.md"
 keywords = ["pdf", "svg", "pades", "cdr", "wasm"]
 categories = ["parser-implementations", "rendering", "wasm"]
+exclude = ["wasm/"]
 
 [package.metadata.docs.rs]
 all-features = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
 
 [[bin]]
 name = "sorane-pdf"
@@ -25,6 +29,8 @@ cli = ["pades", "jp-trust-anchors", "dep:pem-rfc7468"]
 pades = ["sorane-trust/verification", "dep:der", "dep:hex", "dep:sha2"]
 jp-trust-anchors = ["sorane-trust/jp-trust-anchors"]
 experimental-pqc = ["pades", "sorane-trust/experimental-pqc"]
+wasm = ["dep:wasm-bindgen", "dep:js-sys"]
+wasm-full = ["wasm", "pades", "jp-trust-anchors"]
 
 [dependencies]
 der = { version = "0.8", features = ["alloc", "derive"], default-features = false, optional = true }
@@ -40,7 +46,9 @@ sorane-trust = { version = "0.1.0", path = "../sorane-trust", default-features =
 lopdf = { version = "0.48", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { version = "=0.3.108", optional = true }
 lopdf = { version = "0.48", default-features = false, features = ["wasm_js"] }
+wasm-bindgen = { version = "=0.2.131", optional = true }
 
 [dev-dependencies]
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }

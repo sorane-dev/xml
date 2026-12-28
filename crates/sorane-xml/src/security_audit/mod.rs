@@ -6,7 +6,7 @@
 mod dom;
 mod lexical;
 #[cfg(feature = "pdf")]
-mod pdf;
+pub(crate) mod pdf;
 #[cfg(feature = "zip")]
 mod zip;
 
@@ -21,8 +21,6 @@ use crate::xml_util::{
 use dom::dom_scan;
 use lexical::lexical_scan;
 
-#[cfg(feature = "pdf-signature-verification")]
-pub(crate) use pdf::{PostUpdateKind, classify_post_signature_bytes};
 #[cfg(feature = "pdf")]
 pub use pdf::{audit_pdf_security, audit_pdf_security_with_options, is_pdf_bytes};
 #[cfg(feature = "zip")]

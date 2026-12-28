@@ -61,23 +61,33 @@ jobs:
       - name: Check formatting, lint, docs, wasm32 build, and tests
         run: |
           cargo fmt --all --check
+          cargo clippy --locked -p sorane-trust --all-features --all-targets -- -D warnings
+          cargo clippy --locked -p sorane-trust --no-default-features --all-targets -- -D warnings
+          cargo clippy --locked -p sorane-pdf --all-features --all-targets -- -D warnings
+          cargo clippy --locked -p sorane-pdf --no-default-features --all-targets -- -D warnings
           cargo clippy --locked -p sorane-xml --all-features --all-targets -- -D warnings
           cargo clippy --locked -p sorane-xml --no-default-features --all-targets -- -D warnings
           cargo clippy --locked -p sorane-xml --all-targets -- -D warnings
           cargo clippy --locked -p sorane-xml --no-default-features --features xslt,zip --all-targets -- -D warnings
           cargo clippy --locked -p sorane-xml --no-default-features --features xslt --all-targets -- -D warnings
           cargo clippy --locked -p sorane-xml --no-default-features --features zip --all-targets -- -D warnings
-          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-xml --no-deps --all-features
-          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-xml --no-deps --no-default-features
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-trust -p sorane-pdf -p sorane-xml --no-deps --all-features
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-trust -p sorane-pdf -p sorane-xml --no-deps --no-default-features
+          cargo check --locked -p sorane-trust --target wasm32-unknown-unknown --all-features --lib
+          cargo check --locked -p sorane-pdf --target wasm32-unknown-unknown --all-features --lib
           cargo check --locked -p sorane-xml --target wasm32-unknown-unknown --features wasm --lib
           cargo check --locked -p sorane-xml --target wasm32-unknown-unknown --features local-viewer --lib
           cargo check --locked -p sorane-xml --target wasm32-unknown-unknown --no-default-features --features wasm --lib
           cargo check --locked -p sorane-xml --target wasm32-unknown-unknown --no-default-features --lib
+          cargo test --locked -p sorane-trust --no-default-features
+          cargo test --locked -p sorane-trust --all-features
+          cargo test --locked -p sorane-pdf --no-default-features
+          cargo test --locked -p sorane-pdf --all-features
           cargo test --locked -p sorane-xml
           cargo test --locked -p sorane-xml --no-default-features
           cargo test --locked -p sorane-xml --no-default-features --features xslt,zip
           cargo test --locked -p sorane-xml --all-features
-          cargo package --locked -p sorane-xml --no-verify
+          cargo package --locked --workspace --no-verify
       - name: Build and verify @sorane/xml Wasm package (full, compact, and viewer)
         run: |
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"

@@ -18,7 +18,7 @@ use x509_cert::{
     name::Name,
 };
 
-use crate::GovXmlError;
+use crate::TrustError;
 
 const DOCUMENT_SIGNING: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.36");
 const TIME_STAMPING: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.6.1.5.5.7.3.8");
@@ -165,14 +165,14 @@ pub struct CertificateValidator {
 
 impl CertificateValidator {
     /// Parse and bound the explicitly supplied trust inputs.
-    pub fn new(options: &CertificateValidationOptions) -> Result<Self, GovXmlError> {
+    pub fn new(options: &CertificateValidationOptions) -> Result<Self, TrustError> {
         Self::for_purpose(options, SigningPurpose::Document)
     }
 
     fn for_purpose(
         options: &CertificateValidationOptions,
         purpose: SigningPurpose,
-    ) -> Result<Self, GovXmlError> {
+    ) -> Result<Self, TrustError> {
         check_input_sizes(options)?;
         let toi = TimeOfInterest::from_unix_secs(options.verification_time_unix_seconds)
             .map_err(|err| invalid_input(format!("invalid verification time: {err}")))?;
@@ -277,7 +277,7 @@ impl CertificateValidator {
     /// Malformed or oversized embedded entries are ignored so corrupted unsigned properties
     /// cannot abort validation; any parsed CRL or OCSP response is still cryptographically
     /// authenticated against the trusted chain by `certval`.
-    pub(super) fn with_embedded_ltv(
+    pub fn with_embedded_ltv(
         &self,
         extra_certs: &[Vec<u8>],
         extra_crls: &[Vec<u8>],
@@ -401,11 +401,13 @@ impl CertificateValidator {
         }
     }
 
-    pub(super) fn verification_time(&self) -> u64 {
+    /// Return the configured verification time in UTC Unix seconds.
+    pub fn verification_time(&self) -> u64 {
         self.settings.get_time_of_interest().as_unix_secs()
     }
 
-    pub(super) fn validate_historical(
+    /// Validate a signer certificate at a historical timestamp `time` (at or before verification time).
+    pub fn validate_historical(
         &self,
         leaf_der: &[u8],
         embedded_intermediates: &[Vec<u8>],
@@ -501,7 +503,8 @@ impl CertificateValidator {
         })
     }
 
-    pub(crate) fn indeterminate(&self, reason: impl Into<String>) -> CertificatePathReport {
+    /// Construct an indeterminate [`CertificatePathReport`] with the given `reason`.
+    pub fn indeterminate(&self, reason: impl Into<String>) -> CertificatePathReport {
         path_report(
             self.verification_time(),
             CertificatePathStatus::Indeterminate,
@@ -637,16 +640,17 @@ fn path_report(
 }
 
 /// Offline certificate validator limited to RFC 3161 timestamping authorities.
-pub struct TimestampValidator(pub(super) CertificateValidator);
+pub struct TimestampValidator(pub(crate) CertificateValidator);
 
 impl TimestampValidator {
     /// Configure explicit TSA CA anchors and optional offline revocation evidence.
     /// The verification time bounds how far into the future a token may claim to be issued.
-    pub fn new(options: &CertificateValidationOptions) -> Result<Self, GovXmlError> {
+    pub fn new(options: &CertificateValidationOptions) -> Result<Self, TrustError> {
         CertificateValidator::for_purpose(options, SigningPurpose::Timestamp).map(Self)
     }
 
-    pub(super) fn with_embedded_ltv(
+    /// Return a cloned timestamp validator augmented with embedded LTV certificates/CRLs/OCSPs.
+    pub fn with_embedded_ltv(
         &self,
         extra_certs: &[Vec<u8>],
         extra_crls: &[Vec<u8>],
@@ -901,7 +905,7 @@ fn path_failure_status(error: Error) -> CertificatePathStatus {
     }
 }
 
-fn check_input_sizes(options: &CertificateValidationOptions) -> Result<(), GovXmlError> {
+fn check_input_sizes(options: &CertificateValidationOptions) -> Result<(), TrustError> {
     let inputs = [
         (&options.trust_anchors, MAX_CERTIFICATE_BYTES),
         (&options.intermediates, MAX_CERTIFICATE_BYTES),
@@ -913,20 +917,20 @@ fn check_input_sizes(options: &CertificateValidationOptions) -> Result<(), GovXm
         if group.len() > MAX_TRUST_INPUTS_PER_TYPE
             || group.iter().any(|bytes| bytes.len() > max_file_size)
         {
-            return Err(GovXmlError::SizeLimit(
+            return Err(TrustError::SizeLimit(
                 "certificate validation inputs exceed per-type limits".into(),
             ));
         }
         total += group.iter().map(Vec::len).sum::<usize>();
     }
     if total > MAX_TOTAL_TRUST_INPUT_BYTES {
-        return Err(GovXmlError::SizeLimit(
+        return Err(TrustError::SizeLimit(
             "certificate validation inputs exceed combined size limit".into(),
         ));
     }
     Ok(())
 }
 
-fn invalid_input(message: impl Into<String>) -> GovXmlError {
-    GovXmlError::CertificateValidation(message.into())
+fn invalid_input(message: impl Into<String>) -> TrustError {
+    TrustError::CertificateValidation(message.into())
 }

@@ -44,3 +44,29 @@ impl fmt::Display for GovXmlError {
 }
 
 impl Error for GovXmlError {}
+
+impl From<sorane_trust::TrustError> for GovXmlError {
+    fn from(err: sorane_trust::TrustError) -> Self {
+        match err {
+            sorane_trust::TrustError::SizeLimit(msg) => Self::SizeLimit(msg),
+            sorane_trust::TrustError::CertificateValidation(msg) => {
+                Self::CertificateValidation(msg)
+            }
+            sorane_trust::TrustError::Unsupported(msg) => Self::Unsupported(msg),
+            other => Self::CertificateValidation(other.to_string()),
+        }
+    }
+}
+
+#[cfg(feature = "pdf")]
+impl From<sorane_pdf::PdfError> for GovXmlError {
+    fn from(err: sorane_pdf::PdfError) -> Self {
+        match err {
+            sorane_pdf::PdfError::SizeLimit(msg) => Self::SizeLimit(msg),
+            sorane_pdf::PdfError::InvalidPdf(msg) => Self::InvalidDefinition(msg),
+            sorane_pdf::PdfError::Unsupported(msg) => Self::Unsupported(msg),
+            sorane_pdf::PdfError::Trust(msg) => Self::CertificateValidation(msg),
+            other => Self::InvalidDefinition(other.to_string()),
+        }
+    }
+}

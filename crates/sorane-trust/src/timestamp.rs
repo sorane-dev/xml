@@ -15,11 +15,11 @@ use x509_cert::{
     spki::AlgorithmIdentifierOwned,
 };
 
-use super::{
-    SignatureCheck,
+use crate::{
     certificate::EmbeddedCertificate,
     cms::{self, digest, oid, unavailable, unsupported, valid_digest_params},
     pki::{CertificatePathReport, CertificateValidator, RevocationStatus, TimestampValidator},
+    validation::SignatureCheck,
 };
 
 const TST_INFO: ObjectIdentifier = oid("1.2.840.113549.1.9.16.1.4");
@@ -44,7 +44,8 @@ pub struct TimestampEvidence {
 }
 
 impl TimestampEvidence {
-    pub(super) fn failed(check: SignatureCheck) -> Self {
+    /// Construct a failed [`TimestampEvidence`] carrying only the failure check status.
+    pub fn failed(check: SignatureCheck) -> Self {
         Self {
             check,
             generation_time_unix_seconds: None,
@@ -76,7 +77,8 @@ pub fn verify_timestamp_token(
     inspect_token(token, &[stamped], false, validator)
 }
 
-pub(super) fn inspect_token(
+/// Inspect and verify a DER RFC 3161 `TimeStampToken` over one or more byte slices.
+pub fn inspect_token(
     token: &[u8],
     stamped: &[&[u8]],
     padded: bool,
@@ -289,7 +291,8 @@ fn path_for_interval(
     }
 }
 
-pub(super) fn signer_paths(
+/// Evaluate current and optional timestamp-bounded historical signer certificate paths.
+pub fn signer_paths(
     validator: &CertificateValidator,
     leaf: &[u8],
     intermediates: &[Vec<u8>],

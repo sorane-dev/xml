@@ -13,7 +13,7 @@ use x509_cert::{
     },
 };
 
-use crate::{ir::X509CertSummary, x509::parse_x509_der};
+use crate::x509::{X509CertSummary, parse_x509_der};
 
 /// Certificate attributes for inspection, independent of certificate path validation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,7 +43,8 @@ pub struct EmbeddedCertificate {
 }
 
 impl EmbeddedCertificate {
-    pub(super) fn from_der(der: &[u8], matching_key: bool) -> Option<Self> {
+    /// Extract display attributes from a raw DER-encoded X.509 certificate.
+    pub fn from_der(der: &[u8], matching_key: bool) -> Option<Self> {
         let cert = Certificate::from_der(der).ok()?;
         let tbs = cert.tbs_certificate();
         Some(Self {
@@ -109,7 +110,8 @@ impl EmbeddedCertificate {
         })
     }
 
-    pub(super) fn for_signers(matching: &[Vec<u8>], other: &[Vec<u8>]) -> Vec<Self> {
+    /// Collect [`EmbeddedCertificate`] display records for signer-matching and auxiliary certificates.
+    pub fn for_signers(matching: &[Vec<u8>], other: &[Vec<u8>]) -> Vec<Self> {
         matching
             .iter()
             .filter_map(|der| Self::from_der(der, true))

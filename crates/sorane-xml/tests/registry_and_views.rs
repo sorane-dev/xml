@@ -748,3 +748,52 @@ fn match_views_distinguishes_none_unique_and_multiple_while_preserving_priority(
         .is_err()
     );
 }
+
+#[test]
+fn format_registry_markdown_catalog_and_guide_freshness() {
+    let reg = FormatRegistry::builtin();
+    let md = reg.to_markdown_catalog();
+    assert!(md.contains("## Supported XML Formats"));
+    assert!(md.contains("## Supported Markdown Fence Languages"));
+    assert!(md.contains("| `gov-xml` |"));
+    assert!(md.contains("| `jp-pint` |"));
+    assert!(md.contains("| Fallback | `generic` |"));
+
+    let fence_count = reg.fence_language_infos().len();
+    assert!(md.contains(&format!(
+        "Supported Markdown fence languages: **{fence_count}**"
+    )));
+
+    // Keep docs/gov-xml-guide.md synchronized with FormatRegistry when running in the repo checkout.
+    #[cfg(feature = "jp-gov")]
+    {
+        let guide_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/gov-xml-guide.md");
+        if let Ok(guide) = fs::read_to_string(&guide_path) {
+            assert!(
+                guide.contains(&format!("registers {fence_count} language tags")),
+                "docs/gov-xml-guide.md fence count is out of sync with FormatRegistry ({fence_count})"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "cli")]
+#[test]
+fn cli_list_formats_markdown_emits_spec_tables() {
+    use std::process::Command;
+
+    let bin = env!("CARGO_BIN_EXE_sorane-xml");
+    let out = Command::new(bin)
+        .args(["list-formats", "--markdown"])
+        .output()
+        .expect("run list-formats --markdown");
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("## Supported XML Formats"));
+    assert!(stdout.contains("## Supported Markdown Fence Languages"));
+    assert!(stdout.contains("| `gov-xml` |"));
+}

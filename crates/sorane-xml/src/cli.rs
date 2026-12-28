@@ -87,7 +87,7 @@ fn print_usage(bin_name: &str) {
          \x20 {bin_name} redact <file.xml> [--mode mask|pseudonymize] [--json]\n\
          \x20 {bin_name} ltv-request <file.xml|file.zip|file.pdf>\n\
          \x20 {bin_name} validate-view <view.json|dir>...\n\
-         \x20 {bin_name} list-formats [--json] [--view <view.json>]... [--views-dir <dir>]"
+         \x20 {bin_name} list-formats [--json | --markdown] [--view <view.json>]... [--views-dir <dir>]"
     );
 }
 
@@ -971,12 +971,14 @@ fn run_validate_view(args: &[String]) -> Result<(), String> {
 
 fn run_list_formats(args: &[String]) -> Result<(), String> {
     let mut json = false;
+    let mut markdown = false;
     let mut view_files: Vec<&str> = Vec::new();
     let mut views_dirs: Vec<&str> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--json" => json = true,
+            "--markdown" | "--md" => markdown = true,
             "--view" => {
                 i += 1;
                 view_files.push(args.get(i).ok_or("--view requires a path")?.as_str());
@@ -1000,6 +1002,7 @@ fn run_list_formats(args: &[String]) -> Result<(), String> {
                     "priority": h.priority(),
                     "id": h.id(),
                     "kind": h.doc_kind().as_str(),
+                    "fence_languages": h.fence_languages(),
                     "label": h.label(),
                 })
             })
@@ -1008,6 +1011,8 @@ fn run_list_formats(args: &[String]) -> Result<(), String> {
             "{}",
             serde_json::to_string_pretty(&entries).map_err(|e| e.to_string())?
         );
+    } else if markdown {
+        print!("{}", reg.to_markdown_catalog());
     } else {
         println!("| Priority | ID | Kind | Label |");
         println!("| ---: | --- | --- | --- |");

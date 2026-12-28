@@ -14,8 +14,14 @@ categories = ["parser-implementations", "rendering", "wasm"]
 [package.metadata.docs.rs]
 all-features = true
 
+[[bin]]
+name = "sorane-pdf"
+path = "src/bin/sorane-pdf.rs"
+required-features = ["cli"]
+
 [features]
 default = []
+cli = ["pades", "jp-trust-anchors", "dep:pem-rfc7468"]
 pades = ["sorane-trust/verification", "dep:der", "dep:hex", "dep:sha2"]
 jp-trust-anchors = ["sorane-trust/jp-trust-anchors"]
 experimental-pqc = ["pades", "sorane-trust/experimental-pqc"]
@@ -24,6 +30,7 @@ experimental-pqc = ["pades", "sorane-trust/experimental-pqc"]
 der = { version = "0.8", features = ["alloc", "derive"], default-features = false, optional = true }
 hex = { version = "0.4", optional = true }
 miniz_oxide = "0.9"
+pem-rfc7468 = { version = "1", features = ["alloc"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = { version = "0.11", default-features = false, features = ["oid"], optional = true }

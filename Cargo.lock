@@ -1456,6 +1456,7 @@ dependencies = [
  "lopdf",
  "miniz_oxide",
  "p256",
+ "pem-rfc7468",
  "serde",
  "serde_json",
  "sha2",

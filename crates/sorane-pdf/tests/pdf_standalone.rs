@@ -219,3 +219,65 @@ fn post_signature_update_classifier_distinguishes_ltv_from_shadow_attack() {
         PostUpdateKind::ContentModified
     );
 }
+
+#[test]
+fn pdf_a3_associated_files_and_xmp_embed_roundtrip() {
+    use sorane_pdf::{
+        PdfAfRelationship, PdfAttachmentSpec, embed_pdf_a3_hybrid, embed_pdf_attachments,
+    };
+
+    let base_pdf = build_sample_pdf(false);
+    let mut invoice = PdfAttachmentSpec::xml(
+        "jp-pint-invoice.xml",
+        br#"<?xml version="1.0" encoding="UTF-8"?><Invoice><ID>INV-2026-001</ID></Invoice>"#
+            .to_vec(),
+    );
+    invoice.relationship = PdfAfRelationship::Alternative;
+    invoice.description = Some("JP PINT structured invoice".into());
+    invoice.creation_date_unix = Some(1_780_315_200);
+
+    let xmp = br#"<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/"><pdfaid:part>3</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>"#;
+
+    let hybrid_pdf =
+        embed_pdf_a3_hybrid(&base_pdf, &[invoice], Some(xmp)).expect("embed PDF/A-3 hybrid");
+    let info = inspect_pdf(&hybrid_pdf).expect("inspect hybrid PDF");
+    assert_eq!(info.embedded_files.len(), 1);
+    assert_eq!(info.embedded_files[0].name, "jp-pint-invoice.xml");
+    assert_eq!(
+        info.embedded_files[0].mime_type.as_deref(),
+        Some("application/xml")
+    );
+    assert!(info.embedded_files[0].is_xml);
+    assert!(
+        std::str::from_utf8(&info.embedded_files[0].bytes)
+            .unwrap()
+            .contains("INV-2026-001")
+    );
+    assert!(
+        info.xmp_metadata_xml
+            .as_deref()
+            .is_some_and(|s| s.contains("<pdfaid:part>3</pdfaid:part>"))
+    );
+
+    let extra = PdfAttachmentSpec::new(
+        "manifest.json",
+        "application/json",
+        br#"{"ok":true}"#.to_vec(),
+    );
+    let merged_pdf =
+        embed_pdf_attachments(&hybrid_pdf, &[extra]).expect("append second attachment");
+    let merged_info = inspect_pdf(&merged_pdf).expect("inspect merged PDF");
+    assert_eq!(merged_info.embedded_files.len(), 2);
+    assert!(
+        merged_info
+            .embedded_files
+            .iter()
+            .any(|f| f.name == "jp-pint-invoice.xml")
+    );
+    assert!(
+        merged_info
+            .embedded_files
+            .iter()
+            .any(|f| f.name == "manifest.json" && !f.is_xml)
+    );
+}

@@ -570,3 +570,81 @@ fn two_phase_and_multi_signature_incremental_updates_preserve_earlier_signatures
             .any(|r| r.coverage == PdfCoverage::CurrentRevision)
     );
 }
+
+#[test]
+fn hybrid_pdf_a3_with_visible_pades_signature_renders_stamp_and_verifies() {
+    use sorane_pdf::{PdfAttachmentSpec, PdfVisibleSignature, embed_pdf_attachments};
+
+    let base_pdf = build_clean_pdf();
+    let xml_att = PdfAttachmentSpec::xml(
+        "factur-x.xml",
+        br#"<?xml version="1.0" encoding="UTF-8"?><CrossIndustryInvoice/>"#.to_vec(),
+    );
+    let hybrid_pdf = embed_pdf_attachments(&base_pdf, &[xml_att]).expect("embed XML");
+
+    let ca_key = SigningKey::from_bytes(&[0x61u8; 32].into()).expect("ca key");
+    let leaf_key = SigningKey::from_bytes(&[0x62u8; 32].into()).expect("leaf key");
+    let ca_cert = issue_p256_cert(
+        20,
+        "Visible Test CA",
+        "Visible Test CA",
+        &ca_key,
+        &ca_key,
+        true,
+        None,
+    );
+    let leaf_cert = issue_p256_cert(
+        21,
+        "Visible Test CA",
+        "Visible Stamp Signer",
+        &leaf_key,
+        &ca_key,
+        false,
+        Some((&[0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x24], false)),
+    );
+    let signer = EcdsaP256Signer {
+        key: leaf_key,
+        cert_der: leaf_cert,
+        chain: vec![ca_cert.clone()],
+    };
+
+    let mut vis = PdfVisibleSignature::new(1, [340.0, 680.0, 560.0, 760.0]);
+    vis.title = Some("Sorane Verified Signature".into());
+    let mut opts = PadesSignOptions::new(CmsSignOptions::new(
+        DigestAlgorithm::Sha256,
+        SignatureAlgorithm::EcdsaSha256,
+    ));
+    opts.signer_name = Some("Visible Stamp Signer".into());
+    opts.reason = Some("Factur-X Hybrid Approval".into());
+    opts.signing_time_unix_seconds = Some(1_780_315_200);
+    opts.visible_signature = Some(vis);
+
+    let signed_hybrid = sign_pdf_pades(&hybrid_pdf, &signer, &opts, None).expect("sign hybrid PDF");
+
+    let info = inspect_pdf(&signed_hybrid).expect("inspect signed hybrid");
+    assert_eq!(info.embedded_files.len(), 1);
+    assert_eq!(info.embedded_files[0].name, "factur-x.xml");
+
+    let rendered = render_pdf_page_svg(&signed_hybrid, 1).expect("render page with visible stamp");
+    assert!(rendered.svg.contains("Sorane Verified Signature"));
+    assert!(rendered.svg.contains("Visible Stamp Signer"));
+    assert!(rendered.svg.contains("Factur-X Hybrid Approval"));
+
+    let validator = CertificateValidator::new(&CertificateValidationOptions::new(
+        1_780_315_200,
+        vec![ca_cert],
+    ))
+    .expect("validator");
+    let reports = verify_pdf_signatures(
+        &signed_hybrid,
+        SignatureValidation {
+            signer: Some(&validator),
+            tsa: None,
+        },
+    )
+    .expect("verify signed hybrid");
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].check, SignatureCheck::Match);
+    assert_eq!(reports[0].signer_trust, SignerTrust::PathValidated);
+    assert_eq!(reports[0].coverage, PdfCoverage::CurrentRevision);
+}

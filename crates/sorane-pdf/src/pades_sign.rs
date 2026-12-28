@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Pure-Rust, Sans-IO PAdES signature creation, `/DSS` (PAdES-B-LT) long-term validation
-//! embedding, and `ETSI.RFC3161` Document TimeStamp (PAdES-B-LTA) incremental updates.
+//! Pure-Rust, Sans-IO PAdES signature creation (invisible & visible `/AP` appearance streams),
+//! `/DSS` (PAdES-B-LT) long-term validation embedding, and `ETSI.RFC3161` Document TimeStamp
+//! (PAdES-B-LTA) incremental updates.
 //!
 //! Every operation appends an ISO 32000-1 incremental update without modifying prior signed
 //! byte ranges, preserving earlier signatures and keeping post-signature updates classified
@@ -9,19 +10,50 @@
 
 use std::{fmt::Write as _, io::Write as _};
 
-use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId, Stream, StringFormat};
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use sorane_trust::{
     CmsSignOptions, CmsSigner, DigestAlgorithm, PreparedCmsSignature, build_timestamp_req_der,
     prepare_detached_cms_slices,
 };
 
-use crate::{audit::is_pdf_bytes, error::PdfError};
+use crate::{
+    error::PdfError,
+    incremental::{
+        append_plain_incremental_update, format_pdf_date_utc, load_updatable_pdf,
+        pdf_escape_literal, write_incremental_xref_and_trailer, write_indirect_object,
+    },
+};
 
-const MAX_SIGN_INPUT_BYTES: usize = 32 * 1024 * 1024;
-const MAX_SIGN_STREAM_BYTES: usize = 16 * 1024 * 1024;
 const DEFAULT_RESERVED_CONTENTS_BYTES: usize = 16_384;
 const MAX_RESERVED_CONTENTS_BYTES: usize = 512 * 1024;
 const BYTERANGE_PLACEHOLDER: &str = "/ByteRange [0 0000000000 0000000000 0000000000]          ";
+
+/// Visual appearance specification for a visible PAdES signature widget (`/AP /N` Form XObject).
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct PdfVisibleSignature {
+    /// 1-based page number on which to place the visible signature box.
+    pub page_number: u32,
+    /// Placement rectangle `[x0, y0, x1, y1]` in PDF user-space points (bottom-left origin).
+    pub rect: [f64; 4],
+    /// Header title line rendered inside the signature stamp (default: `"Digitally Signed"`).
+    pub title: Option<String>,
+    /// Optional explicit body text lines; when empty, lines are derived automatically from
+    /// `signer_name`, `reason`, `location`, and `signing_time_unix_seconds`.
+    pub lines: Vec<String>,
+}
+
+impl PdfVisibleSignature {
+    /// Create a visible signature stamp on `page_number` (1-based) at PDF rectangle `[x0, y0, x1, y1]`.
+    pub fn new(page_number: u32, rect: [f64; 4]) -> Self {
+        Self {
+            page_number,
+            rect,
+            title: None,
+            lines: Vec::new(),
+        }
+    }
+}
 
 /// Options controlling PAdES detached CMS signature insertion ([`prepare_pades_signature`] / [`sign_pdf_pades`]).
 #[non_exhaustive]
@@ -42,6 +74,8 @@ pub struct PadesSignOptions {
     /// Optional DocMDP certification permission level (`1`, `2`, or `3`).
     /// When set, adds `/Reference` (`/TransformMethod /DocMDP`) and Catalog `/Perms /DocMDP`.
     pub doc_mdp_permission: Option<u8>,
+    /// Optional visible signature stamp placement and appearance text (`/AP /N`).
+    pub visible_signature: Option<PdfVisibleSignature>,
     /// Reserved raw byte capacity inside `/Contents <...>` (default: 16 KiB = 32,768 hex chars).
     pub reserved_contents_bytes: usize,
 }
@@ -57,6 +91,7 @@ impl PadesSignOptions {
             location: None,
             signing_time_unix_seconds: None,
             doc_mdp_permission: None,
+            visible_signature: None,
             reserved_contents_bytes: DEFAULT_RESERVED_CONTENTS_BYTES,
         }
     }
@@ -120,7 +155,7 @@ pub fn prepare_pades_signature(
         ));
     }
     let reserved_bytes = validate_reserved_capacity(options.reserved_contents_bytes)?;
-    let (doc, prev_xref) = load_signable_pdf(pdf_bytes)?;
+    let (doc, prev_xref) = load_updatable_pdf(pdf_bytes)?;
 
     let mut next_id = doc.max_id.saturating_add(1);
     let mut alloc_id = || -> ObjectId {
@@ -139,12 +174,19 @@ pub fn prepare_pades_signature(
         .map_err(|_| PdfError::InvalidPdf("failed to resolve PDF /Catalog dictionary".into()))?
         .clone();
 
-    let first_page_id =
-        doc.get_pages().values().next().copied().ok_or_else(|| {
-            PdfError::InvalidPdf("PDF must contain at least one page to sign".into())
-        })?;
+    let pages = doc.get_pages();
+    let target_page_num = options
+        .visible_signature
+        .as_ref()
+        .map_or(1, |vis| vis.page_number);
+    let target_page_id = pages.get(&target_page_num).copied().ok_or_else(|| {
+        PdfError::InvalidPdf(format!(
+            "target signature page {target_page_num} not found (document has {} page(s))",
+            pages.len()
+        ))
+    })?;
     let mut page_dict = doc
-        .get_dictionary(first_page_id)
+        .get_dictionary(target_page_id)
         .map_err(|_| PdfError::InvalidPdf("failed to resolve target /Page dictionary".into()))?
         .clone();
 
@@ -156,7 +198,6 @@ pub fn prepare_pades_signature(
         .clone()
         .unwrap_or_else(|| unique_signature_field_name(&doc, "Signature"));
 
-    // Build /AcroForm update preserving any existing form fields.
     let (acroform_id, mut acroform_dict) =
         resolve_or_create_acroform(&doc, &catalog_dict, &mut alloc_id)?;
     let mut fields = acroform_dict
@@ -179,7 +220,6 @@ pub fn prepare_pades_signature(
         catalog_dict.set("Perms", Object::Dictionary(perms));
     }
 
-    // Attach invisible widget annotation to page 1's /Annots array.
     let mut annots = page_dict
         .get_deref(b"Annots", &doc)
         .and_then(Object::as_array)
@@ -188,19 +228,75 @@ pub fn prepare_pades_signature(
     annots.push(Object::Reference(widget_id));
     page_dict.set("Annots", Object::Array(annots));
 
-    let widget_dict = Dictionary::from_iter([
+    let mut extra_objects: Vec<(ObjectId, Object)> = Vec::new();
+    let rect_array = if let Some(ref vis) = options.visible_signature {
+        let [x0, y0, x1, y1] = vis.rect;
+        if !x0.is_finite() || !y0.is_finite() || !x1.is_finite() || !y1.is_finite() {
+            return Err(PdfError::InvalidPdf(
+                "visible signature rect coordinates must be finite".into(),
+            ));
+        }
+        let w = (x1 - x0).abs();
+        let h = (y1 - y0).abs();
+        if w < 24.0 || h < 16.0 {
+            return Err(PdfError::InvalidPdf(
+                "visible signature rect must be at least 24×16 pt".into(),
+            ));
+        }
+        vec![
+            Object::Real(x0.min(x1)),
+            Object::Real(y0.min(y1)),
+            Object::Real(x0.max(x1)),
+            Object::Real(y0.max(y1)),
+        ]
+    } else {
+        vec![0.into(), 0.into(), 0.into(), 0.into()]
+    };
+
+    let mut widget_dict = Dictionary::from_iter([
         ("Type", Object::Name(b"Annot".to_vec())),
         ("Subtype", Object::Name(b"Widget".to_vec())),
         ("FT", Object::Name(b"Sig".to_vec())),
         ("T", Object::string_literal(field_name)),
-        (
-            "Rect",
-            Object::Array(vec![0.into(), 0.into(), 0.into(), 0.into()]),
-        ),
+        ("Rect", Object::Array(rect_array)),
         ("F", Object::Integer(132)), // Print | Locked
-        ("P", Object::Reference(first_page_id)),
+        ("P", Object::Reference(target_page_id)),
         ("V", Object::Reference(sig_id)),
     ]);
+
+    if let Some(ref vis) = options.visible_signature {
+        let font_regular_id = alloc_id();
+        let font_bold_id = alloc_id();
+        let ap_stream_id = alloc_id();
+
+        extra_objects.push((
+            font_regular_id,
+            Object::Dictionary(Dictionary::from_iter([
+                ("Type", Object::Name(b"Font".to_vec())),
+                ("Subtype", Object::Name(b"Type1".to_vec())),
+                ("BaseFont", Object::Name(b"Helvetica".to_vec())),
+            ])),
+        ));
+        extra_objects.push((
+            font_bold_id,
+            Object::Dictionary(Dictionary::from_iter([
+                ("Type", Object::Name(b"Font".to_vec())),
+                ("Subtype", Object::Name(b"Type1".to_vec())),
+                ("BaseFont", Object::Name(b"Helvetica-Bold".to_vec())),
+            ])),
+        ));
+
+        let ap_stream =
+            build_visible_signature_appearance(vis, options, font_regular_id, font_bold_id);
+        extra_objects.push((ap_stream_id, Object::Stream(ap_stream)));
+        widget_dict.set(
+            "AP",
+            Object::Dictionary(Dictionary::from_iter([(
+                "N",
+                Object::Reference(ap_stream_id),
+            )])),
+        );
+    }
 
     let sig_body_prefix = build_sig_dict_prefix(
         "Sig",
@@ -212,12 +308,10 @@ pub fn prepare_pades_signature(
         options.doc_mdp_permission,
     );
 
-    let extra_objects = vec![
-        (catalog_id, Object::Dictionary(catalog_dict)),
-        (first_page_id, Object::Dictionary(page_dict)),
-        (acroform_id, Object::Dictionary(acroform_dict)),
-        (widget_id, Object::Dictionary(widget_dict)),
-    ];
+    extra_objects.push((catalog_id, Object::Dictionary(catalog_dict)));
+    extra_objects.push((target_page_id, Object::Dictionary(page_dict)));
+    extra_objects.push((acroform_id, Object::Dictionary(acroform_dict)));
+    extra_objects.push((widget_id, Object::Dictionary(widget_dict)));
 
     let (pdf_out, byte_range, hex_start, hex_capacity) = append_signature_incremental_update(
         pdf_bytes,
@@ -313,7 +407,7 @@ pub fn append_pdf_dss(pdf_bytes: &[u8], dss: &PdfDssData) -> Result<Vec<u8>, Pdf
             "DSS update requires at least one certificate, CRL, OCSP response, or VRI entry".into(),
         ));
     }
-    let (doc, prev_xref) = load_signable_pdf(pdf_bytes)?;
+    let (doc, prev_xref) = load_updatable_pdf(pdf_bytes)?;
 
     let mut next_id = doc.max_id.saturating_add(1);
     let mut alloc_id = || -> ObjectId {
@@ -526,7 +620,7 @@ pub fn prepare_pdf_doc_timestamp(
     options: &PdfDocTimestampOptions,
 ) -> Result<PreparedPdfDocTimestamp, PdfError> {
     let reserved_bytes = validate_reserved_capacity(options.reserved_contents_bytes)?;
-    let (doc, prev_xref) = load_signable_pdf(pdf_bytes)?;
+    let (doc, prev_xref) = load_updatable_pdf(pdf_bytes)?;
 
     let mut next_id = doc.max_id.saturating_add(1);
     let mut alloc_id = || -> ObjectId {
@@ -598,6 +692,97 @@ pub fn prepare_pdf_doc_timestamp(
     })
 }
 
+fn build_visible_signature_appearance(
+    vis: &PdfVisibleSignature,
+    options: &PadesSignOptions,
+    font_regular_id: ObjectId,
+    font_bold_id: ObjectId,
+) -> Stream {
+    let w = (vis.rect[2] - vis.rect[0]).abs();
+    let h = (vis.rect[3] - vis.rect[1]).abs();
+
+    let title = vis.title.as_deref().unwrap_or("Digitally Signed");
+    let mut lines = if !vis.lines.is_empty() {
+        vis.lines.clone()
+    } else {
+        let mut auto = Vec::new();
+        if let Some(ref name) = options.signer_name {
+            auto.push(format!("Signer: {name}"));
+        }
+        if let Some(ref reason) = options.reason {
+            auto.push(format!("Reason: {reason}"));
+        }
+        if let Some(ref loc) = options.location {
+            auto.push(format!("Location: {loc}"));
+        }
+        if let Some(ts) = options.signing_time_unix_seconds {
+            auto.push(format!("Date: {}", format_pdf_date_utc(ts)));
+        }
+        auto
+    };
+    lines.truncate(5);
+
+    let mut content = String::with_capacity(512);
+    // Clean bordered stamp card with subtle slate background and left accent stripe.
+    let _ = writeln!(content, "q");
+    let _ = writeln!(content, "0.97 0.98 1.00 rg 0.16 0.36 0.62 RG 1.0 w");
+    let _ = writeln!(content, "0.5 0.5 {:.2} {:.2} re B", w - 1.0, h - 1.0);
+    let _ = writeln!(content, "0.16 0.36 0.62 rg 0.5 0.5 4.0 {:.2} re f", h - 1.0);
+
+    let pad_x = 10.0_f64;
+    let title_size = (h * 0.19).clamp(7.5, 11.0);
+    let body_size = (h * 0.145).clamp(6.5, 9.0);
+    let mut y = h - title_size - 6.0;
+
+    let _ = writeln!(
+        content,
+        "0.08 0.20 0.38 rg BT /F2 {title_size:.2} Tf {pad_x:.2} {y:.2} Td ({}) Tj ET",
+        pdf_escape_literal(&sanitize_ascii_pdf_text(title))
+    );
+
+    let line_step = body_size + 3.0;
+    y -= line_step + 1.5;
+    for line in &lines {
+        if y < 4.0 {
+            break;
+        }
+        let _ = writeln!(
+            content,
+            "0.18 0.24 0.32 rg BT /F1 {body_size:.2} Tf {pad_x:.2} {y:.2} Td ({}) Tj ET",
+            pdf_escape_literal(&sanitize_ascii_pdf_text(line))
+        );
+        y -= line_step;
+    }
+    let _ = writeln!(content, "Q");
+
+    let raw_bytes = content.into_bytes();
+    let resources = Dictionary::from_iter([(
+        "Font",
+        Object::Dictionary(Dictionary::from_iter([
+            ("F1", Object::Reference(font_regular_id)),
+            ("F2", Object::Reference(font_bold_id)),
+        ])),
+    )]);
+    let dict = Dictionary::from_iter([
+        ("Type", Object::Name(b"XObject".to_vec())),
+        ("Subtype", Object::Name(b"Form".to_vec())),
+        ("FormType", Object::Integer(1)),
+        (
+            "BBox",
+            Object::Array(vec![0.into(), 0.into(), Object::Real(w), Object::Real(h)]),
+        ),
+        ("Resources", Object::Dictionary(resources)),
+        ("Length", Object::Integer(raw_bytes.len() as i64)),
+    ]);
+    Stream::new(dict, raw_bytes)
+}
+
+fn sanitize_ascii_pdf_text(s: &str) -> String {
+    s.chars()
+        .map(|c| if (' '..='~').contains(&c) { c } else { '?' })
+        .collect()
+}
+
 fn validate_reserved_capacity(reserved_bytes: usize) -> Result<usize, PdfError> {
     if !(512..=MAX_RESERVED_CONTENTS_BYTES).contains(&reserved_bytes) {
         return Err(PdfError::SizeLimit(format!(
@@ -605,57 +790,6 @@ fn validate_reserved_capacity(reserved_bytes: usize) -> Result<usize, PdfError> 
         )));
     }
     Ok(reserved_bytes)
-}
-
-fn load_signable_pdf(pdf_bytes: &[u8]) -> Result<(Document, usize), PdfError> {
-    if pdf_bytes.len() > MAX_SIGN_INPUT_BYTES {
-        return Err(PdfError::SizeLimit(format!(
-            "PDF input ({} bytes) exceeds signing limit ({MAX_SIGN_INPUT_BYTES} bytes)",
-            pdf_bytes.len()
-        )));
-    }
-    if !is_pdf_bytes(pdf_bytes) {
-        return Err(PdfError::InvalidPdf(
-            "input does not carry a valid %PDF- header".into(),
-        ));
-    }
-    let doc = Document::load_mem_with_options(
-        pdf_bytes,
-        LoadOptions {
-            strict: true,
-            max_decompressed_size: Some(MAX_SIGN_STREAM_BYTES),
-            ..LoadOptions::default()
-        },
-    )
-    .map_err(|err| {
-        PdfError::InvalidPdf(format!("failed to parse PDF strictly for signing: {err}"))
-    })?;
-    if doc.is_encrypted() || doc.trailer.has(b"Encrypt") {
-        return Err(PdfError::Unsupported(
-            "encrypted PDFs are not supported for incremental PAdES signing".into(),
-        ));
-    }
-    let prev_xref = find_last_startxref(pdf_bytes)?;
-    Ok((doc, prev_xref))
-}
-
-fn find_last_startxref(bytes: &[u8]) -> Result<usize, PdfError> {
-    let tail_start = bytes.len().saturating_sub(2048);
-    let tail = &bytes[tail_start..];
-    let needle = b"startxref";
-    let rel = tail
-        .windows(needle.len())
-        .rposition(|w| w == needle)
-        .ok_or_else(|| PdfError::InvalidPdf("PDF trailer missing startxref offset".into()))?;
-    let after = &tail[rel + needle.len()..];
-    let text = String::from_utf8_lossy(after);
-    let token = text
-        .split_whitespace()
-        .next()
-        .ok_or_else(|| PdfError::InvalidPdf("missing numeric offset after startxref".into()))?;
-    token
-        .parse::<usize>()
-        .map_err(|_| PdfError::InvalidPdf(format!("invalid startxref offset '{token}'")))
 }
 
 fn resolve_or_create_acroform(
@@ -756,7 +890,6 @@ fn append_signature_incremental_update(
         entries.push((id.0, id.1, offset));
     }
 
-    // Write signature dictionary with fixed-width /ByteRange and zeroed /Contents <...>.
     let sig_offset = out.len();
     let _ = writeln!(out, "{} {} obj", sig_id.0, sig_id.1);
     out.extend_from_slice(sig_body_prefix.as_bytes());
@@ -772,7 +905,6 @@ fn append_signature_incremental_update(
 
     write_incremental_xref_and_trailer(&mut out, doc, prev_xref, next_id, &mut entries)?;
 
-    // Patch /ByteRange to cover everything except `<hex...>` (including the angle brackets).
     let gap_start = contents_key_pos + "/Contents ".len();
     let gap_end = hex_start + hex_capacity + 1;
     let tail_len = out.len().saturating_sub(gap_end);
@@ -793,74 +925,6 @@ fn append_signature_incremental_update(
     ))
 }
 
-fn append_plain_incremental_update(
-    original_pdf: &[u8],
-    doc: &Document,
-    prev_xref: usize,
-    next_id: u32,
-    objects: Vec<(ObjectId, Object)>,
-) -> Result<Vec<u8>, PdfError> {
-    let mut out = Vec::with_capacity(original_pdf.len() + 4096);
-    out.extend_from_slice(original_pdf);
-    if !out.ends_with(b"\n") {
-        out.push(b'\n');
-    }
-    let mut entries: Vec<(u32, u16, usize)> = Vec::with_capacity(objects.len());
-    for (id, obj) in objects {
-        let offset = out.len();
-        write_indirect_object(&mut out, id, &obj);
-        entries.push((id.0, id.1, offset));
-    }
-    write_incremental_xref_and_trailer(&mut out, doc, prev_xref, next_id, &mut entries)?;
-    Ok(out)
-}
-
-fn write_incremental_xref_and_trailer(
-    out: &mut Vec<u8>,
-    doc: &Document,
-    prev_xref: usize,
-    next_id: u32,
-    entries: &mut [(u32, u16, usize)],
-) -> Result<(), PdfError> {
-    entries.sort_by_key(|&(num, _, _)| num);
-    let xref_offset = out.len();
-    out.extend_from_slice(b"xref\n");
-
-    // Group contiguous object numbers into minimal xref subsections.
-    let mut i = 0;
-    while i < entries.len() {
-        let start_num = entries[i].0;
-        let mut end = i + 1;
-        while end < entries.len() && entries[end].0 == entries[end - 1].0 + 1 {
-            end += 1;
-        }
-        let count = end - i;
-        let _ = writeln!(out, "{start_num} {count}");
-        for &(_, gen_num, offset) in &entries[i..end] {
-            let _ = writeln!(out, "{offset:010} {gen_num:05} n ");
-        }
-        i = end;
-    }
-
-    let mut trailer = Dictionary::new();
-    trailer.set("Size", Object::Integer(i64::from(next_id)));
-    if let Ok(root) = doc.trailer.get(b"Root") {
-        trailer.set("Root", root.clone());
-    }
-    if let Ok(info) = doc.trailer.get(b"Info") {
-        trailer.set("Info", info.clone());
-    }
-    if let Ok(id_arr) = doc.trailer.get(b"ID") {
-        trailer.set("ID", id_arr.clone());
-    }
-    trailer.set("Prev", Object::Integer(prev_xref as i64));
-
-    out.extend_from_slice(b"trailer\n");
-    write_pdf_dict(out, &trailer);
-    let _ = write!(out, "\nstartxref\n{xref_offset}\n%%EOF\n");
-    Ok(())
-}
-
 fn embed_hex_contents(
     pdf_bytes: &mut [u8],
     hex_start: usize,
@@ -877,128 +941,4 @@ fn embed_hex_contents(
     }
     pdf_bytes[hex_start..hex_start + encoded.len()].copy_from_slice(encoded.as_bytes());
     Ok(())
-}
-
-fn write_indirect_object(out: &mut Vec<u8>, id: ObjectId, obj: &Object) {
-    let _ = writeln!(out, "{} {} obj", id.0, id.1);
-    write_pdf_object(out, obj);
-    out.extend_from_slice(b"\nendobj\n");
-}
-
-fn write_pdf_object(out: &mut Vec<u8>, obj: &Object) {
-    match obj {
-        Object::Null => out.extend_from_slice(b"null"),
-        Object::Boolean(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
-        Object::Integer(i) => {
-            let _ = write!(out, "{i}");
-        }
-        Object::Real(r) => {
-            let _ = write!(out, "{r}");
-        }
-        Object::Name(n) => {
-            out.push(b'/');
-            for &b in n {
-                if (0x21..=0x7E).contains(&b)
-                    && !matches!(
-                        b,
-                        b'#' | b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
-                    )
-                {
-                    out.push(b);
-                } else {
-                    let _ = write!(out, "#{b:02X}");
-                }
-            }
-        }
-        Object::String(bytes, fmt) => match fmt {
-            StringFormat::Hexadecimal => {
-                out.push(b'<');
-                out.extend_from_slice(hex::encode(bytes).as_bytes());
-                out.push(b'>');
-            }
-            StringFormat::Literal => {
-                out.push(b'(');
-                for &b in bytes {
-                    match b {
-                        b'\\' => out.extend_from_slice(b"\\\\"),
-                        b'(' => out.extend_from_slice(b"\\("),
-                        b')' => out.extend_from_slice(b"\\)"),
-                        b'\r' => out.extend_from_slice(b"\\r"),
-                        b'\n' => out.extend_from_slice(b"\\n"),
-                        _ => out.push(b),
-                    }
-                }
-                out.push(b')');
-            }
-        },
-        Object::Array(arr) => {
-            out.push(b'[');
-            for (idx, item) in arr.iter().enumerate() {
-                if idx > 0 {
-                    out.push(b' ');
-                }
-                write_pdf_object(out, item);
-            }
-            out.push(b']');
-        }
-        Object::Dictionary(d) => write_pdf_dict(out, d),
-        Object::Stream(s) => {
-            let mut dict = s.dict.clone();
-            dict.set("Length", Object::Integer(s.content.len() as i64));
-            write_pdf_dict(out, &dict);
-            out.extend_from_slice(b"\nstream\n");
-            out.extend_from_slice(&s.content);
-            out.extend_from_slice(b"\nendstream");
-        }
-        Object::Reference(r) => {
-            let _ = write!(out, "{} {} R", r.0, r.1);
-        }
-    }
-}
-
-fn write_pdf_dict(out: &mut Vec<u8>, dict: &Dictionary) {
-    out.extend_from_slice(b"<<");
-    for (k, v) in dict.iter() {
-        out.push(b' ');
-        write_pdf_object(out, &Object::Name(k.clone()));
-        out.push(b' ');
-        write_pdf_object(out, v);
-    }
-    out.extend_from_slice(b" >>");
-}
-
-fn pdf_escape_literal(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '(' => out.push_str("\\("),
-            ')' => out.push_str("\\)"),
-            '\r' => out.push_str("\\r"),
-            '\n' => out.push_str("\\n"),
-            _ => out.push(ch),
-        }
-    }
-    out
-}
-
-fn format_pdf_date_utc(unix_secs: u64) -> String {
-    let days = (unix_secs / 86_400) as i64;
-    let rem = unix_secs % 86_400;
-    let hour = rem / 3600;
-    let minute = (rem % 3600) / 60;
-    let second = rem % 60;
-
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + i64::from(m <= 2);
-
-    format!("D:{year:04}{m:02}{d:02}{hour:02}{minute:02}{second:02}Z")
 }

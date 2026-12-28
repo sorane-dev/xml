@@ -1215,7 +1215,136 @@ fn render_page_with_cache<'a, 'c>(
 
     let mut renderer = PageRenderer::new(doc, cff_fonts, x0.min(x1), y0.min(y1), w, h);
     renderer.run_stream(&content_bytes, res_dict, fonts, 0);
+    renderer.render_page_annotations(page_id);
     Some(renderer.finish(page_num))
+}
+
+impl<'a> PageRenderer<'a, '_> {
+    fn render_page_annotations(&mut self, page_id: ObjectId) {
+        let Ok(page_dict) = self.doc.get_dictionary(page_id) else {
+            return;
+        };
+        let Ok(annots) = page_dict
+            .get_deref(b"Annots", self.doc)
+            .and_then(Object::as_array)
+        else {
+            return;
+        };
+        for annot_ref in annots.iter().take(64) {
+            let Ok(annot_dict) = self
+                .doc
+                .dereference(annot_ref)
+                .and_then(|(_, o)| o.as_dict())
+            else {
+                continue;
+            };
+            // Skip Hidden (bit 2) or NoView (bit 6) annotations.
+            let flags = annot_dict.get(b"F").and_then(Object::as_i64).unwrap_or(0);
+            if (flags & 0x02) != 0 || (flags & 0x20) != 0 {
+                continue;
+            }
+            let Ok(rect_arr) = annot_dict
+                .get_deref(b"Rect", self.doc)
+                .and_then(Object::as_array)
+            else {
+                continue;
+            };
+            if rect_arr.len() != 4 {
+                continue;
+            }
+            let (Some(rx0), Some(ry0), Some(rx1), Some(ry1)) = (
+                obj_f64(&rect_arr[0]),
+                obj_f64(&rect_arr[1]),
+                obj_f64(&rect_arr[2]),
+                obj_f64(&rect_arr[3]),
+            ) else {
+                continue;
+            };
+            let rect_w = (rx1 - rx0).abs();
+            let rect_h = (ry1 - ry0).abs();
+            if rect_w < 1.0 || rect_h < 1.0 {
+                continue;
+            }
+
+            let Ok(ap_dict) = annot_dict
+                .get_deref(b"AP", self.doc)
+                .and_then(Object::as_dict)
+            else {
+                continue;
+            };
+            let Ok(normal_ap) = ap_dict.get_deref(b"N", self.doc) else {
+                continue;
+            };
+            let ap_stream = match normal_ap {
+                Object::Stream(s) => s,
+                Object::Dictionary(sub) => {
+                    let state_name = annot_dict
+                        .get_deref(b"AS", self.doc)
+                        .and_then(Object::as_name)
+                        .ok();
+                    let Some(name) = state_name else {
+                        continue;
+                    };
+                    let Ok(s) = sub.get_deref(name, self.doc).and_then(Object::as_stream) else {
+                        continue;
+                    };
+                    s
+                }
+                _ => continue,
+            };
+
+            let (bx0, by0, bx1, by1) = ap_stream
+                .dict
+                .get_deref(b"BBox", self.doc)
+                .and_then(Object::as_array)
+                .ok()
+                .filter(|a| a.len() == 4)
+                .and_then(|a| {
+                    Some((
+                        obj_f64(&a[0])?,
+                        obj_f64(&a[1])?,
+                        obj_f64(&a[2])?,
+                        obj_f64(&a[3])?,
+                    ))
+                })
+                .unwrap_or((0.0, 0.0, rect_w, rect_h));
+            let bw = (bx1 - bx0).abs().max(1e-4);
+            let bh = (by1 - by0).abs().max(1e-4);
+            let sx = rect_w / bw;
+            let sy = rect_h / bh;
+            let x_min = rx0.min(rx1);
+            let y_min = ry0.min(ry1);
+
+            let saved = self.state.clone();
+            self.state = GraphicsState::default();
+            self.state.ctm = Mat([
+                sx,
+                0.0,
+                0.0,
+                sy,
+                x_min - bx0.min(bx1) * sx,
+                y_min - by0.min(by1) * sy,
+            ]);
+            if let Ok(mat_arr) = ap_stream
+                .dict
+                .get_deref(b"Matrix", self.doc)
+                .and_then(Object::as_array)
+                && let Some(m) = operands_mat(mat_arr)
+            {
+                self.state.ctm = self.state.ctm.mul(m);
+            }
+            let ap_res = ap_stream
+                .dict
+                .get_deref(b"Resources", self.doc)
+                .and_then(Object::as_dict)
+                .ok();
+            let ap_fonts = build_font_map(self.doc, ap_res);
+            if let Ok(bytes) = ap_stream.decompressed_content_with_limit(MAX_PAGE_CONTENT_BYTES) {
+                self.run_stream(&bytes, ap_res, &ap_fonts, 1);
+            }
+            self.state = saved;
+        }
+    }
 }
 
 fn load_cff_buffers(

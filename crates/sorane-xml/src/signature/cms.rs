@@ -11,6 +11,10 @@ use cms::{
     signed_data::{SignedData, SignerIdentifier, SignerInfo},
 };
 use sha2::{Digest, Sha256, Sha384, Sha512};
+use sha3::{
+    Sha3_256, Sha3_384, Sha3_512, Shake128, Shake256,
+    digest::{ExtendableOutput, Update},
+};
 use x509_cert::{
     Certificate,
     attr::Attributes,
@@ -40,6 +44,11 @@ const SIGNING_CERTIFICATE_V2: ObjectIdentifier = oid("1.2.840.113549.1.9.16.2.47
 const SHA256: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.1");
 const SHA384: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.2");
 const SHA512: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.3");
+const SHA3_256: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.8");
+const SHA3_384: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.9");
+const SHA3_512: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.10");
+const SHAKE128: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.11");
+const SHAKE256: ObjectIdentifier = oid("2.16.840.1.101.3.4.2.12");
 const RSA: ObjectIdentifier = oid("1.2.840.113549.1.1.1");
 const RSASSA_PSS: ObjectIdentifier = oid("1.2.840.113549.1.1.10");
 const RSA_SHA256: ObjectIdentifier = oid("1.2.840.113549.1.1.11");
@@ -432,11 +441,11 @@ pub(super) fn verify_signer<'a>(
         SignerIdentifier::SubjectKeyIdentifier(_) => signer.version == CmsVersion::V3,
     };
     if !valid_version
-        || !null_or_absent(&signer.digest_alg)
+        || !valid_digest_params(&signer.digest_alg)
         || !data
             .digest_algorithms
             .iter()
-            .any(|alg| alg.oid == signer.digest_alg.oid && null_or_absent(alg))
+            .any(|alg| alg.oid == signer.digest_alg.oid && valid_digest_params(alg))
         || signer
             .unsigned_attrs
             .as_ref()
@@ -462,7 +471,7 @@ pub(super) fn verify_signer<'a>(
     if let Some(value) = attribute(attrs, ALGORITHM_PROTECTION)? {
         let protection: AlgorithmProtection = value.decode_as().map_err(|_| malformed())?;
         if protection.digest_algorithm.oid != signer.digest_alg.oid
-            || !null_or_absent(&protection.digest_algorithm)
+            || !valid_digest_params(&protection.digest_algorithm)
             || protection.signature_algorithm != signer.signature_algorithm
         {
             return Err(malformed());
@@ -559,7 +568,7 @@ fn certificate_der(cert: &Certificate) -> Result<Vec<u8>, SignatureCheck> {
 }
 
 #[cfg(feature = "experimental-pqc")]
-fn pqc_cms_min_sha2_bits(oid: ObjectIdentifier) -> Option<u16> {
+fn pqc_cms_min_digest_bits(oid: ObjectIdentifier) -> Option<u16> {
     match oid.to_string().as_str() {
         // FIPS 204 / RFC 9882: ML-DSA
         "2.16.840.1.101.3.4.3.17" => Some(256), // ML-DSA-44
@@ -578,7 +587,7 @@ fn pqc_cms_min_sha2_bits(oid: ObjectIdentifier) -> Option<u16> {
         | "2.16.840.1.101.3.4.3.25"
         | "2.16.840.1.101.3.4.3.30"
         | "2.16.840.1.101.3.4.3.31" => Some(512), // 256s/256f
-        // RFC 10073: Composite ML-DSA
+        // RFC 10073 / RFC 10082: Composite ML-DSA
         "1.3.6.1.5.5.7.6.37" | "1.3.6.1.5.5.7.6.38" | "1.3.6.1.5.5.7.6.39"
         | "1.3.6.1.5.5.7.6.40" => Some(256), // MLDSA44-*
         "1.3.6.1.5.5.7.6.41" | "1.3.6.1.5.5.7.6.42" | "1.3.6.1.5.5.7.6.43"
@@ -599,14 +608,14 @@ fn verify_signature(
     let signature = &signer.signature_algorithm;
 
     #[cfg(feature = "experimental-pqc")]
-    if let Some(min_bits) = pqc_cms_min_sha2_bits(signature.oid) {
+    if let Some(min_bits) = pqc_cms_min_digest_bits(signature.oid) {
         if signature.parameters.is_some() {
             return Err(malformed());
         }
         let digest_bits = match digest {
-            SHA256 => 256,
-            SHA384 => 384,
-            SHA512 => 512,
+            SHA256 | SHA3_256 | SHAKE128 => 256,
+            SHA384 | SHA3_384 => 384,
+            SHA512 | SHA3_512 | SHAKE256 => 512,
             _ => return Err(unsupported("CMS digest algorithm")),
         };
         if digest_bits < min_bits {
@@ -697,7 +706,7 @@ fn certificate_binding(
         let binding: SigningCertificateV2 = value.decode_as().map_err(|_| malformed())?;
         let id = binding.certs.first().ok_or_else(malformed)?;
         let algorithm = match &id.algorithm {
-            Some(algorithm) if null_or_absent(algorithm) => algorithm.oid,
+            Some(algorithm) if valid_digest_params(algorithm) => algorithm.oid,
             Some(_) => return Err(malformed()),
             None => SHA256,
         };
@@ -714,11 +723,20 @@ fn certificate_binding(
         }
         return Ok(true);
     }
-    // Legacy SHA-1 signingCertificate (v1) alone does not establish a strong SHA-2
+    // Legacy SHA-1 signingCertificate (v1) alone does not establish a strong digest
     // certificate binding, so return false rather than rejecting valid adbe.pkcs7.detached
     // signatures that carry it for backward compatibility.
     let _ = attribute(attrs, SIGNING_CERTIFICATE)?;
     Ok(false)
+}
+
+pub(super) fn valid_digest_params(algorithm: &AlgorithmIdentifierOwned) -> bool {
+    if matches!(algorithm.oid, SHAKE128 | SHAKE256) {
+        // RFC 8702 Section 2: parameters MUST be absent for id-shake128 / id-shake256.
+        algorithm.parameters.is_none()
+    } else {
+        null_or_absent(algorithm)
+    }
 }
 
 pub(super) fn null_or_absent(algorithm: &AlgorithmIdentifierOwned) -> bool {
@@ -736,11 +754,26 @@ pub(super) fn digest(oid: ObjectIdentifier, parts: &[&[u8]]) -> Result<Vec<u8>, 
         }
         digest.finalize().to_vec()
     }
+    fn xof<X: Default + Update + ExtendableOutput>(parts: &[&[u8]], len: usize) -> Vec<u8> {
+        let mut hasher = X::default();
+        for bytes in parts {
+            hasher.update(bytes);
+        }
+        let mut out = vec![0u8; len];
+        hasher.finalize_xof_into(&mut out);
+        out
+    }
     match oid {
         SHA256 => Ok(hash::<Sha256>(parts)),
         SHA384 => Ok(hash::<Sha384>(parts)),
         SHA512 => Ok(hash::<Sha512>(parts)),
-        _ => Err(unsupported("expected a SHA-2 digest")),
+        SHA3_256 => Ok(hash::<Sha3_256>(parts)),
+        SHA3_384 => Ok(hash::<Sha3_384>(parts)),
+        SHA3_512 => Ok(hash::<Sha3_512>(parts)),
+        // RFC 8702 / RFC 9814 / RFC 9882 fixed output lengths for CMS/PKIX XOF digests.
+        SHAKE128 => Ok(xof::<Shake128>(parts, 32)),
+        SHAKE256 => Ok(xof::<Shake256>(parts, 64)),
+        _ => Err(unsupported("expected a SHA-2, SHA-3, or SHAKE digest")),
     }
 }
 

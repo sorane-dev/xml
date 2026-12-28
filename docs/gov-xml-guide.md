@@ -86,15 +86,15 @@ Back to [README](../README.md) · [sorane-xml crate README](../crates/sorane-xml
 
 Embedded `<X509Certificate>` elements inside XMLDSig signatures are parsed in pure Rust via `sorane_xml::x509` with zero extra dependencies. The parser extracts Subject, Issuer, serial number, validity period, signature algorithm, and Japanese certificate authority hints (JPKI, MOJ Legal Affairs Bureau, LGPKI, GPKI, NTA, and JPS).
 
-Algorithm OID resolution (`algorithm_oid_name`) also maps standard post-quantum OIDs to human-readable names without enabling any cryptographic dependencies: ML-DSA / HashML-DSA (FIPS 204 / RFC 9881), SLH-DSA / HashSLH-DSA (FIPS 205 / RFC 9909), ML-KEM (FIPS 203 / RFC 9935), and Composite ML-DSA (RFC 10073).
+Algorithm OID resolution (`algorithm_oid_name`) also maps SHA-3 / SHAKE signature OIDs (FIPS 202 / RFC 9688 / RFC 8692) and standard post-quantum OIDs to human-readable names without enabling any cryptographic dependencies: ML-DSA / HashML-DSA (FIPS 204 / RFC 9881), SLH-DSA / HashSLH-DSA (FIPS 205 / RFC 9909), ML-KEM (FIPS 203 / RFC 9935), and Composite ML-DSA (RFC 10073).
 
 The inspection result shows descriptive metadata. Use the original XML bytes for signature verification.
 
 ### XMLDSig Verification
 
-Enable `signature-verification` for the Rust API `sorane_xml::verify_xml_signatures`, or use the CLI's `verify` command or the full Wasm bundle. The verifier checks RSA-SHA256 with embedded X.509 certificates and SHA-256 digests for same-document references. It handles empty URIs, local ID fragments (including percent-encoded Japanese IDs), canonical XML 1.0 and 1.1, exclusive canonicalization, and the enveloped-signature transform. The original document encoding is decoded without replacing invalid bytes.
+Enable `signature-verification` for the Rust API `sorane_xml::verify_xml_signatures`, or use the CLI's `verify` command or the full Wasm bundle. The verifier checks RSA-SHA256 with embedded X.509 certificates and SHA-256 / SHA-384 / SHA-512 as well as RFC 9231 SHA3-256 / SHA3-384 / SHA3-512 reference digests (and XAdES `SigningCertificateV2` certificate digests) for same-document references. It handles empty URIs, local ID fragments (including percent-encoded Japanese IDs), canonical XML 1.0 and 1.1, exclusive canonicalization, and the enveloped-signature transform. The original document encoding is decoded without replacing invalid bytes.
 
-Each signature report gives the `signature_value` check and each reference's `digest` check, with its resolved target and any exclusion of the containing signature. `match`, `mismatch`, `unsupported`, and `unavailable` describe these checks. `xades_signer_certificate` reports the SHA-2 digest binding in a verified `SigningCertificateV2` property when present. Standalone XML accepts same-document references. e-Gov ZIP verification also accepts sibling file references within the supplied archive.
+Each signature report gives the `signature_value` check and each reference's `digest` check, with its resolved target and any exclusion of the containing signature. `match`, `mismatch`, `unsupported`, and `unavailable` describe these checks. `xades_signer_certificate` reports the SHA-2 or SHA-3 digest binding in a verified `SigningCertificateV2` property when present. Standalone XML accepts same-document references. e-Gov ZIP verification also accepts sibling file references within the supplied archive.
 
 The CLI prints the reports as a JSON array in document order. Its exit code is zero when at least one signature is present and all signature values and all direct reference digests match. Check the reported targets to tell whether the data you need were covered.
 
@@ -102,8 +102,8 @@ The CLI prints the reports as a JSON array in document order. Its exit code is z
 
 Enable the opt-in `experimental-pqc` feature on `sorane-xml` to turn on post-quantum verification via `certval/pqc`. It is disabled by default and is not included in the standard `@sorane/xml` Wasm bundle.
 
-- **X.509, CMS, PDF (PAdES), and RFC 3161**: Verifies ML-DSA (RFC 9881 / RFC 9882), SLH-DSA (RFC 9909 / RFC 9814), and Composite ML-DSA (RFC 10073) chains and signatures, enforcing signing-only `KeyUsage` bits, absent algorithm parameters, matching SPKI OIDs, and SHA-2 digest strength minimums.
-- **Draft XMLDSig**: Supports `http://www.w3.org/2026/08/xmldsig-more#ml-dsa-{44,65,87}` from `draft-eastlake-rfc9231bis-xmlsec-uris`, verifying the canonicalized `<SignedInfo>` bytes directly. Because those URIs are still draft-stage, keep this feature opt-in.
+- **X.509, CMS, PDF (PAdES), and RFC 3161**: Verifies ML-DSA (RFC 9881 / RFC 9882), SLH-DSA (RFC 9909 / RFC 9814), and Composite ML-DSA (RFC 10073 / RFC 10082) chains and signatures, enforcing signing-only `KeyUsage` bits, absent algorithm parameters, matching SPKI OIDs, and digest strength minimums across SHA-2 (`SHA-256`/`384`/`512`), SHA-3 (`SHA3-256`/`384`/`512`), and RFC 8702 XOFs (`SHAKE128`/`SHAKE256`).
+- **Draft XMLDSig**: Supports `http://www.w3.org/2026/08/xmldsig-more#ml-dsa-{44,65,87}` and all 12 SLH-DSA URIs `http://www.w3.org/2026/08/xmldsig-more#slh-dsa-{sha2,shake}-{128,192,256}{s,f}` from `draft-eastlake-rfc9231bis-xmlsec-uris`, verifying the canonicalized `<SignedInfo>` bytes directly. Because those URIs are still draft-stage, keep this feature opt-in.
 
 #### Certificate path and revocation
 

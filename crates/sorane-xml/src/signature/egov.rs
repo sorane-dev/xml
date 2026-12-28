@@ -5,7 +5,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 #[cfg(feature = "pdf-signature-verification")]
 use super::pdf::{MAX_PDF_SIGNATURE_INPUT_BYTES, PdfSignatureVerification, verify_pdf_signatures};
@@ -13,8 +12,8 @@ use super::{
     SignatureCheck, SignatureValidation,
     pki::CertificateValidator,
     xml::{
-        MAX_XML_SIGNATURE_INPUT_BYTES, XmlReferenceTarget, XmlSignatureVerification,
-        verify_issued_xml, verify_xml,
+        MAX_XML_SIGNATURE_INPUT_BYTES, XmlDigestAlgorithm, XmlReferenceTarget,
+        XmlSignatureVerification, verify_issued_xml, verify_xml,
     },
 };
 use crate::{
@@ -257,17 +256,19 @@ impl ZipVerification {
                     "e-Gov signature XML limit exceeded".into(),
                 ));
             }
-            let mut resolve = |file: &str| {
+            let mut resolve = |file: &str, alg: XmlDigestAlgorithm| {
                 let path = format!("{dir}{file}");
                 let Some(entry) = entries.get(path.as_str()) else {
                     return Ok(None);
                 };
-                let digest = digests.entry(entry.name.as_str()).or_insert_with(|| {
-                    archive
-                        .read_signed_entry(entry)
-                        .map(|bytes| Sha256::digest(bytes).into())
-                        .map_err(|err| SignatureCheck::Unavailable(err.to_string()))
-                });
+                let digest = digests
+                    .entry((entry.name.as_str(), alg))
+                    .or_insert_with(|| {
+                        archive
+                            .read_signed_entry(entry)
+                            .map(|bytes| alg.digest_bytes(&bytes))
+                            .map_err(|err| SignatureCheck::Unavailable(err.to_string()))
+                    });
                 digest.clone().map(Some)
             };
             let mut signatures = if configuration {

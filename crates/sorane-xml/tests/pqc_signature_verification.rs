@@ -1,17 +1,48 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! End-to-end experimental PQC verification tests covering:
-//! - Zero-dependency X.509 PQC OID resolution (`sorane_xml::x509`)
+//! - Zero-dependency X.509 SHA-3 / SHAKE / PQC OID resolution (`sorane_xml::x509`)
 //! - RFC 9881 X.509 ML-DSA-65 certificate path validation and KeyUsage checks
-//! - RFC 9882 CMS ML-DSA-65 verification for RFC 3161 timestamps and PDF (PAdES)
-//! - RFC 9909 / RFC 9814 SLH-DSA-SHA2-128f X.509 and RFC 3161 timestamp verification
-//! - RFC 10073 Composite ML-DSA-65 + ECDSA-P256-SHA512 X.509 and RFC 3161 timestamp verification
-//! - Experimental draft XMLDSig ML-DSA-65 verification
+//! - RFC 9882 CMS ML-DSA-65 verification for RFC 3161 timestamps and PDF (PAdES),
+//!   including SHA-2, SHA-3 (`SHA3-384`/`SHA3-512`), and RFC 8702 `SHAKE256`
+//! - RFC 9909 / RFC 9814 SLH-DSA (`SHA2-128f`, `SHAKE-128f`, `SHA2-256f`) X.509 and
+//!   RFC 3161 timestamp verification with `SHA-256` / `SHAKE128` / `SHAKE256`
+//! - RFC 10073 / RFC 10082 Composite ML-DSA-65 + ECDSA-P256-SHA512 verification
+//! - Experimental draft XMLDSig ML-DSA-65 and SLH-DSA verification with RFC 9231
+//!   SHA-3 reference digests and XAdES `SigningCertificateV2`
 
 use sorane_xml::x509::algorithm_oid_name;
 
 #[test]
 fn resolves_standard_pqc_algorithm_oids() {
+    assert_eq!(
+        algorithm_oid_name("2.16.840.1.101.3.4.3.10"),
+        Some("ecdsa-with-SHA3-256")
+    );
+    assert_eq!(
+        algorithm_oid_name("2.16.840.1.101.3.4.3.12"),
+        Some("ecdsa-with-SHA3-512")
+    );
+    assert_eq!(
+        algorithm_oid_name("2.16.840.1.101.3.4.3.15"),
+        Some("rsassa-pkcs1-v1_5-with-SHA3-384")
+    );
+    assert_eq!(
+        algorithm_oid_name("1.3.6.1.5.5.7.6.30"),
+        Some("RSASSA-PSS-SHAKE128")
+    );
+    assert_eq!(
+        algorithm_oid_name("1.3.6.1.5.5.7.6.31"),
+        Some("RSASSA-PSS-SHAKE256")
+    );
+    assert_eq!(
+        algorithm_oid_name("1.3.6.1.5.5.7.6.32"),
+        Some("ecdsa-with-SHAKE128")
+    );
+    assert_eq!(
+        algorithm_oid_name("1.3.6.1.5.5.7.6.33"),
+        Some("ecdsa-with-SHAKE256")
+    );
     assert_eq!(
         algorithm_oid_name("2.16.840.1.101.3.4.3.17"),
         Some("ML-DSA-44")
@@ -46,7 +77,11 @@ mod pqc_crypto {
         Signature as P256Signature, SigningKey as P256SigningKey, signature::Signer as _,
     };
     use sha2::{Digest, Sha256, Sha512};
-    use slh_dsa::{Sha2_128f, SigningKey as SlhSigningKey};
+    use sha3::{
+        Sha3_256, Sha3_384, Sha3_512, Shake128, Shake256,
+        digest::{ExtendableOutput, Update},
+    };
+    use slh_dsa::{Sha2_128f, Sha2_256f, Shake128f, SigningKey as SlhSigningKey};
     use sorane_xml::{
         signature::{
             SignatureCheck, SignerTrust,
@@ -66,10 +101,17 @@ mod pqc_crypto {
     const OID_C: &[u8] = &[0x55, 0x04, 0x06];
     const OID_ML_DSA_65: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12]; // 2.16.840.1.101.3.4.3.18
     const OID_SLH_DSA_SHA2_128F: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x15]; // 2.16.840.1.101.3.4.3.21
+    const OID_SLH_DSA_SHA2_256F: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x19]; // 2.16.840.1.101.3.4.3.25
+    const OID_SLH_DSA_SHAKE_128F: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1B]; // 2.16.840.1.101.3.4.3.27
     const OID_COMPOSITE_MLDSA65_ECDSA_P256_SHA512: &[u8] =
         &[0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x06, 0x2D]; // 1.3.6.1.5.5.7.6.45
     const OID_SHA256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01]; // 2.16.840.1.101.3.4.2.1
     const OID_SHA512: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03]; // 2.16.840.1.101.3.4.2.3
+    const OID_SHA3_256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x08]; // 2.16.840.1.101.3.4.2.8
+    const OID_SHA3_384: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x09]; // 2.16.840.1.101.3.4.2.9
+    const OID_SHA3_512: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x0A]; // 2.16.840.1.101.3.4.2.10
+    const OID_SHAKE128: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x0B]; // 2.16.840.1.101.3.4.2.11
+    const OID_SHAKE256: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x0C]; // 2.16.840.1.101.3.4.2.12
     const OID_BASIC_CONSTRAINTS: &[u8] = &[0x55, 0x1D, 0x13];
     const OID_KEY_USAGE: &[u8] = &[0x55, 0x1D, 0x0F];
     const OID_EXT_KEY_USAGE: &[u8] = &[0x55, 0x1D, 0x25];
@@ -331,12 +373,34 @@ mod pqc_crypto {
         include_signing_cert_v2: bool,
     }
 
-    fn build_cms_signed_data(spec: &CmsSpec<'_>) -> Vec<u8> {
-        let digest = if spec.digest_oid == OID_SHA512 {
-            Sha512::digest(spec.signed_bytes).to_vec()
+    fn compute_test_digest(oid: &[u8], data: &[u8]) -> Vec<u8> {
+        if oid == OID_SHA512 {
+            Sha512::digest(data).to_vec()
+        } else if oid == OID_SHA3_256 {
+            Sha3_256::digest(data).to_vec()
+        } else if oid == OID_SHA3_384 {
+            Sha3_384::digest(data).to_vec()
+        } else if oid == OID_SHA3_512 {
+            Sha3_512::digest(data).to_vec()
+        } else if oid == OID_SHAKE128 {
+            let mut h = Shake128::default();
+            h.update(data);
+            let mut out = vec![0u8; 32];
+            h.finalize_xof_into(&mut out);
+            out
+        } else if oid == OID_SHAKE256 {
+            let mut h = Shake256::default();
+            h.update(data);
+            let mut out = vec![0u8; 64];
+            h.finalize_xof_into(&mut out);
+            out
         } else {
-            Sha256::digest(spec.signed_bytes).to_vec()
-        };
+            Sha256::digest(data).to_vec()
+        }
+    }
+
+    fn build_cms_signed_data(spec: &CmsSpec<'_>) -> Vec<u8> {
+        let digest = compute_test_digest(spec.digest_oid, spec.signed_bytes);
         let digest_alg = der_alg_no_params(spec.digest_oid);
 
         let mut attr_list = vec![
@@ -347,8 +411,12 @@ mod pqc_crypto {
             der_seq(&[der_oid(OID_MESSAGE_DIGEST), der_set(&[der_octet(&digest)])]),
         ];
         if spec.include_signing_cert_v2 {
-            let cert_hash = Sha256::digest(spec.signer_cert_der).to_vec();
-            let ess_cert_id_v2 = der_seq(&[der_octet(&cert_hash)]);
+            let cert_hash = compute_test_digest(spec.digest_oid, spec.signer_cert_der);
+            let ess_cert_id_v2 = if spec.digest_oid == OID_SHA256 {
+                der_seq(&[der_octet(&cert_hash)])
+            } else {
+                der_seq(&[digest_alg.clone(), der_octet(&cert_hash)])
+            };
             let signing_cert_v2 = der_seq(&[der_seq(&[ess_cert_id_v2])]);
             attr_list.push(der_seq(&[
                 der_oid(OID_SIGNING_CERT_V2),
@@ -789,14 +857,14 @@ mod pqc_crypto {
         spec: &GenericCmsSpec<'_>,
         sign: impl FnOnce(&[u8]) -> Vec<u8>,
     ) -> Vec<u8> {
-        let digest = if spec.digest_oid == OID_SHA512 {
-            Sha512::digest(spec.signed_bytes).to_vec()
-        } else {
-            Sha256::digest(spec.signed_bytes).to_vec()
-        };
+        let digest = compute_test_digest(spec.digest_oid, spec.signed_bytes);
         let digest_alg = der_alg_no_params(spec.digest_oid);
-        let cert_hash = Sha256::digest(spec.signer_cert_der).to_vec();
-        let ess_cert_id_v2 = der_seq(&[der_octet(&cert_hash)]);
+        let cert_hash = compute_test_digest(spec.digest_oid, spec.signer_cert_der);
+        let ess_cert_id_v2 = if spec.digest_oid == OID_SHA256 {
+            der_seq(&[der_octet(&cert_hash)])
+        } else {
+            der_seq(&[digest_alg.clone(), der_octet(&cert_hash)])
+        };
         let signing_cert_v2 = der_seq(&[der_seq(&[ess_cert_id_v2])]);
         let attr_list = vec![
             der_seq(&[
@@ -1054,9 +1122,10 @@ mod pqc_crypto {
                 ]),
                 der_seq(&[
                     der_oid(OID_SIGNING_CERT_V2),
-                    der_set(&[der_seq(&[der_seq(&[der_seq(&[der_octet(
-                        &Sha256::digest(&tsa_der),
-                    )])])])]),
+                    der_set(&[der_seq(&[der_seq(&[der_seq(&[
+                        der_alg_no_params(OID_SHA512),
+                        der_octet(&Sha512::digest(&tsa_der)),
+                    ])])])]),
                 ]),
             ]),
         );
@@ -1079,6 +1148,526 @@ mod pqc_crypto {
         assert_eq!(
             verify_timestamp_token(&bad_trad, stamped, Some(&tsa_validator)).check,
             SignatureCheck::Mismatch
+        );
+    }
+
+    #[test]
+    fn verifies_mldsa65_rfc3161_timestamp_with_sha3_and_shake256_and_enforces_policies() {
+        let pki = build_pqc_pki();
+        let stamped = b"Sorane ML-DSA-65 SHA-3 & SHAKE256 RFC 3161 payload";
+        let tsa_opts =
+            CertificateValidationOptions::new(VERIFY_TIME_UNIX, vec![pki.root_der.clone()]);
+        let tsa_validator = TimestampValidator::new(&tsa_opts).expect("build TSA validator");
+
+        // All >= 384-bit SHA-3 and SHAKE256 digests must verify end-to-end (imprint + CMS + SigningCertificateV2)
+        for digest_oid in [OID_SHA3_384, OID_SHA3_512, OID_SHAKE256] {
+            let imprint_hash = compute_test_digest(digest_oid, stamped);
+            let tst_info = der_seq(&[
+                der_int(&[1]),
+                der_oid(OID_POLICY_TEST),
+                der_seq(&[der_alg_no_params(digest_oid), der_octet(&imprint_hash)]),
+                der_int(&[0x55]),
+                der_tlv(0x18, b"20260501120000Z"),
+            ]);
+            let token = build_cms_signed_data(&CmsSpec {
+                content_type_oid: OID_TST_INFO,
+                encap_content: Some(&tst_info),
+                signed_bytes: &tst_info,
+                digest_oid,
+                signer_cert_der: &pki.tsa_der,
+                signer_serial: &[0x03],
+                issuer_cn: "Sorane PQC Root CA",
+                signer_sk: &pki.tsa_sk,
+                include_signing_cert_v2: true,
+            });
+            let evidence = verify_timestamp_token(&token, stamped, Some(&tsa_validator));
+            assert_eq!(evidence.check, SignatureCheck::Match, "{evidence:?}");
+            assert_eq!(
+                evidence.certificate_path.as_ref().map(|p| p.status),
+                Some(CertificatePathStatus::Validated),
+                "{evidence:?}"
+            );
+            assert_eq!(
+                verify_timestamp_token(&token, b"tampered", Some(&tsa_validator)).check,
+                SignatureCheck::Mismatch
+            );
+        }
+
+        // SHA3-256 and SHAKE128 (256-bit) must be rejected as too weak for ML-DSA-65 (>= 384-bit)
+        for weak_oid in [OID_SHA3_256, OID_SHAKE128] {
+            let imprint_hash = compute_test_digest(weak_oid, stamped);
+            let tst_info = der_seq(&[
+                der_int(&[1]),
+                der_oid(OID_POLICY_TEST),
+                der_seq(&[der_alg_no_params(weak_oid), der_octet(&imprint_hash)]),
+                der_int(&[0x56]),
+                der_tlv(0x18, b"20260501120000Z"),
+            ]);
+            let token = build_cms_signed_data(&CmsSpec {
+                content_type_oid: OID_TST_INFO,
+                encap_content: Some(&tst_info),
+                signed_bytes: &tst_info,
+                digest_oid: weak_oid,
+                signer_cert_der: &pki.tsa_der,
+                signer_serial: &[0x03],
+                issuer_cn: "Sorane PQC Root CA",
+                signer_sk: &pki.tsa_sk,
+                include_signing_cert_v2: true,
+            });
+            let evidence = verify_timestamp_token(&token, stamped, None);
+            assert!(
+                matches!(evidence.check, SignatureCheck::Unsupported(_)),
+                "expected Unsupported for weak digest with ML-DSA-65, got {evidence:?}"
+            );
+        }
+
+        // RFC 8702 Section 2: id-shake256 with ASN.1 NULL parameters must be rejected as malformed
+        let imprint_hash = compute_test_digest(OID_SHAKE256, stamped);
+        let shake256_with_null = der_seq(&[der_oid(OID_SHAKE256), der_tlv(0x05, &[])]);
+        let bad_tst_info = der_seq(&[
+            der_int(&[1]),
+            der_oid(OID_POLICY_TEST),
+            der_seq(&[shake256_with_null, der_octet(&imprint_hash)]),
+            der_int(&[0x57]),
+            der_tlv(0x18, b"20260501120000Z"),
+        ]);
+        let bad_token = build_cms_signed_data(&CmsSpec {
+            content_type_oid: OID_TST_INFO,
+            encap_content: Some(&bad_tst_info),
+            signed_bytes: &bad_tst_info,
+            digest_oid: OID_SHAKE256,
+            signer_cert_der: &pki.tsa_der,
+            signer_serial: &[0x03],
+            issuer_cn: "Sorane PQC Root CA",
+            signer_sk: &pki.tsa_sk,
+            include_signing_cert_v2: true,
+        });
+        let bad_evidence = verify_timestamp_token(&bad_token, stamped, None);
+        assert!(
+            matches!(bad_evidence.check, SignatureCheck::Unavailable(_)),
+            "expected Unavailable for SHAKE256 with NULL params, got {bad_evidence:?}"
+        );
+    }
+
+    #[test]
+    fn verifies_slhdsa_shake_128f_cms_and_xmldsig_with_rfc9814_shake_digests() {
+        // Cross-algorithm PKI: fast ML-DSA-65 Root CA issuing SLH-DSA-SHAKE-128f leaf certificates.
+        let root_sk = keypair_from_byte(0x81);
+        let root_pk = root_sk.verifying_key().encode().as_slice().to_vec();
+        let root_der = issue_mldsa65_cert(&CertSpec {
+            serial: &[0x01],
+            issuer_cn: "Sorane Hybrid PQC Root CA",
+            subject_cn: "Sorane Hybrid PQC Root CA",
+            subject_pk: &root_pk,
+            issuer_pk: &root_pk,
+            issuer_sk: &root_sk,
+            is_ca: true,
+            key_usage: (1, 0x06),
+            eku: None,
+        });
+
+        let issue_mldsa_signed_leaf =
+            |serial: &[u8], cn: &str, spki_oid: &[u8], subject_pk: &[u8], eku: (&[u8], bool)| {
+                let version = der_tlv(0xA0, &der_int(&[2]));
+                let sig_alg = der_alg_no_params(OID_ML_DSA_65);
+                let validity = der_seq(&[
+                    der_tlv(0x17, b"260101000000Z"),
+                    der_tlv(0x17, b"271231235959Z"),
+                ]);
+                let spki = der_seq(&[der_alg_no_params(spki_oid), der_bit_string(subject_pk)]);
+                let exts = vec![
+                    der_ext(OID_BASIC_CONSTRAINTS, true, der_seq(&[])),
+                    der_ext(OID_KEY_USAGE, true, der_tlv(0x03, &[7, 0x80])),
+                    der_ext(OID_SKI, false, der_octet(&key_id(subject_pk))),
+                    der_ext(OID_AKI, false, der_seq(&[der_tlv(0x80, &key_id(&root_pk))])),
+                    der_ext(OID_EXT_KEY_USAGE, eku.1, der_seq(&[der_oid(eku.0)])),
+                ];
+                let tbs = der_seq(&[
+                    version,
+                    der_int(serial),
+                    sig_alg.clone(),
+                    der_name("Sorane Hybrid PQC Root CA"),
+                    validity,
+                    der_name(cn),
+                    spki,
+                    der_tlv(0xA3, &der_seq(&exts)),
+                ]);
+                let sig = sign_mldsa65(&root_sk, &tbs);
+                der_seq(&[tbs, sig_alg, der_bit_string(&sig)])
+            };
+
+        let leaf_sk =
+            SlhSigningKey::<Shake128f>::slh_keygen_internal(&[0x84; 16], &[0x85; 16], &[0x86; 16]);
+        let leaf_pk = leaf_sk.as_ref().to_bytes().as_slice().to_vec();
+        let tsa_der = issue_mldsa_signed_leaf(
+            &[0x02],
+            "Sorane SLH-DSA-SHAKE-128f TSA",
+            OID_SLH_DSA_SHAKE_128F,
+            &leaf_pk,
+            (OID_EKU_TIMESTAMPING, true),
+        );
+        let doc_der = issue_mldsa_signed_leaf(
+            &[0x03],
+            "Sorane SLH-DSA-SHAKE-128f XML Signer",
+            OID_SLH_DSA_SHAKE_128F,
+            &leaf_pk,
+            (OID_EKU_DOC_SIGNING, false),
+        );
+
+        // 1. RFC 9814 CMS / RFC 3161 with id-shake128 (32-byte XOF digest)
+        let stamped = b"Sorane SLH-DSA-SHAKE-128f SHAKE128 payload";
+        let tst_info = der_seq(&[
+            der_int(&[1]),
+            der_oid(OID_POLICY_TEST),
+            der_seq(&[
+                der_alg_no_params(OID_SHAKE128),
+                der_octet(&compute_test_digest(OID_SHAKE128, stamped)),
+            ]),
+            der_int(&[0x11]),
+            der_tlv(0x18, b"20260501120000Z"),
+        ]);
+        let token = build_generic_pqc_cms(
+            &GenericCmsSpec {
+                sig_alg_oid: OID_SLH_DSA_SHAKE_128F,
+                content_type_oid: OID_TST_INFO,
+                encap_content: Some(&tst_info),
+                signed_bytes: &tst_info,
+                digest_oid: OID_SHAKE128,
+                signer_cert_der: &tsa_der,
+                signer_serial: &[0x02],
+                issuer_cn: "Sorane Hybrid PQC Root CA",
+            },
+            |attrs| {
+                leaf_sk
+                    .try_sign_with_context(attrs, &[], None)
+                    .expect("SLH-DSA-SHAKE-128f cms sign")
+                    .to_bytes()
+                    .as_slice()
+                    .to_vec()
+            },
+        );
+        let tsa_validator = TimestampValidator::new(&CertificateValidationOptions::new(
+            VERIFY_TIME_UNIX,
+            vec![root_der.clone()],
+        ))
+        .expect("validator 128");
+        let ev = verify_timestamp_token(&token, stamped, Some(&tsa_validator));
+        assert_eq!(ev.check, SignatureCheck::Match, "{ev:?}");
+        assert_eq!(
+            ev.certificate_path.as_ref().map(|p| p.status),
+            Some(CertificatePathStatus::Validated),
+            "{ev:?}"
+        );
+        assert_eq!(
+            verify_timestamp_token(&token, b"tampered", Some(&tsa_validator)).check,
+            SignatureCheck::Mismatch
+        );
+
+        // 2. Draft XMLDSig with slh-dsa-shake-128f + SHA3-256 reference digest
+        let doc_body = r#"<Document Id="doc1"><Title>SLH-DSA-SHAKE-128f XML</Title></Document>"#;
+        let body_digest = STANDARD.encode(Sha3_256::digest(doc_body.as_bytes()));
+        let signed_info_c14n = format!(
+            concat!(
+                r#"<SignedInfo xmlns="http://www.w3.org/2000/09/xmldsig#">"#,
+                r#"<CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"></CanonicalizationMethod>"#,
+                r#"<SignatureMethod Algorithm="http://www.w3.org/2026/08/xmldsig-more#slh-dsa-shake-128f"></SignatureMethod>"#,
+                r##"<Reference URI="#doc1">"##,
+                r#"<DigestMethod Algorithm="http://www.w3.org/2007/05/xmldsig-more#sha3-256"></DigestMethod>"#,
+                r#"<DigestValue>{digest}</DigestValue>"#,
+                r#"</Reference>"#,
+                r#"</SignedInfo>"#
+            ),
+            digest = body_digest
+        );
+        let xml_sig = leaf_sk
+            .try_sign_with_context(signed_info_c14n.as_bytes(), &[], None)
+            .expect("SLH-DSA-SHAKE-128f xml sign")
+            .to_bytes()
+            .as_slice()
+            .to_vec();
+        let xml = format!(
+            r##"<Envelope>{doc_body}<Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/><SignatureMethod Algorithm="http://www.w3.org/2026/08/xmldsig-more#slh-dsa-shake-128f"/><Reference URI="#doc1"><DigestMethod Algorithm="http://www.w3.org/2007/05/xmldsig-more#sha3-256"/><DigestValue>{body_digest}</DigestValue></Reference></SignedInfo><SignatureValue>{sig}</SignatureValue><KeyInfo><X509Data><X509Certificate>{cert}</X509Certificate></X509Data></KeyInfo></Signature></Envelope>"##,
+            sig = STANDARD.encode(&xml_sig),
+            cert = STANDARD.encode(&doc_der),
+        );
+        let doc_validator = CertificateValidator::new(&CertificateValidationOptions::new(
+            VERIFY_TIME_UNIX,
+            vec![root_der],
+        ))
+        .expect("doc validator");
+        let [report] = verify_xml_signatures_with_trust(xml.as_bytes(), &doc_validator)
+            .expect("verify SLH-DSA-SHAKE-128f XML")
+            .try_into()
+            .expect("one signature");
+        assert!(report.integrity_matches(), "{report:?}");
+        assert_eq!(
+            report.signer_trust,
+            SignerTrust::PathValidated,
+            "{report:?}"
+        );
+    }
+
+    #[test]
+    fn verifies_experimental_slhdsa_xmldsig_with_sha3_and_xades() {
+        let root_sk =
+            SlhSigningKey::<Sha2_128f>::slh_keygen_internal(&[0xA1; 16], &[0xA2; 16], &[0xA3; 16]);
+        let root_pk = root_sk.as_ref().to_bytes().as_slice().to_vec();
+        let root_der = issue_generic_pqc_cert(
+            &GenericCertSpec {
+                alg_oid: OID_SLH_DSA_SHA2_128F,
+                serial: &[0x01],
+                issuer_cn: "Sorane SLH-DSA XML Root CA",
+                subject_cn: "Sorane SLH-DSA XML Root CA",
+                subject_pk: &root_pk,
+                issuer_pk: &root_pk,
+                is_ca: true,
+                key_usage: (1, 0x06),
+                eku: None,
+            },
+            |tbs| sign_slhdsa_128f(&root_sk, tbs),
+        );
+        let signer_sk =
+            SlhSigningKey::<Sha2_128f>::slh_keygen_internal(&[0xA4; 16], &[0xA5; 16], &[0xA6; 16]);
+        let signer_pk = signer_sk.as_ref().to_bytes().as_slice().to_vec();
+        let signer_der = issue_generic_pqc_cert(
+            &GenericCertSpec {
+                alg_oid: OID_SLH_DSA_SHA2_128F,
+                serial: &[0x02],
+                issuer_cn: "Sorane SLH-DSA XML Root CA",
+                subject_cn: "Sorane SLH-DSA XML Signer",
+                subject_pk: &signer_pk,
+                issuer_pk: &root_pk,
+                is_ca: false,
+                key_usage: (7, 0x80),
+                eku: Some((OID_EKU_DOC_SIGNING, false)),
+            },
+            |tbs| sign_slhdsa_128f(&root_sk, tbs),
+        );
+
+        let doc_body = r#"<Document Id="doc1"><Title>SLH-DSA + SHA-3 XMLDSig</Title></Document>"#;
+        let body_digest = STANDARD.encode(Sha3_512::digest(doc_body.as_bytes()));
+        let cert_digest_sha3_384 = STANDARD.encode(Sha3_384::digest(&signer_der));
+
+        let signed_props_c14n = format!(
+            concat!(
+                r#"<xades:SignedProperties xmlns="http://www.w3.org/2000/09/xmldsig#" xmlns:xades="http://uri.etsi.org/01903/v1.3.2#" Id="sp1">"#,
+                r#"<xades:SignedSignatureProperties>"#,
+                r#"<xades:SigningCertificateV2><xades:Cert><xades:CertDigest>"#,
+                r#"<DigestMethod Algorithm="http://www.w3.org/2007/05/xmldsig-more#sha3-384"></DigestMethod>"#,
+                r#"<DigestValue>{cert_digest}</DigestValue>"#,
+                r#"</xades:CertDigest></xades:Cert></xades:SigningCertificateV2>"#,
+                r#"</xades:SignedSignatureProperties>"#,
+                r#"</xades:SignedProperties>"#
+            ),
+            cert_digest = cert_digest_sha3_384
+        );
+        let sp_digest = STANDARD.encode(Sha3_384::digest(signed_props_c14n.as_bytes()));
+
+        let signed_info_c14n = format!(
+            concat!(
+                r#"<SignedInfo xmlns="http://www.w3.org/2000/09/xmldsig#">"#,
+                r#"<CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"></CanonicalizationMethod>"#,
+                r#"<SignatureMethod Algorithm="http://www.w3.org/2026/08/xmldsig-more#slh-dsa-sha2-128f"></SignatureMethod>"#,
+                r##"<Reference URI="#doc1">"##,
+                r#"<DigestMethod Algorithm="http://www.w3.org/2007/05/xmldsig-more#sha3-512"></DigestMethod>"#,
+                r#"<DigestValue>{body_digest}</DigestValue>"#,
+                r#"</Reference>"#,
+                r##"<Reference Type="http://uri.etsi.org/01903#SignedProperties" URI="#sp1">"##,
+                r#"<DigestMethod Algorithm="http://www.w3.org/2007/05/xmldsig-more#sha3-384"></DigestMethod>"#,
+                r#"<DigestValue>{sp_digest}</DigestValue>"#,
+                r#"</Reference>"#,
+                r#"</SignedInfo>"#
+            ),
+            body_digest = body_digest,
+            sp_digest = sp_digest
+        );
+        let sig_bytes = sign_slhdsa_128f(&signer_sk, signed_info_c14n.as_bytes());
+        assert_eq!(sig_bytes.len(), 17_088);
+        let sig_b64 = STANDARD.encode(&sig_bytes);
+        let cert_b64 = STANDARD.encode(&signer_der);
+
+        let xml = format!(
+            r##"<Envelope>{doc_body}<Signature Id="sig1" xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/><SignatureMethod Algorithm="http://www.w3.org/2026/08/xmldsig-more#slh-dsa-sha2-128f"/><Reference URI="#doc1"><DigestMethod Algorithm="http://www.w3.org/2007/05/xmldsig-more#sha3-512"/><DigestValue>{body_digest}</DigestValue></Reference><Reference Type="http://uri.etsi.org/01903#SignedProperties" URI="#sp1"><DigestMethod Algorithm="http://www.w3.org/2007/05/xmldsig-more#sha3-384"/><DigestValue>{sp_digest}</DigestValue></Reference></SignedInfo><SignatureValue>{sig_b64}</SignatureValue><KeyInfo><X509Data><X509Certificate>{cert_b64}</X509Certificate></X509Data></KeyInfo><Object><xades:QualifyingProperties xmlns:xades="http://uri.etsi.org/01903/v1.3.2#" Target="#sig1"><xades:SignedProperties Id="sp1"><xades:SignedSignatureProperties><xades:SigningCertificateV2><xades:Cert><xades:CertDigest><DigestMethod Algorithm="http://www.w3.org/2007/05/xmldsig-more#sha3-384"/><DigestValue>{cert_digest_sha3_384}</DigestValue></xades:CertDigest></xades:Cert></xades:SigningCertificateV2></xades:SignedSignatureProperties></xades:SignedProperties></xades:QualifyingProperties></Object></Signature></Envelope>"##
+        );
+
+        let opts = CertificateValidationOptions::new(VERIFY_TIME_UNIX, vec![root_der]);
+        let validator = CertificateValidator::new(&opts).expect("build SLH-DSA XML validator");
+        let [report] = verify_xml_signatures_with_trust(xml.as_bytes(), &validator)
+            .expect("verify SLH-DSA XML")
+            .try_into()
+            .expect("one signature");
+        assert!(report.integrity_matches(), "{report:?}");
+        assert_eq!(
+            report.xades_signer_certificate,
+            Some(SignatureCheck::Match),
+            "{report:?}"
+        );
+        assert_eq!(
+            report.signer_trust,
+            SignerTrust::PathValidated,
+            "{report:?}"
+        );
+        assert_eq!(
+            report.embedded_certificates[0]
+                .identity
+                .signature_algorithm
+                .as_deref(),
+            Some("SLH-DSA-SHA2-128f")
+        );
+
+        // Tamper body -> SHA3-512 reference digest mismatch
+        let tampered_body = xml.replace("SLH-DSA + SHA-3 XMLDSig", "Tampered XML");
+        let [bad_body] = verify_xml_signatures_with_trust(tampered_body.as_bytes(), &validator)
+            .expect("verify tampered SLH-DSA XML")
+            .try_into()
+            .expect("one signature");
+        assert_eq!(bad_body.signature_value, SignatureCheck::Match);
+        assert_eq!(bad_body.references[0].digest, SignatureCheck::Mismatch);
+        assert!(!bad_body.integrity_matches());
+
+        // Tamper SLH-DSA signature -> signature mismatch
+        let mut flipped_sig = sig_bytes;
+        flipped_sig[0] ^= 0x01;
+        let bad_sig_xml = xml.replace(&sig_b64, &STANDARD.encode(&flipped_sig));
+        let [bad_sig] = verify_xml_signatures_with_trust(bad_sig_xml.as_bytes(), &validator)
+            .expect("verify bad SLH-DSA sig")
+            .try_into()
+            .expect("one signature");
+        assert_eq!(bad_sig.signature_value, SignatureCheck::Mismatch);
+    }
+
+    #[test]
+    fn verifies_experimental_slhdsa_sha2_256f_max_size_xmldsig_and_policy() {
+        // Exercises the largest FIPS 205 signature (49,856 B, ~66.5 KiB Base64) and >50 KiB X.509 cert
+        let root_sk =
+            SlhSigningKey::<Sha2_256f>::slh_keygen_internal(&[0xB1; 32], &[0xB2; 32], &[0xB3; 32]);
+        let root_pk = root_sk.as_ref().to_bytes().as_slice().to_vec();
+        let root_der = issue_generic_pqc_cert(
+            &GenericCertSpec {
+                alg_oid: OID_SLH_DSA_SHA2_256F,
+                serial: &[0x01],
+                issuer_cn: "Sorane SLH-DSA-256f XML Root CA",
+                subject_cn: "Sorane SLH-DSA-256f XML Root CA",
+                subject_pk: &root_pk,
+                issuer_pk: &root_pk,
+                is_ca: true,
+                key_usage: (1, 0x06),
+                eku: None,
+            },
+            |tbs| {
+                root_sk
+                    .try_sign_with_context(tbs, &[], None)
+                    .expect("root sign")
+                    .to_bytes()
+                    .as_slice()
+                    .to_vec()
+            },
+        );
+        let signer_sk =
+            SlhSigningKey::<Sha2_256f>::slh_keygen_internal(&[0xB4; 32], &[0xB5; 32], &[0xB6; 32]);
+        let signer_pk = signer_sk.as_ref().to_bytes().as_slice().to_vec();
+        let signer_der = issue_generic_pqc_cert(
+            &GenericCertSpec {
+                alg_oid: OID_SLH_DSA_SHA2_256F,
+                serial: &[0x02],
+                issuer_cn: "Sorane SLH-DSA-256f XML Root CA",
+                subject_cn: "Sorane SLH-DSA-256f XML Signer",
+                subject_pk: &signer_pk,
+                issuer_pk: &root_pk,
+                is_ca: false,
+                key_usage: (7, 0x80),
+                eku: Some((OID_EKU_DOC_SIGNING, false)),
+            },
+            |tbs| {
+                root_sk
+                    .try_sign_with_context(tbs, &[], None)
+                    .expect("signer cert sign")
+                    .to_bytes()
+                    .as_slice()
+                    .to_vec()
+            },
+        );
+        assert!(signer_der.len() > 50_000);
+
+        let doc_body =
+            r#"<Document Id="doc1"><Title>Max-Size SLH-DSA-SHA2-256f</Title></Document>"#;
+        let body_digest = STANDARD.encode(Sha3_512::digest(doc_body.as_bytes()));
+        let signed_info_c14n = format!(
+            concat!(
+                r#"<SignedInfo xmlns="http://www.w3.org/2000/09/xmldsig#">"#,
+                r#"<CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"></CanonicalizationMethod>"#,
+                r#"<SignatureMethod Algorithm="http://www.w3.org/2026/08/xmldsig-more#slh-dsa-sha2-256f"></SignatureMethod>"#,
+                r##"<Reference URI="#doc1">"##,
+                r#"<DigestMethod Algorithm="http://www.w3.org/2007/05/xmldsig-more#sha3-512"></DigestMethod>"#,
+                r#"<DigestValue>{digest}</DigestValue>"#,
+                r#"</Reference>"#,
+                r#"</SignedInfo>"#
+            ),
+            digest = body_digest
+        );
+        let sig_bytes = signer_sk
+            .try_sign_with_context(signed_info_c14n.as_bytes(), &[], None)
+            .expect("SLH-DSA-SHA2-256f sign")
+            .to_bytes()
+            .as_slice()
+            .to_vec();
+        assert_eq!(sig_bytes.len(), 49_856);
+        let sig_b64 = STANDARD.encode(&sig_bytes);
+        let cert_b64 = STANDARD.encode(&signer_der);
+
+        let xml = format!(
+            r##"<Envelope>{doc_body}<Signature xmlns="http://www.w3.org/2000/09/xmldsig#"><SignedInfo><CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/><SignatureMethod Algorithm="http://www.w3.org/2026/08/xmldsig-more#slh-dsa-sha2-256f"/><Reference URI="#doc1"><DigestMethod Algorithm="http://www.w3.org/2007/05/xmldsig-more#sha3-512"/><DigestValue>{body_digest}</DigestValue></Reference></SignedInfo><SignatureValue>{sig_b64}</SignatureValue><KeyInfo><X509Data><X509Certificate>{cert_b64}</X509Certificate></X509Data></KeyInfo></Signature></Envelope>"##
+        );
+
+        let opts = CertificateValidationOptions::new(VERIFY_TIME_UNIX, vec![root_der]);
+        let validator = CertificateValidator::new(&opts).expect("build 256f validator");
+        let [report] = verify_xml_signatures_with_trust(xml.as_bytes(), &validator)
+            .expect("verify SLH-DSA-SHA2-256f XML")
+            .try_into()
+            .expect("one signature");
+        assert!(report.integrity_matches(), "{report:?}");
+        assert_eq!(
+            report.signer_trust,
+            SignerTrust::PathValidated,
+            "{report:?}"
+        );
+        assert_eq!(
+            report.embedded_certificates[0]
+                .identity
+                .signature_algorithm
+                .as_deref(),
+            Some("SLH-DSA-SHA2-256f")
+        );
+
+        // RFC 9814 policy: SHA3-384 (< 512-bit) must be rejected for 256f before signature check
+        let stamped = b"Sorane 256f weak digest policy check";
+        let tst_info = der_seq(&[
+            der_int(&[1]),
+            der_oid(OID_POLICY_TEST),
+            der_seq(&[
+                der_alg_no_params(OID_SHA3_384),
+                der_octet(&compute_test_digest(OID_SHA3_384, stamped)),
+            ]),
+            der_int(&[0x22]),
+            der_tlv(0x18, b"20260501120000Z"),
+        ]);
+        let weak_token = build_generic_pqc_cms(
+            &GenericCmsSpec {
+                sig_alg_oid: OID_SLH_DSA_SHA2_256F,
+                content_type_oid: OID_TST_INFO,
+                encap_content: Some(&tst_info),
+                signed_bytes: &tst_info,
+                digest_oid: OID_SHA3_384,
+                signer_cert_der: &signer_der,
+                signer_serial: &[0x02],
+                issuer_cn: "Sorane SLH-DSA-256f XML Root CA",
+            },
+            |_| vec![0u8; 49_856],
+        );
+        let weak = verify_timestamp_token(&weak_token, stamped, None);
+        assert!(
+            matches!(weak.check, SignatureCheck::Unsupported(_)),
+            "expected Unsupported for SHA3-384 with SLH-DSA-SHA2-256f, got {weak:?}"
         );
     }
 }

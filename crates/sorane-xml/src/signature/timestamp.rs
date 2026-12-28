@@ -18,7 +18,7 @@ use x509_cert::{
 use super::{
     SignatureCheck,
     certificate::EmbeddedCertificate,
-    cms::{self, digest, null_or_absent, oid, unavailable, unsupported},
+    cms::{self, digest, oid, unavailable, unsupported, valid_digest_params},
     pki::{CertificatePathReport, CertificateValidator, RevocationStatus, TimestampValidator},
 };
 
@@ -150,7 +150,7 @@ fn check_token(
     {
         return Err(unsupported("RFC 3161 version or critical extension"));
     }
-    if !null_or_absent(&info.imprint.algorithm) {
+    if !valid_digest_params(&info.imprint.algorithm) {
         return Err(malformed());
     }
     if digest(info.imprint.algorithm.oid, stamped)? != info.imprint.hash.as_bytes() {

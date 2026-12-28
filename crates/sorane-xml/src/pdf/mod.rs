@@ -5,7 +5,9 @@
 
 mod ccitt;
 mod cff;
+mod cmap;
 mod render;
+mod text;
 
 use std::fmt::Write as _;
 
@@ -25,7 +27,7 @@ const MAX_PDF_INSPECT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_PDF_STREAM_BYTES: usize = 24 * 1024 * 1024;
 const MAX_EMBEDDED_FILES: usize = 32;
 const MAX_TEXT_PAGES: usize = 64;
-const MAX_TOTAL_TEXT_CHARS: usize = 32_768;
+const MAX_TOTAL_TEXT_CHARS: usize = 262_144;
 const PT_TO_MM: f64 = 25.4 / 72.0;
 
 /// Embedded file attachment extracted from a PDF (`/Names /EmbeddedFiles` or `/Filespec`).
@@ -168,7 +170,7 @@ fn inspect_loaded_pdf(doc: &Document) -> PdfInspection {
     let mut page_texts = Vec::with_capacity(page_count.min(MAX_TEXT_PAGES));
     let mut total_chars = 0usize;
 
-    for (&page_num, &page_id) in &pages {
+    for &page_id in pages.values() {
         if page_sizes_mm.len() < 256
             && let Some((x0, y0, x1, y1)) = render::page_media_box(doc, page_id)
         {
@@ -177,11 +179,9 @@ fn inspect_loaded_pdf(doc: &Document) -> PdfInspection {
             page_sizes_mm.push((w_mm, h_mm));
         }
         if page_texts.len() < MAX_TEXT_PAGES && total_chars < MAX_TOTAL_TEXT_CHARS {
-            let text = doc
-                .extract_text_with_limit(&[page_num], 4 * 1024 * 1024)
-                .unwrap_or_default();
-            let cleaned = normalize_extracted_text(&text);
             let remaining = MAX_TOTAL_TEXT_CHARS.saturating_sub(total_chars);
+            let text = text::extract_page_text(doc, page_id, remaining);
+            let cleaned = normalize_extracted_text(&text);
             let bounded = truncate_chars(&cleaned, remaining);
             total_chars += bounded.chars().count();
             page_texts.push(bounded);
@@ -513,7 +513,7 @@ body{{margin:0;padding:18px;background:#e2e8f0;color:#0f172a;font-family:"Bunsen
         .collect();
     if !non_empty_texts.is_empty() {
         html.push_str(r#"<section class="pdf-meta"><h2>抽出テキスト（検索・コピー用）</h2>"#);
-        for (pnum, text) in non_empty_texts.into_iter().take(16) {
+        for (pnum, text) in non_empty_texts {
             let _ = writeln!(
                 html,
                 r#"<details><summary>ページ {pnum}（{} 文字）</summary><pre>{}</pre></details>"#,

@@ -447,16 +447,25 @@ function buildSinglePdfPageHtml(svg, pageNumber, totalPages, info) {
   const version = info?.version || "1.7";
   const size = info?.page_sizes_mm?.[pageNumber - 1];
   const dimText = size ? `${size[0].toFixed(0)}×${size[1].toFixed(0)} mm` : "";
+  const rawPageText = typeof info?.page_texts?.[pageNumber - 1] === "string"
+    ? info.page_texts[pageNumber - 1].trim()
+    : "";
+  const pageTextSection = rawPageText
+    ? `\n<section class="pdf-meta"><h2>抽出テキスト（検索・コピー用）</h2><details open><summary>ページ ${pageNumber}（${[...rawPageText].length} 文字）</summary><pre>${escapePdfHtml(rawPageText)}</pre></details></section>`
+    : "";
   return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>${escapePdfHtml(title)}</title><style>
 body{margin:0;padding:18px;background:#e2e8f0;color:#0f172a;font-family:"Bunsen Mincho","Hiragino Sans","Yu Gothic",sans-serif;}
 .pdf-toolbar{max-width:900px;margin:0 auto 14px;padding:10px 14px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;}
 .pdf-page-sheet{max-width:900px;margin:0 auto 18px;background:#fff;border:1px solid #cbd5e1;border-radius:6px;box-shadow:0 2px 8px rgba(15,23,42,.08);overflow:hidden;}
 .pdf-page-cap{padding:6px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:12px;color:#475569;display:flex;justify-content:space-between;}
 .pdf-page-svg svg{display:block;width:100%;height:auto;}
-@media print{body{background:#fff;padding:0;}.pdf-toolbar,.pdf-page-cap{display:none;}.pdf-page-sheet{box-shadow:none;border:none;margin:0;page-break-after:always;}}
+.pdf-meta{max-width:900px;margin:0 auto 18px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:14px 16px;font-size:13px;}
+.pdf-meta h2{margin:0 0 8px;font-size:15px;}
+.pdf-meta pre{white-space:pre-wrap;word-break:break-word;background:#f8fafc;padding:10px;border-radius:6px;border:1px solid #e2e8f0;max-height:240px;overflow:auto;font-size:12px;}
+@media print{body{background:#fff;padding:0;}.pdf-toolbar,.pdf-page-cap,.pdf-meta{display:none;}.pdf-page-sheet{box-shadow:none;border:none;margin:0;page-break-after:always;}}
 </style></head><body>
 <div class="pdf-toolbar"><strong>${escapePdfHtml(title)}</strong><span>PDF ${escapePdfHtml(version)} · 全 ${totalPages} ページ（純 Rust ベクター/SVG 描画 · ページ ${pageNumber} / ${totalPages} 表示）</span></div>
-<section class="pdf-page-sheet"><div class="pdf-page-cap"><span>ページ ${pageNumber} / ${totalPages}</span><span>${escapePdfHtml(dimText)}</span></div><div class="pdf-page-svg">${svg}</div></section>
+<section class="pdf-page-sheet"><div class="pdf-page-cap"><span>ページ ${pageNumber} / ${totalPages}</span><span>${escapePdfHtml(dimText)}</span></div><div class="pdf-page-svg">${svg}</div></section>${pageTextSection}
 </body></html>`;
 }
 

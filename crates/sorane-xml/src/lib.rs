@@ -211,7 +211,7 @@ pub use package::{RenderedFormDocument, render_xml_with_xsl, render_xml_with_xsl
 pub use package::{
     RenderedPackage, render_official_package, render_official_package_with_registry,
 };
-pub use registry::{FormatRegistry, XmlFormatHandler};
+pub use registry::{FenceLanguageInfo, FormatRegistry, XmlFormatHandler};
 pub use render::DEFAULT_PRINT_CSS;
 #[cfg(feature = "xslt")]
 pub use sandbox::{

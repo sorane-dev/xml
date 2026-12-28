@@ -219,7 +219,7 @@ fn edinet_xbrl_extracts_dei_facts_units_and_contexts() {
     assert!(printable.contains("@page { size: A4; margin: 18mm; }"));
 }
 
-#[cfg(feature = "sorane-mark")]
+#[cfg(all(feature = "sorane-mark", feature = "jp-gov"))]
 #[test]
 fn sorane_mark_adapter_renders_moj_map_and_edinet_xbrl_fences() {
     use sorane_mark::{RenderExtensions, RenderOptions, render_with_extensions};

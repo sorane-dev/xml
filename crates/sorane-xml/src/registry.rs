@@ -71,6 +71,31 @@ pub trait XmlFormatHandler: Send + Sync {
     fn inspect_parsed(&self, parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError>;
 }
 
+/// Metadata describing a Markdown code-fence language registered in [`FormatRegistry`].
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[non_exhaustive]
+pub struct FenceLanguageInfo {
+    /// Canonical lowercase Markdown code-fence language identifier (e.g. `"etax"`, `"gov-xml"`).
+    pub language: String,
+    /// Stable identifier of the handler owning this fence language (or `"gov-xml"` for auto-detect).
+    pub handler_id: String,
+    /// Human-readable description of the XML format.
+    pub label: String,
+    /// Associated [`DocKind`] classification (`None` for the auto-detect `"gov-xml"` fence).
+    pub doc_kind: Option<DocKind>,
+}
+
+impl FenceLanguageInfo {
+    fn auto_detect() -> Self {
+        Self {
+            language: "gov-xml".to_owned(),
+            handler_id: "gov-xml".to_owned(),
+            label: "公文書・標準 XML（自動判定）".to_owned(),
+            doc_kind: None,
+        }
+    }
+}
+
 struct RegisteredHandler {
     order: usize,
     handler: Box<dyn XmlFormatHandler>,
@@ -767,6 +792,51 @@ impl FormatRegistry {
             }
         }
         langs.into_iter().collect()
+    }
+
+    /// Return sorted, deduplicated metadata for `"gov-xml"` and every fence language claimed by
+    /// registered handlers. When multiple handlers share a fence language, the highest-priority
+    /// handler in dispatch order supplies its metadata.
+    pub fn fence_language_infos(&self) -> Vec<FenceLanguageInfo> {
+        let mut infos = std::collections::BTreeMap::new();
+        infos.insert("gov-xml".to_owned(), FenceLanguageInfo::auto_detect());
+        for entry in &self.handlers {
+            for &raw_lang in entry.handler.fence_languages() {
+                let language = raw_lang.trim().to_ascii_lowercase();
+                if language.is_empty() {
+                    continue;
+                }
+                infos
+                    .entry(language.clone())
+                    .or_insert_with(|| FenceLanguageInfo {
+                        language,
+                        handler_id: entry.handler.id().to_owned(),
+                        label: entry.handler.label().to_owned(),
+                        doc_kind: Some(entry.handler.doc_kind()),
+                    });
+            }
+        }
+        infos.into_values().collect()
+    }
+
+    /// Look up canonical [`FenceLanguageInfo`] for a fence language identifier (case-insensitive).
+    pub fn fence_language_info(&self, lang: &str) -> Option<FenceLanguageInfo> {
+        let lower = lang.trim().to_ascii_lowercase();
+        if lower.is_empty() {
+            return None;
+        }
+        if lower == "gov-xml" {
+            return Some(FenceLanguageInfo::auto_detect());
+        }
+        self.handlers
+            .iter()
+            .find(|entry| entry.handler.matches_fence_language(&lower))
+            .map(|entry| FenceLanguageInfo {
+                language: lower,
+                handler_id: entry.handler.id().to_owned(),
+                label: entry.handler.label().to_owned(),
+                doc_kind: Some(entry.handler.doc_kind()),
+            })
     }
 
     /// Detect the [`DocKind`] from raw XML or ZIP bytes using priority-ordered handlers.

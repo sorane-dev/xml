@@ -663,3 +663,63 @@ fn supported_fence_languages_matches_builtin_registry() {
         .collect();
     assert_eq!(seen, expected);
 }
+
+#[test]
+fn fence_language_infos_cover_builtin_registry_and_lookup() {
+    use sorane_xml::{DocKind, FenceLanguageInfo, FormatRegistry, SUPPORTED_FENCE_LANGUAGES};
+
+    let registry = FormatRegistry::builtin();
+    let infos: Vec<FenceLanguageInfo> = registry.fence_language_infos();
+    let info_langs: Vec<&str> = infos.iter().map(|i| i.language.as_str()).collect();
+    let all_langs = registry.all_fence_languages();
+    let expected_langs: Vec<&str> = all_langs.iter().map(String::as_str).collect();
+    assert_eq!(info_langs, expected_langs);
+    assert_eq!(infos.len(), SUPPORTED_FENCE_LANGUAGES.len());
+
+    let auto = registry
+        .fence_language_info("gov-xml")
+        .expect("gov-xml info");
+    assert_eq!(auto.handler_id, "gov-xml");
+    assert_eq!(auto.doc_kind, None);
+    assert!(!auto.label.is_empty());
+
+    let etax = registry
+        .fence_language_info("ETAX")
+        .expect("case-insensitive etax info");
+    assert_eq!(etax.language, "etax");
+    assert_eq!(etax.handler_id, "etax");
+    assert_eq!(etax.doc_kind, Some(DocKind::Etax));
+    assert!(!etax.label.is_empty());
+
+    // Shared alias resolves to the highest-priority handler deterministically.
+    let myna = registry
+        .fence_language_info("myna-xml")
+        .expect("myna-xml info");
+    assert_eq!(myna.language, "myna-xml");
+    assert!(matches!(
+        myna.doc_kind,
+        Some(DocKind::MynaHealthCheck | DocKind::MynaMedicalExpense)
+    ));
+
+    assert!(registry.fence_language_info("").is_none());
+    assert!(registry.fence_language_info("not-a-xml-fence").is_none());
+
+    // Custom declarative views surface their own fence metadata.
+    let view_json = r#"{
+      "version": 2,
+      "id": "custom-fence-meta",
+      "title": "Custom Fence Meta",
+      "root": { "name": "CustomMeta" },
+      "fence_languages": ["custom-meta-xml"],
+      "entries": [{ "kind": "field", "path": ["Value"], "label": "値" }]
+    }"#;
+    let custom_reg = FormatRegistry::builtin()
+        .with_view_json(view_json.as_bytes())
+        .expect("register custom view");
+    let custom = custom_reg
+        .fence_language_info("custom-meta-xml")
+        .expect("custom fence info");
+    assert_eq!(custom.handler_id, "custom-fence-meta");
+    assert_eq!(custom.label, "Custom Fence Meta");
+    assert_eq!(custom.doc_kind, Some(DocKind::CustomXmlView));
+}

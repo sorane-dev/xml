@@ -99,8 +99,10 @@ try {
   });
   assert.equal(dadsTheme.key900, "#0017c1", `expected DADS --color-key-900 token, got ${dadsTheme.key900}`);
   assert.equal(dadsTheme.openBg, "rgb(0, 23, 193)", `expected DADS primary solid-fill open button, got ${dadsTheme.openBg}`);
+  await expect(page.locator("#pdf-open")).toHaveCount(0);
+  await expect(page.locator("#save-pdf")).toHaveCount(0);
   await expect(page.locator("#print-document")).toBeHidden();
-  await expect(page.locator("#save-pdf")).toBeHidden();
+  await expect(page.locator("#download-original-pdf")).toBeHidden();
   const detailsBtn = page.locator("#toggle-details");
   const detailsLabel = page.locator("#toggle-details-label");
   const detailsIcon = page.locator("#toggle-details-icon");
@@ -130,7 +132,7 @@ try {
   await done();
   await assertDetailsState("warn", "問題点の表示", "rgb(255, 212, 61)");
   await expect(page.locator("#print-document")).toBeVisible();
-  await expect(page.locator("#save-pdf")).toBeHidden();
+  await expect(page.locator("#download-original-pdf")).toBeHidden();
   const detailsBtnBox = await detailsBtn.boundingBox();
   const printBtnBox = await page.locator("#print-document").boundingBox();
   assert.ok(printBtnBox.x + printBtnBox.width <= detailsBtnBox.x, "expected print button to the left of 詳細");
@@ -249,31 +251,32 @@ try {
   await expect(report).toContainText("現在のPDF改訂");
   await expect(report).toContainText("パス検証済み");
   await assertDetailsState("ok", "詳細");
-  await expect(page.locator("#pdf-open")).toHaveAttribute("href", /^blob:/);
-  await expect(page.locator("#pdf-open")).toHaveAttribute("target", "_blank");
-  await expect(page.locator("#pdf-open")).toHaveAttribute("rel", /\bnoopener\b/);
+  await expect(page.locator("#pdf-open")).toHaveCount(0);
+  await expect(page.locator("#save-pdf")).toHaveCount(0);
   await expect(page.locator("#print-document")).toBeVisible();
-  await expect(page.locator("#save-pdf")).toBeVisible();
-  await expect(page.locator("#save-pdf")).toHaveAttribute("download", "signed.pdf");
   const pdfDetailsBox = await detailsBtn.boundingBox();
-  const savePdfBox = await page.locator("#save-pdf").boundingBox();
-  assert.ok(savePdfBox.x + savePdfBox.width <= pdfDetailsBox.x, "expected PDF save button to the left of 詳細");
+  const pdfPrintBox = await page.locator("#print-document").boundingBox();
+  assert.ok(pdfPrintBox.x + pdfPrintBox.width <= pdfDetailsBox.x, "expected print button to the left of 詳細");
   assert.ok(
     Math.abs((pdfDetailsBox.x + pdfDetailsBox.width) - initialRightEdge) <= 1,
     `expected 詳細 right edge not to shift on PDF: initial=${initialRightEdge} after=${pdfDetailsBox.x + pdfDetailsBox.width}`,
   );
-  const pdfDownloadPromise = page.waitForEvent("download");
-  await page.locator("#save-pdf").click();
-  const pdfDownload = await pdfDownloadPromise;
-  assert.equal(pdfDownload.suggestedFilename(), "signed.pdf");
-  assert.deepEqual(await readFile(await pdfDownload.path()), pdf);
   await expect(page.locator("#preview-frame")).toBeVisible();
   await page.waitForFunction(() => {
     const doc = globalThis.document.getElementById("preview-frame")?.contentDocument;
     return Boolean(doc?.querySelector("svg"));
   });
+  await page.locator("#cdr-ai-tools > summary").click();
+  await expect(page.locator("#download-original-pdf")).toBeVisible();
+  await expect(page.locator("#download-original-pdf")).toHaveAttribute("download", "signed.pdf");
+  const pdfDownloadPromise = page.waitForEvent("download");
+  await page.locator("#download-original-pdf").click();
+  const pdfDownload = await pdfDownloadPromise;
+  assert.equal(pdfDownload.suggestedFilename(), "signed.pdf");
+  assert.deepEqual(await readFile(await pdfDownload.path()), pdf);
+  await page.locator("#cdr-ai-tools > summary").click();
   await page.setViewportSize({ width: 320, height: 568 });
-  for (const selector of ["#pdf-open", "#save-pdf", "#toggle-details"]) {
+  for (const selector of ["#print-document", "#toggle-details"]) {
     await expect(page.locator(selector)).toBeInViewport({ ratio: 0.99 });
   }
   await page.setViewportSize(viewport);
@@ -310,6 +313,26 @@ try {
   await expect(document.locator("pre")).toContainText("Attachment");
   await page.locator("#preview-select").selectOption({ label: "application.xml" });
   await expect(document).toContainText("Example");
+
+  // ZIP-attached PDF renders inline via Pure-Rust SVG without browser PDF plugin or toolbar PDF buttons.
+  await input.setInputFiles({
+    name: "with-pdf.zip", mimeType: "application/zip",
+    buffer: storedZip([
+      ["notice.xml", Buffer.from("<Notice>ZipWithPdf</Notice>")],
+      ["attachments/signed.pdf", pdf],
+    ]),
+  });
+  await done();
+  await expect(document).toContainText("ZipWithPdf");
+  await page.locator("#preview-select").selectOption({ label: "attachments/signed.pdf" });
+  await expect(page.locator("#pdf-frame")).toBeHidden();
+  await expect(page.locator("#preview-frame")).toBeVisible();
+  await expect(page.locator("#print-document")).toBeVisible();
+  await page.waitForFunction(() => {
+    const doc = globalThis.document.getElementById("preview-frame")?.contentDocument;
+    return Boolean(doc?.querySelector("svg"));
+  });
+  await expect(page.locator("#download-original-pdf")).toHaveAttribute("download", "signed.pdf");
 
   await input.setInputFiles({
     name: "issued.zip", mimeType: "application/zip",

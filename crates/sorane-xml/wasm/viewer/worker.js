@@ -210,6 +210,15 @@ self.onmessage = async ({ data }) => {
       }
       return;
     }
+    if (mode === "preview_pdf") {
+      try {
+        const pdfPreview = preview(bytes, "pdf");
+        self.postMessage({ mode, preview: pdfPreview });
+      } catch (error) {
+        self.postMessage({ mode, previewError: errorText(error) });
+      }
+      return;
+    }
     if (mode === "render_pdf_page") {
       try {
         if (typeof wasm_bindgen.render_pdf_page_svg !== "function") {

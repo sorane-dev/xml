@@ -100,10 +100,8 @@ let pdfPageWorker;
 let pdfPageWorkerUrl;
 let pdfPageTimeoutId;
 let pdfPageGeneration = 0;
-let pdfPageCache = new Map();
-let pdfTotalPages = 0;
-let pdfCurrentPage = 1;
-let pdfInfoSnapshot = null;
+let mainPdfState = null;
+let attachmentPdfState = null;
 let documents = [];
 let attachments = [];
 let hasPreview = false;
@@ -111,6 +109,7 @@ let lastResult;
 let lastSecurityAudit;
 let lastDisarm;
 let pdfUrl;
+let pdfLinkSourceKey = "";
 let reportUrl;
 let disarmUrl;
 let disarmJsonUrl;
@@ -390,12 +389,41 @@ function stopPdfPageWorker() {
   pdfPageWorkerUrl = undefined;
 }
 
+function currentPdfPagerState() {
+  const selectVal = $("preview-select")?.value || "";
+  if (selectVal.startsWith("att:")) {
+    return attachmentPdfState?.selectVal === selectVal ? attachmentPdfState : null;
+  }
+  const selected = documents[Number(selectVal)];
+  if (currentKind === "pdf" && selected?.path === "pdf-pages.svg") {
+    return mainPdfState;
+  }
+  return null;
+}
+
+function populatePdfPageSelect(state) {
+  const pageSelect = $("pdf-page-select");
+  if (!pageSelect) return;
+  if (!state || state.totalPages <= 1) {
+    pageSelect.replaceChildren();
+    return;
+  }
+  const pageOpts = [];
+  for (let p = 1; p <= state.totalPages; p++) {
+    const opt = element("option", `ページ ${p}`);
+    opt.value = String(p);
+    pageOpts.push(opt);
+  }
+  pageSelect.replaceChildren(...pageOpts);
+}
+
+let pdfPagerBoundState = null;
+
 function resetPdfPagination() {
   stopPdfPageWorker();
-  pdfPageCache.clear();
-  pdfTotalPages = 0;
-  pdfCurrentPage = 1;
-  pdfInfoSnapshot = null;
+  mainPdfState = null;
+  attachmentPdfState = null;
+  pdfPagerBoundState = null;
   const pager = $("pdf-pager");
   if (pager) pager.hidden = true;
   const select = $("pdf-page-select");
@@ -440,23 +468,29 @@ function updatePdfPagerControls(loading = false) {
   const totalEl = $("pdf-page-total");
   const statusEl = $("pdf-page-status");
   if (!pager || !select) return;
-  const selected = documents[Number($("preview-select")?.value)];
-  const show = currentKind === "pdf" && pdfTotalPages > 1 && selected?.path === "pdf-pages.svg";
+  const state = currentPdfPagerState();
+  const show = Boolean(state && state.totalPages > 1);
   pager.hidden = !show;
   if (!show) return;
-  select.value = String(pdfCurrentPage);
+  if (pdfPagerBoundState !== state) {
+    populatePdfPageSelect(state);
+    pdfPagerBoundState = state;
+  }
+  select.value = String(state.currentPage);
   select.disabled = loading;
-  if (prevBtn) prevBtn.disabled = loading || pdfCurrentPage <= 1;
-  if (nextBtn) nextBtn.disabled = loading || pdfCurrentPage >= pdfTotalPages;
-  if (totalEl) totalEl.textContent = `/ 全 ${fmt.format(pdfTotalPages)} ページ`;
-  if (statusEl) statusEl.textContent = loading ? `ページ ${pdfCurrentPage} を描画中…` : "";
+  if (prevBtn) prevBtn.disabled = loading || state.currentPage <= 1;
+  if (nextBtn) nextBtn.disabled = loading || state.currentPage >= state.totalPages;
+  if (totalEl) totalEl.textContent = `/ 全 ${fmt.format(state.totalPages)} ページ`;
+  if (statusEl) statusEl.textContent = loading ? `ページ ${state.currentPage} を描画中…` : "";
 }
 
-async function renderPdfPageViaWorker(pageNumber) {
-  if (!currentFile) throw new Error("PDF が開かれていません。");
+async function renderPdfPageViaWorker(pageNumber, sourceBytes = null) {
+  if (!sourceBytes && !currentFile) throw new Error("PDF が開かれていません。");
   const revision = ++pdfPageGeneration;
   clearTimeout(pdfPageTimeoutId);
-  const bytes = new Uint8Array(await currentFile.arrayBuffer());
+  const bytes = sourceBytes
+    ? new Uint8Array(sourceBytes)
+    : new Uint8Array(await currentFile.arrayBuffer());
   if (pdfPageGeneration !== revision) return null;
   if (!pdfPageWorker) {
     const spawned = createEngineWorker();
@@ -488,23 +522,63 @@ async function renderPdfPageViaWorker(pageNumber) {
   });
 }
 
+async function previewPdfBytesViaWorker(sourceBytes) {
+  const revision = ++pdfPageGeneration;
+  clearTimeout(pdfPageTimeoutId);
+  const bytes = new Uint8Array(sourceBytes);
+  if (!pdfPageWorker) {
+    const spawned = createEngineWorker();
+    pdfPageWorker = spawned.worker;
+    pdfPageWorkerUrl = spawned.url;
+  }
+  return new Promise((resolve, reject) => {
+    pdfPageTimeoutId = setTimeout(() => {
+      if (pdfPageGeneration !== revision) return;
+      stopPdfPageWorker();
+      reject(new Error("PDF プレビューの生成が制限時間を超えました。"));
+    }, WORKER_TIMEOUT_MS);
+    pdfPageWorker.onmessage = ({ data }) => {
+      if (pdfPageGeneration !== revision) return;
+      clearTimeout(pdfPageTimeoutId);
+      pdfPageTimeoutId = undefined;
+      if (data.fatalError || data.previewError) {
+        reject(new Error(data.previewError || data.fatalError));
+        return;
+      }
+      resolve(data.preview);
+    };
+    pdfPageWorker.onerror = (error) => {
+      if (pdfPageGeneration !== revision) return;
+      stopPdfPageWorker();
+      reject(new Error(error.message || "PDF プレビューの生成に失敗しました。"));
+    };
+    pdfPageWorker.postMessage({ mode: "preview_pdf", bytes }, [bytes.buffer]);
+  });
+}
+
 async function navigateToPdfPage(targetPage) {
-  const pageNum = Math.max(1, Math.min(pdfTotalPages, Number(targetPage) || 1));
-  if (!documents.length || documents[0]?.path !== "pdf-pages.svg") return;
-  pdfCurrentPage = pageNum;
-  if (pdfPageCache.has(pageNum)) {
-    documents[0].html = pdfPageCache.get(pageNum);
+  const state = currentPdfPagerState();
+  if (!state) return;
+  const pageNum = Math.max(1, Math.min(state.totalPages, Number(targetPage) || 1));
+  state.currentPage = pageNum;
+  if (state.cache.has(pageNum)) {
+    const html = state.cache.get(pageNum);
+    if (state.isMain && documents[0]?.path === "pdf-pages.svg") {
+      documents[0].html = html;
+    }
     updatePdfPagerControls(false);
     await showSelectedPreview();
     return;
   }
   updatePdfPagerControls(true);
   try {
-    const svg = await renderPdfPageViaWorker(pageNum);
-    if (svg == null || pdfCurrentPage !== pageNum) return;
-    const html = buildSinglePdfPageHtml(svg, pageNum, pdfTotalPages, pdfInfoSnapshot);
-    pdfPageCache.set(pageNum, html);
-    documents[0].html = html;
+    const svg = await renderPdfPageViaWorker(pageNum, state.bytes);
+    if (svg == null || currentPdfPagerState() !== state || state.currentPage !== pageNum) return;
+    const html = buildSinglePdfPageHtml(svg, pageNum, state.totalPages, state.info);
+    state.cache.set(pageNum, html);
+    if (state.isMain && documents[0]?.path === "pdf-pages.svg") {
+      documents[0].html = html;
+    }
     updatePdfPagerControls(false);
     await showSelectedPreview();
   } catch (error) {
@@ -516,41 +590,71 @@ async function navigateToPdfPage(targetPage) {
   }
 }
 
-function clearPdfDisplay() {
-  resetPdfPagination();
+function clearOriginalPdfLink() {
   if (pdfUrl) URL.revokeObjectURL(pdfUrl);
   pdfUrl = undefined;
-  $("pdf-open").removeAttribute("href");
-  $("save-pdf").removeAttribute("href");
-  $("save-pdf").removeAttribute("download");
+  pdfLinkSourceKey = "";
+  const saveLink = $("download-original-pdf");
+  if (saveLink) {
+    saveLink.removeAttribute("href");
+    saveLink.removeAttribute("download");
+    saveLink.hidden = true;
+  }
+}
+
+function clearPdfDisplay() {
+  resetPdfPagination();
+  clearOriginalPdfLink();
   $("pdf-frame").removeAttribute("src");
-  $("pdf-open").hidden = true;
-  $("save-pdf").hidden = true;
   $("pdf-frame").hidden = true;
 }
 
-function setOriginalPdfLinks(blob, fileName) {
-  if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+function setOriginalPdfLink(blob, fileName, sourceKey = "main") {
+  clearOriginalPdfLink();
   pdfUrl = URL.createObjectURL(blob);
-  $("pdf-open").href = pdfUrl;
-  $("pdf-open").hidden = false;
-  $("save-pdf").href = pdfUrl;
-  $("save-pdf").download = fileName;
-  $("save-pdf").hidden = false;
+  pdfLinkSourceKey = sourceKey;
+  const saveLink = $("download-original-pdf");
+  if (saveLink) {
+    saveLink.href = pdfUrl;
+    saveLink.download = fileName;
+    saveLink.hidden = false;
+  }
 }
 
-function showPdfBlob(blob, fileName) {
-  clearPdfDisplay();
+function showPdfBlob(blob, fileName, sourceKey = "main") {
+  stopPdfPageWorker();
+  attachmentPdfState = null;
+  if (sourceKey === "main") mainPdfState = null;
+  updatePdfPagerControls(false);
   $("preview-frame").hidden = true;
   $("preview-frame").removeAttribute("srcdoc");
   $("print-document").hidden = true;
   $("preview-message").replaceChildren();
-  setOriginalPdfLinks(blob, fileName);
+  setOriginalPdfLink(blob, fileName, sourceKey);
   if (!isStrictCspMode && navigator.pdfViewerEnabled) {
     $("pdf-frame").src = `${pdfUrl}#pagemode=none&view=FitH`;
     $("pdf-frame").hidden = false;
   } else {
-    $("preview-message").textContent = "「PDFを開く」を選ぶと、ブラウザの設定により別タブで表示されるか、ダウンロードされます。原本を保存するには「PDFを保存」を選んでください。";
+    $("pdf-frame").removeAttribute("src");
+    $("pdf-frame").hidden = true;
+    const note = document.createElement("p");
+    note.textContent = "このPDFはビューア内で直接表示できませんでした。別タブで開くか、原本を保存してご確認ください。";
+    const actions = document.createElement("div");
+    actions.className = "stage-message-actions";
+    const openLink = document.createElement("a");
+    openLink.className = "button";
+    openLink.href = pdfUrl;
+    openLink.target = "_blank";
+    openLink.rel = "noopener noreferrer";
+    openLink.title = "ブラウザの設定により、別タブで表示するかダウンロードします";
+    openLink.textContent = "別タブで開く";
+    const saveLink = document.createElement("a");
+    saveLink.className = "button";
+    saveLink.href = pdfUrl;
+    saveLink.download = fileName;
+    saveLink.textContent = "原本PDFを保存";
+    actions.append(openLink, saveLink);
+    $("preview-message").replaceChildren(note, actions);
   }
 }
 
@@ -597,19 +701,60 @@ async function extractZipEntry(entryPath, source = "zip") {
   });
 }
 
-async function showAttachmentPreview(attachment) {
+async function showAttachmentPreview(attachment, selectVal, renderToken) {
   if (!attachment) return;
-  if (currentKind !== "pdf") clearPdfDisplay();
+  if (attachment.kind === "pdf" && attachmentPdfState?.selectVal === selectVal) {
+    const cachedHtml = attachmentPdfState.cache.get(attachmentPdfState.currentPage);
+    if (cachedHtml) {
+      $("pdf-frame").hidden = true;
+      $("preview-message").replaceChildren();
+      updatePdfPagerControls(false);
+      await renderPreparedPreview({ html: cachedHtml, structured: false }, renderToken);
+      return;
+    }
+  }
+  attachmentPdfState = null;
+  updatePdfPagerControls(false);
+  if (currentKind !== "pdf") {
+    clearOriginalPdfLink();
+  }
+  $("pdf-frame").removeAttribute("src");
   $("pdf-frame").hidden = true;
   $("preview-frame").hidden = true;
   $("print-document").hidden = true;
   $("preview-message").textContent = `「${attachment.path}」を読み込んでいます…`;
   try {
     const bytes = await extractZipEntry(attachment.path, attachment.source || "zip");
-    if (!bytes) return;
+    if (!bytes || renderToken !== previewRenderSeq) return;
     const baseName = attachment.path.split("/").pop() || attachment.path;
     if (attachment.kind === "pdf") {
-      showPdfBlob(new Blob([bytes], { type: "application/pdf" }), baseName);
+      const blob = new Blob([bytes], { type: "application/pdf" });
+      setOriginalPdfLink(blob, baseName, selectVal);
+      try {
+        const pdfPreview = await previewPdfBytesViaWorker(bytes);
+        if (renderToken !== previewRenderSeq) return;
+        const firstDoc = pdfPreview?.documents?.[0];
+        if (firstDoc?.html) {
+          const info = pdfPreview.pdf_info ?? null;
+          const totalPages = Number(info?.page_count) || 1;
+          attachmentPdfState = {
+            selectVal,
+            bytes,
+            info,
+            totalPages,
+            currentPage: 1,
+            cache: new Map([[1, firstDoc.html]]),
+            isMain: false,
+          };
+          $("preview-message").replaceChildren();
+          updatePdfPagerControls(false);
+          await renderPreparedPreview({ html: firstDoc.html, structured: false }, renderToken);
+          return;
+        }
+      } catch {
+        if (renderToken !== previewRenderSeq) return;
+      }
+      showPdfBlob(blob, baseName, selectVal);
       return;
     }
     $("preview-message").replaceChildren();
@@ -628,6 +773,7 @@ async function showAttachmentPreview(attachment) {
     }
     renderDocumentPreview({ html, structured: false });
   } catch (error) {
+    if (renderToken !== previewRenderSeq) return;
     $("preview-message").textContent = `添付ファイルを表示できませんでした。 ${error instanceof Error ? error.message : String(error)}`;
   }
 }
@@ -677,30 +823,7 @@ function applyCurrentPrintFit(frame) {
   });
 }
 
-async function showSelectedPreview() {
-  closeExternalLink();
-  const renderToken = ++previewRenderSeq;
-  const selectVal = $("preview-select").value;
-  updateMarkdownDownload();
-  if (selectVal.startsWith("att:")) {
-    plateauSceneSeq++;
-    plateauSourceBytes = null;
-    plateau3dController.clear();
-    showAttachmentPreview(attachments[Number(selectVal.slice(4))]);
-    return;
-  }
-  stopExtractWorker();
-  if (currentKind === "pdf") {
-    $("pdf-frame").hidden = true;
-  } else {
-    clearPdfDisplay();
-  }
-  $("preview-message").replaceChildren();
-  const selected = documents[Number(selectVal)];
-  updatePdfPagerControls(false);
-  if (!selected?.html) return;
-  void loadPlateau3dForSelected(selected);
-
+async function renderPreparedPreview(selected, renderToken) {
   const overrideXsltFonts = $("override-xslt-fonts")?.checked ?? false;
   const unifyBunsen = ($("unify-bunsen-font")?.checked ?? false)
     || fontProvider.mode() !== "system-local";
@@ -723,6 +846,35 @@ async function showSelectedPreview() {
   }
 
   renderDocumentPreview(preparedSelected, overrideXsltFonts, unifiedFontCss);
+}
+
+async function showSelectedPreview() {
+  closeExternalLink();
+  const renderToken = ++previewRenderSeq;
+  const selectVal = $("preview-select").value;
+  updateMarkdownDownload();
+  if (selectVal.startsWith("att:")) {
+    plateauSceneSeq++;
+    plateauSourceBytes = null;
+    plateau3dController.clear();
+    void showAttachmentPreview(attachments[Number(selectVal.slice(4))], selectVal, renderToken);
+    return;
+  }
+  stopExtractWorker();
+  if (currentKind === "pdf") {
+    $("pdf-frame").hidden = true;
+    if (currentFile && pdfLinkSourceKey !== "main") {
+      setOriginalPdfLink(new Blob([currentFile], { type: "application/pdf" }), currentFile.name, "main");
+    }
+  } else {
+    clearPdfDisplay();
+  }
+  $("preview-message").replaceChildren();
+  const selected = documents[Number(selectVal)];
+  updatePdfPagerControls(false);
+  if (!selected?.html) return;
+  void loadPlateau3dForSelected(selected);
+  await renderPreparedPreview(selected, renderToken);
 }
 
 function renderDocumentPreview(selected, overrideXsltFonts = false, unifiedFontCss = "") {
@@ -766,12 +918,12 @@ function showPreview(result) {
     submitHandoffBtn.disabled = !ingestEndpoint || !currentFile;
   }
   if (diffTools) diffTools.hidden = result.kind !== "xml";
-  if (result.kind === "pdf") {
-    setOriginalPdfLinks(new Blob([currentFile], { type: "application/pdf" }), currentFile.name);
+  if (result.kind === "pdf" && currentFile) {
+    setOriginalPdfLink(new Blob([currentFile], { type: "application/pdf" }), currentFile.name, "main");
   }
   if (result.previewError) {
-    if (result.kind === "pdf") {
-      showPdfBlob(new Blob([currentFile], { type: "application/pdf" }), currentFile.name);
+    if (result.kind === "pdf" && currentFile) {
+      showPdfBlob(new Blob([currentFile], { type: "application/pdf" }), currentFile.name, "main");
       return;
     }
     message.textContent = `文書を表示できませんでした。 ${result.previewError}`;
@@ -780,30 +932,29 @@ function showPreview(result) {
   documents = result.preview?.documents ?? [];
   attachments = result.preview?.attachments ?? [];
   if (!documents.length && !attachments.length) {
-    if (result.kind === "pdf") {
-      showPdfBlob(new Blob([currentFile], { type: "application/pdf" }), currentFile.name);
+    if (result.kind === "pdf" && currentFile) {
+      showPdfBlob(new Blob([currentFile], { type: "application/pdf" }), currentFile.name, "main");
       return;
     }
     message.textContent = "表示できる文書がありません。";
     return;
   }
   if (result.kind === "pdf" && result.preview?.pdf_info) {
-    pdfInfoSnapshot = result.preview.pdf_info;
-    pdfTotalPages = Number(result.preview.pdf_info.page_count) || 1;
-    pdfCurrentPage = 1;
+    const info = result.preview.pdf_info;
+    const totalPages = Number(info.page_count) || 1;
+    const cache = new Map();
     if (documents[0]?.path === "pdf-pages.svg" && documents[0].html) {
-      pdfPageCache.set(1, documents[0].html);
+      cache.set(1, documents[0].html);
     }
-    const pageSelect = $("pdf-page-select");
-    if (pageSelect && pdfTotalPages > 1) {
-      const pageOpts = [];
-      for (let p = 1; p <= pdfTotalPages; p++) {
-        const opt = element("option", `ページ ${p}`);
-        opt.value = String(p);
-        pageOpts.push(opt);
-      }
-      pageSelect.replaceChildren(...pageOpts);
-    }
+    mainPdfState = {
+      selectVal: "0",
+      bytes: null,
+      info,
+      totalPages,
+      currentPage: 1,
+      cache,
+      isMain: true,
+    };
   }
   const options = [
     ...documents.map((doc, index) => {
@@ -1016,7 +1167,7 @@ function clearPreview() {
   }
   const runDisarmBtn = $("run-disarm");
   if (runDisarmBtn) runDisarmBtn.disabled = true;
-  for (const key of ["pdf-open", "pdf-frame", "preview-picker", "preview-frame", "print-document", "save-pdf", "document-information", "cdr-ai-tools", "diff-tools"]) {
+  for (const key of ["pdf-frame", "preview-picker", "preview-frame", "print-document", "download-original-pdf", "document-information", "cdr-ai-tools", "diff-tools"]) {
     const node = $(key);
     if (node) node.hidden = true;
   }
@@ -1494,7 +1645,7 @@ $("cancel").addEventListener("click", () => {
 });
 $("preview-select").addEventListener("change", showSelectedPreview);
 $("override-xslt-fonts").addEventListener("change", () => { if (documents.length) showSelectedPreview(); });
-$("preview-zoom").addEventListener("change", () => { if (documents.length) showSelectedPreview(); });
+$("preview-zoom").addEventListener("change", () => { if (documents.length || attachments.length) showSelectedPreview(); });
 $("print-layout")?.addEventListener("change", () => {
   const frame = $("preview-frame");
   if (frame && !frame.hidden) applyCurrentPrintFit(frame);
@@ -1686,16 +1837,16 @@ $("cdr-disarm-form")?.addEventListener("submit", (event) => {
 });
 
 $("unify-bunsen-font")?.addEventListener("change", () => {
-  if (documents.length) showSelectedPreview();
+  if (documents.length || attachments.length) showSelectedPreview();
 });
 $("redact-pii-preview")?.addEventListener("change", () => {
-  if (documents.length) showSelectedPreview();
+  if (documents.length || attachments.length) showSelectedPreview();
 });
 $("local-font-file")?.addEventListener("change", async (event) => {
   const file = event.target?.files?.[0];
   if (!file) {
     fontProvider.clearLocalFont();
-    if (documents.length) showSelectedPreview();
+    if (documents.length || attachments.length) showSelectedPreview();
     return;
   }
   try {
@@ -1703,7 +1854,7 @@ $("local-font-file")?.addEventListener("change", async (event) => {
     fontProvider.setLocalFontBytes(bytes, file.name);
     if ($("unify-bunsen-font")) $("unify-bunsen-font").checked = true;
     setStatus(`ローカルフォント「${file.name}」を読み込みました。文書全体へ適用します。`);
-    if (documents.length) showSelectedPreview();
+    if (documents.length || attachments.length) showSelectedPreview();
   } catch (error) {
     setStatus(`フォントの読み込みに失敗しました: ${error instanceof Error ? error.message : String(error)}`);
   }
@@ -2092,14 +2243,17 @@ $("run-redact")?.addEventListener("click", async () => {
 });
 
 $("pdf-prev-page")?.addEventListener("click", () => {
-  if (pdfCurrentPage > 1) void navigateToPdfPage(pdfCurrentPage - 1);
+  const state = currentPdfPagerState();
+  if (state && state.currentPage > 1) void navigateToPdfPage(state.currentPage - 1);
 });
 $("pdf-next-page")?.addEventListener("click", () => {
-  if (pdfCurrentPage < pdfTotalPages) void navigateToPdfPage(pdfCurrentPage + 1);
+  const state = currentPdfPagerState();
+  if (state && state.currentPage < state.totalPages) void navigateToPdfPage(state.currentPage + 1);
 });
 $("pdf-page-select")?.addEventListener("change", (event) => {
   const val = Number(event.target?.value);
-  if (Number.isInteger(val) && val >= 1 && val <= pdfTotalPages) {
+  const state = currentPdfPagerState();
+  if (state && Number.isInteger(val) && val >= 1 && val <= state.totalPages) {
     void navigateToPdfPage(val);
   }
 });

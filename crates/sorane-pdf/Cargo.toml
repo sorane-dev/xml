@@ -34,3 +34,6 @@ lopdf = { version = "0.48", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 lopdf = { version = "0.48", default-features = false, features = ["wasm_js"] }
+
+[dev-dependencies]
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }

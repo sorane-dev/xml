@@ -18,7 +18,8 @@ use rsa::{
     signature::hazmat::PrehashVerifier,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha384, Sha512};
+use sha3::{Sha3_256, Sha3_384, Sha3_512};
 use x509_cert::{
     Certificate,
     der::{Decode, referenced::OwnedToRef},
@@ -43,6 +44,11 @@ pub use xades::XadesLtvInfo;
 
 const RSA_SHA256: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
 const SHA256: &str = "http://www.w3.org/2001/04/xmlenc#sha256";
+const SHA384: &str = "http://www.w3.org/2001/04/xmldsig-more#sha384";
+const SHA512: &str = "http://www.w3.org/2001/04/xmlenc#sha512";
+const SHA3_256: &str = "http://www.w3.org/2007/05/xmldsig-more#sha3-256";
+const SHA3_384: &str = "http://www.w3.org/2007/05/xmldsig-more#sha3-384";
+const SHA3_512: &str = "http://www.w3.org/2007/05/xmldsig-more#sha3-512";
 const EXCLUSIVE_NS: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
 const ENVELOPED: &str = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
 /// Maximum size of the original XML input, before decoding.
@@ -52,8 +58,52 @@ const MAX_TOTAL_C14N_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SIGNATURES: usize = 16;
 const MAX_REFERENCES: usize = 64;
 const MAX_CERTIFICATES: usize = 8;
-const MAX_CERTIFICATE_TEXT_BYTES: usize = 32 * 1024;
+const MAX_CERTIFICATE_TEXT_BYTES: usize = 96 * 1024;
 const MAX_XML_DEPTH: usize = 128;
+
+/// Supported XMLDSig `<DigestMethod>` hash algorithms (SHA-2 and RFC 9231 SHA-3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum XmlDigestAlgorithm {
+    Sha256,
+    Sha384,
+    Sha512,
+    Sha3_256,
+    Sha3_384,
+    Sha3_512,
+}
+
+impl XmlDigestAlgorithm {
+    fn from_uri(uri: &str) -> Option<Self> {
+        match uri {
+            SHA256 => Some(Self::Sha256),
+            SHA384 => Some(Self::Sha384),
+            SHA512 => Some(Self::Sha512),
+            SHA3_256 => Some(Self::Sha3_256),
+            SHA3_384 => Some(Self::Sha3_384),
+            SHA3_512 => Some(Self::Sha3_512),
+            _ => None,
+        }
+    }
+
+    fn output_len(self) -> usize {
+        match self {
+            Self::Sha256 | Self::Sha3_256 => 32,
+            Self::Sha384 | Self::Sha3_384 => 48,
+            Self::Sha512 | Self::Sha3_512 => 64,
+        }
+    }
+
+    pub(super) fn digest_bytes(self, data: &[u8]) -> Vec<u8> {
+        match self {
+            Self::Sha256 => Sha256::digest(data).to_vec(),
+            Self::Sha384 => Sha384::digest(data).to_vec(),
+            Self::Sha512 => Sha512::digest(data).to_vec(),
+            Self::Sha3_256 => Sha3_256::digest(data).to_vec(),
+            Self::Sha3_384 => Sha3_384::digest(data).to_vec(),
+            Self::Sha3_512 => Sha3_512::digest(data).to_vec(),
+        }
+    }
+}
 
 /// The local data selected by a checked XMLDSig reference.
 #[non_exhaustive]
@@ -143,8 +193,10 @@ impl XmlSignatureVerification {
 
 /// Verify standalone XMLDSig signatures using their embedded X.509 public keys.
 ///
-/// Accepts RSA-SHA256 with SHA-256 reference digests, a same-document reference
-/// URI, and canonicalization with an optional enveloped-signature transform.
+/// Accepts RSA-SHA256 (and, with `experimental-pqc`, draft ML-DSA and SLH-DSA
+/// URIs) with SHA-256/384/512 or RFC 9231 SHA3-256/384/512 reference digests,
+/// a same-document reference URI, and canonicalization with an optional
+/// enveloped-signature transform.
 /// Results describe local integrity. PKI trust, XAdES policy, and referenced
 /// manifests require additional validation. No external resources are resolved.
 pub fn verify_xml_signatures(bytes: &[u8]) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
@@ -178,7 +230,7 @@ pub fn verify_xml_signatures_with_policy(
 }
 
 pub(super) type PackageDigest<'a> =
-    dyn FnMut(&str) -> Result<Option<[u8; 32]>, SignatureCheck> + 'a;
+    dyn FnMut(&str, XmlDigestAlgorithm) -> Result<Option<Vec<u8>>, SignatureCheck> + 'a;
 
 pub(super) fn verify_xml(
     bytes: &[u8],
@@ -524,19 +576,29 @@ struct SignatureCertificates {
 
 #[cfg(feature = "experimental-pqc")]
 fn xmldsig_pqc_oid(uri: &str) -> Option<x509_cert::der::asn1::ObjectIdentifier> {
+    use x509_cert::der::asn1::ObjectIdentifier;
     // Experimental URIs from draft-eastlake-rfc9231bis-xmlsec-uris
-    match uri {
-        "http://www.w3.org/2026/08/xmldsig-more#ml-dsa-44" => Some(
-            x509_cert::der::asn1::ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3.17"),
-        ),
-        "http://www.w3.org/2026/08/xmldsig-more#ml-dsa-65" => Some(
-            x509_cert::der::asn1::ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3.18"),
-        ),
-        "http://www.w3.org/2026/08/xmldsig-more#ml-dsa-87" => Some(
-            x509_cert::der::asn1::ObjectIdentifier::new_unwrap("2.16.840.1.101.3.4.3.19"),
-        ),
-        _ => None,
-    }
+    let oid_str = match uri {
+        // FIPS 204: ML-DSA
+        "http://www.w3.org/2026/08/xmldsig-more#ml-dsa-44" => "2.16.840.1.101.3.4.3.17",
+        "http://www.w3.org/2026/08/xmldsig-more#ml-dsa-65" => "2.16.840.1.101.3.4.3.18",
+        "http://www.w3.org/2026/08/xmldsig-more#ml-dsa-87" => "2.16.840.1.101.3.4.3.19",
+        // FIPS 205: SLH-DSA (SHA2 & SHAKE parameter sets)
+        "http://www.w3.org/2026/08/xmldsig-more#slh-dsa-sha2-128s" => "2.16.840.1.101.3.4.3.20",
+        "http://www.w3.org/2026/08/xmldsig-more#slh-dsa-sha2-128f" => "2.16.840.1.101.3.4.3.21",
+        "http://www.w3.org/2026/08/xmldsig-more#slh-dsa-sha2-192s" => "2.16.840.1.101.3.4.3.22",
+        "http://www.w3.org/2026/08/xmldsig-more#slh-dsa-sha2-192f" => "2.16.840.1.101.3.4.3.23",
+        "http://www.w3.org/2026/08/xmldsig-more#slh-dsa-sha2-256s" => "2.16.840.1.101.3.4.3.24",
+        "http://www.w3.org/2026/08/xmldsig-more#slh-dsa-sha2-256f" => "2.16.840.1.101.3.4.3.25",
+        "http://www.w3.org/2026/08/xmldsig-more#slh-dsa-shake-128s" => "2.16.840.1.101.3.4.3.26",
+        "http://www.w3.org/2026/08/xmldsig-more#slh-dsa-shake-128f" => "2.16.840.1.101.3.4.3.27",
+        "http://www.w3.org/2026/08/xmldsig-more#slh-dsa-shake-192s" => "2.16.840.1.101.3.4.3.28",
+        "http://www.w3.org/2026/08/xmldsig-more#slh-dsa-shake-192f" => "2.16.840.1.101.3.4.3.29",
+        "http://www.w3.org/2026/08/xmldsig-more#slh-dsa-shake-256s" => "2.16.840.1.101.3.4.3.30",
+        "http://www.w3.org/2026/08/xmldsig-more#slh-dsa-shake-256f" => "2.16.840.1.101.3.4.3.31",
+        _ => return None,
+    };
+    Some(ObjectIdentifier::new_unwrap(oid_str))
 }
 
 fn verify_signature_value(
@@ -588,6 +650,7 @@ fn verify_signature_value(
         mode,
         &NodeSet::tree_with_comments(signed_info, doc),
         &prefixes,
+        XmlDigestAlgorithm::Sha256,
         c14n_budget,
     )?;
     let mut checked = false;
@@ -639,7 +702,8 @@ fn verify_pqc_signature_value(
     use certval::PkiEnvironment;
     use x509_cert::{der::asn1::BitString, spki::AlgorithmIdentifierOwned};
 
-    const MAX_PQC_SIGNATURE_TEXT_BYTES: usize = 8192;
+    // Largest standardized FIPS 205 signature (SLH-DSA-*-256f) is 49,856 bytes (~66.5 KiB Base64).
+    const MAX_PQC_SIGNATURE_TEXT_BYTES: usize = 96 * 1024;
 
     let (mode, prefixes) = canonicalization_parameters(doc, canonicalization)?;
     let value = required_child(doc, signature, "SignatureValue")?;
@@ -759,7 +823,7 @@ fn reference_digest(
     c14n_budget: &mut usize,
     package_digest: &mut Option<&mut PackageDigest<'_>>,
 ) -> Result<bool, SignatureCheck> {
-    let (transforms, expected) = reference_fields(doc, reference)?;
+    let (transforms, alg, expected) = reference_fields(doc, reference)?;
     if !uri.is_empty() && !uri.starts_with('#') {
         let resolve = package_digest
             .as_deref_mut()
@@ -777,7 +841,7 @@ fn reference_digest(
         report.target = Some(XmlReferenceTarget::PackageEntry {
             name: name.to_string(),
         });
-        let digest = resolve(&name)?.ok_or_else(|| unavailable("package entry is missing"))?;
+        let digest = resolve(&name, alg)?.ok_or_else(|| unavailable("package entry is missing"))?;
         return Ok(digest == expected);
     }
     let (target, coverage) = if uri.is_empty() {
@@ -823,13 +887,13 @@ fn reference_digest(
     }
     report.target = Some(coverage);
 
-    Ok(canonical_digest(doc, mode, &nodes, &prefixes, c14n_budget)? == expected)
+    Ok(canonical_digest(doc, mode, &nodes, &prefixes, alg, c14n_budget)? == expected)
 }
 
 fn reference_fields(
     doc: &Document<'_>,
     reference: NodeId,
-) -> Result<(Option<NodeId>, [u8; 32]), SignatureCheck> {
+) -> Result<(Option<NodeId>, XmlDigestAlgorithm, Vec<u8>), SignatureCheck> {
     let children: Vec<_> = child_elements(doc, reference).collect();
     let (transforms, digest_method, digest_value) = match children.as_slice() {
         [method, value] => (None, *method, *value),
@@ -841,11 +905,19 @@ fn reference_fields(
     if !is_dsig(doc, digest_method, "DigestMethod") || !is_dsig(doc, digest_value, "DigestValue") {
         return Err(unavailable("invalid Reference digest fields"));
     }
-    require_algorithm(doc, digest_method, SHA256)?;
-    let expected = decode_base64(doc, digest_value, 128)?
-        .try_into()
-        .map_err(|_| unavailable("expected a 32-byte SHA-256 digest value"))?;
-    Ok((transforms, expected))
+    let alg = match attr(doc, digest_method, "Algorithm") {
+        Some(uri) if child_elements(doc, digest_method).next().is_none() => {
+            XmlDigestAlgorithm::from_uri(uri)
+                .ok_or_else(|| unsupported(format!("algorithm or parameters for {uri}")))?
+        }
+        Some(uri) => return Err(unsupported(format!("algorithm or parameters for {uri}"))),
+        None => return Err(unavailable("missing Algorithm attribute")),
+    };
+    let expected = decode_base64(doc, digest_value, 256)?;
+    if expected.len() != alg.output_len() {
+        return Err(unavailable("incorrect digest value length"));
+    }
+    Ok((transforms, alg, expected))
 }
 
 fn package_file_name(uri: &str) -> Result<std::borrow::Cow<'_, str>, SignatureCheck> {
@@ -941,8 +1013,38 @@ fn canonical_digest(
     mode: C14nMode,
     nodes: &NodeSet,
     prefixes: &[String],
+    alg: XmlDigestAlgorithm,
     c14n_budget: &mut usize,
-) -> Result<[u8; 32], SignatureCheck> {
+) -> Result<Vec<u8>, SignatureCheck> {
+    match alg {
+        XmlDigestAlgorithm::Sha256 => {
+            canonical_digest_with::<Sha256>(doc, mode, nodes, prefixes, c14n_budget)
+        }
+        XmlDigestAlgorithm::Sha384 => {
+            canonical_digest_with::<Sha384>(doc, mode, nodes, prefixes, c14n_budget)
+        }
+        XmlDigestAlgorithm::Sha512 => {
+            canonical_digest_with::<Sha512>(doc, mode, nodes, prefixes, c14n_budget)
+        }
+        XmlDigestAlgorithm::Sha3_256 => {
+            canonical_digest_with::<Sha3_256>(doc, mode, nodes, prefixes, c14n_budget)
+        }
+        XmlDigestAlgorithm::Sha3_384 => {
+            canonical_digest_with::<Sha3_384>(doc, mode, nodes, prefixes, c14n_budget)
+        }
+        XmlDigestAlgorithm::Sha3_512 => {
+            canonical_digest_with::<Sha3_512>(doc, mode, nodes, prefixes, c14n_budget)
+        }
+    }
+}
+
+fn canonical_digest_with<D: Digest>(
+    doc: &Document<'_>,
+    mode: C14nMode,
+    nodes: &NodeSet,
+    prefixes: &[String],
+    c14n_budget: &mut usize,
+) -> Result<Vec<u8>, SignatureCheck> {
     let limit = (*c14n_budget).min(MAX_C14N_BYTES);
     if limit == 0 {
         return Err(unavailable(
@@ -950,7 +1052,7 @@ fn canonical_digest(
         ));
     }
     let mut sink = DigestSink {
-        digest: Sha256::new(),
+        digest: D::new(),
         bytes: 0,
         limit,
     };
@@ -960,16 +1062,16 @@ fn canonical_digest(
     if sink.bytes > limit {
         return Err(unavailable("canonicalized XML exceeds the size limit"));
     }
-    Ok(sink.digest.finalize().into())
+    Ok(sink.digest.finalize().to_vec())
 }
 
-struct DigestSink {
-    digest: Sha256,
+struct DigestSink<D: Digest> {
+    digest: D,
     bytes: usize,
     limit: usize,
 }
 
-impl C14nSink for DigestSink {
+impl<D: Digest> C14nSink for DigestSink<D> {
     fn write(&mut self, bytes: &[u8]) {
         self.bytes = self.bytes.saturating_add(bytes.len());
         if self.bytes <= self.limit {

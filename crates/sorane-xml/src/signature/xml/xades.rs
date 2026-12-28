@@ -20,6 +20,7 @@ use bergshamra_xml::{Document, NodeId};
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, Sha384, Sha512};
+use sha3::{Sha3_256, Sha3_384, Sha3_512};
 
 const SIGNED_PROPERTIES_TYPE: &str = "http://uri.etsi.org/01903#SignedProperties";
 const XADES_NAMESPACES: &[&str] = &[
@@ -197,6 +198,15 @@ fn bind_property<'a>(
         Some("http://www.w3.org/2001/04/xmlenc#sha512") => {
             select_matching::<Sha512>(matching, &expected)
         }
+        Some("http://www.w3.org/2007/05/xmldsig-more#sha3-256") => {
+            select_matching::<Sha3_256>(matching, &expected)
+        }
+        Some("http://www.w3.org/2007/05/xmldsig-more#sha3-384") => {
+            select_matching::<Sha3_384>(matching, &expected)
+        }
+        Some("http://www.w3.org/2007/05/xmldsig-more#sha3-512") => {
+            select_matching::<Sha3_512>(matching, &expected)
+        }
         Some(_) if !is_v2 => return Err(unsupported("legacy XAdES SigningCertificate property")),
         Some(uri) => return Err(unsupported(format!("XAdES certificate digest {uri}"))),
         None => return Err(unavailable("missing XAdES certificate digest algorithm")),
@@ -223,7 +233,7 @@ fn select_matching<D: Digest>(
 
 const MAX_TIMESTAMPS: usize = 8;
 const MAX_TIMESTAMP_BASE64_BYTES: usize = 2 * MAX_CMS_BYTES;
-const MAX_CANONICAL_SIGNATURE_VALUE_BYTES: usize = 64 * 1024;
+const MAX_CANONICAL_SIGNATURE_VALUE_BYTES: usize = 128 * 1024;
 
 pub(super) fn timestamps(
     doc: &Document<'_>,

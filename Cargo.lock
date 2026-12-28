@@ -1471,6 +1471,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sha3",
  "slh-dsa",
  "sorane-mark",
  "time",

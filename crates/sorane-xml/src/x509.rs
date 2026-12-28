@@ -218,7 +218,8 @@ fn parse_name(mut body: &[u8]) -> Option<ParsedName> {
 
 /// Map a known X.509 signature or public-key algorithm OID to its standard name.
 ///
-/// Includes classical RSA/ECDSA/EdDSA OIDs as well as post-quantum algorithms
+/// Includes classical RSA/ECDSA/EdDSA OIDs (including FIPS 202 / RFC 9688 SHA-3
+/// and RFC 8692 SHAKE variants) as well as post-quantum algorithms
 /// standardized in FIPS 203 (RFC 9935 ML-KEM), FIPS 204 (RFC 9881 ML-DSA),
 /// FIPS 205 (RFC 9909 SLH-DSA), and RFC 10073 (Composite ML-DSA).
 pub fn algorithm_oid_name(oid: &str) -> Option<&'static str> {
@@ -236,6 +237,19 @@ pub fn algorithm_oid_name(oid: &str) -> Option<&'static str> {
         "1.2.840.10045.4.3.4" => "ecdsa-with-SHA512",
         "1.3.101.112" => "Ed25519",
         "1.3.101.113" => "Ed448",
+        // FIPS 202 / RFC 9688 / RFC 8692: SHA-3 & SHAKE signature algorithms
+        "2.16.840.1.101.3.4.3.9" => "ecdsa-with-SHA3-224",
+        "2.16.840.1.101.3.4.3.10" => "ecdsa-with-SHA3-256",
+        "2.16.840.1.101.3.4.3.11" => "ecdsa-with-SHA3-384",
+        "2.16.840.1.101.3.4.3.12" => "ecdsa-with-SHA3-512",
+        "2.16.840.1.101.3.4.3.13" => "rsassa-pkcs1-v1_5-with-SHA3-224",
+        "2.16.840.1.101.3.4.3.14" => "rsassa-pkcs1-v1_5-with-SHA3-256",
+        "2.16.840.1.101.3.4.3.15" => "rsassa-pkcs1-v1_5-with-SHA3-384",
+        "2.16.840.1.101.3.4.3.16" => "rsassa-pkcs1-v1_5-with-SHA3-512",
+        "1.3.6.1.5.5.7.6.30" => "RSASSA-PSS-SHAKE128",
+        "1.3.6.1.5.5.7.6.31" => "RSASSA-PSS-SHAKE256",
+        "1.3.6.1.5.5.7.6.32" => "ecdsa-with-SHAKE128",
+        "1.3.6.1.5.5.7.6.33" => "ecdsa-with-SHAKE256",
         // FIPS 204 / RFC 9881: ML-DSA & HashML-DSA
         "2.16.840.1.101.3.4.3.17" => "ML-DSA-44",
         "2.16.840.1.101.3.4.3.18" => "ML-DSA-65",

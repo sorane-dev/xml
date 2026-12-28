@@ -16,20 +16,7 @@ use crate::{
 
 const ISO20022_NS_PREFIX: &str = "urn:iso:std:iso:20022:tech:xsd:";
 
-fn contains_tag_at_boundary(haystack: &str, tag: &str) -> bool {
-    let mut start = 0;
-    while let Some(rel) = haystack[start..].find(tag) {
-        let end = start + rel + tag.len();
-        if matches!(
-            haystack.as_bytes().get(end),
-            Some(b' ' | b'\t' | b'\r' | b'\n' | b'>' | b'/')
-        ) {
-            return true;
-        }
-        start = end;
-    }
-    false
-}
+use crate::xml_util::contains_tag_at_boundary;
 
 /// Return true if bytes look like an ISO 20022 / Zengin EDI XML document.
 pub fn is_iso20022_xml(data: &[u8]) -> bool {

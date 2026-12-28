@@ -2,4 +2,4 @@
 
 //! WebAssembly entry points for `sorane-xml`.
 
-crate::define_wasm_bindgen_exports!(crate::wasm_api);
+pub use crate::wasm_api::*;

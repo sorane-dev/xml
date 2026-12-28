@@ -589,17 +589,7 @@ fn render_plateau_svg(
     svg
 }
 
-fn format_svg_points(coords: &[(f64, f64)], to_svg: impl Fn(f64, f64) -> (f64, f64)) -> String {
-    let mut out = String::new();
-    for (i, &(lat, lon)) in coords.iter().enumerate() {
-        let (px, py) = to_svg(lat, lon);
-        if i > 0 {
-            out.push(' ');
-        }
-        let _ = write!(out, "{px:.1},{py:.1}");
-    }
-    out
-}
+use super::geo_svg::format_svg_points;
 
 fn format_svg_path_ring(coords: &[(f64, f64)], to_svg: impl Fn(f64, f64) -> (f64, f64)) -> String {
     let mut out = String::new();

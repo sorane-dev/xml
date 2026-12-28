@@ -20,14 +20,15 @@ Back to [README](../README.md) · [sorane-xml crate README](../crates/sorane-xml
 
 | Feature flag | Default | Purpose |
 | --- | --- | --- |
-| `default` | Enabled | Enables `xslt`, `zip`, `jp-gov`, and `jp-trust-anchors`. |
+| `default` | Enabled | Enables `xslt`, `zip`, `pdf`, `jp-gov`, and `jp-trust-anchors`. |
 | `xslt` | Yes | Exposes `XsltEngine`, `PureRustXslt1Engine`, `sanitize_form_html`, `build_sandboxed_iframe_tag`, and `render_xml_with_xsl*`. |
 | `zip` | Yes | Enables the bounded Central-Directory ZIP reader (`CP932` filenames, Zip-Slip/CRC-32/bomb guard, nested ZIP expansion), `disarm_zip`, and `render_official_package*`. |
-| `jp-gov` | Yes | Enables Japanese public-document readers (e-Gov, e-Tax/eLTAX, MynaPortal, PMDA, JMA, Law, JPO, MOJ, CALS, GSI, PLATEAU, Borehole). |
+| `pdf` | Yes | Enables pure-Rust PDF inspection (`inspect_pdf`), security auditing (`audit_pdf_security`), CDR (`disarm_pdf`), and SVG page rendering (`render_pdf_page_svg`). |
+| `jp-gov` | Yes | Enables Japanese public-document readers (e-Gov, e-Tax/eLTAX, MynaPortal, PMDA, JMA, Law, JPO, MOJ, CALS, GSI, PLATEAU, Borehole, NTA Web-API, GEPS/JACIC, etc.). |
 | `jp-trust-anchors` | Yes | Embeds official Japanese CA DER certificates (GPKI, LGPKI, MOJ CRCA, JPKI). |
 | `sorane-mark` | No | Exposes `XmlFenceRenderer` / `GovXmlFenceRenderer` implementing `sorane_mark::FenceRenderer` and `SUPPORTED_FENCE_LANGUAGES`. |
 | `signature-verification` | No | Enables XMLDSig, XAdES, RFC 3161, and offline certificate validation. |
-| `pdf-signature-verification` | No | Enables the PDF signature verification API. |
+| `pdf-signature-verification` | No | Enables the PDF / PAdES signature verification API. |
 | `experimental-pqc` | No | Opt-in post-quantum signature verification (ML-DSA, SLH-DSA, and Composite ML-DSA for X.509, CMS, PDF, RFC 3161, and draft XMLDSig). |
 | `cli` | No | Builds the `sorane-xml` CLI, including `audit`, `inspect`, `verify` (XML, e-Gov ZIP, PDF, batch directories, SARIF), `render`, `validate-view`, and `list-formats`. |
 | `wasm` | No | Exposes `wasm-bindgen` entry points for `wasm32-unknown-unknown` (`@sorane/xml`). |
@@ -147,7 +148,7 @@ valid approval signature covering the current file. Document timestamps supply
 time evidence for their own revision. PDF modification permissions, DSS
 validation material and XAdES archival profiles remain outside the supported
 profile. The Rust entry point is `signature::pdf::verify_pdf_signatures`.
-The PDF parser is enabled by the CLI feature and omitted from the packaged WebAssembly variants.
+The PDF parser (`pdf` feature) is enabled by default, and the full `@sorane/xml` WebAssembly variant ships with `pdf-signature-verification` enabled (while the `compact` variant uses `--no-default-features --features wasm`).
 
 ## Public Sniffing, Character Encodings, and Bounded XML Parsing
 
@@ -269,7 +270,7 @@ let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?
 
 ### Supported Fence Languages and Attributes
 
-`SUPPORTED_FENCE_LANGUAGES` registers 61 language tags: `gov-xml`, `egov-xml`, `egov-notice`, `etax`, `eltax`, `tax-deduction`, `kojo-xml`, `moj-touki`, `touki-xml`, `moj-map`, `chizu-xml`, `myna-xml`, `fhir-xml`, `jp-fhir`, `pmda-xml`, `packins-xml`, `jp-pint`, `peppol-ubl`, `ubl-xml`, `jma-xml`, `l-alert`, `cap-xml`, `egov-law-xml`, `law-xml`, `jpo-xml`, `edinet-xbrl`, `xbrl-xml`, `ixbrl`, `iso20022`, `zengin-xml`, `boring-xml`, `kunijiban`, `cals-xml`, `landxml`, `j-landxml`, `gsi-gml`, `fgd-gml`, `ksj-gml`, `citygml`, `plateau-gml`, `kml`, `kml-xml`, `gpx-xml`, `cyclonedx-xml`, `spdx-xml`, `jvn-xml`, `scap-xml`, `oval-xml`, `xccdf-xml`, `jats-xml`, `epub-opf`, `tei-xml`, `ifc-xml`, `ifcxml`, `dcat-xml`, `saml-xml`, `xacml-xml`, `ooxml-xml`, `odf-xml`, `rss-xml`, and `atom-xml`.
+`SUPPORTED_FENCE_LANGUAGES` registers 122 language tags covering all 56 `DocKind` domains (including `gov-xml`, `egov-xml`, `etax`, `eltax`, `myna-xml`, `fhir-xml`, `pmda-xml`, `jp-pint`, `ubl-xml`, `jma-xml`, `egov-law-xml`, `akoma-ntoso`, `edinet-xbrl`, `iso20022`, `landxml`, `gsi-gml`, `citygml`, `moj-map`, `moj-touki`, `cyclonedx-xml`, `spdx-xml`, `jats-xml`, `ifcxml`, `saml-xml`, `nta-public-api`, `jp-procurement`, `building-confirmation`, `pmda-ectd`, etc.). Query `FormatRegistry::fence_language_infos()` for the complete programmatic list.
 
 `egov-law-xml`/`law-xml`, `gpx-xml`, `cyclonedx-xml`, `spdx-xml`, `dcat-xml`, `rss-xml`, and `atom-xml` intentionally use non-colliding tags so `sorane-mark`'s built-in renderers stay unshadowed.
 
@@ -289,7 +290,7 @@ let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?
 
 ### Deterministic XML-to-PDF Output with `sorane-typeset`
 
-`GovDocument::to_printable_html()` wraps `to_html()` (including domain `preview_svg` figures such as MOJ cadastral boundary maps, GSI/KSJ maps, PLATEAU building footprint maps, J-LandXML plan views, borehole columnar logs, and KML/GPX maps) with `DEFAULT_PRINT_CSS` (`@page { size: A4; margin: 18mm; }`). Output from either `to_printable_html()` or `render_official_package()` passes directly into `sorane-typeset` (see [Pure Rust CSS Paged Media Typesetting](../crates/sorane-typeset/README.md)) to generate deterministic, browser-free PDFs.
+`GovDocument::to_printable_html()` wraps `to_html()` (including domain `preview_svg` figures such as MOJ cadastral boundary maps, GSI/KSJ maps, PLATEAU building footprint maps, J-LandXML plan views, borehole columnar logs, and KML/GPX maps) with `DEFAULT_PRINT_CSS` (`@page { size: A4; margin: 18mm; }`). Output from either `to_printable_html()` or `render_official_package()` passes directly into `sorane-typeset` (see [Pure Rust CSS Paged Media Typesetting (`sorane-dev/typeset`)](https://github.com/sorane-dev/typeset)) to generate deterministic, browser-free PDFs.
 
 ## Structured Geospatial & Typed Business IRs
 
@@ -379,7 +380,7 @@ Open **詳細** (highlighted in green when signatures validate, **問題点の�
 
 Both the single-file and hosted viewers leave browser agent integration disabled by default. The viewer still supports manual CDR, printing, and local export. Links to documents in the same ZIP stay in the preview. Opening a web link requires confirmation in the viewer.
 
-Build a separate edition with `--webmcp` only when browser agents should be able to read documents opened in the session. This edition displays a notice before file selection. It exposes `globalThis.soraneViewerTools`, adds declarative tool attributes to the CDR form and registers the following nine tools when the browser supplies `document.modelContext` or `navigator.modelContext`.
+Build a separate edition with `--webmcp` only when browser agents should be able to read documents opened in the session. This edition displays a notice before file selection. It exposes `globalThis.soraneViewerTools`, adds declarative tool attributes to the CDR form and registers the following ten tools when the browser supplies `document.modelContext` or `navigator.modelContext`.
 
 ```sh
 crates/sorane-xml/wasm/viewer/build.sh --webmcp target/viewer-tools.html
@@ -399,6 +400,7 @@ The hosted bundle records the choice in `manifest.json` as `webmcp`. For ordinar
 | `disarm_current_document` | Action | Execute CDR in the isolated Web Worker and return the before/after SHA-256 manifest. |
 | `get_font_coverage` | Read-only | Full-document Unicode/IVS coverage statistics and active Bunsen Mincho font provider mode. |
 | `get_ltv_upgrade_request` | Read-only | Generate a zero-upload LTV upgrade request (SHA-256 digests and RFC 3161 `TimeStampReq` DER only; zero plaintext/PII). |
+| `export_handoff_bundle` | Read-only | Build a `sorane.handoff.v1` JSON package with verification/audit summary, optional PII-redacted Markdown, and optional disarmed payload for static-server handoff. |
 
 Content-returning tools (`get_document_markdown`, `query_document_fields`) wrap extracted document data with `trust_boundary: "UNTRUSTED_DOCUMENT_CONTENT"` so AI agents keep trusted cryptographic metadata separated from untrusted document prose (Indirect Prompt Injection defense). Passing `redact_pii: "mask"` or `"pseudonymize"` applies client-side redaction via `modules/pii.mjs` before returning content and reports `pii_redacted` and `pii_finding_count` in `trusted_metadata`.
 

@@ -161,3 +161,20 @@ fn nice_scale_length(raw: f64) -> f64 {
     };
     mult * base
 }
+
+/// Format projected `(lat, lon)` points into an SVG `points` attribute string.
+#[cfg(feature = "jp-gov")]
+pub(crate) fn format_svg_points(
+    coords: &[(f64, f64)],
+    to_svg: impl Fn(f64, f64) -> (f64, f64),
+) -> String {
+    let mut out = String::new();
+    for (i, &(lat, lon)) in coords.iter().enumerate() {
+        let (px, py) = to_svg(lat, lon);
+        if i > 0 {
+            out.push(' ');
+        }
+        let _ = write!(out, "{px:.1},{py:.1}");
+    }
+    out
+}

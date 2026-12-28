@@ -78,7 +78,7 @@ section: Guides
 1. **共通コア（Rust `sorane-xml::ivs` + WASM）**
    - 文書内の IVS（`U+E0100`〜`U+E01EF`）、SVS（`U+FE00`〜`U+FE0F`）、および CJK 拡張漢字（Extension B–I / 互換漢字）を走査し、詳細パネル表示用の出現一覧（`IvsAnalysis`）を抽出。
    - あわせて、`sorane-font` の `Coverage` モデルと互換な**全文文字カバレッジ（`DocumentFontCoverage`：文書全体の全ユニーク基底文字＋全 IVS シーケンス）**を HTML / プレーンテキストから抽出（`<style>` / `<script>` / タグは除外）。
-   - 混植を招く部分的な `<span>` フォント切替は行わず、プレビュー iframe 全体へ統一 `font-family: "Bunsen Mincho", "文選明朝", ...` を適用。[`print-fit.mjs`](file:///home/antigravity/sorane-dev/xml/crates/sorane-xml/wasm/viewer/modules/print-fit.mjs) のプレビュー iframe CSP に `font-src data:;` を許可し、印刷 / PDF 保存まで確実に反映。
+   - 混植を招く部分的な `<span>` フォント切替は行わず、プレビュー iframe 全体へ統一 `font-family: "Bunsen Mincho", "文選明朝", ...` を適用。[`print-fit.mjs`](../crates/sorane-xml/wasm/viewer/modules/print-fit.mjs) のプレビュー iframe CSP に `font-src data:;` を許可し、印刷 / PDF 保存まで確実に反映。
 2. **統一 Font Provider 契約（`modules/font-provider.mjs`）**
    - **ローカル優先（常時）**：`local("Bunsen Mincho")`, `local("文選明朝")`, `local("IPAmjMincho")` を全文に優先適用し、オフライン `viewer.html` では手元 `.woff2`/`.ttf`/`.otf` の選択・ドロップ読込で文書全体を文選明朝へ統一可能。
    - **静的 WOFF2 チャンク同梱モード（`--font-bundle /fonts/bunsen-manifest.json`）**：

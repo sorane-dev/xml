@@ -168,7 +168,7 @@ impl XmlDiffReport {
 }
 
 fn escape_md(s: &str) -> String {
-    s.replace('|', "\\|").replace('\n', " ")
+    crate::xml_util::escape_md_cell(s)
 }
 
 fn extract_canonical_leaves(

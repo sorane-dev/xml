@@ -1670,4 +1670,479 @@ mod pqc_crypto {
             "expected Unsupported for SHA3-384 with SLH-DSA-SHA2-256f, got {weak:?}"
         );
     }
+
+    #[cfg(feature = "pdf-signature-verification")]
+    fn flip_one_pdf_cms_hex_nibble(pdf: &[u8]) -> Vec<u8> {
+        let marker = b"/Contents";
+        let mut pos = 0;
+        let (hex_start, hex_end) = loop {
+            let rel = pdf[pos..]
+                .windows(marker.len())
+                .position(|w| w == marker)
+                .expect("missing /Contents");
+            let mut cursor = pos + rel + marker.len();
+            while cursor < pdf.len() && pdf[cursor].is_ascii_whitespace() {
+                cursor += 1;
+            }
+            if pdf.get(cursor) == Some(&b'<') {
+                let start = cursor + 1;
+                let end = start + pdf[start..].iter().position(|&b| b == b'>').unwrap();
+                break (start, end);
+            }
+            pos = cursor;
+        };
+        let raw_cms = hex::decode(&pdf[hex_start..hex_end]).expect("valid hex CMS");
+        // Parse outer DER TLV length so we mutate inside the actual CMS signature value, not zero padding.
+        assert_eq!(raw_cms[0], 0x30);
+        let len_byte = raw_cms[1];
+        let der_len = if len_byte < 0x80 {
+            2 + len_byte as usize
+        } else {
+            let count = (len_byte & 0x7f) as usize;
+            let mut val = 0usize;
+            for &b in &raw_cms[2..2 + count] {
+                val = (val << 8) | (b as usize);
+            }
+            2 + count + val
+        };
+        let mut tampered = pdf.to_vec();
+        let target = hex_start + 2 * (der_len - 5);
+        tampered[target] = if tampered[target] == b'0' { b'1' } else { b'0' };
+        tampered
+    }
+
+    /// Cross-implementation interoperability test against independently generated
+    /// .NET 10 / OpenSSL 3.5+ ML-DSA-65 PDF fixtures from io7/FreePDF (MIT).
+    #[cfg(feature = "pdf-signature-verification")]
+    #[test]
+    fn verifies_freepdf_interop_mldsa65_pades_lt_and_document_timestamp() {
+        use sorane_xml::security_audit::{SecurityFindingCode, audit_pdf_security};
+        use sorane_xml::signature::SignatureValidation;
+        use sorane_xml::signature::pdf::{
+            PdfCoverage, PdfRevisionPostUpdate, verify_pdf_signatures,
+        };
+        use sorane_xml::signature::pki::{CertificatePathStatus, RevocationStatus};
+
+        const MLDSA_PDF: &[u8] = include_bytes!("signature-fixtures/pqc-interop/mldsa65.pdf");
+        const MLDSA_TS_PDF: &[u8] =
+            include_bytes!("signature-fixtures/pqc-interop/mldsa65-document-timestamp.pdf");
+        const MLDSA_ROOT: &[u8] = include_bytes!("signature-fixtures/pqc-interop/mldsa65-root.cer");
+        // 2026-12-15T12:00:00Z (inside fixture validity window 2026-12-04..2036-12-01)
+        const INTEROP_TIME_UNIX: u64 = 1_797_336_000;
+
+        let mut opts =
+            CertificateValidationOptions::new(INTEROP_TIME_UNIX, vec![MLDSA_ROOT.to_vec()]);
+        opts.require_revocation = true;
+        let signer = CertificateValidator::new(&opts).expect("ML-DSA-65 validator");
+
+        let [report] = verify_pdf_signatures(
+            MLDSA_PDF,
+            SignatureValidation {
+                signer: Some(&signer),
+                tsa: None,
+            },
+        )
+        .expect("verify FreePDF ML-DSA-65 PDF")
+        .try_into()
+        .expect("one PDF signature");
+
+        assert_eq!(report.sub_filter, "ETSI.CAdES.detached");
+        assert!(!report.document_timestamp);
+        assert_eq!(report.check, SignatureCheck::Match, "{report:?}");
+        assert_eq!(report.coverage, PdfCoverage::EarlierRevision);
+        assert_eq!(
+            report.post_signature_update,
+            Some(PdfRevisionPostUpdate::LtvOnly),
+            "{report:?}"
+        );
+        assert_eq!(
+            report.signer_trust,
+            SignerTrust::PathValidated,
+            "{report:?}"
+        );
+        let path = report
+            .certificate_path
+            .as_ref()
+            .expect("validated ML-DSA-65 path");
+        assert_eq!(path.status, CertificatePathStatus::Validated);
+        assert_eq!(path.revocation, RevocationStatus::Good);
+        assert_eq!(path.chain.len(), 3);
+        let pades = report.pades_ltv.as_ref().expect("PAdES-LT metadata");
+        assert_eq!(pades.profile, "PAdES-LT");
+        assert_eq!(pades.dss_certs_count, 2);
+        assert_eq!(pades.dss_crls_count, 2);
+        assert_eq!(
+            report.embedded_certificates[0]
+                .identity
+                .signature_algorithm
+                .as_deref(),
+            Some("ML-DSA-65")
+        );
+
+        // Security audit must treat the pure /DSS incremental update as safe (no shadow attack FP).
+        let audit = audit_pdf_security(MLDSA_PDF);
+        assert!(
+            audit.safe,
+            "unexpected audit findings: {:?}",
+            audit.findings
+        );
+        assert!(
+            !audit
+                .findings
+                .iter()
+                .any(|f| f.code == SecurityFindingCode::PdfShadowUpdateRisk)
+        );
+
+        // Mutating one nibble of the CMS signature value must fail verification.
+        let tampered_sig = flip_one_pdf_cms_hex_nibble(MLDSA_PDF);
+        let [bad_sig] = verify_pdf_signatures(&tampered_sig, SignatureValidation::default())
+            .expect("verify tampered ML-DSA-65 PDF")
+            .try_into()
+            .expect("one signature");
+        assert_eq!(bad_sig.check, SignatureCheck::Mismatch);
+
+        // Document timestamp PDF (ETSI.RFC3161) signed with ML-DSA-65.
+        let tsa_opts =
+            CertificateValidationOptions::new(INTEROP_TIME_UNIX, vec![MLDSA_ROOT.to_vec()]);
+        let tsa = TimestampValidator::new(&tsa_opts).expect("ML-DSA-65 TSA validator");
+        let [ts_report] = verify_pdf_signatures(
+            MLDSA_TS_PDF,
+            SignatureValidation {
+                signer: None,
+                tsa: Some(&tsa),
+            },
+        )
+        .expect("verify FreePDF ML-DSA-65 DocTimeStamp PDF")
+        .try_into()
+        .expect("one DocTimeStamp");
+        assert!(ts_report.document_timestamp);
+        assert_eq!(ts_report.sub_filter, "ETSI.RFC3161");
+        assert_eq!(ts_report.check, SignatureCheck::Match, "{ts_report:?}");
+        assert_eq!(
+            ts_report.post_signature_update,
+            Some(PdfRevisionPostUpdate::LtvOnly)
+        );
+        let stamp = ts_report.timestamp.as_ref().expect("DocTimeStamp evidence");
+        assert_eq!(stamp.check, SignatureCheck::Match);
+        assert!(stamp.generation_time_unix_seconds.is_some());
+        let ts_path = stamp
+            .certificate_path
+            .as_ref()
+            .expect("validated TSA certificate path");
+        assert_eq!(ts_path.status, CertificatePathStatus::Validated);
+        assert_eq!(ts_path.chain.len(), 3);
+        assert_eq!(
+            ts_path.chain[0].subject,
+            "CN=FreePDF test time-stamp authority"
+        );
+        // FreePDF DocTimeStamp fixtures embed /DSS/Certs only (no CRLs), so revocation is Unknown
+        // and trusted_interval() conservatively remains None.
+        assert_eq!(ts_path.revocation, RevocationStatus::Unknown);
+        assert!(stamp.trusted_interval().is_none());
+        assert!(audit_pdf_security(MLDSA_TS_PDF).safe);
+
+        // Appending a page-tree rewrite after a PAdES-LT /DSS update must still be flagged as a shadow attack.
+        let mut shadowed = MLDSA_PDF.to_vec();
+        shadowed.extend_from_slice(
+            b"\n3 0 obj\n<< /Type /Pages /Kids [99 0 R] /Count 1 >>\nendobj\n%%EOF\n",
+        );
+        let shadow_audit = audit_pdf_security(&shadowed);
+        assert!(!shadow_audit.safe);
+        assert!(
+            shadow_audit
+                .findings
+                .iter()
+                .any(|f| f.code == SecurityFindingCode::PdfShadowUpdateRisk)
+        );
+    }
+
+    /// Cross-implementation interoperability test against independently generated
+    /// .NET 10 / OpenSSL 3.5+ SLH-DSA-SHA2-128s PDF fixtures from io7/FreePDF (MIT).
+    #[cfg(feature = "pdf-signature-verification")]
+    #[test]
+    fn verifies_freepdf_interop_slhdsa_sha2_128s_pades_lt_and_document_timestamp() {
+        use sorane_xml::security_audit::{SecurityFindingCode, audit_pdf_security};
+        use sorane_xml::signature::SignatureValidation;
+        use sorane_xml::signature::pdf::{
+            PdfCoverage, PdfRevisionPostUpdate, verify_pdf_signatures,
+        };
+        use sorane_xml::signature::pki::{CertificatePathStatus, RevocationStatus};
+
+        const SLHDSA_PDF: &[u8] =
+            include_bytes!("signature-fixtures/pqc-interop/slhdsa-sha2-128s.pdf");
+        const SLHDSA_TS_PDF: &[u8] = include_bytes!(
+            "signature-fixtures/pqc-interop/slhdsa-sha2-128s-document-timestamp.pdf"
+        );
+        const SLHDSA_ROOT: &[u8] =
+            include_bytes!("signature-fixtures/pqc-interop/slhdsa-sha2-128s-root.cer");
+        const INTEROP_TIME_UNIX: u64 = 1_797_336_000;
+
+        let mut opts =
+            CertificateValidationOptions::new(INTEROP_TIME_UNIX, vec![SLHDSA_ROOT.to_vec()]);
+        opts.require_revocation = true;
+        let signer = CertificateValidator::new(&opts).expect("SLH-DSA-SHA2-128s validator");
+
+        let [report] = verify_pdf_signatures(
+            SLHDSA_PDF,
+            SignatureValidation {
+                signer: Some(&signer),
+                tsa: None,
+            },
+        )
+        .expect("verify FreePDF SLH-DSA-SHA2-128s PDF")
+        .try_into()
+        .expect("one PDF signature");
+
+        assert_eq!(report.sub_filter, "ETSI.CAdES.detached");
+        assert!(!report.document_timestamp);
+        assert_eq!(report.check, SignatureCheck::Match, "{report:?}");
+        assert_eq!(report.coverage, PdfCoverage::EarlierRevision);
+        assert_eq!(
+            report.post_signature_update,
+            Some(PdfRevisionPostUpdate::LtvOnly),
+            "{report:?}"
+        );
+        assert_eq!(
+            report.signer_trust,
+            SignerTrust::PathValidated,
+            "{report:?}"
+        );
+        let path = report
+            .certificate_path
+            .as_ref()
+            .expect("validated SLH-DSA path");
+        assert_eq!(path.status, CertificatePathStatus::Validated);
+        assert_eq!(path.revocation, RevocationStatus::Good);
+        assert_eq!(path.chain.len(), 3);
+        let pades = report.pades_ltv.as_ref().expect("PAdES-LT metadata");
+        assert_eq!(pades.profile, "PAdES-LT");
+        assert_eq!(pades.dss_certs_count, 2);
+        assert_eq!(pades.dss_crls_count, 2);
+        assert_eq!(
+            report.embedded_certificates[0]
+                .identity
+                .signature_algorithm
+                .as_deref(),
+            Some("SLH-DSA-SHA2-128s")
+        );
+
+        let audit = audit_pdf_security(SLHDSA_PDF);
+        assert!(
+            audit.safe,
+            "unexpected audit findings: {:?}",
+            audit.findings
+        );
+        assert!(
+            !audit
+                .findings
+                .iter()
+                .any(|f| f.code == SecurityFindingCode::PdfShadowUpdateRisk)
+        );
+
+        let tampered_sig = flip_one_pdf_cms_hex_nibble(SLHDSA_PDF);
+        let [bad_sig] = verify_pdf_signatures(&tampered_sig, SignatureValidation::default())
+            .expect("verify tampered SLH-DSA PDF")
+            .try_into()
+            .expect("one signature");
+        assert_eq!(bad_sig.check, SignatureCheck::Mismatch);
+
+        // Document timestamp PDF (ETSI.RFC3161) signed with SLH-DSA-SHA2-128s.
+        let tsa_opts =
+            CertificateValidationOptions::new(INTEROP_TIME_UNIX, vec![SLHDSA_ROOT.to_vec()]);
+        let tsa = TimestampValidator::new(&tsa_opts).expect("SLH-DSA TSA validator");
+        let [ts_report] = verify_pdf_signatures(
+            SLHDSA_TS_PDF,
+            SignatureValidation {
+                signer: None,
+                tsa: Some(&tsa),
+            },
+        )
+        .expect("verify FreePDF SLH-DSA-SHA2-128s DocTimeStamp PDF")
+        .try_into()
+        .expect("one DocTimeStamp");
+        assert!(ts_report.document_timestamp);
+        assert_eq!(ts_report.sub_filter, "ETSI.RFC3161");
+        assert_eq!(ts_report.check, SignatureCheck::Match, "{ts_report:?}");
+        assert_eq!(
+            ts_report.post_signature_update,
+            Some(PdfRevisionPostUpdate::LtvOnly)
+        );
+        let stamp = ts_report.timestamp.as_ref().expect("DocTimeStamp evidence");
+        assert_eq!(stamp.check, SignatureCheck::Match);
+        assert!(stamp.generation_time_unix_seconds.is_some());
+        let ts_path = stamp
+            .certificate_path
+            .as_ref()
+            .expect("validated TSA certificate path");
+        assert_eq!(ts_path.status, CertificatePathStatus::Validated);
+        assert_eq!(ts_path.chain.len(), 3);
+        assert_eq!(
+            ts_path.chain[0].subject,
+            "CN=FreePDF test time-stamp authority"
+        );
+        assert_eq!(ts_path.revocation, RevocationStatus::Unknown);
+        assert!(stamp.trusted_interval().is_none());
+        assert!(audit_pdf_security(SLHDSA_TS_PDF).safe);
+    }
+
+    #[cfg(all(feature = "pdf-signature-verification", feature = "cli"))]
+    #[test]
+    fn cli_verifies_freepdf_pqc_pades_lt_fixtures() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/signature-fixtures/pqc-interop");
+        for (pdf, root) in [
+            ("mldsa65.pdf", "mldsa65-root.cer"),
+            ("slhdsa-sha2-128s.pdf", "slhdsa-sha2-128s-root.cer"),
+        ] {
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_sorane-xml"))
+                .args([
+                    "verify",
+                    dir.join(pdf).to_str().unwrap(),
+                    "--trust-anchor",
+                    dir.join(root).to_str().unwrap(),
+                    "--require-revocation",
+                    "--at",
+                    "1797336000",
+                    "--format",
+                    "summary",
+                ])
+                .output()
+                .expect("run sorane-xml verify");
+            assert!(
+                output.status.success(),
+                "{pdf} failed: stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(stdout.contains("PASS [pdf]"), "{stdout}");
+        }
+    }
+
+    #[cfg(feature = "pdf-signature-verification")]
+    #[test]
+    fn verifies_generated_pqc_demo_pdfs() {
+        use sorane_xml::security_audit::audit_pdf_security;
+        use sorane_xml::signature::SignatureValidation;
+        use sorane_xml::signature::pdf::{PdfCoverage, verify_pdf_signatures};
+        use sorane_xml::signature::pki::{CertificatePathStatus, RevocationStatus};
+
+        let demo_dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/pqc-pdf-demo");
+        if !demo_dir.exists() {
+            return;
+        }
+        // 2026-12-28T06:00:00Z (inside 2026-01-01..2036-01-01 demo PKI validity window)
+        const DEMO_VERIFY_TIME: u64 = 1_798_437_600;
+
+        // 1. ML-DSA-65 PAdES-T + ML-DSA-65 CRL + ML-DSA-65 RFC 3161 SHA3-512 timestamp
+        let mldsa_pdf = std::fs::read(demo_dir.join("mldsa65-pades-t.pdf")).unwrap();
+        let mldsa_root = std::fs::read(demo_dir.join("mldsa65-root.der")).unwrap();
+        let mldsa_crl = std::fs::read(demo_dir.join("mldsa65-root.crl")).unwrap();
+        let mut mldsa_opts = CertificateValidationOptions::new(DEMO_VERIFY_TIME, vec![mldsa_root]);
+        mldsa_opts.crls.push(mldsa_crl);
+        mldsa_opts.require_revocation = true;
+        let signer = CertificateValidator::new(&mldsa_opts).unwrap();
+        let tsa = TimestampValidator::new(&mldsa_opts).unwrap();
+        let [report] = verify_pdf_signatures(
+            &mldsa_pdf,
+            SignatureValidation {
+                signer: Some(&signer),
+                tsa: Some(&tsa),
+            },
+        )
+        .unwrap()
+        .try_into()
+        .unwrap();
+        assert_eq!(report.coverage, PdfCoverage::CurrentRevision);
+        assert_eq!(report.check, SignatureCheck::Match);
+        assert_eq!(report.signer_trust, SignerTrust::PathValidated);
+        assert_eq!(
+            report.certificate_path.as_ref().map(|p| p.revocation),
+            Some(RevocationStatus::Good)
+        );
+        assert!(
+            report
+                .timestamp
+                .as_ref()
+                .and_then(|t| t.trusted_interval())
+                .is_some()
+        );
+        assert_eq!(
+            report.pades_ltv.as_ref().map(|l| l.profile.as_str()),
+            Some("PAdES-T")
+        );
+        assert!(audit_pdf_security(&mldsa_pdf).safe);
+
+        // Tampering signed PDF body bytes must break the ML-DSA-65 document signature.
+        let mut tampered_body = mldsa_pdf.clone();
+        let marker = b"SORANE";
+        let pos = tampered_body
+            .windows(marker.len())
+            .position(|w| w == marker)
+            .expect("banner title present");
+        tampered_body[pos..pos + marker.len()].copy_from_slice(b"TAMPER");
+        let [bad_body] = verify_pdf_signatures(&tampered_body, SignatureValidation::default())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(bad_body.check, SignatureCheck::Mismatch);
+
+        // Tampering 1 nibble near the end of the CMS mutates the unsignedAttrs RFC 3161 timestamp.
+        let tampered_ts = flip_one_pdf_cms_hex_nibble(&mldsa_pdf);
+        let [bad_ts] = verify_pdf_signatures(&tampered_ts, SignatureValidation::default())
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(
+            bad_ts.timestamp.as_ref().map(|t| &t.check),
+            Some(&SignatureCheck::Mismatch)
+        );
+
+        // 2. SLH-DSA-SHA2-128f + SHA3-256 PAdES-B
+        let slh_pdf = std::fs::read(demo_dir.join("slhdsa-sha2-128f-pades-b.pdf")).unwrap();
+        let slh_root = std::fs::read(demo_dir.join("slhdsa-sha2-128f-root.der")).unwrap();
+        let slh_opts = CertificateValidationOptions::new(DEMO_VERIFY_TIME, vec![slh_root]);
+        let slh_val = CertificateValidator::new(&slh_opts).unwrap();
+        let [slh_report] = verify_pdf_signatures(
+            &slh_pdf,
+            SignatureValidation {
+                signer: Some(&slh_val),
+                tsa: None,
+            },
+        )
+        .unwrap()
+        .try_into()
+        .unwrap();
+        assert_eq!(slh_report.coverage, PdfCoverage::CurrentRevision);
+        assert_eq!(slh_report.check, SignatureCheck::Match);
+        assert_eq!(slh_report.signer_trust, SignerTrust::PathValidated);
+        assert_eq!(
+            slh_report.certificate_path.as_ref().map(|p| p.status),
+            Some(CertificatePathStatus::Validated)
+        );
+        assert!(audit_pdf_security(&slh_pdf).safe);
+
+        // 3. Composite ML-DSA-65 + ECDSA-P256-SHA512 PAdES-B
+        let comp_pdf =
+            std::fs::read(demo_dir.join("composite-mldsa65-ecdsa-p256-pades-b.pdf")).unwrap();
+        let comp_root =
+            std::fs::read(demo_dir.join("composite-mldsa65-ecdsa-p256-root.der")).unwrap();
+        let comp_opts = CertificateValidationOptions::new(DEMO_VERIFY_TIME, vec![comp_root]);
+        let comp_val = CertificateValidator::new(&comp_opts).unwrap();
+        let [comp_report] = verify_pdf_signatures(
+            &comp_pdf,
+            SignatureValidation {
+                signer: Some(&comp_val),
+                tsa: None,
+            },
+        )
+        .unwrap()
+        .try_into()
+        .unwrap();
+        assert_eq!(comp_report.coverage, PdfCoverage::CurrentRevision);
+        assert_eq!(comp_report.check, SignatureCheck::Match);
+        assert_eq!(comp_report.signer_trust, SignerTrust::PathValidated);
+        assert!(audit_pdf_security(&comp_pdf).safe);
+    }
 }

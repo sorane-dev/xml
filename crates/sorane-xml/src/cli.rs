@@ -16,7 +16,10 @@ use crate::{
     signature::{
         SignatureCheck, SignatureValidation,
         egov::{MAX_EGOV_ZIP_INPUT_BYTES, verify_egov_zip_with_policy},
-        pdf::{MAX_PDF_SIGNATURE_INPUT_BYTES, PdfCoverage, verify_pdf_signatures},
+        pdf::{
+            MAX_PDF_SIGNATURE_INPUT_BYTES, PdfCoverage, PdfRevisionPostUpdate,
+            verify_pdf_signatures,
+        },
         pki::{
             CertificateValidationOptions, CertificateValidator, MAX_CERTIFICATE_BYTES,
             MAX_REVOCATION_EVIDENCE_BYTES, MAX_TOTAL_TRUST_INPUT_BYTES, MAX_TRUST_INPUTS_PER_TYPE,
@@ -541,7 +544,11 @@ fn verify_single_file(
         match verify_pdf_signatures(&bytes, policy) {
             Ok(reports) => {
                 let current = reports.iter().any(|report| {
-                    report.coverage == PdfCoverage::CurrentRevision && !report.document_timestamp
+                    !report.document_timestamp
+                        && (report.coverage == PdfCoverage::CurrentRevision
+                            || (report.coverage == PdfCoverage::EarlierRevision
+                                && report.post_signature_update
+                                    == Some(PdfRevisionPostUpdate::LtvOnly)))
                 });
                 let valid = reports
                     .iter()

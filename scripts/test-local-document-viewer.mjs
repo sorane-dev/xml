@@ -690,6 +690,23 @@ try {
     return text.includes("INV-2026-KIOI-001") && text.includes("T1010001000001") && text.includes("165000");
   });
 
+  await page.reload();
+  await page.waitForSelector('#sample-demos [data-sample-id="pqc-mldsa65-pdf"]');
+  await page.click('#sample-demos [data-sample-id="pqc-mldsa65-pdf"]');
+  await page.waitForFunction(() => document.getElementById("file-name")?.textContent === "mldsa65-pades-t.pdf");
+  await page.waitForFunction(() => {
+    const doc = document.getElementById("preview-frame")?.contentDocument;
+    return Boolean(doc?.querySelector("svg")) && (doc?.body?.textContent ?? "").includes("POST-QUANTUM PDF SIGNATURE DEMO");
+  });
+  await page.waitForFunction(() => {
+    const text = document.getElementById("report")?.textContent ?? "";
+    return text.includes("ETSI.CAdES.detached")
+      && text.includes("ML-DSA-65（2.16.840.1.101.3.4.3.18）")
+      && text.includes("PAdES-T")
+      && text.includes("時刻を確認済み")
+      && text.includes("Sorane PQC Demo Root CA");
+  });
+
   assert.deepEqual(requests.filter((url) => /^https?:/.test(url)), []);
   assert.deepEqual(errors, []);
   console.log("Offline file viewer: XML, ZIP, PDF (Pure-Rust SVG + hybrid XML), GML/LandXML/KML, >4 MiB verification, multi-file XML+XSL, A4 print fit, TSA trust, coverage, PII masking, Bunsen Mincho unification, diff UI, LTV request, CDR, tool settings, 1-click sample demos, and export passed.");

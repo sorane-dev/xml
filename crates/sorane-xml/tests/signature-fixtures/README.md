@@ -11,3 +11,13 @@ The timestamp directory contains a synthetic root CA, v2 CRL, one-day document-s
 The synthetic signed PDF uses the same CA and short-lived signer as the XAdES fixture, with OpenSSL-generated detached CAdES CMS and an RFC 3161 signature timestamp. The incremental suffix adds a separate PDF document timestamp using the same test TSA. The tests concatenate the original PDF and suffix byte for byte.
 
 - egov-issued-cover.xml is a synthetic issued DOC cover canonicalized with libxml2 and signed with OpenSSL. Its references cover BODY and the attachment with an escaped Japanese filename. Repeated unrelated organization IDs model the issued cover format.
+
+## Post-Quantum PDF interoperability fixtures (`pqc-interop/`)
+
+Imported from [io7/FreePDF](https://github.com/io7/FreePDF) (`src/tests/FreePDF.RegressionTests/Assets/PostQuantum`, commit `e248f7f3`, MIT License; see `pqc-interop/LICENSE-FreePDF.txt`). Generated independently on .NET 10 (OpenSSL 3.5+) to verify cross-implementation interoperability for FIPS 204 / FIPS 205 / RFC 9881 / RFC 9882 / RFC 9814 / RFC 6211:
+
+- `mldsa65.pdf` / `mldsa65-root.cer`: PAdES-LT PDF signed with ML-DSA-65 + SHA-512 (`ETSI.CAdES.detached`), with intermediate CA, root CA, and ML-DSA-65-signed CRLs embedded in `/DSS` (valid 2026–2036).
+- `mldsa65-document-timestamp.pdf`: PDF document timestamp (`ETSI.RFC3161`) signed with ML-DSA-65 + SHA-512 and `/DSS` certificates.
+- `slhdsa-sha2-128s.pdf` / `slhdsa-sha2-128s-root.cer`: PAdES-LT PDF signed with SLH-DSA-SHA2-128s + SHA-512 (`ETSI.CAdES.detached`), with intermediate CA, root CA, and SLH-DSA-SHA2-128s-signed CRLs embedded in `/DSS` (valid 2026–2036).
+- `slhdsa-sha2-128s-document-timestamp.pdf`: PDF document timestamp (`ETSI.RFC3161`) signed with SLH-DSA-SHA2-128s + SHA-512 and `/DSS` certificates.
+

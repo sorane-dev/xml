@@ -411,10 +411,12 @@ pub(crate) fn classify_post_signature_bytes(tail: &[u8]) -> PostUpdateKind {
     }
 
     // If an LTV update does contain streams (e.g. /XRef stream or /DSS cert/CRL/OCSP streams),
-    // flag if page geometry or page content streams are also rewritten.
+    // flag if page geometry, page tree nodes, or page content streams are also rewritten.
+    // Note that a legitimate PAdES-LT `/DSS` update re-emits `/Catalog` (which carries a mandatory
+    // `/Pages N 0 R` reference), and a PAdES-LTA update may also include a `/DocTimeStamp`
+    // dictionary with `/Contents <hex>`. Distinguish those from `/Type /Pages`, `/Type /Page`,
+    // and page `/Contents` indirect-reference/array entries.
     let content_tokens = [
-        "/Contents",
-        "/Pages",
         "/Kids",
         "/MediaBox",
         "/CropBox",
@@ -422,7 +424,11 @@ pub(crate) fn classify_post_signature_bytes(tail: &[u8]) -> PostUpdateKind {
         "/XObject",
         "/Font",
     ];
-    if content_tokens.iter().any(|tok| text.contains(tok)) {
+    if content_tokens.iter().any(|tok| text.contains(tok))
+        || contains_pdf_type_name(&text, "Pages")
+        || contains_pdf_type_name(&text, "Page")
+        || contains_non_hex_contents_entry(&text)
+    {
         return PostUpdateKind::ContentModified;
     }
 
@@ -432,6 +438,87 @@ pub(crate) fn classify_post_signature_bytes(tail: &[u8]) -> PostUpdateKind {
     } else {
         PostUpdateKind::ContentModified
     }
+}
+
+fn is_pdf_whitespace(b: u8) -> bool {
+    matches!(b, 0 | b'\t' | b'\n' | b'\x0c' | b'\r' | b' ')
+}
+
+fn is_pdf_delimiter(b: u8) -> bool {
+    matches!(
+        b,
+        b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
+    )
+}
+
+/// Returns true when `text` contains a PDF `/Type /<name>` entry (with or without whitespace
+/// between `/Type` and `/<name>`), ensuring exact name boundary matching so `/Type /Pages`
+/// does not falsely match `/Type /Page` and `/Catalog`'s `/Pages 3 0 R` is not treated as a
+/// `/Type /Pages` object definition.
+fn contains_pdf_type_name(text: &str, name: &str) -> bool {
+    let bytes = text.as_bytes();
+    let needle = b"/Type";
+    let target = name.as_bytes();
+    let mut pos = 0;
+    while let Some(rel) = bytes[pos..].windows(needle.len()).position(|w| w == needle) {
+        let mut cursor = pos + rel + needle.len();
+        pos = cursor;
+        // `/Type` itself must end at whitespace or a delimiter (not e.g. `/Type1`).
+        if let Some(&b) = bytes.get(cursor)
+            && !is_pdf_whitespace(b)
+            && !is_pdf_delimiter(b)
+        {
+            continue;
+        }
+        while let Some(&b) = bytes.get(cursor)
+            && is_pdf_whitespace(b)
+        {
+            cursor += 1;
+        }
+        if bytes.get(cursor) != Some(&b'/') {
+            continue;
+        }
+        cursor += 1;
+        if bytes.get(cursor..cursor + target.len()) != Some(target) {
+            continue;
+        }
+        let after = cursor + target.len();
+        if bytes
+            .get(after)
+            .is_none_or(|&b| is_pdf_whitespace(b) || is_pdf_delimiter(b))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns true when `text` contains a `/Contents` dictionary entry whose value is not a hex
+/// string `<...>` (used by `/Sig` and `/DocTimeStamp` dictionaries), e.g. a page `/Contents 4 0 R`
+/// reference or `/Contents [...]` array.
+fn contains_non_hex_contents_entry(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let needle = b"/Contents";
+    let mut pos = 0;
+    while let Some(rel) = bytes[pos..].windows(needle.len()).position(|w| w == needle) {
+        let mut cursor = pos + rel + needle.len();
+        pos = cursor;
+        if let Some(&b) = bytes.get(cursor)
+            && !is_pdf_whitespace(b)
+            && !is_pdf_delimiter(b)
+        {
+            continue;
+        }
+        while let Some(&b) = bytes.get(cursor)
+            && is_pdf_whitespace(b)
+        {
+            cursor += 1;
+        }
+        if bytes.get(cursor) != Some(&b'<') {
+            return true;
+        }
+    }
+    false
 }
 
 fn audit_xfa_object(

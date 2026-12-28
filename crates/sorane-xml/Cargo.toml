@@ -23,6 +23,11 @@ name = "sorane-xml"
 path = "src/bin/sorane-xml.rs"
 required-features = ["cli"]
 
+[[example]]
+name = "generate_pqc_demo_pdfs"
+path = "examples/generate_pqc_demo_pdfs.rs"
+required-features = ["experimental-pqc", "pdf-signature-verification"]
+
 [features]
 default = ["xslt", "zip", "pdf", "jp-gov", "jp-trust-anchors"]
 jp-gov = []
@@ -34,7 +39,7 @@ sorane-mark = ["dep:sorane-mark"]
 cli = ["xslt", "zip", "pdf", "jp-gov", "jp-trust-anchors", "pdf-signature-verification", "dep:pem-rfc7468", "dep:time"]
 wasm-api = ["dep:wasm-bindgen"]
 wasm = ["wasm-api"]
-local-viewer = ["wasm", "xslt", "zip", "pdf", "jp-gov", "jp-trust-anchors", "pdf-signature-verification"]
+local-viewer = ["wasm", "xslt", "zip", "pdf", "jp-gov", "jp-trust-anchors", "pdf-signature-verification", "experimental-pqc"]
 pdf-signature-verification = ["pdf", "signature-verification"]
 experimental-pqc = ["signature-verification", "certval/pqc"]
 signature-verification = [

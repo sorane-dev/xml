@@ -127,6 +127,7 @@ let printFitStyleUrl;
 let dragDepth = 0;
 let proxyRevocationEvidence = { crls: [], ocsp: [] };
 let ltvEvidence = { crls: [], ocsp: [], intermediates: [], bundle: null };
+let activeSampleTrust = null;
 let plateauSceneSeq = 0;
 let plateauSourceBytes = null;
 let autoOpenPlateau3d = false;
@@ -301,6 +302,9 @@ function showReport(result) {
   }
   if (result.activePresets?.length) {
     body.append(element("p", `署名者の信頼設定　${result.activePresets.map((p) => p.label).join("・")}`, "message"));
+  }
+  if (result.sampleTrustLabel) {
+    body.append(element("p", `デモ用テスト信頼設定　${result.sampleTrustLabel}`, "message"));
   }
   const report = result.report;
   if (result.kind === "zip") {
@@ -1106,20 +1110,29 @@ async function verificationInput(file, time) {
       anchors: (anchors ?? []).map(({ label, sha256, source }) => ({ label, sha256, source })),
       intermediates: (intermediates ?? []).map(({ label, sha256, source }) => ({ label, sha256, source })),
     })),
+    sampleTrustLabel: activeSampleTrust?.label ?? null,
   };
   try {
     if (usesPublicTrust && trustError) throw new Error(trustError);
     const budget = { remaining: 32 * VIEWER_MIB };
+    const sampleAnchors = activeSampleTrust?.anchors ?? [];
+    const sampleCrls = (activeSampleTrust?.crls ?? []).map((b64) => fromBase64(b64));
     const signer = await readTrust(
       signerFiles,
       budget,
-      presetAnchors,
+      presetAnchors.concat(sampleAnchors),
       presetIntermediates,
-      proxyRevocationEvidence.crls.concat(ltvEvidence.crls),
+      proxyRevocationEvidence.crls.concat(ltvEvidence.crls, sampleCrls),
       proxyRevocationEvidence.ocsp.concat(ltvEvidence.ocsp),
       ltvEvidence.intermediates,
     );
-    const tsa = await readTrust(tsaFiles, budget, tsaPresetAnchors, tsaPresetIntermediates);
+    const tsa = await readTrust(
+      tsaFiles,
+      budget,
+      tsaPresetAnchors.concat(sampleAnchors),
+      tsaPresetIntermediates,
+      sampleCrls,
+    );
     if (requireRevocation && !signer) {
       throw new Error("失効確認には文書署名者の信頼アンカーが必要です。");
     }
@@ -1371,10 +1384,11 @@ function renderDiffResult(diff) {
   }
 }
 
-function openFile(file) {
+function openFile(file, options = {}) {
   if (!file) return;
   clearPreview();
   proxyRevocationEvidence = { crls: [], ocsp: [] };
+  activeSampleTrust = options.sampleTrust ?? null;
   const proxyStatus = $("revocation-proxy-status");
   if (proxyStatus) {
     proxyStatus.textContent = "";
@@ -1908,7 +1922,7 @@ $("sample-demos")?.addEventListener("click", async (event) => {
   if ($("unify-bunsen-font")) $("unify-bunsen-font").checked = Boolean(sample.enableBunsenFont);
   autoOpenPlateau3d = Boolean(sample.autoOpen3d);
   const primaryFile = createSampleFile(sample);
-  openFile(primaryFile);
+  openFile(primaryFile, { sampleTrust: sample.demoTrust ?? null });
   if (sample.openDetails) setDetails(true);
   if (sample.openDisplaySettings && $("display-settings")) {
     $("display-settings").open = true;

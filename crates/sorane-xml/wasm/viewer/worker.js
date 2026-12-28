@@ -51,6 +51,7 @@ self.onmessage = async ({ data }) => {
     trustError,
     usesPublicTrust,
     activePresets,
+    sampleTrustLabel,
     previewNeeded,
   } = data;
   try {
@@ -222,7 +223,7 @@ self.onmessage = async ({ data }) => {
       }
       return;
     }
-    const result = { kind, usesPublicTrust, activePresets };
+    const result = { kind, usesPublicTrust, activePresets, sampleTrustLabel };
     try {
       result.securityAudit = auditSecurity(bytes, kind);
     } catch (error) {

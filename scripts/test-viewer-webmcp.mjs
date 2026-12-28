@@ -961,7 +961,7 @@ async function testViewerSamples() {
   const { redactPiiText } = await import(
     "../crates/sorane-xml/wasm/viewer/modules/pii.mjs"
   );
-  assert.equal(VIEWER_SAMPLE_DEMOS.length, 8);
+  assert.equal(VIEWER_SAMPLE_DEMOS.length, 9);
   for (const id of [
     "jma-disaster",
     "moj-map",
@@ -981,6 +981,15 @@ async function testViewerSamples() {
   const pdfFile = createSampleFile(hybridPdf);
   const pdfHead = new TextDecoder("ascii").decode(new Uint8Array(await pdfFile.arrayBuffer()).slice(0, 8));
   assert.ok(pdfHead.startsWith("%PDF-1.7"), `hybrid PDF sample must start with %PDF-1.7, got ${pdfHead}`);
+  const pqcPdf = getViewerSampleDemo("pqc-mldsa65-pdf");
+  assert.ok(pqcPdf, "missing pqc-mldsa65-pdf sample");
+  assert.equal(pqcPdf.openDetails, true);
+  assert.ok(typeof pqcPdf.base64 === "string" && pqcPdf.base64.length > 1000);
+  assert.ok(pqcPdf.demoTrust?.anchors?.length === 1, "pqc-mldsa65-pdf must include demo trust anchor");
+  assert.ok(pqcPdf.demoTrust?.crls?.length === 1, "pqc-mldsa65-pdf must include demo CRL");
+  const pqcPdfFile = createSampleFile(pqcPdf);
+  const pqcPdfHead = new TextDecoder("ascii").decode(new Uint8Array(await pqcPdfFile.arrayBuffer()).slice(0, 8));
+  assert.ok(pqcPdfHead.startsWith("%PDF-2.0"), `PQC PDF sample must start with %PDF-2.0, got ${pqcPdfHead}`);
   const jma = getViewerSampleDemo("jma-disaster");
   assert.ok(jma.xml.includes("震源・震度に関する情報"));
   const moj = getViewerSampleDemo("moj-map");

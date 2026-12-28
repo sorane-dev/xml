@@ -39,6 +39,13 @@ pub struct PdfEmbeddedFile {
     pub size_bytes: usize,
     /// `true` when the embedded payload appears to be XML (e.g. Factur-X / ZUGFeRD / JP PINT).
     pub is_xml: bool,
+    /// Lowercase SHA-256 hex digest of the uncompressed embedded payload.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sha256: String,
+    /// Optional semantic artifact kind (e.g. `"json-schema"`, `"spec-ir"`, `"cyclonedx-sbom"`,
+    /// `"spdx-sbom"`, `"abnf-grammar"`, `"cddl-schema"`, `"facturx-xml"`, `"xml"`, `"json"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact_kind: Option<String>,
     /// Raw decompressed bytes (omitted from JSON serialization).
     #[serde(skip)]
     pub bytes: Vec<u8>,
@@ -414,16 +421,79 @@ fn extract_embedded_files(doc: &Document) -> Vec<PdfEmbeddedFile> {
                 .is_some_and(|m| m.to_ascii_lowercase().contains("xml"))
             || looks_like_xml(&raw);
         let size_bytes = raw.len();
+        let sha256 = sorane_trust::sha256_hex(&raw);
+        let artifact_kind = classify_embedded_artifact(&name, mime_type.as_deref(), is_xml, &raw)
+            .map(str::to_owned);
         out.push(PdfEmbeddedFile {
             name,
             mime_type,
             description,
             size_bytes,
             is_xml,
+            sha256,
+            artifact_kind,
             bytes: raw,
         });
     }
     out
+}
+
+fn classify_embedded_artifact(
+    name: &str,
+    mime_type: Option<&str>,
+    is_xml: bool,
+    raw: &[u8],
+) -> Option<&'static str> {
+    let lower_name = name.trim().to_ascii_lowercase();
+    let lower_mime = mime_type.map(|m| m.trim().to_ascii_lowercase());
+    let head = std::str::from_utf8(&raw[..raw.len().min(4096)]).unwrap_or("");
+
+    if lower_name.ends_with(".abnf") || lower_mime.as_deref() == Some("text/abnf") {
+        return Some("abnf-grammar");
+    }
+    if lower_name.ends_with(".cddl") || lower_mime.as_deref() == Some("text/cddl") {
+        return Some("cddl-schema");
+    }
+    if lower_name.ends_with(".ebnf") {
+        return Some("ebnf-grammar");
+    }
+    if lower_name.ends_with(".cdx.json")
+        || lower_name.contains("cyclonedx")
+        || head.contains("\"bomFormat\"") && head.contains("CycloneDX")
+    {
+        return Some("cyclonedx-sbom");
+    }
+    if lower_name.ends_with(".spdx.json")
+        || lower_name.contains("spdx")
+        || head.contains("\"spdxVersion\"")
+    {
+        return Some("spdx-sbom");
+    }
+    if lower_name.ends_with(".schema.json")
+        || lower_mime.as_deref() == Some("application/schema+json")
+        || (head.contains("\"$schema\"") && head.contains("json-schema.org"))
+    {
+        return Some("json-schema");
+    }
+    if lower_name.ends_with(".specs.json") || head.contains("\"sorane-mark/specs/") {
+        return Some("spec-ir");
+    }
+    if lower_name.ends_with(".json") || lower_mime.as_deref().is_some_and(|m| m.contains("json")) {
+        return Some("json");
+    }
+    if lower_name.ends_with(".yaml") || lower_name.ends_with(".yml") {
+        return Some("yaml");
+    }
+    if is_xml {
+        if lower_name.contains("factur-x")
+            || lower_name.contains("zugferd")
+            || head.contains("CrossIndustryInvoice")
+        {
+            return Some("facturx-xml");
+        }
+        return Some("xml");
+    }
+    None
 }
 
 fn normalize_extracted_text(raw: &str) -> String {
@@ -474,4 +544,57 @@ fn format_pdf_date(raw: &str) -> String {
         return format!("{base} {clean_tz}");
     }
     trimmed.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_spec_and_sbom_embedded_artifacts() {
+        assert_eq!(
+            classify_embedded_artifact(
+                "options.schema.json",
+                Some("application/schema+json"),
+                false,
+                br#"{"$schema":"https://json-schema.org/draft/2020-12/schema"}"#,
+            ),
+            Some("json-schema")
+        );
+        assert_eq!(
+            classify_embedded_artifact(
+                "spec.specs.json",
+                Some("application/json"),
+                false,
+                br#"{"schema_version":"sorane-mark/specs/v1","specs":[]}"#,
+            ),
+            Some("spec-ir")
+        );
+        assert_eq!(
+            classify_embedded_artifact(
+                "bom.cdx.json",
+                Some("application/vnd.cyclonedx+json"),
+                false,
+                br#"{"bomFormat":"CycloneDX","specVersion":"1.6"}"#,
+            ),
+            Some("cyclonedx-sbom")
+        );
+        assert_eq!(
+            classify_embedded_artifact("grammar.abnf", Some("text/plain"), false, b"rule = %x41"),
+            Some("abnf-grammar")
+        );
+        assert_eq!(
+            classify_embedded_artifact("types.cddl", None, false, b"root = { id: tstr }"),
+            Some("cddl-schema")
+        );
+        assert_eq!(
+            classify_embedded_artifact(
+                "factur-x.xml",
+                Some("text/xml"),
+                true,
+                b"<rsm:CrossIndustryInvoice/>",
+            ),
+            Some("facturx-xml")
+        );
+    }
 }

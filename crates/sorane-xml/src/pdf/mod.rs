@@ -136,8 +136,20 @@ pub(crate) fn gov_document_from_pdf(
             .embedded_files
             .iter()
             .map(|f| {
+                let kind_label = f
+                    .artifact_kind
+                    .clone()
+                    .unwrap_or_else(|| if f.is_xml { "xml".into() } else { "-".into() });
+                let sha_short = if f.sha256.len() >= 16 {
+                    format!("{}…", &f.sha256[..16])
+                } else if f.sha256.is_empty() {
+                    "-".into()
+                } else {
+                    f.sha256.clone()
+                };
                 vec![
                     f.name.clone(),
+                    kind_label,
                     f.mime_type.clone().unwrap_or_else(|| {
                         if f.is_xml {
                             "application/xml".into()
@@ -146,6 +158,7 @@ pub(crate) fn gov_document_from_pdf(
                         }
                     }),
                     format!("{} B", f.size_bytes),
+                    sha_short,
                     f.description.clone().unwrap_or_else(|| "-".into()),
                 ]
             })
@@ -154,8 +167,10 @@ pub(crate) fn gov_document_from_pdf(
             title: "埋め込みファイル一覧（ハイブリッド PDF/A-3・添付）".into(),
             headers: vec![
                 "ファイル名".into(),
+                "種別".into(),
                 "MIME".into(),
                 "サイズ".into(),
+                "SHA-256".into(),
                 "説明".into(),
             ],
             rows,

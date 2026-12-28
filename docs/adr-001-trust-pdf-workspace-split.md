@@ -1,6 +1,6 @@
 # ADR-001: `sorane-trust`・`sorane-pdf`・`sorane-xml` の3クレート分割と段階的リポジトリ分離計画
 
-- **ステータス**: Accepted（Phase 1 完了 / Phase 2: `sorane-dev/trust`・`sorane-dev/pdf` 抽出完了、crates.io 公開後の最終切替待ち）
+- **ステータス**: Completed（Phase 1・Phase 2 完了 — `sorane-trust 0.1.0` / `sorane-pdf 0.1.0` を独立リポジトリ化・crates.io 公開し、`sorane-dev/xml` は crates.io 依存へ切替済み）
 - **対象リポジトリ**: `sorane-dev/xml`
 - **関連文書**: [v1.0 Stability & SemVer Policy](v1-stability-policy.md), [アーキテクチャ・セキュリティ設計書](architecture-and-security-design.md)
 
@@ -127,7 +127,7 @@ flowchart TB
 - [x] `sorane-trust`・`sorane-pdf`・`sorane-xml` の各クレートが独立したユニットテスト・ドキュメント・`clippy -D warnings`・`wasm32-unknown-unknown` ビルド・`cargo package` を通過している
 - [x] `sorane-trust`（Sans-IO CMS 署名・RFC 3161）および `sorane-pdf`（PAdES B-B/T/LT/LTA 署名・可視署名・PDF/A-3 埋込・Shading/Indexed レンダラ・単独 CLI・`@sorane/pdf` Wasm + WebCrypto）の公開 API が成熟し、独立リポジトリ `sorane-dev/trust` / `sorane-dev/pdf` へ切り出し済み
 - [x] `crates/sorane-xml/wasm/viewer/assemble.mjs` がワークスペース外クレート（`cargo metadata` 経由）からのアセット解決に対応済み
-- [ ] **最終切替（crates.io 公開後）**：
-  1. `sorane-dev/trust` の `crates-io` 環境で Trusted Publishing を有効化し、`v0.1.0` タグで `sorane-trust 0.1.0` を crates.io へ公開する
-  2. `sorane-dev/pdf/Cargo.toml` の `sorane-trust` 依存から `git` / `rev` を外して crates.io の `sorane-trust = "0.1.0"` に切り替え、`v0.1.0` タグで `sorane-pdf 0.1.0` を crates.io へ公開する
-  3. `sorane-dev/xml` の `crates/sorane-xml/Cargo.toml` から `path = "../sorane-trust"` / `path = "../sorane-pdf"` を外し、`crates/sorane-trust` と `crates/sorane-pdf` を本ワークスペースから削除する（これにより `sorane-xml` の `publish.yml` を一切壊さず完全分離が完了する）
+- [x] **最終切替（完了）**：
+  1. `sorane-dev/trust` から `sorane-trust 0.1.0` を crates.io へ公開済み
+  2. `sorane-dev/pdf` を crates.io の `sorane-trust = "0.1.0"` に切り替え、`sorane-pdf 0.1.0` を crates.io へ公開済み
+  3. `sorane-dev/xml` の `crates/sorane-xml/Cargo.toml` から `path = "../sorane-trust"` / `path = "../sorane-pdf"` を外し、`crates/sorane-trust` と `crates/sorane-pdf` を本ワークスペースから削除済み

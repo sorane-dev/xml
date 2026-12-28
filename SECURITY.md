@@ -39,7 +39,7 @@ Please **do not** report security vulnerabilities through public GitHub issues o
 
 ## Trust-Anchor Governance
 
-Bundled Japanese government CA presets (`crates/sorane-trust/assets/trust_anchors/public-documents.json`) pin DER certificates with SHA-256 fingerprints and official source URLs (GPKI, Japan Government Root CA, LGPKI, MOJ Commercial Registration CA, JPKI). Trust-anchor updates require:
+Bundled Japanese government CA presets (maintained in [`sorane-dev/trust`](https://github.com/sorane-dev/trust) at `assets/trust_anchors/public-documents.json`) pin DER certificates with SHA-256 fingerprints and official source URLs (GPKI, Japan Government Root CA, LGPKI, MOJ Commercial Registration CA, JPKI). Trust-anchor updates require:
 
 1. Verification against the issuing authority's published fingerprint page (`fingerprint_source`)
 2. Passing SHA-256 integrity verification during both Rust compilation and `assemble.mjs` builds

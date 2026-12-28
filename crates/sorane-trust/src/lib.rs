@@ -11,6 +11,8 @@
 pub mod certificate;
 #[cfg(feature = "verification")]
 pub mod cms;
+#[cfg(feature = "verification")]
+pub mod cms_sign;
 pub mod error;
 pub mod hash;
 pub mod ltv_bundle;
@@ -23,6 +25,12 @@ pub mod trust_anchors;
 pub mod validation;
 pub mod x509;
 
+#[cfg(feature = "verification")]
+pub use cms_sign::{
+    CmsSignOptions, CmsSigner, DigestAlgorithm, PreparedCmsSignature, SignatureAlgorithm,
+    build_timestamp_req_der, prepare_detached_cms, prepare_detached_cms_slices, sign_detached_cms,
+    sign_detached_cms_slices,
+};
 pub use error::TrustError;
 pub use hash::{base64_encode, decode_standard_base64, sha256_bytes, sha256_hex};
 pub use ltv_bundle::{

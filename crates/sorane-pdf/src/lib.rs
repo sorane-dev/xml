@@ -18,6 +18,8 @@ pub mod error;
 pub mod inspect;
 #[cfg(feature = "pades")]
 pub mod pades;
+#[cfg(feature = "pades")]
+pub mod pades_sign;
 pub mod render;
 mod text;
 mod util;
@@ -40,5 +42,11 @@ pub use inspect::{
 pub use pades::{
     MAX_PDF_SIGNATURE_INPUT_BYTES, PdfCoverage, PdfLtvInfo, PdfRevisionPostUpdate,
     PdfSignatureVerification, verify_pdf_signatures,
+};
+#[cfg(feature = "pades")]
+pub use pades_sign::{
+    PadesSignOptions, PdfDocTimestampOptions, PdfDssData, PdfVriEntry, PreparedPadesSignature,
+    PreparedPdfDocTimestamp, append_pdf_dss, prepare_pades_signature, prepare_pdf_doc_timestamp,
+    sign_pdf_pades,
 };
 pub use render::PdfRenderedPage;

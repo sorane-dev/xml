@@ -16,6 +16,9 @@ All notable changes to `sorane-xml`, `@sorane/xml`, and the public document view
   - **Infrastructure Maintenance, Hydrology & Aviation (`jp-infra-aviation` / `JpInfraAviation`)**: Added readers for MLIT bridge/tunnel periodic inspection records (soundness grades I–IV) & DRM-GML, OGC WaterML 2.0 / river hydrology surveys, and ICAO AIXM 5.1 / IWXXM (METAR / TAF / SIGMET / SPECI).
   - **Research Grants, Welfare & Election Bulletins (`jp-research-welfare-election` / `JpResearchWelfareElection`)**: Added readers for e-Rad / KAKENHI applications and reports, Long-Term Care LIFE & designated intractable disease clinical records (`臨床調査個人票`), and Election Commission vote counting bulletins (`開票速報`).
   - Updated `schemas/gov-document.schema.json` (56 `DocKind` values) and `mark_adapter::SUPPORTED_FENCE_LANGUAGES` (122 fence languages).
+- **`sorane-mark 1.0` Adapter & Fence Metadata API**:
+  - Updated the optional `sorane-mark` dependency from `0.15.0` to `1.0`.
+  - Added `FenceLanguageInfo`, `FormatRegistry::fence_language_infos()`, and `FormatRegistry::fence_language_info(lang)` so downstream hosts (such as `sorane-docs`) can query fence language descriptions, handler IDs, and `DocKind` mappings directly from the registry instead of maintaining duplicate summary tables.
 
 ## 1.0.1 (2026-12-27)
 

@@ -1467,31 +1467,29 @@ dependencies = [
 [[package]]
 name = "sorane-pdf"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed8c288499715df24783db3a1f838602bd88737771ff82eb2d6c737bca87bcd1"
 dependencies = [
  "der",
  "hex",
- "js-sys",
  "lopdf",
  "miniz_oxide",
- "p256",
- "pem-rfc7468",
  "serde",
  "serde_json",
  "sha2",
  "sorane-trust",
- "wasm-bindgen",
 ]
 
 [[package]]
 name = "sorane-trust"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1766a62d0cfa5001ac44585dbd5c2d44b3ee6355fa240e7f5ddb369ddce1358a"
 dependencies = [
  "certval",
  "cms",
  "der",
  "hex",
- "js-sys",
- "p256",
  "rsa",
  "serde",
  "serde_json",

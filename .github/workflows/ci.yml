@@ -61,37 +61,24 @@ jobs:
       - name: Check formatting, lint, docs, wasm32 build, and tests
         run: |
           cargo fmt --all --check
-          cargo clippy --locked -p sorane-trust --all-features --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-trust --no-default-features --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-pdf --all-features --all-targets -- -D warnings
-          cargo clippy --locked -p sorane-pdf --no-default-features --all-targets -- -D warnings
           cargo clippy --locked -p sorane-xml --all-features --all-targets -- -D warnings
           cargo clippy --locked -p sorane-xml --no-default-features --all-targets -- -D warnings
           cargo clippy --locked -p sorane-xml --all-targets -- -D warnings
           cargo clippy --locked -p sorane-xml --no-default-features --features xslt,zip --all-targets -- -D warnings
           cargo clippy --locked -p sorane-xml --no-default-features --features xslt --all-targets -- -D warnings
           cargo clippy --locked -p sorane-xml --no-default-features --features zip --all-targets -- -D warnings
-          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-trust -p sorane-pdf -p sorane-xml --no-deps --all-features
-          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-trust -p sorane-pdf -p sorane-xml --no-deps --no-default-features
-          cargo check --locked -p sorane-trust --target wasm32-unknown-unknown --all-features --lib
-          cargo check --locked -p sorane-pdf --target wasm32-unknown-unknown --all-features --lib
-          cargo check --locked -p sorane-pdf --target wasm32-unknown-unknown --features wasm --lib
-          cargo check --locked -p sorane-pdf --target wasm32-unknown-unknown --features wasm-full --lib
-          cargo check --locked -p sorane-pdf --target wasm32-unknown-unknown --no-default-features --lib
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-xml --no-deps --all-features
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-xml --no-deps --no-default-features
           cargo check --locked -p sorane-xml --target wasm32-unknown-unknown --features wasm --lib
           cargo check --locked -p sorane-xml --target wasm32-unknown-unknown --features local-viewer --lib
           cargo check --locked -p sorane-xml --target wasm32-unknown-unknown --no-default-features --features wasm --lib
           cargo check --locked -p sorane-xml --target wasm32-unknown-unknown --no-default-features --lib
-          cargo test --locked -p sorane-trust --no-default-features
-          cargo test --locked -p sorane-trust --all-features
-          cargo test --locked -p sorane-pdf --no-default-features
-          cargo test --locked -p sorane-pdf --all-features
           cargo test --locked -p sorane-xml
           cargo test --locked -p sorane-xml --no-default-features
           cargo test --locked -p sorane-xml --no-default-features --features xslt,zip
           cargo test --locked -p sorane-xml --all-features
-          cargo package --locked --workspace --no-verify
-      - name: Build and verify @sorane/pdf and @sorane/xml Wasm packages (full, compact, and viewer)
+          cargo package --locked -p sorane-xml
+      - name: Build and verify @sorane/xml Wasm package (full, compact, and viewer)
         run: |
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
           rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
@@ -99,10 +86,6 @@ jobs:
           remap="--remap-path-prefix=${HOME}=HOME --remap-path-prefix=${cargo_home}/registry/src=crates.io --remap-path-prefix=${cargo_home}/git/checkouts=git --remap-path-prefix=${rustup_home}=rustup --remap-path-prefix=${repo_dir}=."
           export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }${remap}"
           scripts/check-binary-paths.sh --self-test
-          crates/sorane-pdf/wasm/build.sh "$RUNNER_TEMP/sorane-pdf-wasm"
-          scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-pdf-wasm"
-          node scripts/test-pdf-wasm.mjs "$RUNNER_TEMP/sorane-pdf-wasm"
-          node scripts/test-pdf-wasm.mjs "$RUNNER_TEMP/sorane-pdf-wasm" --compact
           cargo build --locked -p sorane-xml --features cli --bin sorane-xml
           crates/sorane-xml/wasm/build.sh "$RUNNER_TEMP/sorane-xml-wasm"
           scripts/check-binary-paths.sh "$RUNNER_TEMP/sorane-xml-wasm"
@@ -148,11 +131,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: "windows-check"
-      - name: Check sorane-xml and sorane-pdf binaries on Windows
+      - name: Check sorane-xml binary on Windows
         shell: bash
         run: |
           cargo check --locked -p sorane-xml --features cli --bin sorane-xml
-          cargo check --locked -p sorane-pdf --features cli --bin sorane-pdf
 
   release-binary-paths:
     name: Release binary path-leak check

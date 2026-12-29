@@ -125,6 +125,268 @@ pub fn verify_tsl_and_extract_trust_json(
     serde_json::to_string(&payload).map_err(|err| JsValue::from_str(&err.to_string()))
 }
 
+/// Perform 2-stage offline verification of an ETSI TS 119 612 LOTL XML followed by a referenced
+/// national/regional TSL XML against explicit LOTL trust anchors, returning JSON.
+#[cfg(feature = "signature-verification")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
+#[allow(clippy::too_many_arguments)]
+pub fn verify_lotl_and_child_tsl_json(
+    lotl_xml: &[u8],
+    child_tsl_xml: &[u8],
+    lotl_anchors: js_sys::Array,
+    verification_time_unix_seconds: u64,
+    allow_expired_next_update: bool,
+    territory_filter: Option<String>,
+) -> Result<String, JsValue> {
+    let mut remaining = MAX_TOTAL_TRUST_INPUT_BYTES;
+    let mut opts = crate::TslVerificationOptions::new(
+        verification_time_unix_seconds,
+        trust_buffers(lotl_anchors, MAX_CERTIFICATE_BYTES, &mut remaining)?,
+    );
+    opts.allow_expired_next_update = allow_expired_next_update;
+
+    let verified = crate::verify_lotl_and_child_tsl(
+        lotl_xml,
+        child_tsl_xml,
+        &opts,
+        territory_filter.as_deref(),
+    )
+    .map_err(|err| JsValue::from_str(&err.to_string()))?;
+    let ca_anchor_count: usize = verified
+        .child_tsls
+        .iter()
+        .map(|t| t.ca_anchor_ders.len())
+        .sum();
+    let tsa_anchor_count: usize = verified
+        .child_tsls
+        .iter()
+        .map(|t| t.tsa_anchor_ders.len())
+        .sum();
+    let payload = serde_json::json!({
+        "is_trusted": verified.is_trusted(),
+        "ca_anchor_count": ca_anchor_count,
+        "tsa_anchor_count": tsa_anchor_count,
+        "rejection_reasons": verified.rejection_reasons,
+        "lotl": verified.lotl,
+        "child_tsls": verified.child_tsls,
+    });
+    serde_json::to_string(&payload).map_err(|err| JsValue::from_str(&err.to_string()))
+}
+
+/// Parse an ETSI TS 119 602 JSON List of Trusted Entities (LoTE) payload into a JSON-serialized
+/// [`crate::TrustListSnapshot`] (structural extraction only; verify JAdES signature first via
+/// `verify_lote_jades_json` before trusting anchors).
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn parse_lote_json_str(lote_json: &str) -> Result<String, JsValue> {
+    let snapshot = crate::lote::parse_lote_json(lote_json.as_bytes())
+        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+    serde_json::to_string(&snapshot).map_err(|err| JsValue::from_str(&err.to_string()))
+}
+
+/// Verify a Compact JAdES (`ETSI TS 119 182-1`) token against explicit DER trust anchors and
+/// return a JSON report (including `lote_snapshot` when the payload is an ETSI TS 119 602 LoTE).
+#[cfg(feature = "signature-verification")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
+#[allow(clippy::too_many_arguments)]
+pub fn verify_jades_json(
+    compact_jades: &str,
+    trust_anchors: js_sys::Array,
+    intermediates: js_sys::Array,
+    crls: js_sys::Array,
+    ocsp_responses: js_sys::Array,
+    verification_time_unix_seconds: u64,
+    require_revocation: bool,
+) -> Result<String, JsValue> {
+    let mut remaining = MAX_TOTAL_TRUST_INPUT_BYTES;
+    let anchors = trust_buffers(trust_anchors, MAX_CERTIFICATE_BYTES, &mut remaining)?;
+    let inters = trust_buffers(intermediates, MAX_CERTIFICATE_BYTES, &mut remaining)?;
+    let crl_bufs = trust_buffers(crls, MAX_REVOCATION_EVIDENCE_BYTES, &mut remaining)?;
+    let ocsp_bufs = trust_buffers(
+        ocsp_responses,
+        MAX_REVOCATION_EVIDENCE_BYTES,
+        &mut remaining,
+    )?;
+
+    let parsed = crate::signature::jades::parse_compact_jades(compact_jades)
+        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+
+    let payload = if !parsed.x5c_ders.is_empty() && !anchors.is_empty() {
+        let mut opts = CertificateValidationOptions::new(verification_time_unix_seconds, anchors);
+        opts.intermediates = inters;
+        opts.crls = crl_bufs;
+        opts.ocsp_responses = ocsp_bufs;
+        opts.require_revocation = require_revocation;
+        opts.allow_end_entity_trust_anchors = true;
+        opts.eku_policy = crate::SigningEkuPolicy::EidasQualified;
+        let validator =
+            CertificateValidator::new(&opts).map_err(|err| JsValue::from_str(&err.to_string()))?;
+        let res = crate::signature::jades::verify_compact_jades_with_validator(
+            compact_jades,
+            &validator,
+            None,
+            None,
+        )
+        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+        let lote_snapshot = crate::lote::parse_lote_json(&res.verified.payload).ok();
+        serde_json::json!({
+            "valid": true,
+            "alg": res.verified.header.alg,
+            "header": res.verified.header,
+            "signer_cert_sha256": res.verified.signer_cert_sha256,
+            "payload_bytes": res.verified.payload.len(),
+            "certificate_path": res.certificate_path,
+            "lote_snapshot": lote_snapshot,
+        })
+    } else {
+        let verified = crate::signature::jades::verify_compact_jades(compact_jades, &anchors)
+            .map_err(|err| JsValue::from_str(&err.to_string()))?;
+        let lote_snapshot = crate::lote::parse_lote_json(&verified.payload).ok();
+        serde_json::json!({
+            "valid": true,
+            "alg": verified.header.alg,
+            "header": verified.header,
+            "signer_cert_sha256": verified.signer_cert_sha256,
+            "payload_bytes": verified.payload.len(),
+            "lote_snapshot": lote_snapshot,
+        })
+    };
+    serde_json::to_string(&payload).map_err(|err| JsValue::from_str(&err.to_string()))
+}
+
+/// Verify a Compact JAdES-signed ETSI TS 119 602 JSON LoTE against explicit DER trust anchors,
+/// enforce `NextUpdate` freshness, and return a JSON summary including `snapshot`, `freshness`,
+/// `warnings`, and active CA/TSA anchor counts.
+#[cfg(feature = "signature-verification")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
+#[allow(clippy::too_many_arguments)]
+pub fn verify_lote_jades_json(
+    compact_jades: &str,
+    trust_anchors: js_sys::Array,
+    intermediates: js_sys::Array,
+    crls: js_sys::Array,
+    ocsp_responses: js_sys::Array,
+    verification_time_unix_seconds: u64,
+    require_revocation: bool,
+) -> Result<String, JsValue> {
+    let mut remaining = MAX_TOTAL_TRUST_INPUT_BYTES;
+    let anchors = trust_buffers(trust_anchors, MAX_CERTIFICATE_BYTES, &mut remaining)?;
+    let inters = trust_buffers(intermediates, MAX_CERTIFICATE_BYTES, &mut remaining)?;
+    let crl_bufs = trust_buffers(crls, MAX_REVOCATION_EVIDENCE_BYTES, &mut remaining)?;
+    let ocsp_bufs = trust_buffers(
+        ocsp_responses,
+        MAX_REVOCATION_EVIDENCE_BYTES,
+        &mut remaining,
+    )?;
+
+    let parsed = crate::signature::jades::parse_compact_jades(compact_jades)
+        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+
+    let (verified_list, certificate_path) = if !parsed.x5c_ders.is_empty() {
+        let mut opts = CertificateValidationOptions::new(verification_time_unix_seconds, anchors);
+        opts.intermediates = inters;
+        opts.crls = crl_bufs;
+        opts.ocsp_responses = ocsp_bufs;
+        opts.require_revocation = require_revocation;
+        opts.allow_end_entity_trust_anchors = true;
+        opts.eku_policy = crate::SigningEkuPolicy::EidasQualified;
+        let validator =
+            CertificateValidator::new(&opts).map_err(|err| JsValue::from_str(&err.to_string()))?;
+        let (list, path) = crate::signature::lote::verify_and_parse_jades_lote_with_validator(
+            compact_jades,
+            &validator,
+            None,
+        )
+        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+        (list, Some(path))
+    } else {
+        let list = crate::signature::lote::verify_and_parse_jades_lote(
+            compact_jades,
+            &anchors,
+            verification_time_unix_seconds,
+            None,
+        )
+        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+        (list, None)
+    };
+
+    let ca_anchor_count = verified_list
+        .snapshot()
+        .active_ca_ders_at(verification_time_unix_seconds)
+        .len();
+    let tsa_anchor_count = verified_list
+        .snapshot()
+        .active_tsa_ders_at(verification_time_unix_seconds)
+        .len();
+    let payload = serde_json::json!({
+        "is_trusted": true,
+        "freshness": verified_list.freshness(),
+        "warnings": verified_list.warnings(),
+        "meta": verified_list.verification_meta(),
+        "ca_anchor_count": ca_anchor_count,
+        "tsa_anchor_count": tsa_anchor_count,
+        "certificate_path": certificate_path,
+        "snapshot": verified_list.snapshot(),
+    });
+    serde_json::to_string(&payload).map_err(|err| JsValue::from_str(&err.to_string()))
+}
+
+/// Render an ETSI TS 119 102-2 XML `<vr:ValidationReport>` string from a JSON-serialized
+/// `EidasValidationReport` (or JSON array of `{ report, signature_id?, document_name?, ... }`).
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn render_etsi_validation_report_xml_json(eidas_reports_json: &str) -> Result<String, JsValue> {
+    crate::render_etsi_validation_report_xml_from_json(eidas_reports_json)
+        .map_err(|err| JsValue::from_str(&err.to_string()))
+}
+
+/// Verify standalone XMLDSig/XAdES signatures with offline DER trust inputs and render the
+/// result directly as an ETSI TS 119 102-2 XML `<vr:ValidationReport>`.
+#[cfg(feature = "signature-verification")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
+#[allow(clippy::too_many_arguments)]
+pub fn verify_xml_to_etsi_report_xml(
+    bytes: &[u8],
+    trust_anchors: js_sys::Array,
+    intermediates: js_sys::Array,
+    crls: js_sys::Array,
+    ocsp_responses: js_sys::Array,
+    verification_time_unix_seconds: u64,
+    require_revocation: bool,
+) -> Result<String, JsValue> {
+    let validator = build_validator_from_js(
+        trust_anchors,
+        intermediates,
+        crls,
+        ocsp_responses,
+        verification_time_unix_seconds,
+        require_revocation,
+    )?;
+    let pool = crate::TrustListPool::new();
+    let policy = crate::signature::SignatureValidation {
+        signer: Some(&validator),
+        tsa: None,
+    };
+    let assessments = crate::verify_xml_signatures_with_trust_pool(bytes, policy, &pool, None)
+        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+    let doc_hash = crate::sha256_hex(bytes);
+    let entries: Vec<crate::EtsiSignatureReportEntry<'_>> = assessments
+        .iter()
+        .map(|a| {
+            let mut entry = crate::EtsiSignatureReportEntry::new(&a.eidas)
+                .with_document_sha256_hex(&doc_hash)
+                .with_signature_format("XAdES")
+                .with_validation_time_unix(verification_time_unix_seconds);
+            if let Some(id) = a.verification.id.as_deref() {
+                entry = entry.with_signature_id(id);
+            }
+            if let Some(cert_hex) = a.verification.matching_certificate_sha256.as_deref() {
+                entry = entry.with_signer_cert_sha256_hex(cert_hex);
+            }
+            entry
+        })
+        .collect();
+    Ok(crate::render_etsi_validation_report_xml(&entries))
+}
+
 #[cfg(feature = "signature-verification")]
 pub fn trust_buffers(
     values: js_sys::Array,
@@ -522,6 +784,51 @@ pub fn verify_local_document_json(
         "pdf" => serde_json::to_string(
             &verify_pdf_signatures(bytes, policy).map_err(|e| js_error(Box::new(e)))?,
         ),
+        "jades" => {
+            let compact = std::str::from_utf8(bytes)
+                .map_err(|_| JsValue::from_str("Compact JAdES input is not valid UTF-8"))?;
+            let parsed = crate::signature::jades::parse_compact_jades(compact)
+                .map_err(|e| js_error(Box::new(e)))?;
+            let payload = if let Some(validator) = policy.signer
+                && !parsed.x5c_ders.is_empty()
+            {
+                let res = crate::signature::jades::verify_compact_jades_with_validator(
+                    compact, validator, None, None,
+                )
+                .map_err(|e| js_error(Box::new(e)))?;
+                let lote_snapshot = crate::lote::parse_lote_json(&res.verified.payload).ok();
+                serde_json::json!({
+                    "valid": true,
+                    "alg": res.verified.header.alg,
+                    "header": res.verified.header,
+                    "signer_cert_sha256": res.verified.signer_cert_sha256,
+                    "payload_bytes": res.verified.payload.len(),
+                    "certificate_path": res.certificate_path,
+                    "lote_snapshot": lote_snapshot,
+                })
+            } else if let Some(leaf) = parsed.x5c_ders.first() {
+                let verified = crate::signature::jades::verify_compact_jades(
+                    compact,
+                    std::slice::from_ref(leaf),
+                )
+                .map_err(|e| js_error(Box::new(e)))?;
+                let lote_snapshot = crate::lote::parse_lote_json(&verified.payload).ok();
+                serde_json::json!({
+                    "valid": true,
+                    "trust_evaluated": false,
+                    "alg": verified.header.alg,
+                    "header": verified.header,
+                    "signer_cert_sha256": verified.signer_cert_sha256,
+                    "payload_bytes": verified.payload.len(),
+                    "lote_snapshot": lote_snapshot,
+                })
+            } else {
+                return Err(JsValue::from_str(
+                    "Compact JAdES has no x5c certificate; supply trust anchors via verify_jades_json",
+                ));
+            };
+            serde_json::to_string(&payload)
+        }
         _ => {
             return Err(JsValue::from_str(
                 "unsupported local viewer document format",

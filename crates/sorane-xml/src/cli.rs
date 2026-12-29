@@ -11,24 +11,38 @@ use std::{
 };
 
 use crate::{
-    FormatRegistry, PureRustXslt1Engine, SandboxOptions, XsltOptions, build_sandboxed_iframe_tag,
-    render_official_package_with_registry, render_xml_with_xsl_with_registry,
+    FormatRegistry, PureRustXslt1Engine, SandboxOptions, TrustListPool, XsltOptions,
+    build_sandboxed_iframe_tag,
+    etsi_report::{EtsiSignatureReportEntry, render_etsi_validation_report_xml},
+    render_official_package_with_registry, render_xml_with_xsl_with_registry, sha256_hex,
     signature::{
         SignatureCheck, SignatureValidation, SigningEkuPolicy,
-        asic::{is_asic_zip, verify_asic_zip_with_policy},
+        asic::{is_asic_zip, verify_asic_zip_with_policy, verify_asic_zip_with_trust_pool},
         egov::{MAX_EGOV_ZIP_INPUT_BYTES, verify_egov_zip_with_policy},
+        eidas::{EidasValidationReport, evaluate_eidas_signature},
+        jades::{
+            MAX_JADES_BYTES, parse_compact_jades, verify_compact_jades,
+            verify_compact_jades_with_validator,
+        },
+        lote::{
+            parse_lote_json, verify_and_parse_jades_lote,
+            verify_and_parse_jades_lote_with_validator,
+        },
         pdf::{
             MAX_PDF_SIGNATURE_INPUT_BYTES, PdfCoverage, PdfRevisionPostUpdate,
             verify_pdf_signatures,
         },
         pki::{
-            CertificateValidationOptions, CertificateValidator, MAX_CERTIFICATE_BYTES,
-            MAX_REVOCATION_EVIDENCE_BYTES, MAX_TOTAL_TRUST_INPUT_BYTES,
-            MAX_TRUST_ANCHOR_TOTAL_BYTES, MAX_TRUST_ANCHORS, MAX_TRUST_INPUTS_PER_TYPE,
-            TimestampValidator,
+            CertificatePathReport, CertificatePathStatus, CertificateValidationOptions,
+            CertificateValidator, MAX_CERTIFICATE_BYTES, MAX_REVOCATION_EVIDENCE_BYTES,
+            MAX_TOTAL_TRUST_INPUT_BYTES, MAX_TRUST_ANCHOR_TOTAL_BYTES, MAX_TRUST_ANCHORS,
+            MAX_TRUST_INPUTS_PER_TYPE, RevocationStatus, TimestampValidator,
         },
         tsl::{TslVerificationOptions, verify_lotl_and_child_tsls, verify_tsl_and_extract_trust},
-        xml::{MAX_XML_SIGNATURE_INPUT_BYTES, verify_xml_signatures_with_policy},
+        xml::{
+            MAX_XML_SIGNATURE_INPUT_BYTES, verify_xml_signatures_with_policy,
+            verify_xml_signatures_with_trust_pool,
+        },
     },
     xml_util::{DEFAULT_MAX_XML_BYTES, escape_html},
     zip::{MAX_TOTAL_BYTES, is_zip_bytes},
@@ -82,8 +96,9 @@ fn print_usage(bin_name: &str) {
         "Usage:\n\
          \x20 {bin_name} inspect <file.xml|file.zip|file.pdf> [--json|--html|--print-html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 {bin_name} audit <file.xml|file.xsl|file.svg|file.zip|file.pdf> [--json]\n\
-         \x20 {bin_name} verify <file|dir>... [--format json|sarif|summary] [--ltv-bundle <bundle.json>] [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
+         \x20 {bin_name} verify <file|dir>... [--format json|sarif|summary|etsi-xml] [--ltv-bundle <bundle.json>] [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
          \x20     [--lotl <lotl.xml>] [--tsl <tsl.xml>]... [--lotl-anchor <cert>]... [--allow-expired-tsl]\n\
+         \x20     [--lote <lote.jws>]... [--lote-anchor <cert>]...\n\
          \x20     [--tsa-trust-anchor <cert>]... [--tsa-intermediate <cert>]... [--tsa-crl <file>]... [--tsa-ocsp <file>]...\n\
          \x20 {bin_name} render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 {bin_name} diff <before.xml> <after.xml> [--json|--html]\n\
@@ -100,12 +115,23 @@ enum VerifyFormat {
     Json,
     Sarif,
     Summary,
+    EtsiXml,
 }
 
 struct VerifyIssue {
     rule_id: &'static str,
     level: &'static str,
     message: String,
+}
+
+struct EtsiEntryRecord {
+    signature_id: Option<String>,
+    document_name: String,
+    document_sha256_hex: String,
+    signer_cert_sha256_hex: Option<String>,
+    signature_format: &'static str,
+    validation_time_unix: Option<u64>,
+    report: EidasValidationReport,
 }
 
 struct FileVerifyOutcome {
@@ -116,6 +142,7 @@ struct FileVerifyOutcome {
     report_json: Option<serde_json::Value>,
     error: Option<String>,
     issues: Vec<VerifyIssue>,
+    etsi_entries: Vec<EtsiEntryRecord>,
 }
 
 const MAX_BATCH_FILES: usize = 512;
@@ -168,6 +195,8 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     let mut lotl_path: Option<&str> = None;
     let mut tsl_paths: Vec<&str> = Vec::new();
     let mut lotl_anchors: Vec<Vec<u8>> = Vec::new();
+    let mut lote_paths: Vec<&str> = Vec::new();
+    let mut lote_anchors: Vec<Vec<u8>> = Vec::new();
     let mut allow_expired_tsl = false;
     let mut options = CertificateValidationOptions::new(0, Vec::new());
     let mut tsa = CertificateValidationOptions::new(0, Vec::new());
@@ -201,6 +230,17 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
                 continue;
             }
             "--lotl-anchor" => (&mut lotl_anchors, "CERTIFICATE", MAX_CERTIFICATE_BYTES),
+            "--lote" => {
+                let file = args
+                    .next()
+                    .ok_or("--lote requires a Compact JAdES LoTE file path")?;
+                if lote_paths.len() >= MAX_TRUST_INPUTS_PER_TYPE {
+                    return Err("too many --lote files".into());
+                }
+                lote_paths.push(file);
+                continue;
+            }
+            "--lote-anchor" => (&mut lote_anchors, "CERTIFICATE", MAX_CERTIFICATE_BYTES),
             "--allow-expired-tsl" => {
                 allow_expired_tsl = true;
                 continue;
@@ -232,14 +272,15 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
             "--format" => {
                 let value = args
                     .next()
-                    .ok_or("--format requires one of: json, sarif, summary")?;
+                    .ok_or("--format requires one of: json, sarif, summary, etsi-xml")?;
                 format = match value {
                     "json" => VerifyFormat::Json,
                     "sarif" => VerifyFormat::Sarif,
                     "summary" => VerifyFormat::Summary,
+                    "etsi-xml" => VerifyFormat::EtsiXml,
                     other => {
                         return Err(format!(
-                            "unknown --format '{other}' (expected json, sarif, or summary)"
+                            "unknown --format '{other}' (expected json, sarif, summary, or etsi-xml)"
                         ));
                     }
                 };
@@ -288,7 +329,14 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     {
         return Err("--lotl, --lotl-anchor, and --allow-expired-tsl require --tsl".into());
     }
+    if !lote_paths.is_empty() && lote_anchors.is_empty() {
+        return Err("--lote requires at least one --lote-anchor certificate".into());
+    }
+    if lote_paths.is_empty() && !lote_anchors.is_empty() {
+        return Err("--lote-anchor requires --lote".into());
+    }
     let eval_time = if !tsl_paths.is_empty()
+        || !lote_paths.is_empty()
         || !options.trust_anchors.is_empty()
         || !tsa.trust_anchors.is_empty()
     {
@@ -302,6 +350,10 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     } else {
         None
     };
+
+    let mut trust_pool = TrustListPool::new();
+    let mut remaining_anchor_bytes = MAX_TRUST_ANCHOR_TOTAL_BYTES;
+
     if let Some(verify_ts) = eval_time
         && !tsl_paths.is_empty()
     {
@@ -334,6 +386,15 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
                     reasons.join("; ")
                 ));
             }
+            if let Some(verified_lotl) = lotl_result
+                .lotl
+                .to_verified_trust_list(None)
+                .map_err(|err| err.to_string())?
+            {
+                trust_pool
+                    .insert_or_update(verified_lotl)
+                    .map_err(|err| err.to_string())?;
+            }
             lotl_result.child_tsls
         } else {
             let mut out = Vec::with_capacity(tsl_paths.len());
@@ -354,39 +415,93 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
             out
         };
 
-        let mut remaining_anchor_bytes = MAX_TRUST_ANCHOR_TOTAL_BYTES;
         for verified_tsl in verified_tsls {
-            for (target, label, ders) in [
-                (
-                    &mut options.trust_anchors,
-                    "TSL CA anchor",
-                    verified_tsl.ca_anchor_ders,
-                ),
-                (
-                    &mut tsa.trust_anchors,
-                    "TSL TSA anchor",
-                    verified_tsl.tsa_anchor_ders,
-                ),
-            ] {
-                for der in ders {
-                    if target.iter().any(|existing| existing == &der) {
-                        continue;
-                    }
-                    if target.len() >= MAX_TRUST_ANCHORS {
-                        return Err(format!("too many {label} entries from --tsl"));
-                    }
-                    if der.len() > MAX_CERTIFICATE_BYTES || der.len() > remaining_anchor_bytes {
-                        return Err(format!("{label} exceeds trust anchor size limit"));
-                    }
-                    remaining_anchor_bytes -= der.len();
-                    target.push(der);
-                }
+            if let Some(vlist) = verified_tsl
+                .to_verified_trust_list(None)
+                .map_err(|err| err.to_string())?
+            {
+                trust_pool
+                    .insert_or_update(vlist)
+                    .map_err(|err| err.to_string())?;
             }
+            seed_trust_anchors(
+                &mut options.trust_anchors,
+                "TSL CA anchor",
+                verified_tsl.ca_anchor_ders,
+                &mut remaining_anchor_bytes,
+            )?;
+            seed_trust_anchors(
+                &mut tsa.trust_anchors,
+                "TSL TSA anchor",
+                verified_tsl.tsa_anchor_ders,
+                &mut remaining_anchor_bytes,
+            )?;
         }
         options.allow_end_entity_trust_anchors = true;
         options.eku_policy = SigningEkuPolicy::EidasQualified;
         tsa.allow_end_entity_trust_anchors = true;
     }
+
+    if let Some(verify_ts) = eval_time
+        && !lote_paths.is_empty()
+    {
+        let mut lote_cert_opts = CertificateValidationOptions::new(verify_ts, lote_anchors.clone());
+        lote_cert_opts.allow_end_entity_trust_anchors = true;
+        lote_cert_opts.eku_policy = SigningEkuPolicy::EidasQualified;
+        let lote_validator = CertificateValidator::new(&lote_cert_opts)
+            .map_err(|err| format!("invalid --lote-anchor certificate: {err}"))?;
+
+        for lote_path in &lote_paths {
+            let lote_file = fs::File::open(lote_path)
+                .map_err(|err| format!("failed to open LoTE '{lote_path}': {err}"))?;
+            let lote_bytes = read_limited(lote_file, lote_path, MAX_JADES_BYTES)?;
+            let compact = std::str::from_utf8(&lote_bytes)
+                .map_err(|_| format!("LoTE '{lote_path}' is not valid UTF-8 Compact JAdES"))?;
+            let parsed = parse_compact_jades(compact)
+                .map_err(|err| format!("LoTE '{lote_path}' JAdES parse failed: {err}"))?;
+            let verified_list = if !parsed.x5c_ders.is_empty() {
+                verify_and_parse_jades_lote_with_validator(compact, &lote_validator, None)
+                    .map_err(|err| format!("LoTE '{lote_path}' verification failed: {err}"))?
+                    .0
+            } else {
+                verify_and_parse_jades_lote(compact, &lote_anchors, verify_ts, None)
+                    .map_err(|err| format!("LoTE '{lote_path}' verification failed: {err}"))?
+            };
+            let ca_ders = verified_list.snapshot().active_ca_ders_at(verify_ts);
+            let tsa_ders = verified_list.snapshot().active_tsa_ders_at(verify_ts);
+            let extra_ders = verified_list
+                .snapshot()
+                .active_cert_ders_at(verify_ts, |_, eff| {
+                    !eff.category.is_ca() && !eff.category.is_tsa()
+                });
+            trust_pool
+                .insert_or_update(verified_list)
+                .map_err(|err| format!("LoTE '{lote_path}' pool insert failed: {err}"))?;
+
+            seed_trust_anchors(
+                &mut options.trust_anchors,
+                "LoTE CA anchor",
+                ca_ders,
+                &mut remaining_anchor_bytes,
+            )?;
+            seed_trust_anchors(
+                &mut options.trust_anchors,
+                "LoTE service anchor",
+                extra_ders,
+                &mut remaining_anchor_bytes,
+            )?;
+            seed_trust_anchors(
+                &mut tsa.trust_anchors,
+                "LoTE TSA anchor",
+                tsa_ders,
+                &mut remaining_anchor_bytes,
+            )?;
+        }
+        options.allow_end_entity_trust_anchors = true;
+        options.eku_policy = SigningEkuPolicy::EidasQualified;
+        tsa.allow_end_entity_trust_anchors = true;
+    }
+
     let trust_requested = !options.trust_anchors.is_empty();
     let tsa_requested = !tsa.trust_anchors.is_empty();
     if let Some(bundle_path) = ltv_bundle_path {
@@ -445,15 +560,24 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
             || !options.ocsp_responses.is_empty()
             || options.require_revocation)
     {
-        return Err("certificate validation options require --trust-anchor or --tsl".into());
+        return Err(
+            "certificate validation options require --trust-anchor, --tsl, or --lote".into(),
+        );
     }
     if !tsa_requested
         && (!tsa.intermediates.is_empty() || !tsa.crls.is_empty() || !tsa.ocsp_responses.is_empty())
     {
-        return Err("timestamp validation options require --tsa-trust-anchor or --tsl".into());
+        return Err(
+            "timestamp validation options require --tsa-trust-anchor, --tsl, or --lote".into(),
+        );
     }
-    if at.is_some() && !trust_requested && !tsa_requested && tsl_paths.is_empty() {
-        return Err("--at requires certificate, timestamp, or TSL trust anchors".into());
+    if at.is_some()
+        && !trust_requested
+        && !tsa_requested
+        && tsl_paths.is_empty()
+        && lote_paths.is_empty()
+    {
+        return Err("--at requires certificate, timestamp, TSL, or LoTE trust anchors".into());
     }
     if let Some(verify_ts) = eval_time {
         options.verification_time_unix_seconds = verify_ts;
@@ -475,12 +599,28 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     let single_file_mode = raw_paths.len() == 1 && !Path::new(raw_paths[0]).is_dir();
     let target_paths = expand_verify_paths(&raw_paths)?;
     if target_paths.is_empty() {
-        return Err("no verifiable .xml, .zip, .asice, .asics, or .pdf files found".into());
+        return Err(
+            "no verifiable .xml, .zip, .asice, .asics, .pdf, .jws, .jades, or .jose files found"
+                .into(),
+        );
     }
 
+    let collect_etsi = format == VerifyFormat::EtsiXml;
+    let active_pool = (!trust_pool.lists().is_empty()).then_some(&trust_pool);
     let outcomes: Vec<FileVerifyOutcome> = target_paths
         .iter()
-        .map(|p| verify_single_file(p, policy, trust_requested, tsa_requested))
+        .map(|p| {
+            verify_single_file(
+                p,
+                policy,
+                &options.trust_anchors,
+                active_pool,
+                eval_time,
+                trust_requested,
+                tsa_requested,
+                collect_etsi,
+            )
+        })
         .collect();
 
     if single_file_mode && format == VerifyFormat::Json {
@@ -545,6 +685,29 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
                 serde_json::to_string_pretty(&sarif).map_err(|err| err.to_string())?
             );
         }
+        VerifyFormat::EtsiXml => {
+            let entries: Vec<EtsiSignatureReportEntry<'_>> = outcomes
+                .iter()
+                .flat_map(|o| o.etsi_entries.iter())
+                .map(|rec| {
+                    let mut entry = EtsiSignatureReportEntry::new(&rec.report)
+                        .with_document_name(&rec.document_name)
+                        .with_document_sha256_hex(&rec.document_sha256_hex)
+                        .with_signature_format(rec.signature_format);
+                    if let Some(id) = rec.signature_id.as_deref() {
+                        entry = entry.with_signature_id(id);
+                    }
+                    if let Some(cert_hex) = rec.signer_cert_sha256_hex.as_deref() {
+                        entry = entry.with_signer_cert_sha256_hex(cert_hex);
+                    }
+                    if let Some(ts) = rec.validation_time_unix {
+                        entry = entry.with_validation_time_unix(ts);
+                    }
+                    entry
+                })
+                .collect();
+            print!("{}", render_etsi_validation_report_xml(&entries));
+        }
     }
 
     Ok(if failed_count == 0 {
@@ -552,6 +715,28 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+fn seed_trust_anchors(
+    target: &mut Vec<Vec<u8>>,
+    label: &str,
+    ders: Vec<Vec<u8>>,
+    remaining_anchor_bytes: &mut usize,
+) -> Result<(), String> {
+    for der in ders {
+        if target.iter().any(|existing| existing == &der) {
+            continue;
+        }
+        if target.len() >= MAX_TRUST_ANCHORS {
+            return Err(format!("too many {label} entries"));
+        }
+        if der.len() > MAX_CERTIFICATE_BYTES || der.len() > *remaining_anchor_bytes {
+            return Err(format!("{label} exceeds trust anchor size limit"));
+        }
+        *remaining_anchor_bytes -= der.len();
+        target.push(der);
+    }
+    Ok(())
 }
 
 fn expand_verify_paths(raw_paths: &[&str]) -> Result<Vec<String>, String> {
@@ -606,7 +791,41 @@ fn has_verifiable_extension(path: &Path) -> bool {
                 || ext.eq_ignore_ascii_case("asice")
                 || ext.eq_ignore_ascii_case("asics")
                 || ext.eq_ignore_ascii_case("pdf")
+                || ext.eq_ignore_ascii_case("jws")
+                || ext.eq_ignore_ascii_case("jades")
+                || ext.eq_ignore_ascii_case("jose")
         })
+}
+
+fn looks_like_compact_jades(path: &str, bytes: &[u8]) -> bool {
+    let ext_match = Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("jws")
+                || ext.eq_ignore_ascii_case("jades")
+                || ext.eq_ignore_ascii_case("jose")
+        });
+    if ext_match {
+        return true;
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let trimmed = text.trim();
+    trimmed.starts_with("eyJ") && trimmed.split('.').count() == 3
+}
+
+fn fallback_indeterminate_path(eval_time: Option<u64>, reason: &str) -> CertificatePathReport {
+    CertificatePathReport {
+        verification_time_unix_seconds: eval_time.unwrap_or(0),
+        status: CertificatePathStatus::Indeterminate,
+        chain: Vec::new(),
+        revocation: RevocationStatus::NotChecked,
+        reason: Some(reason.to_owned()),
+        matched_anchor_sha256: None,
+        direct_trust_anchor: false,
+    }
 }
 
 fn pdf_report_matches(
@@ -646,11 +865,16 @@ fn xml_signature_matches(
                 .is_some_and(|path| path.meets_trust_requirements()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn verify_single_file(
     path: &str,
     policy: SignatureValidation<'_>,
+    trust_anchors: &[Vec<u8>],
+    trust_pool: Option<&TrustListPool>,
+    eval_time: Option<u64>,
     trust_requested: bool,
     tsa_requested: bool,
+    collect_etsi: bool,
 ) -> FileVerifyOutcome {
     let bytes = match read_signature_input(path) {
         Ok(bytes) => bytes,
@@ -667,9 +891,13 @@ fn verify_single_file(
                     message: err.clone(),
                 }],
                 error: Some(err),
+                etsi_entries: Vec::new(),
             };
         }
     };
+    let doc_sha256 = collect_etsi.then(|| sha256_hex(&bytes));
+    let empty_pool = TrustListPool::new();
+    let effective_pool = trust_pool.unwrap_or(&empty_pool);
 
     if is_signature_pdf(&bytes) {
         match verify_pdf_signatures(&bytes, policy) {
@@ -686,6 +914,7 @@ fn verify_single_file(
                     .all(|report| pdf_report_matches(report, trust_requested, tsa_requested));
                 let passed = current && valid;
                 let mut issues = Vec::new();
+                let mut etsi_entries = Vec::new();
                 if reports.is_empty() {
                     issues.push(VerifyIssue {
                         rule_id: "SORANE-SIG-003",
@@ -720,6 +949,30 @@ fn verify_single_file(
                                 ),
                             });
                         }
+                        if let Some(ref doc_hash) = doc_sha256 {
+                            let fallback = fallback_indeterminate_path(
+                                eval_time,
+                                "certificate path validator was not configured",
+                            );
+                            let path_rep = report.certificate_path.as_ref().unwrap_or(&fallback);
+                            let eidas = evaluate_eidas_signature(
+                                &report.check,
+                                path_rep,
+                                &[],
+                                report.timestamp.as_ref(),
+                                effective_pool,
+                                None,
+                            );
+                            etsi_entries.push(EtsiEntryRecord {
+                                signature_id: Some(format!("pdf-{obj_num}-{obj_gen}")),
+                                document_name: path.to_string(),
+                                document_sha256_hex: doc_hash.clone(),
+                                signer_cert_sha256_hex: report.matching_certificate_sha256.clone(),
+                                signature_format: "PAdES",
+                                validation_time_unix: eval_time,
+                                report: eidas,
+                            });
+                        }
                     }
                 }
                 let summary = if passed {
@@ -737,6 +990,7 @@ fn verify_single_file(
                     report_json: serde_json::to_value(&reports).ok(),
                     error: None,
                     issues,
+                    etsi_entries,
                 }
             }
             Err(err) => {
@@ -753,11 +1007,17 @@ fn verify_single_file(
                         message: msg.clone(),
                     }],
                     error: Some(msg),
+                    etsi_entries: Vec::new(),
                 }
             }
         }
     } else if is_signature_zip(&bytes) && is_asic_zip(&bytes) {
-        match verify_asic_zip_with_policy(&bytes, policy) {
+        let asic_res = if collect_etsi || trust_pool.is_some() {
+            verify_asic_zip_with_trust_pool(&bytes, policy, effective_pool, None)
+        } else {
+            verify_asic_zip_with_policy(&bytes, policy)
+        };
+        match asic_res {
             Ok(report) => {
                 let xml_ok = report
                     .sources
@@ -812,6 +1072,43 @@ fn verify_single_file(
                                 .into(),
                     });
                 }
+                let mut etsi_entries = Vec::new();
+                if let Some(ref doc_hash) = doc_sha256 {
+                    for src in &report.sources {
+                        for (idx, (sig, eidas)) in
+                            src.signatures.iter().zip(&src.eidas_reports).enumerate()
+                        {
+                            etsi_entries.push(EtsiEntryRecord {
+                                signature_id: sig
+                                    .id
+                                    .clone()
+                                    .or_else(|| Some(format!("{}#{}", src.name, idx + 1))),
+                                document_name: format!("{path}::{}", src.name),
+                                document_sha256_hex: doc_hash.clone(),
+                                signer_cert_sha256_hex: sig.matching_certificate_sha256.clone(),
+                                signature_format: "ASiC-XAdES",
+                                validation_time_unix: eval_time,
+                                report: eidas.clone(),
+                            });
+                        }
+                    }
+                    for cms in &report.cms_sources {
+                        if let Some(ref eidas) = cms.eidas {
+                            etsi_entries.push(EtsiEntryRecord {
+                                signature_id: Some(cms.name.clone()),
+                                document_name: format!(
+                                    "{path}::{}",
+                                    cms.target_entry.as_deref().unwrap_or(&cms.name)
+                                ),
+                                document_sha256_hex: doc_hash.clone(),
+                                signer_cert_sha256_hex: cms.matching_certificate_sha256.clone(),
+                                signature_format: "ASiC-CAdES",
+                                validation_time_unix: eval_time,
+                                report: eidas.clone(),
+                            });
+                        }
+                    }
+                }
                 let summary = if passed {
                     format!(
                         "ASiC verified ({xml_sig_count} XAdES, {cms_sig_count} CAdES, {tst_count} TST, {manifest_count} manifest(s), {} covered entry(ies))",
@@ -830,6 +1127,7 @@ fn verify_single_file(
                     report_json: serde_json::to_value(&report).ok(),
                     error: None,
                     issues,
+                    etsi_entries,
                 }
             }
             Err(err) => {
@@ -846,6 +1144,7 @@ fn verify_single_file(
                         message: msg.clone(),
                     }],
                     error: Some(msg),
+                    etsi_entries: Vec::new(),
                 }
             }
         }
@@ -906,6 +1205,7 @@ fn verify_single_file(
                     report_json: serde_json::to_value(&report).ok(),
                     error: None,
                     issues,
+                    etsi_entries: Vec::new(),
                 }
             }
             Err(err) => {
@@ -922,6 +1222,110 @@ fn verify_single_file(
                         message: msg.clone(),
                     }],
                     error: Some(msg),
+                    etsi_entries: Vec::new(),
+                }
+            }
+        }
+    } else if looks_like_compact_jades(path, &bytes) {
+        verify_jades_file(
+            path,
+            &bytes,
+            policy,
+            trust_anchors,
+            effective_pool,
+            eval_time,
+            doc_sha256.as_deref(),
+        )
+    } else if collect_etsi {
+        match verify_xml_signatures_with_trust_pool(&bytes, policy, effective_pool, None) {
+            Ok(assessments) => {
+                let signatures: Vec<_> =
+                    assessments.iter().map(|a| a.verification.clone()).collect();
+                let passed = !signatures.is_empty()
+                    && signatures
+                        .iter()
+                        .all(|sig| xml_signature_matches(sig, trust_requested, tsa_requested));
+                let mut issues = Vec::new();
+                let mut etsi_entries = Vec::new();
+                let doc_hash = doc_sha256.unwrap_or_default();
+                if signatures.is_empty() {
+                    issues.push(VerifyIssue {
+                        rule_id: "SORANE-SIG-003",
+                        level: "warning",
+                        message: "No XML signature found".into(),
+                    });
+                } else {
+                    for (idx, a) in assessments.into_iter().enumerate() {
+                        if !a.verification.integrity_matches() {
+                            issues.push(VerifyIssue {
+                                rule_id: "SORANE-SIG-001",
+                                level: "error",
+                                message: format!(
+                                    "XML signature #{} integrity verification failed",
+                                    idx + 1
+                                ),
+                            });
+                        } else if !xml_signature_matches(
+                            &a.verification,
+                            trust_requested,
+                            tsa_requested,
+                        ) {
+                            issues.push(VerifyIssue {
+                                rule_id: "SORANE-SIG-002",
+                                level: "warning",
+                                message: format!(
+                                    "XML signature #{} did not satisfy certificate trust or timestamp requirements",
+                                    idx + 1
+                                ),
+                            });
+                        }
+                        etsi_entries.push(EtsiEntryRecord {
+                            signature_id: a.verification.id.clone(),
+                            document_name: path.to_string(),
+                            document_sha256_hex: doc_hash.clone(),
+                            signer_cert_sha256_hex: a
+                                .verification
+                                .matching_certificate_sha256
+                                .clone(),
+                            signature_format: "XAdES",
+                            validation_time_unix: eval_time,
+                            report: a.eidas,
+                        });
+                    }
+                }
+                let summary = if passed {
+                    format!("{} XML signature(s) verified", signatures.len())
+                } else if let Some(first) = issues.first() {
+                    first.message.clone()
+                } else {
+                    "XML signature verification failed".into()
+                };
+                FileVerifyOutcome {
+                    path: path.to_string(),
+                    format: "xml",
+                    passed,
+                    summary,
+                    report_json: serde_json::to_value(&signatures).ok(),
+                    error: None,
+                    issues,
+                    etsi_entries,
+                }
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                FileVerifyOutcome {
+                    path: path.to_string(),
+                    format: "xml",
+                    passed: false,
+                    summary: msg.clone(),
+                    report_json: None,
+                    issues: vec![VerifyIssue {
+                        rule_id: "SORANE-SIG-001",
+                        level: "error",
+                        message: msg.clone(),
+                    }],
+                    error: Some(msg),
+                    etsi_entries: Vec::new(),
                 }
             }
         }
@@ -977,6 +1381,7 @@ fn verify_single_file(
                     report_json: serde_json::to_value(&signatures).ok(),
                     error: None,
                     issues,
+                    etsi_entries: Vec::new(),
                 }
             }
             Err(err) => {
@@ -993,9 +1398,201 @@ fn verify_single_file(
                         message: msg.clone(),
                     }],
                     error: Some(msg),
+                    etsi_entries: Vec::new(),
                 }
             }
         }
+    }
+}
+
+fn verify_jades_file(
+    path: &str,
+    bytes: &[u8],
+    policy: SignatureValidation<'_>,
+    trust_anchors: &[Vec<u8>],
+    trust_pool: &TrustListPool,
+    eval_time: Option<u64>,
+    doc_sha256: Option<&str>,
+) -> FileVerifyOutcome {
+    let fail = |msg: String| FileVerifyOutcome {
+        path: path.to_string(),
+        format: "jades",
+        passed: false,
+        summary: msg.clone(),
+        report_json: None,
+        issues: vec![VerifyIssue {
+            rule_id: "SORANE-SIG-001",
+            level: "error",
+            message: msg.clone(),
+        }],
+        error: Some(msg),
+        etsi_entries: Vec::new(),
+    };
+
+    let Ok(compact) = std::str::from_utf8(bytes) else {
+        return fail("Compact JAdES input is not valid UTF-8".into());
+    };
+    let parsed = match parse_compact_jades(compact) {
+        Ok(p) => p,
+        Err(err) => return fail(err.to_string()),
+    };
+
+    if let Some(validator) = policy.signer
+        && !parsed.x5c_ders.is_empty()
+    {
+        match verify_compact_jades_with_validator(compact, validator, Some(trust_pool), None) {
+            Ok(res) => {
+                let lote_snapshot = parse_lote_json(&res.verified.payload).ok();
+                let mut etsi_entries = Vec::new();
+                if let (Some(doc_hash), Some(eidas)) = (doc_sha256, res.eidas.clone()) {
+                    etsi_entries.push(EtsiEntryRecord {
+                        signature_id: res.verified.header.kid.clone(),
+                        document_name: path.to_string(),
+                        document_sha256_hex: doc_hash.to_owned(),
+                        signer_cert_sha256_hex: Some(res.verified.signer_cert_sha256.clone()),
+                        signature_format: "JAdES",
+                        validation_time_unix: eval_time,
+                        report: eidas,
+                    });
+                }
+                let report_json = serde_json::json!({
+                    "valid": true,
+                    "alg": res.verified.header.alg,
+                    "header": res.verified.header,
+                    "signer_cert_sha256": res.verified.signer_cert_sha256,
+                    "payload_bytes": res.verified.payload.len(),
+                    "certificate_path": res.certificate_path,
+                    "eidas": res.eidas,
+                    "lote_snapshot": lote_snapshot,
+                });
+                let summary = if lote_snapshot.is_some() {
+                    format!("Compact JAdES LoTE verified ({})", res.verified.header.alg)
+                } else {
+                    format!("Compact JAdES verified ({})", res.verified.header.alg)
+                };
+                FileVerifyOutcome {
+                    path: path.to_string(),
+                    format: "jades",
+                    passed: true,
+                    summary,
+                    report_json: Some(report_json),
+                    error: None,
+                    issues: Vec::new(),
+                    etsi_entries,
+                }
+            }
+            Err(err) => fail(err.to_string()),
+        }
+    } else if !trust_anchors.is_empty() {
+        match verify_compact_jades(compact, trust_anchors) {
+            Ok(verified) => {
+                let lote_snapshot = parse_lote_json(&verified.payload).ok();
+                let mut etsi_entries = Vec::new();
+                if let Some(doc_hash) = doc_sha256 {
+                    let direct_path = CertificatePathReport {
+                        verification_time_unix_seconds: eval_time.unwrap_or(0),
+                        status: CertificatePathStatus::Validated,
+                        chain: Vec::new(),
+                        revocation: RevocationStatus::NotChecked,
+                        reason: None,
+                        matched_anchor_sha256: Some(verified.signer_cert_sha256.clone()),
+                        direct_trust_anchor: true,
+                    };
+                    let eidas = evaluate_eidas_signature(
+                        &SignatureCheck::Match,
+                        &direct_path,
+                        &verified.signer_cert_der,
+                        None,
+                        trust_pool,
+                        None,
+                    );
+                    etsi_entries.push(EtsiEntryRecord {
+                        signature_id: verified.header.kid.clone(),
+                        document_name: path.to_string(),
+                        document_sha256_hex: doc_hash.to_owned(),
+                        signer_cert_sha256_hex: Some(verified.signer_cert_sha256.clone()),
+                        signature_format: "JAdES",
+                        validation_time_unix: eval_time,
+                        report: eidas,
+                    });
+                }
+                let report_json = serde_json::json!({
+                    "valid": true,
+                    "alg": verified.header.alg,
+                    "header": verified.header,
+                    "signer_cert_sha256": verified.signer_cert_sha256,
+                    "payload_bytes": verified.payload.len(),
+                    "lote_snapshot": lote_snapshot,
+                });
+                FileVerifyOutcome {
+                    path: path.to_string(),
+                    format: "jades",
+                    passed: true,
+                    summary: format!("Compact JAdES verified ({})", verified.header.alg),
+                    report_json: Some(report_json),
+                    error: None,
+                    issues: Vec::new(),
+                    etsi_entries,
+                }
+            }
+            Err(err) => fail(err.to_string()),
+        }
+    } else if let Some(leaf) = parsed.x5c_ders.first() {
+        // Integrity-only verification against the embedded x5c leaf certificate (no trust anchor).
+        match verify_compact_jades(compact, std::slice::from_ref(leaf)) {
+            Ok(verified) => {
+                let lote_snapshot = parse_lote_json(&verified.payload).ok();
+                let mut etsi_entries = Vec::new();
+                if let Some(doc_hash) = doc_sha256 {
+                    let fallback = fallback_indeterminate_path(
+                        eval_time,
+                        "no trust anchors configured for Compact JAdES verification",
+                    );
+                    let eidas = evaluate_eidas_signature(
+                        &SignatureCheck::Match,
+                        &fallback,
+                        &verified.signer_cert_der,
+                        None,
+                        trust_pool,
+                        None,
+                    );
+                    etsi_entries.push(EtsiEntryRecord {
+                        signature_id: verified.header.kid.clone(),
+                        document_name: path.to_string(),
+                        document_sha256_hex: doc_hash.to_owned(),
+                        signer_cert_sha256_hex: Some(verified.signer_cert_sha256.clone()),
+                        signature_format: "JAdES",
+                        validation_time_unix: eval_time,
+                        report: eidas,
+                    });
+                }
+                let report_json = serde_json::json!({
+                    "valid": true,
+                    "trust_evaluated": false,
+                    "alg": verified.header.alg,
+                    "header": verified.header,
+                    "signer_cert_sha256": verified.signer_cert_sha256,
+                    "payload_bytes": verified.payload.len(),
+                    "lote_snapshot": lote_snapshot,
+                });
+                FileVerifyOutcome {
+                    path: path.to_string(),
+                    format: "jades",
+                    passed: true,
+                    summary: format!(
+                        "Compact JAdES integrity verified ({}, trust not evaluated)",
+                        verified.header.alg
+                    ),
+                    report_json: Some(report_json),
+                    error: None,
+                    issues: Vec::new(),
+                    etsi_entries,
+                }
+            }
+            Err(err) => fail(err.to_string()),
+        }
+    } else {
+        fail("Compact JAdES has no x5c certificate; supply --trust-anchor, --tsl, or --lote".into())
     }
 }
 

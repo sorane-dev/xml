@@ -2,6 +2,22 @@
 
 All notable changes to `sorane-xml`, `@sorane/xml`, and the public document viewer are documented here.
 
+## 1.3.0 (2026-12-29)
+
+- **`sorane-trust 0.2.0` & `sorane-pdf 0.2.0` Integration, eIDAS Qualification & 2-Stage LOTL → TSL Trust Pipeline**:
+  - Upgraded `sorane-trust` and `sorane-pdf` from `0.1.0` to `0.2.0`, bridging `EtsiTrustList` to the XML-agnostic `sorane_trust::TrustListSnapshot` (`EtsiTrustList::to_trust_list_snapshot`, `From<&EtsiTrustList>`) including `<ServiceInformationExtensions>` (`AdditionalServiceInformation`, `Qualifications`/`CriteriaList`, `ExpiredCertsRevocationInfo`, `TakenOverBy`) and `<ServiceHistory>` timelines (#44).
+  - Upgraded `signature::tsl` with direct end-entity signer-certificate pinning (`allow_end_entity_trust_anchors`), `SigningEkuPolicy::EidasQualified`, fail-closed `VerifiedTrustList` / `TrustListPool` conversion, and 2-stage **LOTL → national TSL** verification (`verify_lotl_and_child_tsl`, `verify_lotl_and_child_tsls`, `VerifiedLotlAndTsl`) enforcing strict per-territory pointer matching (#42, #44).
+  - Delegated ASiC-E/ASiC-S `.p7s` verification to `sorane_trust::cades::verify_cades_detached` (surfacing `CadesLevel`, `CadesSignedAttributes`, embedded LTV counts, and `EidasValidationReport`) and added `verify_asic_zip_with_trust_pool`, `verify_xml_signatures_with_trust_pool`, and `evaluate_xml_signature_eidas` (#44).
+- **ETSI TS 119 102-2 XML `<ValidationReport>` & ETSI TS 119 602 JSON LoTE / Compact JAdES (`ETSI TS 119 182-1`)**:
+  - Added unconditional (available under `--no-default-features`) ETSI TS 119 102-2 v1.3.1 XML `<vr:ValidationReport>` serialization (`etsi_report::render_etsi_validation_report_xml`, `render_single_etsi_validation_report_xml`, `render_etsi_validation_report_xml_from_json`) with normative `MainIndication`, `SubIndication`, and `SignatureQualityInformation` URNs (#45).
+  - Extended `sorane-xml verify` CLI with `--format etsi-xml`, `--lotl <lotl.xml>`, `--tsl <tsl.xml> --lotl-anchor <cert>` (up to 4,096 trust anchors), `--lote <lote.jws> --lote-anchor <cert>`, and direct Compact JAdES (`.jws` / `.jades` / `.jose`) verification with automatic JSON LoTE detection (#43, #44, #45).
+  - Added Wasm API parity: `verify_asic_zip_json`, `verify_tsl_and_extract_trust_json`, `verify_lotl_and_child_tsl_json`, `parse_lote_json_str`, `verify_jades_json`, `verify_lote_jades_json`, `render_etsi_validation_report_xml_json`, `verify_xml_to_etsi_report_xml`, and `"asic"` / `"jades"` dispatch in `verify_local_document_json` (#43, #45).
+- **ETSI ASiC-E / ASiC-S Containers, Extended XMLDSig Algorithms & Zero-Upload LTV**:
+  - Added ETSI EN 319 162 ASiC-E / ASiC-S container classification (`ZipPackageKind::Asic`) and full offline verification of detached XAdES (`META-INF/*signatures*.xml`), detached CAdES (`META-INF/*signature*.p7s`), detached RFC 3161 timestamps (`META-INF/*timestamp*.tst`), and `ASiCManifest` / `ASiCArchiveManifest` digests (#42, #43).
+  - Extended `signature::xml` to verify RSA-SHA384/512, RFC 6931 RSASSA-PSS (`sha{256,384,512}-rsa-MGF1`), and ECDSA-SHA256/384/512 signatures, and extended zero-upload `build_ltv_upgrade_request` to ZIP/ASiC (XML + `.p7s`) and signed PDFs (#43).
+- **Expanded Public-Sector XML Formats (69 `DocKind`s, 182 Fence Languages)**:
+  - Added 6 new public-sector XML format families across Groups A/B/C (ISO 15022/20022 & SWIFT, EU eProcurement eForms / ESPD, international customs/shipping, healthcare/clinical trials including CDISC Define-XML XSLT 1.0 rendering, maritime/rail/energy, and civil registry/justice) and updated `schemas/gov-document.schema.json` and `mark_adapter` (#42).
+
 ## 1.2.0 (2026-12-29)
 
 - **Expanded Public-Sector XML Coverage (7 New `DocKind` Domains & ADR-002)**:

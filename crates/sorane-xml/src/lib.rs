@@ -78,7 +78,10 @@ pub mod scene3d;
 pub mod security_audit;
 #[cfg(feature = "signature-verification")]
 pub mod signature;
+pub use sorane_trust::eidas;
+pub use sorane_trust::lote;
 pub use sorane_trust::trust_anchors;
+pub use sorane_trust::trust_list;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub mod wasm;
 #[cfg(all(feature = "wasm-api", target_arch = "wasm32"))]
@@ -237,26 +240,37 @@ pub use security_audit::{
 pub use security_audit::{audit_pdf_security, audit_pdf_security_with_options, is_pdf_bytes};
 #[cfg(feature = "zip")]
 pub use security_audit::{audit_zip_security, audit_zip_security_with_options};
-#[cfg(feature = "signature-verification")]
-pub use signature::VerifyOptions;
 #[cfg(all(feature = "signature-verification", feature = "zip"))]
 pub use signature::asic::{
     AsicCmsSignatureSource, AsicContainerKind, AsicManifestEntryCheck, AsicManifestVerification,
     AsicSignatureSource, AsicTimestampSource, AsicZipVerification, MAX_ASIC_ZIP_INPUT_BYTES,
-    verify_asic_zip, verify_asic_zip_with_policy,
+    verify_asic_zip, verify_asic_zip_with_policy, verify_asic_zip_with_trust_pool,
 };
 #[cfg(feature = "pdf-signature-verification")]
 pub use signature::pdf::{
     PdfCoverage, PdfLtvInfo, PdfRevisionPostUpdate, PdfSignatureVerification, verify_pdf_signatures,
 };
 #[cfg(feature = "signature-verification")]
-pub use signature::tsl::{TslVerificationOptions, VerifiedTslTrust, verify_tsl_and_extract_trust};
+pub use signature::tsl::{
+    TslVerificationOptions, VerifiedLotlAndTsl, VerifiedTslTrust, verify_lotl_and_child_tsl,
+    verify_lotl_and_child_tsls, verify_tsl_and_extract_trust,
+};
 #[cfg(feature = "signature-verification")]
-pub use signature::xml::{verify_xml_signatures, verify_xml_signatures_with_trust};
+pub use signature::xml::{
+    XmlSignatureEidasAssessment, evaluate_xml_signature_eidas, verify_xml_signatures,
+    verify_xml_signatures_with_trust, verify_xml_signatures_with_trust_pool,
+};
+#[cfg(feature = "signature-verification")]
+pub use signature::{SigningEkuPolicy, VerifyOptions};
 pub use trust_anchors::{
     PublicTrustAnchor, PublicTrustPreset, all_trust_presets, jp_public_document_anchor_ders,
     jp_public_document_anchors, jp_public_document_intermediate_ders,
     jp_public_document_intermediates, jpki_signing_anchors, moj_commercial_registration_anchors,
+};
+pub use trust_list::{
+    PinningEntry, TrustListFreshness, TrustListPointer, TrustListPool, TrustListSnapshot,
+    TrustListVerificationMeta, TrustServiceCategory, TrustServiceRecord, TrustServiceState,
+    VerifiedTrustList, verify_lotl_pivot_chain, verify_pinned_der_entries,
 };
 pub use xml_util::{
     DEFAULT_MAX_XML_DEPTH, DoctypePolicy, ParsedXml, PreparedXml, XmlParseOptions,

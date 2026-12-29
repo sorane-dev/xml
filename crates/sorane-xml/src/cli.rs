@@ -14,7 +14,7 @@ use crate::{
     FormatRegistry, PureRustXslt1Engine, SandboxOptions, XsltOptions, build_sandboxed_iframe_tag,
     render_official_package_with_registry, render_xml_with_xsl_with_registry,
     signature::{
-        SignatureCheck, SignatureValidation,
+        SignatureCheck, SignatureValidation, SigningEkuPolicy,
         asic::{is_asic_zip, verify_asic_zip_with_policy},
         egov::{MAX_EGOV_ZIP_INPUT_BYTES, verify_egov_zip_with_policy},
         pdf::{
@@ -23,10 +23,11 @@ use crate::{
         },
         pki::{
             CertificateValidationOptions, CertificateValidator, MAX_CERTIFICATE_BYTES,
-            MAX_REVOCATION_EVIDENCE_BYTES, MAX_TOTAL_TRUST_INPUT_BYTES, MAX_TRUST_INPUTS_PER_TYPE,
+            MAX_REVOCATION_EVIDENCE_BYTES, MAX_TOTAL_TRUST_INPUT_BYTES,
+            MAX_TRUST_ANCHOR_TOTAL_BYTES, MAX_TRUST_ANCHORS, MAX_TRUST_INPUTS_PER_TYPE,
             TimestampValidator,
         },
-        tsl::{TslVerificationOptions, verify_tsl_and_extract_trust},
+        tsl::{TslVerificationOptions, verify_lotl_and_child_tsls, verify_tsl_and_extract_trust},
         xml::{MAX_XML_SIGNATURE_INPUT_BYTES, verify_xml_signatures_with_policy},
     },
     xml_util::{DEFAULT_MAX_XML_BYTES, escape_html},
@@ -82,7 +83,7 @@ fn print_usage(bin_name: &str) {
          \x20 {bin_name} inspect <file.xml|file.zip|file.pdf> [--json|--html|--print-html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 {bin_name} audit <file.xml|file.xsl|file.svg|file.zip|file.pdf> [--json]\n\
          \x20 {bin_name} verify <file|dir>... [--format json|sarif|summary] [--ltv-bundle <bundle.json>] [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
-         \x20     [--tsl <tsl.xml>]... [--lotl-anchor <cert>]... [--allow-expired-tsl]\n\
+         \x20     [--lotl <lotl.xml>] [--tsl <tsl.xml>]... [--lotl-anchor <cert>]... [--allow-expired-tsl]\n\
          \x20     [--tsa-trust-anchor <cert>]... [--tsa-intermediate <cert>]... [--tsa-crl <file>]... [--tsa-ocsp <file>]...\n\
          \x20 {bin_name} render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 {bin_name} diff <before.xml> <after.xml> [--json|--html]\n\
@@ -164,6 +165,7 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     let mut format = VerifyFormat::Json;
     let mut at = None;
     let mut ltv_bundle_path: Option<&str> = None;
+    let mut lotl_path: Option<&str> = None;
     let mut tsl_paths: Vec<&str> = Vec::new();
     let mut lotl_anchors: Vec<Vec<u8>> = Vec::new();
     let mut allow_expired_tsl = false;
@@ -181,6 +183,13 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
                     args.next()
                         .ok_or("--ltv-bundle requires a bundle JSON file path")?,
                 );
+                continue;
+            }
+            "--lotl" => {
+                if lotl_path.is_some() {
+                    return Err("--lotl may be specified once".into());
+                }
+                lotl_path = Some(args.next().ok_or("--lotl requires a LOTL XML file path")?);
                 continue;
             }
             "--tsl" => {
@@ -274,8 +283,10 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     if !tsl_paths.is_empty() && lotl_anchors.is_empty() {
         return Err("--tsl requires at least one --lotl-anchor certificate".into());
     }
-    if tsl_paths.is_empty() && (!lotl_anchors.is_empty() || allow_expired_tsl) {
-        return Err("--lotl-anchor and --allow-expired-tsl require --tsl".into());
+    if tsl_paths.is_empty()
+        && (lotl_path.is_some() || !lotl_anchors.is_empty() || allow_expired_tsl)
+    {
+        return Err("--lotl, --lotl-anchor, and --allow-expired-tsl require --tsl".into());
     }
     let eval_time = if !tsl_paths.is_empty()
         || !options.trust_anchors.is_empty()
@@ -296,18 +307,55 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     {
         let mut tsl_opts = TslVerificationOptions::new(verify_ts, lotl_anchors);
         tsl_opts.allow_expired_next_update = allow_expired_tsl;
-        for tsl_path in &tsl_paths {
-            let tsl_file = fs::File::open(tsl_path)
-                .map_err(|err| format!("failed to open TSL '{tsl_path}': {err}"))?;
-            let tsl_bytes = read_limited(tsl_file, tsl_path, MAX_XML_SIGNATURE_INPUT_BYTES)?;
-            let verified_tsl = verify_tsl_and_extract_trust(&tsl_bytes, &tsl_opts)
-                .map_err(|err| format!("TSL '{tsl_path}' verification failed: {err}"))?;
-            if !verified_tsl.is_trusted() {
+        let verified_tsls = if let Some(lotl_file_path) = lotl_path {
+            let lotl_file = fs::File::open(lotl_file_path)
+                .map_err(|err| format!("failed to open LOTL '{lotl_file_path}': {err}"))?;
+            let lotl_bytes =
+                read_limited(lotl_file, lotl_file_path, MAX_XML_SIGNATURE_INPUT_BYTES)?;
+            let mut child_bufs = Vec::with_capacity(tsl_paths.len());
+            for tsl_path in &tsl_paths {
+                let tsl_file = fs::File::open(tsl_path)
+                    .map_err(|err| format!("failed to open TSL '{tsl_path}': {err}"))?;
+                child_bufs.push(read_limited(
+                    tsl_file,
+                    tsl_path,
+                    MAX_XML_SIGNATURE_INPUT_BYTES,
+                )?);
+            }
+            let child_slices: Vec<&[u8]> = child_bufs.iter().map(Vec::as_slice).collect();
+            let lotl_result =
+                verify_lotl_and_child_tsls(&lotl_bytes, &child_slices, &tsl_opts, None)
+                    .map_err(|err| format!("LOTL/TSL verification failed: {err}"))?;
+            if !lotl_result.is_trusted() {
+                let mut reasons = lotl_result.rejection_reasons;
+                reasons.extend(lotl_result.lotl.rejection_reasons);
                 return Err(format!(
-                    "TSL '{tsl_path}' is not trusted: {}",
-                    verified_tsl.rejection_reasons.join("; ")
+                    "LOTL/TSL chain is not trusted: {}",
+                    reasons.join("; ")
                 ));
             }
+            lotl_result.child_tsls
+        } else {
+            let mut out = Vec::with_capacity(tsl_paths.len());
+            for tsl_path in &tsl_paths {
+                let tsl_file = fs::File::open(tsl_path)
+                    .map_err(|err| format!("failed to open TSL '{tsl_path}': {err}"))?;
+                let tsl_bytes = read_limited(tsl_file, tsl_path, MAX_XML_SIGNATURE_INPUT_BYTES)?;
+                let verified_tsl = verify_tsl_and_extract_trust(&tsl_bytes, &tsl_opts)
+                    .map_err(|err| format!("TSL '{tsl_path}' verification failed: {err}"))?;
+                if !verified_tsl.is_trusted() {
+                    return Err(format!(
+                        "TSL '{tsl_path}' is not trusted: {}",
+                        verified_tsl.rejection_reasons.join("; ")
+                    ));
+                }
+                out.push(verified_tsl);
+            }
+            out
+        };
+
+        let mut remaining_anchor_bytes = MAX_TRUST_ANCHOR_TOTAL_BYTES;
+        for verified_tsl in verified_tsls {
             for (target, label, ders) in [
                 (
                     &mut options.trust_anchors,
@@ -324,17 +372,20 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
                     if target.iter().any(|existing| existing == &der) {
                         continue;
                     }
-                    if target.len() >= MAX_TRUST_INPUTS_PER_TYPE {
+                    if target.len() >= MAX_TRUST_ANCHORS {
                         return Err(format!("too many {label} entries from --tsl"));
                     }
-                    if der.len() > MAX_CERTIFICATE_BYTES || der.len() > remaining_bytes {
-                        return Err(format!("{label} exceeds trust input size limit"));
+                    if der.len() > MAX_CERTIFICATE_BYTES || der.len() > remaining_anchor_bytes {
+                        return Err(format!("{label} exceeds trust anchor size limit"));
                     }
-                    remaining_bytes -= der.len();
+                    remaining_anchor_bytes -= der.len();
                     target.push(der);
                 }
             }
         }
+        options.allow_end_entity_trust_anchors = true;
+        options.eku_policy = SigningEkuPolicy::EidasQualified;
+        tsa.allow_end_entity_trust_anchors = true;
     }
     let trust_requested = !options.trust_anchors.is_empty();
     let tsa_requested = !tsa.trust_anchors.is_empty();

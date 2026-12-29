@@ -11,6 +11,11 @@
 use roxmltree::Node;
 use serde::{Deserialize, Serialize};
 use sorane_trust::hash::{decode_standard_base64, sha256_hex};
+use sorane_trust::trust_list::{
+    AdditionalServiceInfo, CriteriaCombinator, QualificationCriteria, QualificationQualifier,
+    QualificationRule, ServiceHistoryEntry, ServiceInformationExtensions, TrustListPointer,
+    TrustListSnapshot, TrustServiceRecord,
+};
 use sorane_trust::x509::{X509CertSummary, parse_x509_der};
 
 use crate::{
@@ -23,6 +28,10 @@ use crate::{
 };
 
 const MAX_ROWS: usize = 300;
+const MAX_TSL_POINTERS: usize = 512;
+const MAX_TSL_SERVICES: usize = 4_096;
+const MAX_HISTORY_ENTRIES_PER_SERVICE: usize = 64;
+const MAX_CRITERIA_DEPTH: usize = 8;
 const ETSI_TSL_NS: &str = "http://uri.etsi.org/02231/v2#";
 const ETSI_ASIC_NS: &str = "http://uri.etsi.org/02918/v1.2.1#";
 
@@ -38,6 +47,9 @@ pub struct EtsiLotlPointer {
     pub tsl_location: String,
     /// Declared MIME type.
     pub mime_type: Option<String>,
+    /// Declared `TSLType` URI of the referenced trust list, when present in `AdditionalInformation`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tsl_type: Option<String>,
     /// Raw DER-encoded signer certificates authorized for the target trust list.
     #[serde(skip)]
     pub signer_cert_ders: Vec<Vec<u8>>,
@@ -68,6 +80,12 @@ pub struct EtsiTrustService {
     /// Raw DER bytes of embedded `<X509Certificate>` digital identities.
     #[serde(skip)]
     pub cert_ders: Vec<Vec<u8>>,
+    /// Structured `<ServiceInformationExtensions>` (ASI, Qualifications, TakenOverBy, etc.).
+    #[serde(default)]
+    pub extensions: ServiceInformationExtensions,
+    /// Chronological `<ServiceHistory>` entries for historical / LTV qualification checks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<ServiceHistoryEntry>,
 }
 
 /// Typed representation of a parsed ETSI TS 119 612 Trust Service Status List (TSL / LOTL).
@@ -95,6 +113,58 @@ pub struct EtsiTrustList {
 }
 
 impl EtsiTrustList {
+    /// Convert this parsed ETSI TS 119 612 XML list into a format-agnostic
+    /// [`sorane_trust::TrustListSnapshot`] suitable for `VerifiedTrustList`, `TrustListPool`,
+    /// and eIDAS qualification evaluation.
+    ///
+    /// Note: This conversion preserves only parsed structure. Callers MUST verify the TSL XML
+    /// signature (for example via `verify_tsl_and_extract_trust`) before promoting the snapshot
+    /// into a `VerifiedTrustList` or trusting extracted certificates.
+    pub fn to_trust_list_snapshot(&self) -> TrustListSnapshot {
+        let mut snapshot = TrustListSnapshot::default();
+        snapshot.tsl_version = self.tsl_version.clone();
+        snapshot.sequence_number = self.sequence_number;
+        snapshot.tsl_type = self.tsl_type.clone();
+        snapshot.scheme_operator = self.scheme_operator.clone();
+        snapshot.territory = self.territory.clone();
+        snapshot.issue_date = self.issue_date.clone();
+        snapshot.next_update = self.next_update.clone();
+
+        snapshot.pointers = self
+            .pointers
+            .iter()
+            .map(|p| {
+                let mut ptr = TrustListPointer::new(p.tsl_location.clone());
+                ptr.territory = p.territory.clone();
+                ptr.scheme_operator = p.scheme_operator.clone();
+                ptr.mime_type = p.mime_type.clone();
+                ptr.tsl_type = p.tsl_type.clone();
+                ptr.signer_cert_ders = p.signer_cert_ders.clone();
+                ptr
+            })
+            .collect();
+
+        snapshot.services = self
+            .services
+            .iter()
+            .map(|s| {
+                let mut rec = TrustServiceRecord::new(
+                    s.tsp_name.clone(),
+                    s.service_name.clone(),
+                    s.service_type_uri.clone(),
+                    s.status_uri.clone(),
+                    s.status_starting_time.clone(),
+                    s.cert_ders.clone(),
+                );
+                rec.extensions = s.extensions.clone();
+                rec.history = s.history.clone();
+                rec
+            })
+            .collect();
+
+        snapshot
+    }
+
     /// Extract deduplicated DER certificates from active CA services (`CA/QC`, `CA/PKC`, `NationalRootCA-QC`).
     ///
     /// Callers MUST verify the TSL XML signature before trusting these anchors.
@@ -129,6 +199,12 @@ impl EtsiTrustList {
             }
         }
         out
+    }
+}
+
+impl From<&EtsiTrustList> for TrustListSnapshot {
+    fn from(value: &EtsiTrustList) -> Self {
+        value.to_trust_list_snapshot()
     }
 }
 
@@ -445,7 +521,7 @@ fn extract_tsl(root: Node<'_, '_>) -> EtsiTrustList {
         for ptr in scheme_info
             .descendants()
             .filter(|n| n.is_element() && n.tag_name().name() == "OtherTSLPointer")
-            .take(MAX_ROWS)
+            .take(MAX_TSL_POINTERS)
         {
             let location = child_text(ptr, "TSLLocation")
                 .unwrap_or_default()
@@ -459,12 +535,14 @@ fn extract_tsl(root: Node<'_, '_>) -> EtsiTrustList {
                 .find(|n| n.is_element() && n.tag_name().name() == "SchemeOperatorName")
                 .and_then(pick_international_name);
             let mime_type = first_descendant_text(ptr, &["MimeType"]);
+            let tsl_type = first_descendant_text(ptr, &["TSLType"]);
             let signer_cert_ders = collect_x509_ders(ptr);
             tsl.pointers.push(EtsiLotlPointer {
                 territory,
                 scheme_operator: operator,
                 tsl_location: location,
                 mime_type,
+                tsl_type,
                 signer_cert_ders,
             });
         }
@@ -474,7 +552,7 @@ fn extract_tsl(root: Node<'_, '_>) -> EtsiTrustList {
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "TrustServiceProvider")
     {
-        if tsl.services.len() >= MAX_ROWS {
+        if tsl.services.len() >= MAX_TSL_SERVICES {
             break;
         }
         let tsp_name = tsp
@@ -487,7 +565,7 @@ fn extract_tsl(root: Node<'_, '_>) -> EtsiTrustList {
             .descendants()
             .filter(|n| n.is_element() && n.tag_name().name() == "TSPService")
         {
-            if tsl.services.len() >= MAX_ROWS {
+            if tsl.services.len() >= MAX_TSL_SERVICES {
                 break;
             }
             let info = svc
@@ -511,6 +589,8 @@ fn extract_tsl(root: Node<'_, '_>) -> EtsiTrustList {
                 .iter()
                 .filter_map(|der| parse_x509_der(der))
                 .collect();
+            let extensions = parse_service_extensions(info);
+            let history = parse_service_history(svc);
 
             tsl.services.push(EtsiTrustService {
                 tsp_name: tsp_name.clone(),
@@ -523,11 +603,182 @@ fn extract_tsl(root: Node<'_, '_>) -> EtsiTrustList {
                 status_starting_time,
                 cert_summaries,
                 cert_ders,
+                extensions,
+                history,
             });
         }
     }
 
     tsl
+}
+
+fn parse_service_extensions(scope: Node<'_, '_>) -> ServiceInformationExtensions {
+    let mut ext = ServiceInformationExtensions::default();
+    let Some(ext_container) = scope
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "ServiceInformationExtensions")
+    else {
+        return ext;
+    };
+
+    for node in ext_container.descendants().filter(|n| n.is_element()) {
+        match node.tag_name().name() {
+            "AdditionalServiceInformation" => {
+                if let Some(uri) = first_descendant_text(node, &["URI"]) {
+                    ext.additional_service_information
+                        .push(AdditionalServiceInfo::from_etsi_uri(&uri));
+                }
+            }
+            "ExpiredCertsRevocationInfo" => {
+                let text = collect_text(node);
+                if !text.is_empty() {
+                    ext.expired_certs_revocation_info = Some(text);
+                }
+            }
+            "TakenOverBy" => {
+                let name = node
+                    .descendants()
+                    .find(|n| n.is_element() && n.tag_name().name() == "TSPName")
+                    .and_then(pick_international_name)
+                    .or_else(|| first_descendant_text(node, &["URI"]));
+                if let Some(val) = name {
+                    ext.taken_over_by = Some(val);
+                }
+            }
+            "QualificationElement" => {
+                if let Some(rule) = parse_qualification_element(node) {
+                    ext.qualifications.push(rule);
+                }
+            }
+            _ => {}
+        }
+    }
+    ext
+}
+
+fn parse_qualification_element(element: Node<'_, '_>) -> Option<QualificationRule> {
+    let mut qualifiers = Vec::new();
+    for q in element
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "Qualifier")
+    {
+        if let Some(uri) = q.attribute("uri").or_else(|| q.attribute("URI")) {
+            qualifiers.push(QualificationQualifier::from_etsi_uri(uri));
+        }
+    }
+    let criteria_node = element
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "CriteriaList")?;
+    let criteria = parse_qualification_criteria(criteria_node, 0);
+    Some(QualificationRule {
+        qualifiers,
+        criteria,
+    })
+}
+
+fn parse_qualification_criteria(node: Node<'_, '_>, depth: usize) -> QualificationCriteria {
+    let combinator = match node.attribute("assert").unwrap_or("all") {
+        "atLeastOne" => CriteriaCombinator::AtLeastOne,
+        "none" => CriteriaCombinator::None,
+        _ => CriteriaCombinator::All,
+    };
+    let mut criteria = QualificationCriteria {
+        combinator,
+        policy_sets: Vec::new(),
+        key_usage_bits: Vec::new(),
+        asserted_oids: Vec::new(),
+        nested: Vec::new(),
+    };
+    if depth >= MAX_CRITERIA_DEPTH {
+        return criteria;
+    }
+
+    for child in node.children().filter(|n| n.is_element()) {
+        match child.tag_name().name() {
+            "PolicySet" => {
+                let mut oids = Vec::new();
+                for id in child
+                    .descendants()
+                    .filter(|n| n.is_element() && n.tag_name().name() == "Identifier")
+                {
+                    let raw = collect_text(id);
+                    let trimmed = raw
+                        .trim()
+                        .strip_prefix("urn:oid:")
+                        .unwrap_or_else(|| raw.trim());
+                    if !trimmed.is_empty() {
+                        oids.push(trimmed.to_owned());
+                    }
+                }
+                if !oids.is_empty() {
+                    criteria.policy_sets.push(oids);
+                }
+            }
+            "KeyUsage" => {
+                for bit in child
+                    .descendants()
+                    .filter(|n| n.is_element() && n.tag_name().name() == "KeyUsageBit")
+                {
+                    if let Some(name) = bit.attribute("name") {
+                        let expected = collect_text(bit).trim().eq_ignore_ascii_case("true");
+                        criteria.key_usage_bits.push((name.to_owned(), expected));
+                    }
+                }
+            }
+            "OtherCriteriaList" => {
+                for id in child
+                    .descendants()
+                    .filter(|n| n.is_element() && n.tag_name().name() == "Identifier")
+                {
+                    let raw = collect_text(id);
+                    let trimmed = raw
+                        .trim()
+                        .strip_prefix("urn:oid:")
+                        .unwrap_or_else(|| raw.trim());
+                    if !trimmed.is_empty() {
+                        criteria.asserted_oids.push(trimmed.to_owned());
+                    }
+                }
+            }
+            "CriteriaList" => {
+                criteria
+                    .nested
+                    .push(parse_qualification_criteria(child, depth + 1));
+            }
+            _ => {}
+        }
+    }
+    criteria
+}
+
+fn parse_service_history(svc: Node<'_, '_>) -> Vec<ServiceHistoryEntry> {
+    let Some(history_container) = svc
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "ServiceHistory")
+    else {
+        return Vec::new();
+    };
+
+    let mut entries = Vec::new();
+    for inst in history_container
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name() == "ServiceHistoryInstance")
+        .take(MAX_HISTORY_ENTRIES_PER_SERVICE)
+    {
+        let service_type_uri = child_text(inst, "ServiceTypeIdentifier")
+            .unwrap_or_default()
+            .to_owned();
+        let status_uri = child_text(inst, "ServiceStatus")
+            .unwrap_or_default()
+            .to_owned();
+        let Some(starting_time) = child_text(inst, "StatusStartingTime").map(str::to_owned) else {
+            continue;
+        };
+        let mut entry = ServiceHistoryEntry::new(service_type_uri, status_uri, starting_time);
+        entry.extensions = parse_service_extensions(inst);
+        entries.push(entry);
+    }
+    entries
 }
 
 fn pick_international_name(container: Node<'_, '_>) -> Option<String> {

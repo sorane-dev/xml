@@ -29,18 +29,18 @@ fn build_validator_from_js(
     require_revocation: bool,
 ) -> Result<CertificateValidator, JsValue> {
     let mut remaining = MAX_TOTAL_TRUST_INPUT_BYTES;
-    let options = CertificateValidationOptions {
+    let mut options = CertificateValidationOptions::new(
         verification_time_unix_seconds,
-        trust_anchors: trust_buffers(trust_anchors, MAX_CERTIFICATE_BYTES, &mut remaining)?,
-        intermediates: trust_buffers(intermediates, MAX_CERTIFICATE_BYTES, &mut remaining)?,
-        crls: trust_buffers(crls, MAX_REVOCATION_EVIDENCE_BYTES, &mut remaining)?,
-        ocsp_responses: trust_buffers(
-            ocsp_responses,
-            MAX_REVOCATION_EVIDENCE_BYTES,
-            &mut remaining,
-        )?,
-        require_revocation,
-    };
+        trust_buffers(trust_anchors, MAX_CERTIFICATE_BYTES, &mut remaining)?,
+    );
+    options.intermediates = trust_buffers(intermediates, MAX_CERTIFICATE_BYTES, &mut remaining)?;
+    options.crls = trust_buffers(crls, MAX_REVOCATION_EVIDENCE_BYTES, &mut remaining)?;
+    options.ocsp_responses = trust_buffers(
+        ocsp_responses,
+        MAX_REVOCATION_EVIDENCE_BYTES,
+        &mut remaining,
+    )?;
+    options.require_revocation = require_revocation;
     CertificateValidator::new(&options).map_err(|err| JsValue::from_str(&err.to_string()))
 }
 
@@ -475,14 +475,15 @@ pub fn verify_local_document_json(
                 .map_err(|_| invalid_inputs())?;
             trust_buffers(array, limit, remaining)
         };
-        Ok(Some(CertificateValidationOptions {
+        let mut options = CertificateValidationOptions::new(
             verification_time_unix_seconds,
-            trust_anchors: read(0, MAX_CERTIFICATE_BYTES)?,
-            intermediates: read(1, MAX_CERTIFICATE_BYTES)?,
-            crls: read(2, MAX_REVOCATION_EVIDENCE_BYTES)?,
-            ocsp_responses: read(3, MAX_REVOCATION_EVIDENCE_BYTES)?,
-            require_revocation: req_revocation,
-        }))
+            read(0, MAX_CERTIFICATE_BYTES)?,
+        );
+        options.intermediates = read(1, MAX_CERTIFICATE_BYTES)?;
+        options.crls = read(2, MAX_REVOCATION_EVIDENCE_BYTES)?;
+        options.ocsp_responses = read(3, MAX_REVOCATION_EVIDENCE_BYTES)?;
+        options.require_revocation = req_revocation;
+        Ok(Some(options))
     };
 
     let mut remaining = MAX_TOTAL_TRUST_INPUT_BYTES;

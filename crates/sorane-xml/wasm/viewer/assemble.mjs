@@ -241,6 +241,7 @@ async function runCli(argv) {
     const dataAttrs = [
       'data-viewer-mode="strict-csp"',
       `data-public-trust-integrity="${sriSha384(trustRaw)}"`,
+      `data-wasm-integrity="${sriSha384(wasm)}"`,
       revocationProxy ? `data-revocation-proxy="${revocationProxy}"` : "",
       tsaProxy ? `data-tsa-proxy="${tsaProxy}"` : "",
       fontBundle ? `data-font-bundle="${fontBundle}"` : "",

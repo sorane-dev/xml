@@ -2,13 +2,16 @@
 
 /**
  * Embeddable Viewer SDK for safely hosting `sorane-xml` Strict-CSP Public Document Viewer
- * inside a sandboxed `<iframe>` via strict-origin `postMessage`.
+ * inside a sandboxed `<iframe>` via strict-origin `postMessage` (Protocol v1) or dedicated
+ * `MessageChannel` with SHA-384 Blob & WASM attestation binding (Protocol v2).
  */
 
 export const EMBED_PROTOCOL_VERSION = 1;
+export const EMBED_PROTOCOL_V2 = 2;
 
 export const EMBED_MESSAGES = Object.freeze({
   // Host -> Viewer
+  CONNECT: "sorane:connect",
   LOAD: "sorane:load",
   SELECT_DOCUMENT: "sorane:select-document",
   DISARM: "sorane:disarm",
@@ -17,11 +20,36 @@ export const EMBED_MESSAGES = Object.freeze({
   PRINT: "sorane:print",
   // Viewer -> Host
   READY: "sorane:ready",
+  CONNECTED: "sorane:connected",
   LOADED: "sorane:loaded",
   DISARMED: "sorane:disarmed",
   HANDOFF: "sorane:handoff",
   ERROR: "sorane:error",
 });
+
+function sdkBytesToBase64(bytes) {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+  }
+  let binary = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+async function sdkComputeSha384Sri(bytes) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return undefined;
+  const digest = new Uint8Array(await subtle.digest("SHA-384", bytes));
+  return `sha384-${sdkBytesToBase64(digest)}`;
+}
+
+function createSessionNonce() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  return `nonce-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
 
 /**
  * Normalize and validate an explicit target origin (`https://...` or `http://localhost:...`).
@@ -45,7 +73,9 @@ export function createEmbeddedViewer(
   {
     targetOrigin,
     timeoutMs = 30_000,
+    expectedWasmSha384,
     onReady,
+    onConnected,
     onLoaded,
     onDisarmed,
     onHandoff,
@@ -57,14 +87,33 @@ export function createEmbeddedViewer(
     throw new Error("createEmbeddedViewer requires a mounted iframe with contentWindow.");
   }
   const origin = normalizeTargetOrigin(targetOrigin);
+  const pinnedWasmSha384 = typeof expectedWasmSha384 === "string" && expectedWasmSha384.trim()
+    ? expectedWasmSha384.trim()
+    : undefined;
   let seq = 0;
   let destroyed = false;
+  let activePort = null;
+  let activeProtocol = EMBED_PROTOCOL_VERSION;
+  let sessionNonce = null;
   const pending = new Map();
 
-  function handleMessage(event) {
+  function verifyAttestation(payload, expectedInputSha384) {
+    const att = payload?.viewer_attestation;
+    if (!att || typeof att !== "object") return null;
+    if (pinnedWasmSha384 && att.wasm_sha384 && att.wasm_sha384 !== pinnedWasmSha384) {
+      return `Viewer attestation WASM SHA-384 mismatch (expected ${pinnedWasmSha384}, got ${att.wasm_sha384})`;
+    }
+    if (expectedInputSha384 && att.input_sha384 && att.input_sha384 !== expectedInputSha384) {
+      return `Viewer attestation input Blob SHA-384 mismatch (expected ${expectedInputSha384}, got ${att.input_sha384})`;
+    }
+    if (sessionNonce && att.session_nonce && att.session_nonce !== sessionNonce) {
+      return "Viewer attestation session nonce mismatch";
+    }
+    return null;
+  }
+
+  function dispatchMessage(msg) {
     if (destroyed) return;
-    if (event.origin !== origin || event.source !== iframe.contentWindow) return;
-    const msg = event.data;
     if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
 
     if (msg.requestId && pending.has(msg.requestId)) {
@@ -74,13 +123,22 @@ export function createEmbeddedViewer(
       if (msg.type === EMBED_MESSAGES.ERROR) {
         entry.reject(new Error(msg.error || "Embedded viewer error"));
       } else {
-        entry.resolve(msg.payload ?? msg);
+        const payload = msg.payload ?? msg;
+        const attErr = verifyAttestation(payload, entry.expectedInputSha384);
+        if (attErr) {
+          entry.reject(new Error(attErr));
+          return;
+        }
+        entry.resolve(payload);
       }
     }
 
     switch (msg.type) {
       case EMBED_MESSAGES.READY:
         onReady?.(msg.payload ?? {});
+        break;
+      case EMBED_MESSAGES.CONNECTED:
+        onConnected?.(msg.payload ?? {});
         break;
       case EMBED_MESSAGES.LOADED:
         onLoaded?.(msg.payload ?? {});
@@ -99,21 +157,38 @@ export function createEmbeddedViewer(
     }
   }
 
-  eventTarget?.addEventListener("message", handleMessage);
+  function handleWindowMessage(event) {
+    if (destroyed) return;
+    if (event.origin !== origin || event.source !== iframe.contentWindow) return;
+    dispatchMessage(event.data);
+  }
 
-  function sendCommand(type, payload = {}, { expectReply = false, transfer = [] } = {}) {
+  eventTarget?.addEventListener("message", handleWindowMessage);
+
+  function sendCommand(
+    type,
+    payload = {},
+    { expectReply = false, transfer = [], expectedInputSha384, forceWindow = false, protocolOverride } = {},
+  ) {
     if (destroyed) {
       return Promise.reject(new Error("Embedded viewer controller has been destroyed."));
     }
     const requestId = `sorane-${++seq}`;
     const envelope = {
-      protocol: EMBED_PROTOCOL_VERSION,
+      protocol: protocolOverride ?? activeProtocol,
       type,
       requestId,
       payload,
     };
+    const post = () => {
+      if (!forceWindow && activePort) {
+        activePort.postMessage(envelope, transfer);
+      } else {
+        iframe.contentWindow.postMessage(envelope, origin, transfer);
+      }
+    };
     if (!expectReply) {
-      iframe.contentWindow.postMessage(envelope, origin, transfer);
+      post();
       return Promise.resolve();
     }
     return new Promise((resolve, reject) => {
@@ -121,24 +196,87 @@ export function createEmbeddedViewer(
         pending.delete(requestId);
         reject(new Error(`Embedded viewer command '${type}' timed out after ${timeoutMs}ms`));
       }, timeoutMs);
-      pending.set(requestId, { resolve, reject, timer });
-      iframe.contentWindow.postMessage(envelope, origin, transfer);
+      pending.set(requestId, { resolve, reject, timer, expectedInputSha384 });
+      post();
     });
   }
 
   return {
     origin,
+    get protocol() {
+      return activeProtocol;
+    },
     /**
-     * Load raw XML / ZIP / PDF bytes into the viewer using Transferable ArrayBuffer.
+     * Upgrade the bridge to Protocol v2 using a dedicated `MessageChannel` bound to a fresh
+     * `sessionNonce` and optional `expectedWasmSha384`.
      */
-    loadBytes(bytes, filename = "document.xml", options = {}) {
+    async connectChannel(options = {}) {
+      if (destroyed) {
+        throw new Error("Embedded viewer controller has been destroyed.");
+      }
+      if (typeof MessageChannel === "undefined") {
+        throw new Error("MessageChannel is unavailable in this environment.");
+      }
+      const expected = typeof options.expectedWasmSha384 === "string" && options.expectedWasmSha384.trim()
+        ? options.expectedWasmSha384.trim()
+        : pinnedWasmSha384;
+      const nonce = createSessionNonce();
+      const channel = new MessageChannel();
+      channel.port1.onmessage = (portEvent) => dispatchMessage(portEvent.data);
+      channel.port1.start?.();
+      try {
+        const res = await sendCommand(
+          EMBED_MESSAGES.CONNECT,
+          {
+            sessionNonce: nonce,
+            ...(expected ? { expected_wasm_sha384: expected } : {}),
+          },
+          {
+            expectReply: true,
+            transfer: [channel.port2],
+            forceWindow: true,
+            protocolOverride: EMBED_PROTOCOL_V2,
+          },
+        );
+        if (res.sessionNonce !== nonce) {
+          throw new Error("Embedded viewer connectChannel sessionNonce mismatch");
+        }
+        if (expected && res.wasm_sha384 && res.wasm_sha384 !== expected) {
+          throw new Error(`Embedded viewer WASM SHA-384 mismatch (expected ${expected}, got ${res.wasm_sha384})`);
+        }
+        if (activePort) {
+          activePort.onmessage = null;
+          activePort.close?.();
+        }
+        activePort = channel.port1;
+        activeProtocol = EMBED_PROTOCOL_V2;
+        sessionNonce = nonce;
+        return res;
+      } catch (err) {
+        channel.port1.onmessage = null;
+        channel.port1.close?.();
+        throw err;
+      }
+    },
+    /**
+     * Load raw XML / ZIP / PDF bytes into the viewer using Transferable ArrayBuffer
+     * with SHA-384 input digest binding.
+     */
+    async loadBytes(bytes, filename = "document.xml", options = {}) {
       const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      const inputSha384 = await sdkComputeSha384Sri(u8);
       const copy = new Uint8Array(u8.byteLength);
       copy.set(u8);
       return sendCommand(
         EMBED_MESSAGES.LOAD,
-        { filename, buffer: copy.buffer, options },
-        { expectReply: true, transfer: [copy.buffer] },
+        {
+          filename,
+          buffer: copy.buffer,
+          ...(inputSha384 ? { input_sha384: inputSha384 } : {}),
+          ...(pinnedWasmSha384 ? { expected_wasm_sha384: pinnedWasmSha384 } : {}),
+          options,
+        },
+        { expectReply: true, transfer: [copy.buffer], expectedInputSha384: inputSha384 },
       );
     },
     selectDocument(indexOrPath) {
@@ -158,7 +296,12 @@ export function createEmbeddedViewer(
     },
     destroy() {
       destroyed = true;
-      eventTarget?.removeEventListener("message", handleMessage);
+      eventTarget?.removeEventListener("message", handleWindowMessage);
+      if (activePort) {
+        activePort.onmessage = null;
+        activePort.close?.();
+        activePort = null;
+      }
       for (const [, entry] of pending) {
         clearTimeout(entry.timer);
         entry.reject(new Error("Embedded viewer controller destroyed"));

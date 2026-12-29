@@ -125,7 +125,10 @@ try {
     assert.equal(config[key], null, key);
   }
   const publicPage = await readFile(join(defaults, "index.html"), "utf8");
-  assert.match(publicPage, /<html lang="ja" data-viewer-mode="strict-csp" data-public-trust-integrity="sha384-[^"]+">/);
+  assert.match(
+    publicPage,
+    /<html lang="ja" data-viewer-mode="strict-csp" data-public-trust-integrity="sha384-[^"]+" data-wasm-integrity="sha384-[^"]+">/,
+  );
   assert.doesNotMatch(publicPage, /WebMCP 連携版|設定されたサービス/);
 
   // 6. Only the verified standalone bundle can be staged for the public route.
@@ -189,6 +192,63 @@ try {
     assert.equal(fallback.fetch(new Request(origin + path, { method: "POST" })).status, 405);
   }
   assert.equal(fallback.fetch(new Request(origin + "/viewer/missing")).status, 404);
+
+  // 7. Strict-CSP worker.js verifies sorane_xml_bg.wasm SHA-384 before WebAssembly.compile (fail-closed).
+  {
+    const { runInNewContext } = await import("node:vm");
+    const workerSrc = await readFile(join(strictDir, "worker.js"), "utf8");
+    const validWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
+    const validSri = `sha384-${createHash("sha384").update(validWasm).digest("base64")}`;
+    let servedBytes = validWasm;
+    let compiledModuleArg = null;
+    const posted = [];
+    const sandbox = {
+      self: {
+        crypto: globalThis.crypto,
+        postMessage: (m) => posted.push(m),
+      },
+      fetch: async (url, init) => {
+        assert.equal(url, "./sorane_xml_bg.wasm");
+        assert.equal(init.redirect, "error");
+        assert.equal(init.credentials, "same-origin");
+        assert.equal(init.mode, "same-origin");
+        return new Response(servedBytes, { status: 200 });
+      },
+      importScripts: () => {},
+      wasm_bindgen: async ({ module_or_path }) => {
+        compiledModuleArg = module_or_path;
+      },
+      WebAssembly,
+      Uint8Array,
+      TextDecoder,
+      Response,
+      atob,
+      btoa,
+    };
+    sandbox.wasm_bindgen.preview_local_document_json = () => JSON.stringify({ title: "ok" });
+    sandbox.wasm_bindgen.verify_local_document_json = () => JSON.stringify([]);
+    runInNewContext(workerSrc, sandbox);
+
+    // Missing wasmIntegrity must fail closed.
+    await sandbox.self.onmessage({ data: { mode: "preview_pdf", bytes: new Uint8Array([1]) } });
+    assert.match(posted.at(-1).fatalError, /Missing or invalid SHA-384 integrity pin/);
+
+    // Tampered WASM bytes must fail closed before WebAssembly.compile.
+    servedBytes = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x01]);
+    await sandbox.self.onmessage({
+      data: { mode: "preview_pdf", bytes: new Uint8Array([1]), wasmIntegrity: validSri },
+    });
+    assert.match(posted.at(-1).fatalError, /SHA-384 mismatch/);
+    assert.equal(compiledModuleArg, null);
+
+    // Matching WASM bytes pass SHA-384 verification and compile into a WebAssembly.Module.
+    servedBytes = validWasm;
+    await sandbox.self.onmessage({
+      data: { mode: "preview_pdf", bytes: new Uint8Array([1]), wasmIntegrity: validSri },
+    });
+    assert.equal(posted.at(-1).fatalError, undefined);
+    assert.ok(compiledModuleArg instanceof WebAssembly.Module, "worker must pass compiled WebAssembly.Module");
+  }
 
   console.log("Viewer assembly self-test passed (offline, strict CSP, integrity, integration defaults, deployment).");
 } finally {

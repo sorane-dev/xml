@@ -38,7 +38,7 @@ export function readBundle(source, expected) {
   assert.equal(manifest.csp, pagePolicy);
   const page = files.get("index.html").toString();
   assert.ok(page.includes(`<meta http-equiv="Content-Security-Policy" content="${pagePolicy}">`));
-  for (const name of ["viewer.css", "viewer.mjs", "public-trust.json"]) {
+  for (const name of ["viewer.css", "viewer.mjs", "public-trust.json", "sorane_xml_bg.wasm"]) {
     const sri = "sha384-" + createHash("sha384").update(files.get(name)).digest("base64");
     assert.equal(manifest.files[name].integrity, sri);
     assert.ok(page.includes(`integrity="${sri}"`), "Missing integrity for " + name);

@@ -131,6 +131,12 @@
         "geo-metadata-ogc",
         "transit-its-xml",
         "education-xml",
+        "mic-radio-license",
+        "st-bridge-xml",
+        "ihe-xds-metadata",
+        "quake-station-xml",
+        "critical-infra-xml",
+        "gleif-lei-xml",
         "custom-xml-view",
         "pdf-document",
         "generic-xml"

@@ -106,6 +106,11 @@ pub enum ZipPackageKind {
     /// `kousei*.xml` configuration XML, `<DOC>` issued cover XML, or known
     /// `jp-gov` XML/XTX payload).
     EgovOfficial,
+    /// Recognized ETSI EN 319 162 ASiC-E / ASiC-S signed ZIP container
+    /// (`.asice` / `.asics`, identified by `application/vnd.etsi.asic-e+zip` or
+    /// `application/vnd.etsi.asic-s+zip` in `mimetype`, or `META-INF/*signatures*.xml`
+    /// / `META-INF/*ASiCManifest*.xml`).
+    Asic,
     /// Non-excluded ZIP containing at least one inspectable XML payload
     /// (`.xml`, `.xtx`, `.xbrl`, `.gml`, `.landxml`, `.kml`, or iXBRL
     /// `.xhtml`/`.htm`/`.html`) that did not match [`Self::EgovOfficial`].
@@ -121,9 +126,17 @@ impl ZipPackageKind {
         matches!(self, Self::EgovOfficial)
     }
 
+    /// Return `true` if the archive was classified as an ETSI ASiC-E / ASiC-S container.
+    pub fn is_asic(self) -> bool {
+        matches!(self, Self::Asic)
+    }
+
     /// Return `true` if the archive is a non-excluded ZIP carrying inspectable XML.
     pub fn is_xml_package(self) -> bool {
-        matches!(self, Self::EgovOfficial | Self::GenericXmlPackage)
+        matches!(
+            self,
+            Self::EgovOfficial | Self::Asic | Self::GenericXmlPackage
+        )
     }
 
     /// Return `true` if the archive was excluded as a known non-official container format.
@@ -132,11 +145,8 @@ impl ZipPackageKind {
     }
 }
 
-/// Return `true` if a ZIP entry path identifies a known non-official container
-/// (OOXML/XPS/VSDX/MDBX, ODF/EPUB/HWPX/IDML, OFD, EDINET XBRL, or broken OOXML
-/// missing `[Content_Types].xml`).
 #[cfg(feature = "zip")]
-pub fn is_excluded_container_entry(path: &str) -> bool {
+fn normalize_container_check_path(path: &str) -> String {
     let lower = path.replace('\\', "/").to_ascii_lowercase();
     let mut trimmed = lower.as_str();
     loop {
@@ -148,10 +158,15 @@ pub fn is_excluded_container_entry(path: &str) -> bool {
             break;
         }
     }
+    trimmed.to_owned()
+}
+
+#[cfg(feature = "zip")]
+fn is_non_mimetype_excluded_entry(path: &str) -> bool {
+    let trimmed = normalize_container_check_path(path);
     matches!(
-        trimmed,
+        trimmed.as_str(),
         "[content_types].xml"
-            | "mimetype"
             | "ofd.xml"
             | "meta-inf/container.xml"
             | "_rels/.rels"
@@ -160,6 +175,37 @@ pub fn is_excluded_container_entry(path: &str) -> bool {
             | "ppt/presentation.xml"
             | "xbrl/publicdoc/manifest_publicdoc.xml"
     )
+}
+
+#[cfg(feature = "zip")]
+fn is_asic_mimetype_bytes(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let trimmed = text.trim();
+    trimmed.eq_ignore_ascii_case("application/vnd.etsi.asic-e+zip")
+        || trimmed.eq_ignore_ascii_case("application/vnd.etsi.asic-s+zip")
+}
+
+#[cfg(feature = "zip")]
+fn is_asic_meta_inf_xml_path(path: &str) -> bool {
+    let normalized = normalize_container_check_path(path);
+    let Some(rest) = normalized.strip_prefix("meta-inf/") else {
+        return false;
+    };
+    if rest.contains('/') || !rest.ends_with(".xml") {
+        return false;
+    }
+    rest.contains("signatures") || rest.contains("asicmanifest")
+}
+
+/// Return `true` if a ZIP entry path identifies a known non-official container
+/// (OOXML/XPS/VSDX/MDBX, ODF/EPUB/HWPX/IDML, OFD, EDINET XBRL, or broken OOXML
+/// missing `[Content_Types].xml`).
+#[cfg(feature = "zip")]
+pub fn is_excluded_container_entry(path: &str) -> bool {
+    let trimmed = normalize_container_check_path(path);
+    trimmed == "mimetype" || is_non_mimetype_excluded_entry(path)
 }
 
 #[cfg(feature = "zip")]
@@ -221,9 +267,31 @@ pub fn classify_zip_package(data: &[u8]) -> Result<ZipPackageKind, GovXmlError> 
 
     if archive
         .entries()
-        .any(|entry| is_excluded_container_entry(&entry.name))
+        .any(|entry| is_non_mimetype_excluded_entry(&entry.name))
     {
         return Ok(ZipPackageKind::ExcludedContainer);
+    }
+
+    if let Some(mimetype_entry) = archive
+        .entries()
+        .find(|entry| normalize_container_check_path(&entry.name) == "mimetype")
+    {
+        if mimetype_entry.uncompressed_size <= 256
+            && let Ok(Some(bytes)) = archive.read_entry(&mimetype_entry.name)
+            && is_asic_mimetype_bytes(&bytes)
+        {
+            return Ok(ZipPackageKind::Asic);
+        }
+        return Ok(ZipPackageKind::ExcludedContainer);
+    }
+
+    for entry in archive.entries() {
+        if is_asic_meta_inf_xml_path(&entry.name)
+            && let Ok(Some(bytes)) = archive.read_entry(&entry.name)
+            && crate::formats::etsi_trust::is_etsi_trust_xml(&bytes)
+        {
+            return Ok(ZipPackageKind::Asic);
+        }
     }
 
     let expanded = archive.expand_nested_zips(1)?;
@@ -275,6 +343,12 @@ pub fn classify_zip_package(data: &[u8]) -> Result<ZipPackageKind, GovXmlError> 
 #[cfg(feature = "zip")]
 pub fn is_egov_zip(data: &[u8]) -> bool {
     classify_zip_package(data).is_ok_and(ZipPackageKind::is_egov_official)
+}
+
+/// Return true if bytes are an ETSI EN 319 162 ASiC-E / ASiC-S ZIP container.
+#[cfg(feature = "zip")]
+pub fn is_asic_zip(data: &[u8]) -> bool {
+    classify_zip_package(data).is_ok_and(ZipPackageKind::is_asic)
 }
 
 /// Return true if bytes are a non-excluded ZIP archive containing at least one inspectable

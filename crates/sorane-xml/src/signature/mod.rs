@@ -6,9 +6,12 @@
 //! provided by [`sorane_trust`] and re-exported here for v1.x compatibility.
 
 #[cfg(feature = "zip")]
+pub mod asic;
+#[cfg(feature = "zip")]
 pub mod egov;
 #[cfg(feature = "pdf-signature-verification")]
 pub mod pdf;
+pub mod tsl;
 pub mod xml;
 
 pub use sorane_trust::{
@@ -189,6 +192,28 @@ pub(crate) fn apply_zip_verifications(
         signer: signer.as_ref(),
         tsa: tsa.as_ref(),
     };
+    if asic::is_asic_zip(bytes) {
+        let asic_report = asic::verify_asic_zip_with_policy(bytes, policy)?;
+        let flattened: Vec<xml::XmlSignatureVerification> = asic_report
+            .sources
+            .iter()
+            .flat_map(|s| s.signatures.iter().cloned())
+            .collect();
+        merge_verifications_into_doc(doc, &flattened);
+        if !asic_report.sources.is_empty() || !asic_report.manifests.is_empty() {
+            doc.metadata.push(crate::ir::KeyValue {
+                label: "ASiC署名検証（一致対象ファイル）".into(),
+                value: format!("{} 件", asic_report.covered_entries.len()),
+            });
+            doc.diagnostics.push(format!(
+                "ASiC ZIP署名検証: 一致 {} 件 / 未照合 {} 件 / マニフェスト {} 件",
+                asic_report.covered_entries.len(),
+                asic_report.uncovered_entries.len(),
+                asic_report.manifests.len()
+            ));
+        }
+        return Ok(());
+    }
     let zip_report = egov::verify_egov_zip_with_policy(bytes, policy)?;
     let flattened: Vec<xml::XmlSignatureVerification> = zip_report
         .sources

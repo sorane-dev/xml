@@ -137,6 +137,18 @@ pub enum DocKind {
     TransitItsXml,
     /// Public education & CBT assessment XML (1EdTech IMS QTI / SCORM imsmanifest.xml).
     EducationXml,
+    /// MIC (総務省) Radio Use Web-API and electronic radio station license XML.
+    MicRadioLicense,
+    /// buildingSMART Japan ST-Bridge structural BIM XML (`.stb`).
+    StBridgeXml,
+    /// IHE XDS.b / OASIS ebXML RegRep 3.0 clinical document sharing metadata XML.
+    IheXdsMetadata,
+    /// QuakeML 1.2 earthquake catalog or FDSN StationXML seismological station metadata.
+    QuakeStationXml,
+    /// Critical infrastructure XML (IEC 61850 SCL, IEC 61970 CGMES/CIM, railML, ASAM OpenDRIVE).
+    CriticalInfraXml,
+    /// GLEIF LEI-CDF / RR-CDF Legal Entity Identifier XML (ISO 17442).
+    GleifLeiXml,
     /// Arbitrary XML mapped through a declarative JSON view definition.
     CustomXmlView,
     /// PDF document (metadata, XMP, extracted text, and embedded XML inspection).
@@ -159,7 +171,7 @@ impl DocKind {
             Self::MynaMedicalExpense => "医療費通知 XML",
             Self::JpPintInvoice => "JP PINT / UBL インボイス",
             Self::JmaDisaster => "気象庁防災情報 XML",
-            Self::LAlertCommons => "Lアラート / 公共情報コモンズ",
+            Self::LAlertCommons => "Lアラート / 公共情報コモンズ / EDXL-HAVE・SitRep",
             Self::JpoPatent => "特許庁 / WIPO XML 公報・出願",
             Self::CalsEc => "CALS/EC 電子納品 XML",
             Self::EgovLaw => "e-Gov 法令標準 XML",
@@ -183,7 +195,7 @@ impl DocKind {
             Self::TaxCertificateOrPoa => "電子納税証明書 / 電子委任状 XML",
             Self::PoliticalFundsReport => "政治資金収支報告書・監査報告書 XML (総務省)",
             Self::VehicleInspectionCert => "電子車検証記録事項 XML (国土交通省)",
-            Self::EstatSdmx => "政府統計 e-Stat / SDMX-ML XML",
+            Self::EstatSdmx => "政府統計 e-Stat / SDMX-ML / DDI 統計メタデータ XML",
             Self::SocialInsuranceNotice => "社会保険・雇用保険・労働基準公文書 XML",
             Self::EegsEnvReport => "EEGS 環境・エネルギー電子報告 XML (省エネ法・温対法・フロン法)",
             Self::PmdaIcsr => "PMDA / ICH E2B(R3) 個別症例安全性報告 XML",
@@ -193,14 +205,16 @@ impl DocKind {
             Self::NdlDcndl => "国立国会図書館 DC-NDL (RDF/XML) メタデータ",
             Self::EuEforms => "EU eForms 公共調達公告 XML (UBL 2.3)",
             Self::UncefactCii => "UN/CEFACT CII 電子インボイス XML",
-            Self::AkomaNtoso => "OASIS Akoma Ntoso (LegalDocML) 法令 XML",
+            Self::AkomaNtoso => "OASIS Akoma Ntoso (LegalDocML) / LegalRuleML 法令 XML",
             Self::NtaPublicApi => "国税庁 公表 API XML (法人番号 / 適格請求書発行事業者)",
             Self::JpProcurement => "国内公共調達・電子入札 XML (GEPS / JACIC)",
             Self::MynaPersonalRecord => "マイナポータル 自己情報取得 XML",
             Self::BuildingConfirmation => "建築確認・完了検査電子申請 XML (ICBA / 国土交通省)",
             Self::JpArchiveDiet => "国会会議録・公文書目録・リポジトリ XML (NDL / JPCOAR / EAD)",
             Self::PmdaEctd => "PMDA / ICH eCTD 承認申請バックボーン XML",
-            Self::JpTradeCustoms => "貿易・税関・検疫 XML (NACCS / WCO / ePhyto)",
+            Self::JpTradeCustoms => {
+                "貿易・税関・検疫・トレーサビリティ XML (NACCS / WCO / ePhyto / EPCIS / CITES)"
+            }
             Self::JpEnvMonitoring => {
                 "環境・産廃・放射線モニタリング XML (PRTR / JWNET / 原子力規制委)"
             }
@@ -221,6 +235,16 @@ impl DocKind {
             }
             Self::TransitItsXml => "公共交通・ITS XML (DATEX II / NeTEx / SIRI)",
             Self::EducationXml => "教育・CBT 評価 XML (IMS QTI / SCORM)",
+            Self::MicRadioLicense => "総務省 電波利用 Web-API・無線局免許情報 XML",
+            Self::StBridgeXml => "ST-Bridge 建築構造 BIM モデル XML (buildingSMART Japan)",
+            Self::IheXdsMetadata => "IHE XDS.b 地域医療連携メタデータ XML (ebXML RegRep)",
+            Self::QuakeStationXml => {
+                "地震カタログ・観測点メタデータ XML (QuakeML / FDSN StationXML)"
+            }
+            Self::CriticalInfraXml => {
+                "重要インフラ・鉄道・自動運転 XML (IEC 61850 SCL / CGMES・CIM / railML / OpenDRIVE)"
+            }
+            Self::GleifLeiXml => "GLEIF LEI-CDF / RR-CDF 国際取引主体識別子 XML",
             Self::CustomXmlView => "カスタム XML ビュー",
             Self::PdfDocument => "PDF 文書",
             Self::GenericXml => "XML 文書",
@@ -290,6 +314,12 @@ impl DocKind {
             Self::GeoMetadataOgc => "geo-metadata-ogc",
             Self::TransitItsXml => "transit-its-xml",
             Self::EducationXml => "education-xml",
+            Self::MicRadioLicense => "mic-radio-license",
+            Self::StBridgeXml => "st-bridge-xml",
+            Self::IheXdsMetadata => "ihe-xds-metadata",
+            Self::QuakeStationXml => "quake-station-xml",
+            Self::CriticalInfraXml => "critical-infra-xml",
+            Self::GleifLeiXml => "gleif-lei-xml",
             Self::CustomXmlView => "custom-xml-view",
             Self::PdfDocument => "pdf-document",
             Self::GenericXml => "generic-xml",

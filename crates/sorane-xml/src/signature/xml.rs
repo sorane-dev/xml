@@ -73,7 +73,7 @@ pub(super) enum XmlDigestAlgorithm {
 }
 
 impl XmlDigestAlgorithm {
-    fn from_uri(uri: &str) -> Option<Self> {
+    pub(super) fn from_uri(uri: &str) -> Option<Self> {
         match uri {
             SHA256 => Some(Self::Sha256),
             SHA384 => Some(Self::Sha384),
@@ -85,7 +85,7 @@ impl XmlDigestAlgorithm {
         }
     }
 
-    fn output_len(self) -> usize {
+    pub(super) fn output_len(self) -> usize {
         match self {
             Self::Sha256 | Self::Sha3_256 => 32,
             Self::Sha384 | Self::Sha3_384 => 48,
@@ -232,12 +232,37 @@ pub fn verify_xml_signatures_with_policy(
 pub(super) type PackageDigest<'a> =
     dyn FnMut(&str, XmlDigestAlgorithm) -> Result<Option<Vec<u8>>, SignatureCheck> + 'a;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PackageReferenceMode {
+    /// Single sibling filename without directory separators (e-Gov `kousei.xml` / `<DOC>`).
+    SiblingOnly,
+    /// Container-root-relative path using `/` separators (ETSI ASiC-E / ASiC-S).
+    #[cfg(feature = "zip")]
+    ContainerRelativePath,
+}
+
 pub(super) fn verify_xml(
     bytes: &[u8],
     policy: SignatureValidation<'_>,
     package_digest: Option<&mut PackageDigest<'_>>,
 ) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
-    verify_xml_inner(bytes, policy, package_digest, false)
+    verify_xml_inner(
+        bytes,
+        policy,
+        package_digest,
+        PackageReferenceMode::SiblingOnly,
+        false,
+    )
+}
+
+#[cfg(feature = "zip")]
+pub(super) fn verify_xml_with_package_mode(
+    bytes: &[u8],
+    policy: SignatureValidation<'_>,
+    package_digest: &mut PackageDigest<'_>,
+    package_mode: PackageReferenceMode,
+) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
+    verify_xml_inner(bytes, policy, Some(package_digest), package_mode, false)
 }
 
 #[cfg(feature = "zip")]
@@ -246,13 +271,20 @@ pub(super) fn verify_issued_xml(
     policy: SignatureValidation<'_>,
     package_digest: &mut PackageDigest<'_>,
 ) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
-    verify_xml_inner(bytes, policy, Some(package_digest), true)
+    verify_xml_inner(
+        bytes,
+        policy,
+        Some(package_digest),
+        PackageReferenceMode::SiblingOnly,
+        true,
+    )
 }
 
 fn verify_xml_inner(
     bytes: &[u8],
     policy: SignatureValidation<'_>,
     mut package_digest: Option<&mut PackageDigest<'_>>,
+    package_mode: PackageReferenceMode,
     issued_only: bool,
 ) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
     if bytes.len() > MAX_XML_SIGNATURE_INPUT_BYTES {
@@ -347,6 +379,7 @@ fn verify_xml_inner(
                 &mut c14n_budget,
                 policy,
                 &mut package_digest,
+                package_mode,
             )?;
             if let Some(body) = body
                 && report.signature_value == SignatureCheck::Match
@@ -422,6 +455,7 @@ fn verify_signature(
     c14n_budget: &mut usize,
     policy: SignatureValidation<'_>,
     package_digest: &mut Option<&mut PackageDigest<'_>>,
+    package_mode: PackageReferenceMode,
 ) -> Result<XmlSignatureVerification, GovXmlError> {
     let (xades_ltv, ltv_evidence) = xades::extract_ltv(doc, signature);
     let mut result = XmlSignatureVerification {
@@ -465,7 +499,15 @@ fn verify_signature(
     result.references = references
         .iter()
         .map(|&reference| {
-            verify_reference(doc, ids, signature, reference, c14n_budget, package_digest)
+            verify_reference(
+                doc,
+                ids,
+                signature,
+                reference,
+                c14n_budget,
+                package_digest,
+                package_mode,
+            )
         })
         .collect();
     match verify_signature_value(
@@ -772,6 +814,7 @@ fn verify_pqc_signature_value(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn verify_reference(
     doc: &Document<'_>,
     ids: &IdTargets,
@@ -779,6 +822,7 @@ fn verify_reference(
     reference: NodeId,
     c14n_budget: &mut usize,
     package_digest: &mut Option<&mut PackageDigest<'_>>,
+    package_mode: PackageReferenceMode,
 ) -> XmlReferenceCheck {
     let uri = attr(doc, reference, "URI");
     let mut result = XmlReferenceCheck {
@@ -799,6 +843,7 @@ fn verify_reference(
         &mut result,
         c14n_budget,
         package_digest,
+        package_mode,
     ) {
         Ok(matches) => {
             result.digest = if matches {
@@ -822,6 +867,7 @@ fn reference_digest(
     report: &mut XmlReferenceCheck,
     c14n_budget: &mut usize,
     package_digest: &mut Option<&mut PackageDigest<'_>>,
+    package_mode: PackageReferenceMode,
 ) -> Result<bool, SignatureCheck> {
     let (transforms, alg, expected) = reference_fields(doc, reference)?;
     if !uri.is_empty() && !uri.starts_with('#') {
@@ -837,7 +883,11 @@ fn reference_digest(
         }) {
             return Err(unsupported("xml:base on a package file reference"));
         }
-        let name = package_file_name(uri)?;
+        let name = match package_mode {
+            PackageReferenceMode::SiblingOnly => package_file_name(uri)?,
+            #[cfg(feature = "zip")]
+            PackageReferenceMode::ContainerRelativePath => normalize_container_relative_path(uri)?,
+        };
         report.target = Some(XmlReferenceTarget::PackageEntry {
             name: name.to_string(),
         });
@@ -920,7 +970,7 @@ fn reference_fields(
     Ok((transforms, alg, expected))
 }
 
-fn package_file_name(uri: &str) -> Result<std::borrow::Cow<'_, str>, SignatureCheck> {
+fn decode_package_uri(uri: &str) -> Result<std::borrow::Cow<'_, str>, SignatureCheck> {
     if uri.bytes().any(|byte| matches!(byte, b'#' | b'?'))
         || uri.as_bytes().iter().enumerate().any(|(index, &byte)| {
             byte == b'%'
@@ -932,14 +982,37 @@ fn package_file_name(uri: &str) -> Result<std::borrow::Cow<'_, str>, SignatureCh
     {
         return Err(unsupported("expected a package-local filename URI"));
     }
-    let name = percent_decode_str(uri)
+    percent_decode_str(uri)
         .decode_utf8()
-        .map_err(|_| unavailable("package reference is not valid UTF-8"))?;
+        .map_err(|_| unavailable("package reference is not valid UTF-8"))
+}
+
+fn package_file_name(uri: &str) -> Result<std::borrow::Cow<'_, str>, SignatureCheck> {
+    let name = decode_package_uri(uri)?;
     if matches!(name.as_ref(), "" | "." | "..")
         || name.contains(['/', '\\', ':'])
         || name.chars().any(char::is_control)
     {
         return Err(unsupported("expected a package-local filename URI"));
+    }
+    Ok(name)
+}
+
+#[cfg(feature = "zip")]
+pub(super) fn normalize_container_relative_path(
+    uri: &str,
+) -> Result<std::borrow::Cow<'_, str>, SignatureCheck> {
+    let name = decode_package_uri(uri)?;
+    if name.is_empty()
+        || name.starts_with('/')
+        || name.ends_with('/')
+        || name.contains(['\\', ':'])
+        || name.chars().any(char::is_control)
+        || name
+            .split('/')
+            .any(|segment| matches!(segment, "" | "." | ".."))
+    {
+        return Err(unsupported("expected a container-relative path URI"));
     }
     Ok(name)
 }

@@ -15,6 +15,7 @@ use crate::{
     render_official_package_with_registry, render_xml_with_xsl_with_registry,
     signature::{
         SignatureCheck, SignatureValidation,
+        asic::{is_asic_zip, verify_asic_zip_with_policy},
         egov::{MAX_EGOV_ZIP_INPUT_BYTES, verify_egov_zip_with_policy},
         pdf::{
             MAX_PDF_SIGNATURE_INPUT_BYTES, PdfCoverage, PdfRevisionPostUpdate,
@@ -346,7 +347,7 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     let single_file_mode = raw_paths.len() == 1 && !Path::new(raw_paths[0]).is_dir();
     let target_paths = expand_verify_paths(&raw_paths)?;
     if target_paths.is_empty() {
-        return Err("no verifiable .xml, .zip, or .pdf files found".into());
+        return Err("no verifiable .xml, .zip, .asice, .asics, or .pdf files found".into());
     }
 
     let outcomes: Vec<FileVerifyOutcome> = target_paths
@@ -474,6 +475,8 @@ fn has_verifiable_extension(path: &Path) -> bool {
         .is_some_and(|ext| {
             ext.eq_ignore_ascii_case("xml")
                 || ext.eq_ignore_ascii_case("zip")
+                || ext.eq_ignore_ascii_case("asice")
+                || ext.eq_ignore_ascii_case("asics")
                 || ext.eq_ignore_ascii_case("pdf")
         })
 }
@@ -613,6 +616,76 @@ fn verify_single_file(
                 FileVerifyOutcome {
                     path: path.to_string(),
                     format: "pdf",
+                    passed: false,
+                    summary: msg.clone(),
+                    report_json: None,
+                    issues: vec![VerifyIssue {
+                        rule_id: "SORANE-SIG-001",
+                        level: "error",
+                        message: msg.clone(),
+                    }],
+                    error: Some(msg),
+                }
+            }
+        }
+    } else if is_signature_zip(&bytes) && is_asic_zip(&bytes) {
+        match verify_asic_zip_with_policy(&bytes, policy) {
+            Ok(report) => {
+                let xml_ok = report
+                    .sources
+                    .iter()
+                    .flat_map(|source| &source.signatures)
+                    .all(|sig| xml_signature_matches(sig, trust_requested, tsa_requested));
+                let passed = report.integrity_matches() && xml_ok;
+                let sig_count: usize = report.sources.iter().map(|s| s.signatures.len()).sum();
+                let manifest_count = report.manifests.len();
+                let mut issues = Vec::new();
+                if sig_count == 0 {
+                    issues.push(VerifyIssue {
+                        rule_id: "SORANE-SIG-003",
+                        level: "warning",
+                        message: "No verifiable signature found in ASiC container".into(),
+                    });
+                } else if !report.integrity_matches() {
+                    issues.push(VerifyIssue {
+                        rule_id: "SORANE-SIG-001",
+                        level: "error",
+                        message: "ASiC container signature or manifest digest check failed".into(),
+                    });
+                } else if !xml_ok {
+                    issues.push(VerifyIssue {
+                        rule_id: "SORANE-SIG-002",
+                        level: "warning",
+                        message:
+                            "ASiC container signature did not satisfy trust or timestamp requirements"
+                                .into(),
+                    });
+                }
+                let summary = if passed {
+                    format!(
+                        "ASiC verified ({sig_count} signature(s), {manifest_count} manifest(s), {} covered entry(ies))",
+                        report.covered_entries.len()
+                    )
+                } else if let Some(first) = issues.first() {
+                    first.message.clone()
+                } else {
+                    "ASiC verification failed".into()
+                };
+                FileVerifyOutcome {
+                    path: path.to_string(),
+                    format: "asic",
+                    passed,
+                    summary,
+                    report_json: serde_json::to_value(&report).ok(),
+                    error: None,
+                    issues,
+                }
+            }
+            Err(err) => {
+                let msg = err.to_string();
+                FileVerifyOutcome {
+                    path: path.to_string(),
+                    format: "asic",
                     passed: false,
                     summary: msg.clone(),
                     report_json: None,

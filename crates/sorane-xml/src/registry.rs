@@ -284,10 +284,10 @@ impl FormatRegistry {
         #[cfg(feature = "jp-gov")]
         reg.register(BuiltinHandler {
             id: "l-alert-commons",
-            label: "Lアラート / 公共情報コモンズ / CAP",
+            label: "Lアラート / 公共情報コモンズ / CAP / EDXL-HAVE・SitRep",
             kind: DocKind::LAlertCommons,
             priority: 240,
-            fences: &["l-alert", "cap-xml"],
+            fences: &["l-alert", "cap-xml", "edxl-have", "edxl-sitrep"],
             match_fn: formats::jma::is_l_alert_xml,
             inspect_fn: formats::jma::inspect_parsed,
         });
@@ -304,10 +304,10 @@ impl FormatRegistry {
         });
         reg.register(BuiltinHandler {
             id: "akoma-ntoso",
-            label: "OASIS Akoma Ntoso (LegalDocML) 法令 XML",
+            label: "OASIS Akoma Ntoso (LegalDocML) / LegalRuleML 法令 XML",
             kind: DocKind::AkomaNtoso,
             priority: 247,
-            fences: &["akn-xml", "akoma-ntoso", "legaldocml"],
+            fences: &["akn-xml", "akoma-ntoso", "legaldocml", "legalruleml"],
             match_fn: formats::akoma_ntoso::is_akoma_ntoso_xml,
             inspect_fn: formats::akoma_ntoso::inspect_parsed,
         });
@@ -410,10 +410,10 @@ impl FormatRegistry {
         });
         reg.register(BuiltinHandler {
             id: "estat-sdmx",
-            label: "政府統計 e-Stat / SDMX-ML XML",
+            label: "政府統計 e-Stat / SDMX-ML / DDI 統計メタデータ XML",
             kind: DocKind::EstatSdmx,
             priority: 278,
-            fences: &["sdmx-xml", "estat-xml"],
+            fences: &["sdmx-xml", "estat-xml", "ddi-xml", "ddi-codebook"],
             match_fn: formats::estat_sdmx::is_estat_sdmx_xml,
             inspect_fn: formats::estat_sdmx::inspect_parsed,
         });
@@ -577,12 +577,27 @@ impl FormatRegistry {
         });
         reg.register(BuiltinHandler {
             id: "jp-trade-customs",
-            label: "貿易・税関・検疫 XML (NACCS / WCO / ePhyto)",
+            label: "貿易・税関・検疫・トレーサビリティ XML (NACCS / WCO / ePhyto / EPCIS / CITES)",
             kind: DocKind::JpTradeCustoms,
             priority: 206,
-            fences: &["naccs-xml", "wco-xml", "ephyto-xml"],
+            fences: &[
+                "naccs-xml",
+                "wco-xml",
+                "ephyto-xml",
+                "epcis-xml",
+                "cites-xml",
+            ],
             match_fn: formats::jp_trade_customs::is_jp_trade_customs_xml,
             inspect_fn: formats::jp_trade_customs::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "ihe-xds-metadata",
+            label: "IHE XDS.b 地域医療連携メタデータ XML (ebXML RegRep)",
+            kind: DocKind::IheXdsMetadata,
+            priority: 214,
+            fences: &["ihe-xds", "xds-xml", "ebxml-rim"],
+            match_fn: formats::ihe_xds::is_ihe_xds_xml,
+            inspect_fn: formats::ihe_xds::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "cdisc-define-xml",
@@ -622,6 +637,34 @@ impl FormatRegistry {
             match_fn: formats::jp_research_welfare_election::is_jp_research_welfare_election_xml,
             inspect_fn: formats::jp_research_welfare_election::inspect_parsed,
         });
+        #[cfg(feature = "jp-gov")]
+        reg.register(BuiltinHandler {
+            id: "mic-radio-license",
+            label: "総務省 電波利用 Web-API・無線局免許情報 XML",
+            kind: DocKind::MicRadioLicense,
+            priority: 227,
+            fences: &["mic-radio", "musen-xml", "radio-license"],
+            match_fn: formats::mic_radio::is_mic_radio_xml,
+            inspect_fn: formats::mic_radio::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "quake-station-xml",
+            label: "地震カタログ・観測点メタデータ XML (QuakeML / FDSN StationXML)",
+            kind: DocKind::QuakeStationXml,
+            priority: 232,
+            fences: &["quakeml", "stationxml", "fdsn-xml"],
+            match_fn: formats::quake_station::is_quake_station_xml,
+            inspect_fn: formats::quake_station::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "gleif-lei-xml",
+            label: "GLEIF LEI-CDF / RR-CDF 国際取引主体識別子 XML",
+            kind: DocKind::GleifLeiXml,
+            priority: 253,
+            fences: &["lei-cdf", "gleif-xml", "rr-cdf"],
+            match_fn: formats::gleif_lei::is_gleif_lei_xml,
+            inspect_fn: formats::gleif_lei::inspect_parsed,
+        });
         reg.register(BuiltinHandler {
             id: "jp-infra-aviation",
             label: "インフラ点検・河川水文・航空情報 XML (点検調書 / WaterML / AIXM・IWXXM・FIXM)",
@@ -636,6 +679,16 @@ impl FormatRegistry {
             ],
             match_fn: formats::jp_infra_aviation::is_jp_infra_aviation_xml,
             inspect_fn: formats::jp_infra_aviation::inspect_parsed,
+        });
+        #[cfg(feature = "jp-gov")]
+        reg.register(BuiltinHandler {
+            id: "st-bridge-xml",
+            label: "ST-Bridge 建築構造 BIM モデル XML (buildingSMART Japan)",
+            kind: DocKind::StBridgeXml,
+            priority: 264,
+            fences: &["st-bridge", "stb-xml"],
+            match_fn: formats::st_bridge::is_st_bridge_xml,
+            inspect_fn: formats::st_bridge::inspect_parsed,
         });
         #[cfg(feature = "jp-gov")]
         reg.register(BuiltinHandler {
@@ -670,6 +723,15 @@ impl FormatRegistry {
             fences: &["datex2-xml", "netex-xml", "siri-xml"],
             match_fn: formats::transit_its::is_transit_its_xml,
             inspect_fn: formats::transit_its::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "critical-infra-xml",
+            label: "重要インフラ・鉄道・自動運転 XML (IEC 61850 SCL / CGMES・CIM / railML / OpenDRIVE)",
+            kind: DocKind::CriticalInfraXml,
+            priority: 273,
+            fences: &["iec61850-scl", "cgmes-cim", "railml", "opendrive"],
+            match_fn: formats::critical_infra::is_critical_infra_xml,
+            inspect_fn: formats::critical_infra::inspect_parsed,
         });
         #[cfg(feature = "jp-gov")]
         reg.register(BuiltinHandler {

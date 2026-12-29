@@ -14,27 +14,40 @@ use crate::{
     },
 };
 
-/// Return true if bytes represent an OASIS Akoma Ntoso (LegalDocML) XML document.
+/// Return true if bytes represent an OASIS Akoma Ntoso (LegalDocML) or LegalRuleML XML document.
 pub fn is_akoma_ntoso_xml(data: &[u8]) -> bool {
     if !looks_like_xml(data) {
         return false;
     }
     let head = sniff_head(data, 4096);
-    head.contains("<akomaNtoso") || head.contains("docs.oasis-open.org/legaldocml/ns/akn/")
+    head.contains("<akomaNtoso")
+        || head.contains("docs.oasis-open.org/legaldocml/ns/akn/")
+        || head.contains("<LegalRuleML")
+        || head.contains(":LegalRuleML")
+        || head.contains("docs.oasis-open.org/legalruleml/ns/")
 }
 
-/// Inspect an Akoma Ntoso XML document into a [`GovDocument`].
+/// Inspect an Akoma Ntoso or LegalRuleML XML document into a [`GovDocument`].
 pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
     let prepared = PreparedXml::from_bytes(data)?;
     let parsed = prepared.parse(data)?;
     inspect_parsed(&parsed)
 }
 
-/// Inspect a pre-parsed Akoma Ntoso XML document.
+/// Inspect a pre-parsed Akoma Ntoso or LegalRuleML XML document.
 pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
     let root = parsed.root();
     let stylesheet_href = parsed.stylesheet_href.map(str::to_owned);
     let signatures = parsed.signatures();
+
+    if root.tag_name().name() == "LegalRuleML"
+        || root
+            .tag_name()
+            .namespace()
+            .is_some_and(|ns| ns.contains("legalruleml"))
+    {
+        return Ok(inspect_legalruleml(root, stylesheet_href, signatures));
+    }
 
     let doc_elem = root
         .children()
@@ -188,6 +201,112 @@ fn collect_leaf_fields(
                 fields.push(FieldEntry::new(path, val));
             }
         }
+    }
+}
+
+fn inspect_legalruleml(
+    root: Node<'_, '_>,
+    stylesheet_href: Option<String>,
+    signatures: Vec<crate::ir::SignatureSummary>,
+) -> GovDocument {
+    let mut metadata = vec![KeyValue {
+        label: "文書種別".into(),
+        value: "OASIS LegalRuleML 法令論理ルール XML".into(),
+    }];
+    let source_count = root
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "LegalSource")
+        .count();
+    let stmt_count = root
+        .descendants()
+        .filter(|n| {
+            n.is_element()
+                && matches!(
+                    n.tag_name().name(),
+                    "PrescriptiveStatement"
+                        | "ConstitutiveStatement"
+                        | "PenaltyStatement"
+                        | "ReparationStatement"
+                )
+        })
+        .count();
+    if source_count > 0 {
+        metadata.push(KeyValue {
+            label: "参照法源数 (LegalSource)".into(),
+            value: source_count.to_string(),
+        });
+    }
+    if stmt_count > 0 {
+        metadata.push(KeyValue {
+            label: "規範文数 (Statements)".into(),
+            value: stmt_count.to_string(),
+        });
+    }
+
+    let mut sections = Vec::new();
+    let mut src_rows = Vec::new();
+    for src in root
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "LegalSource")
+        .take(200)
+    {
+        let key = src.attribute("key").unwrap_or("-").to_owned();
+        let same_as = src.attribute("sameAs").unwrap_or("-").to_owned();
+        src_rows.push(vec![key, same_as]);
+    }
+    if !src_rows.is_empty() {
+        sections.push(TableSection {
+            title: "参照法源一覧 (LegalSources)".into(),
+            headers: vec!["キー (key)".into(), "参照 URI (sameAs)".into()],
+            rows: src_rows,
+        });
+    }
+
+    let mut rule_rows = Vec::new();
+    for stmt in root
+        .descendants()
+        .filter(|n| {
+            n.is_element()
+                && matches!(
+                    n.tag_name().name(),
+                    "PrescriptiveStatement"
+                        | "ConstitutiveStatement"
+                        | "PenaltyStatement"
+                        | "ReparationStatement"
+                )
+        })
+        .take(200)
+    {
+        let kind = stmt.tag_name().name().to_owned();
+        let key = stmt.attribute("key").unwrap_or("-").to_owned();
+        let rel = first_descendant_text(stmt, &["Rel", "Atom"]).unwrap_or_else(|| "-".into());
+        rule_rows.push(vec![kind, key, rel]);
+    }
+    if !rule_rows.is_empty() {
+        sections.push(TableSection {
+            title: "法令ルール規範文一覧 (Statements)".into(),
+            headers: vec!["種別".into(), "キー (key)".into(), "述語・内容".into()],
+            rows: rule_rows,
+        });
+    }
+
+    let mut fields = Vec::new();
+    collect_leaf_fields(root, "", &mut fields, DEFAULT_MAX_FIELDS);
+
+    GovDocument {
+        kind: DocKind::AkomaNtoso,
+        format_id: Some("akoma-ntoso".into()),
+        title: "OASIS LegalRuleML 法令論理ルール XML".into(),
+        root_element: root.tag_name().name().to_owned(),
+        namespace: root.tag_name().namespace().map(str::to_owned),
+        stylesheet_href,
+        metadata,
+        sections,
+        fields,
+        package_entries: Vec::new(),
+        signatures,
+        preview_svg: None,
+        diagnostics: Vec::new(),
     }
 }
 

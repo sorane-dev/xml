@@ -10,6 +10,7 @@ pub mod building_confirmation;
 #[cfg(feature = "jp-gov")]
 pub mod cals;
 pub mod cdisc_define;
+pub mod critical_infra;
 #[cfg(feature = "jp-gov")]
 pub mod deduction_cert;
 pub mod digital_archive;
@@ -30,10 +31,12 @@ pub mod fhir;
 pub mod generic;
 pub mod geo_metadata_ogc;
 pub(crate) mod geo_svg;
+pub mod gleif_lei;
 #[cfg(feature = "jp-gov")]
 pub mod gsi_dem;
 #[cfg(feature = "jp-gov")]
 pub mod gsi_gml;
+pub mod ihe_xds;
 pub mod iso20022;
 #[cfg(feature = "jp-gov")]
 pub mod jma;
@@ -51,6 +54,8 @@ pub mod jp_trade_customs;
 pub mod jpo;
 pub mod kml_gpx;
 pub mod landxml;
+#[cfg(feature = "jp-gov")]
+pub mod mic_radio;
 #[cfg(feature = "jp-gov")]
 pub mod moj_map;
 #[cfg(feature = "jp-gov")]
@@ -77,9 +82,12 @@ pub mod pmda_packins;
 #[cfg(feature = "jp-gov")]
 pub mod political_funds;
 pub mod publishing_xml;
+pub mod quake_station;
 pub mod security_xml;
 #[cfg(feature = "jp-gov")]
 pub mod social_insurance;
+#[cfg(feature = "jp-gov")]
+pub mod st_bridge;
 #[cfg(feature = "jp-gov")]
 pub mod tax_cert_poa;
 pub mod transit_its;

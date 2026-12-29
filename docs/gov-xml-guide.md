@@ -270,7 +270,7 @@ let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?
 
 ### Supported Fence Languages and Attributes
 
-`SUPPORTED_FENCE_LANGUAGES` registers 122 language tags covering all 56 `DocKind` domains (including `gov-xml`, `egov-xml`, `etax`, `eltax`, `myna-xml`, `fhir-xml`, `pmda-xml`, `jp-pint`, `ubl-xml`, `jma-xml`, `egov-law-xml`, `akoma-ntoso`, `edinet-xbrl`, `iso20022`, `landxml`, `gsi-gml`, `citygml`, `moj-map`, `moj-touki`, `cyclonedx-xml`, `spdx-xml`, `jats-xml`, `ifcxml`, `saml-xml`, `nta-public-api`, `jp-procurement`, `building-confirmation`, `pmda-ectd`, etc.). Query `FormatRegistry::fence_language_infos()` for the complete programmatic list.
+`SUPPORTED_FENCE_LANGUAGES` registers 157 language tags covering all 63 `DocKind` domains (including `gov-xml`, `egov-xml`, `etax`, `eltax`, `carf-xml`, `fatca-xml`, `saft-xml`, `myna-xml`, `fhir-xml`, `pmda-xml`, `define-xml`, `pmda-ectd`, `jp-pint`, `ubl-xml`, `jma-xml`, `egov-law-xml`, `akoma-ntoso`, `edinet-xbrl`, `iso20022`, `landxml`, `gsi-gml`, `citygml`, `iso19139`, `ogc-capabilities`, `s100-gml`, `datex2-xml`, `netex-xml`, `siri-xml`, `occto-xml`, `moj-map`, `moj-touki`, `etsi-tsl`, `asic-xml`, `cyclonedx-xml`, `spdx-xml`, `oscal-xml`, `jats-xml`, `qti-xml`, `scorm-xml`, `ifcxml`, `bcf-xml`, `mets-xml`, `premis-xml`, `lido-xml`, `saml-xml`, `nta-public-api`, `jp-procurement`, `building-confirmation`, `fixm-xml`, `rouki-xml`, etc.). Query `FormatRegistry::fence_language_infos()` or run `sorane-xml list-formats --markdown` for the complete programmatic catalog.
 
 `egov-law-xml`/`law-xml`, `gpx-xml`, `cyclonedx-xml`, `spdx-xml`, `dcat-xml`, `rss-xml`, and `atom-xml` intentionally use non-colliding tags so `sorane-mark`'s built-in renderers stay unshadowed.
 

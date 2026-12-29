@@ -172,10 +172,17 @@ impl FormatRegistry {
         });
         reg.register(BuiltinHandler {
             id: "oecd-tax-exchange",
-            label: "OECD 国際税務情報交換 XML (CRS / CbCR / Pillar Two)",
+            label: "OECD 国際税務情報交換・監査 XML (CRS / CbCR / Pillar Two / CARF / FATCA / SAF-T)",
             kind: DocKind::OecdTaxExchange,
             priority: 125,
-            fences: &["crs-xml", "cbcr-xml", "oecd-tax-xml"],
+            fences: &[
+                "crs-xml",
+                "cbcr-xml",
+                "oecd-tax-xml",
+                "carf-xml",
+                "fatca-xml",
+                "saft-xml",
+            ],
             match_fn: formats::oecd_tax::is_oecd_tax_xml,
             inspect_fn: formats::oecd_tax::inspect_parsed,
         });
@@ -442,7 +449,7 @@ impl FormatRegistry {
         });
         reg.register(BuiltinHandler {
             id: "security-advisory-xml",
-            label: "セキュリティ・SBOM・脆弱性情報 XML",
+            label: "セキュリティ・SBOM・脆弱性情報・OSCAL XML",
             kind: DocKind::SecurityAdvisoryXml,
             priority: 310,
             fences: &[
@@ -452,6 +459,7 @@ impl FormatRegistry {
                 "scap-xml",
                 "oval-xml",
                 "xccdf-xml",
+                "oscal-xml",
             ],
             match_fn: formats::security_xml::is_security_xml,
             inspect_fn: formats::security_xml::inspect_parsed,
@@ -467,10 +475,10 @@ impl FormatRegistry {
         });
         reg.register(BuiltinHandler {
             id: "bim-ifc-xml",
-            label: "BIM/CIM IFCXML 建築・土木モデル",
+            label: "BIM/CIM IFCXML・BCF 建築・土木モデル",
             kind: DocKind::BimIfcXml,
             priority: 330,
-            fences: &["ifc-xml", "ifcxml"],
+            fences: &["ifc-xml", "ifcxml", "bcf-xml", "bcfxml"],
             match_fn: formats::enterprise_xml::is_bim_ifc_xml,
             inspect_fn: formats::enterprise_xml::inspect_bim_ifc_parsed,
         });
@@ -523,10 +531,17 @@ impl FormatRegistry {
         #[cfg(feature = "jp-gov")]
         reg.register(BuiltinHandler {
             id: "jp-social-insurance",
-            label: "社会保険・雇用保険公文書 XML",
+            label: "社会保険・雇用保険・労働基準公文書 XML",
             kind: DocKind::SocialInsuranceNotice,
             priority: 395,
-            fences: &["nenkin-xml", "hellowork-xml", "shaho-xml"],
+            fences: &[
+                "nenkin-xml",
+                "hellowork-xml",
+                "shaho-xml",
+                "rouki-xml",
+                "36kyoutei-xml",
+                "rouho-xml",
+            ],
             match_fn: formats::social_insurance::is_social_insurance_xml,
             inspect_fn: formats::social_insurance::inspect_parsed,
         });
@@ -570,6 +585,15 @@ impl FormatRegistry {
             inspect_fn: formats::jp_trade_customs::inspect_parsed,
         });
         reg.register(BuiltinHandler {
+            id: "cdisc-define-xml",
+            label: "PMDA / CDISC Define-XML・ODM 臨床試験データ定義書",
+            kind: DocKind::CdiscDefineXml,
+            priority: 216,
+            fences: &["define-xml", "cdisc-odm", "cdisc-define"],
+            match_fn: formats::cdisc_define::is_cdisc_define_xml,
+            inspect_fn: formats::cdisc_define::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
             id: "pmda-ectd",
             label: "PMDA / ICH eCTD 承認申請バックボーン XML",
             kind: DocKind::PmdaEctd,
@@ -600,10 +624,16 @@ impl FormatRegistry {
         });
         reg.register(BuiltinHandler {
             id: "jp-infra-aviation",
-            label: "インフラ点検・河川水文・航空情報 XML (点検調書 / WaterML / AIXM・IWXXM)",
+            label: "インフラ点検・河川水文・航空情報 XML (点検調書 / WaterML / AIXM・IWXXM・FIXM)",
             kind: DocKind::JpInfraAviation,
             priority: 263,
-            fences: &["bridge-inspection", "waterml-xml", "aixm-xml", "iwxxm-xml"],
+            fences: &[
+                "bridge-inspection",
+                "waterml-xml",
+                "aixm-xml",
+                "iwxxm-xml",
+                "fixm-xml",
+            ],
             match_fn: formats::jp_infra_aviation::is_jp_infra_aviation_xml,
             inspect_fn: formats::jp_infra_aviation::inspect_parsed,
         });
@@ -617,6 +647,40 @@ impl FormatRegistry {
             match_fn: formats::building_confirmation::is_building_confirmation_xml,
             inspect_fn: formats::building_confirmation::inspect_parsed,
         });
+        reg.register(BuiltinHandler {
+            id: "geo-metadata-ogc",
+            label: "地理空間メタデータ・OGC・海事・公共測量 XML (ISO 19139・JMP / OGC / S-100 / 地籍調査)",
+            kind: DocKind::GeoMetadataOgc,
+            priority: 267,
+            fences: &[
+                "iso19139",
+                "jmp-xml",
+                "ogc-capabilities",
+                "sensorml",
+                "s100-gml",
+            ],
+            match_fn: formats::geo_metadata_ogc::is_geo_metadata_ogc_xml,
+            inspect_fn: formats::geo_metadata_ogc::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "transit-its-xml",
+            label: "公共交通・ITS XML (DATEX II / NeTEx / SIRI)",
+            kind: DocKind::TransitItsXml,
+            priority: 272,
+            fences: &["datex2-xml", "netex-xml", "siri-xml"],
+            match_fn: formats::transit_its::is_transit_its_xml,
+            inspect_fn: formats::transit_its::inspect_parsed,
+        });
+        #[cfg(feature = "jp-gov")]
+        reg.register(BuiltinHandler {
+            id: "occto-power-plan",
+            label: "電力広域的運営推進機関 (OCCTO) 計画提出 XML",
+            kind: DocKind::OcctoPowerPlan,
+            priority: 279,
+            fences: &["occto-xml", "power-plan-xml"],
+            match_fn: formats::occto::is_occto_xml,
+            inspect_fn: formats::occto::inspect_parsed,
+        });
         #[cfg(feature = "jp-gov")]
         reg.register(BuiltinHandler {
             id: "jp-env-monitoring",
@@ -626,6 +690,40 @@ impl FormatRegistry {
             fences: &["prtr-xml", "jwnet-xml", "radiation-xml"],
             match_fn: formats::jp_env_monitoring::is_jp_env_monitoring_xml,
             inspect_fn: formats::jp_env_monitoring::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "etsi-trust-list",
+            label: "ETSI TS 119 612 トラストリスト (TSL/LOTL) / ASiC XML",
+            kind: DocKind::EtsiTrustList,
+            priority: 305,
+            fences: &["etsi-tsl", "tsl-xml", "asic-xml"],
+            match_fn: formats::etsi_trust::is_etsi_trust_xml,
+            inspect_fn: formats::etsi_trust::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "education-xml",
+            label: "教育・CBT 評価 XML (IMS QTI / SCORM)",
+            kind: DocKind::EducationXml,
+            priority: 325,
+            fences: &["qti-xml", "scorm-xml", "ims-manifest"],
+            match_fn: formats::education_xml::is_education_xml,
+            inspect_fn: formats::education_xml::inspect_parsed,
+        });
+        reg.register(BuiltinHandler {
+            id: "digital-archive-xml",
+            label: "デジタルアーカイブ長期保存・文化財・図書館 XML (METS / PREMIS / LIDO / SRU / MODS / MARCXML)",
+            kind: DocKind::DigitalArchiveXml,
+            priority: 333,
+            fences: &[
+                "mets-xml",
+                "premis-xml",
+                "lido-xml",
+                "mods-xml",
+                "marcxml",
+                "sru-xml",
+            ],
+            match_fn: formats::digital_archive::is_digital_archive_xml,
+            inspect_fn: formats::digital_archive::inspect_parsed,
         });
         reg.register(BuiltinHandler {
             id: "jp-archive-diet",

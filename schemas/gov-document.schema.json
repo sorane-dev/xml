@@ -124,6 +124,13 @@
         "jp-env-monitoring",
         "jp-infra-aviation",
         "jp-research-welfare-election",
+        "cdisc-define-xml",
+        "etsi-trust-list",
+        "occto-power-plan",
+        "digital-archive-xml",
+        "geo-metadata-ogc",
+        "transit-its-xml",
+        "education-xml",
         "custom-xml-view",
         "pdf-document",
         "generic-xml"

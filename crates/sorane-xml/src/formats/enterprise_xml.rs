@@ -47,7 +47,7 @@ const IFC_KEY_ENTITIES: &[&str] = &[
 // BIM/CIM IFCXML
 // ---------------------------------------------------------------------------
 
-/// Return true if bytes represent a buildingSMART IFCXML document.
+/// Return true if bytes represent a buildingSMART IFCXML or BCF (BIM Collaboration Format) XML document.
 pub fn is_bim_ifc_xml(data: &[u8]) -> bool {
     if !looks_like_xml(data) {
         return false;
@@ -57,13 +57,21 @@ pub fn is_bim_ifc_xml(data: &[u8]) -> bool {
         return false;
     };
     let ns_str = ns.as_deref().unwrap_or("");
-    matches!(root.as_str(), "ifcXML" | "uos")
+    if matches!(root.as_str(), "ifcXML" | "uos")
         && (ns_str.contains("buildingsmart.org/ifcXML")
             || ns_str.contains("iai-tech.org/ifcXML")
             || head.contains("buildingsmart.org/ifcXML"))
+    {
+        return true;
+    }
+    (root == "Markup" && (head.contains("<Topic") || head.contains("<Header")))
+        || (root == "VisualizationInfo"
+            && (head.contains("PerspectiveCamera")
+                || head.contains("OrthogonalCamera")
+                || head.contains("Components")))
 }
 
-/// Inspect an IFCXML document into a [`GovDocument`].
+/// Inspect an IFCXML or BCF XML document into a [`GovDocument`].
 pub fn inspect_bim_ifc(data: &[u8]) -> Result<GovDocument, GovXmlError> {
     let prepared = PreparedXml::from_bytes(data)?;
     let parsed = prepared.parse(data)?;
@@ -72,11 +80,17 @@ pub fn inspect_bim_ifc(data: &[u8]) -> Result<GovDocument, GovXmlError> {
 
 pub(crate) fn inspect_bim_ifc_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
     let root = parsed.root();
+    let root_name = root.tag_name().name();
     let root_ns = root
         .tag_name()
         .namespace()
         .or_else(|| root.default_namespace())
         .unwrap_or("");
+
+    if matches!(root_name, "Markup" | "VisualizationInfo") {
+        return Ok(inspect_bcf_parsed(parsed, root, root_name, root_ns));
+    }
+
     let mut metadata = Vec::new();
     let mut title = "IFCXML モデル".to_owned();
     if let Some(header) = child_by_local(root, "header") {
@@ -160,7 +174,7 @@ pub(crate) fn inspect_bim_ifc_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocume
         kind: DocKind::BimIfcXml,
         format_id: Some("bim-ifc-xml".into()),
         title,
-        root_element: root.tag_name().name().to_owned(),
+        root_element: root_name.to_owned(),
         namespace: (!root_ns.is_empty()).then(|| root_ns.to_owned()),
         stylesheet_href: parsed.stylesheet_href.map(str::to_owned),
         metadata,
@@ -171,6 +185,135 @@ pub(crate) fn inspect_bim_ifc_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocume
         preview_svg: None,
         diagnostics: Vec::new(),
     })
+}
+
+fn inspect_bcf_parsed(
+    parsed: &ParsedXml<'_>,
+    root: Node<'_, '_>,
+    root_name: &str,
+    root_ns: &str,
+) -> GovDocument {
+    let mut metadata = vec![KeyValue {
+        label: "規格".into(),
+        value: "buildingSMART BCF (BIM Collaboration Format) XML".into(),
+    }];
+    let mut sections = Vec::new();
+
+    let title = if root_name == "Markup" {
+        let topic = root
+            .descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == "Topic");
+        let topic_title = topic.and_then(|t| child_text(t, "Title").map(str::to_owned));
+        if let Some(t) = topic {
+            push_kv(
+                &mut metadata,
+                "トピック GUID",
+                t.attribute("Guid").map(str::to_owned),
+            );
+            push_kv(
+                &mut metadata,
+                "種別 (TopicType)",
+                t.attribute("TopicType").map(str::to_owned),
+            );
+            push_kv(
+                &mut metadata,
+                "ステータス",
+                t.attribute("TopicStatus").map(str::to_owned),
+            );
+            push_kv(
+                &mut metadata,
+                "優先度",
+                child_text(t, "Priority").map(str::to_owned),
+            );
+            push_kv(
+                &mut metadata,
+                "作成者",
+                child_text(t, "CreationAuthor").map(str::to_owned),
+            );
+            push_kv(
+                &mut metadata,
+                "作成日時",
+                child_text(t, "CreationDate").map(str::to_owned),
+            );
+            push_kv(
+                &mut metadata,
+                "担当者",
+                child_text(t, "AssignedTo").map(str::to_owned),
+            );
+            push_kv(
+                &mut metadata,
+                "説明",
+                child_text(t, "Description").map(|s| truncate_chars(s, 180)),
+            );
+        }
+        let mut comment_rows = Vec::new();
+        for c in root
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == "Comment")
+            .take(MAX_ROWS)
+        {
+            let date = child_text(c, "Date").unwrap_or("-").to_owned();
+            let author = child_text(c, "Author").unwrap_or("-").to_owned();
+            let text = child_text(c, "Comment").unwrap_or("-").to_owned();
+            comment_rows.push(vec![date, author, truncate_chars(&text, 120)]);
+        }
+        if !comment_rows.is_empty() {
+            sections.push(TableSection {
+                title: "BIM/CIM 照査コメント一覧 (Comment)".into(),
+                headers: vec!["日時".into(), "記入者".into(), "コメント".into()],
+                rows: comment_rows,
+            });
+        }
+        match topic_title.as_deref() {
+            Some(tt) => format!("BCF BIM/CIM 照査トピック（{tt}）"),
+            None => "BCF BIM/CIM 照査マークアップ XML".to_owned(),
+        }
+    } else {
+        push_kv(
+            &mut metadata,
+            "ビューポイント GUID",
+            root.attribute("Guid").map(str::to_owned),
+        );
+        let mut comp_rows = Vec::new();
+        for c in root
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == "Component")
+            .take(MAX_ROWS)
+        {
+            let ifc_guid = c.attribute("IfcGuid").unwrap_or("-").to_owned();
+            let orig = child_text(c, "OriginatingSystem").unwrap_or("-").to_owned();
+            let auth_id = child_text(c, "AuthoringToolId").unwrap_or("-").to_owned();
+            comp_rows.push(vec![ifc_guid, orig, auth_id]);
+        }
+        if !comp_rows.is_empty() {
+            sections.push(TableSection {
+                title: "対象 IFC コンポーネント一覧".into(),
+                headers: vec![
+                    "IfcGuid".into(),
+                    "生成システム".into(),
+                    "オーサリング ID".into(),
+                ],
+                rows: comp_rows,
+            });
+        }
+        "BCF BIM/CIM ビューポイント XML (VisualizationInfo)".to_owned()
+    };
+
+    GovDocument {
+        kind: DocKind::BimIfcXml,
+        format_id: Some("bim-ifc-xml".into()),
+        title,
+        root_element: root_name.to_owned(),
+        namespace: (!root_ns.is_empty()).then(|| root_ns.to_owned()),
+        stylesheet_href: parsed.stylesheet_href.map(str::to_owned),
+        metadata,
+        sections,
+        fields: Vec::new(),
+        signatures: parsed.signatures(),
+        package_entries: Vec::new(),
+        preview_svg: None,
+        diagnostics: Vec::new(),
+    }
 }
 
 // ---------------------------------------------------------------------------

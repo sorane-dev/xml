@@ -18,13 +18,18 @@ const ISO20022_NS_PREFIX: &str = "urn:iso:std:iso:20022:tech:xsd:";
 
 use crate::xml_util::contains_tag_at_boundary;
 
-/// Return true if bytes look like an ISO 20022 / Zengin EDI XML document.
+/// Return true if bytes look like an ISO 20022 / Zengin EDI / BOJ-NET / JASDEC XML document.
 pub fn is_iso20022_xml(data: &[u8]) -> bool {
     if !looks_like_xml(data) {
         return false;
     }
     let head = sniff_head(data, 4096);
-    head.contains(ISO20022_NS_PREFIX) && contains_tag_at_boundary(&head, "<Document")
+    head.contains(ISO20022_NS_PREFIX)
+        && (contains_tag_at_boundary(&head, "<Document")
+            || contains_tag_at_boundary(&head, "<AppHdr")
+            || contains_tag_at_boundary(&head, "<BizMsg")
+            || head.contains(":AppHdr")
+            || head.contains(":Document"))
 }
 
 /// Inspect an ISO 20022 XML document into a [`GovDocument`].
@@ -39,28 +44,95 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
     let root = parsed.root();
     let stylesheet_href = parsed.stylesheet_href.map(str::to_owned);
     let signatures = parsed.signatures();
-    let ns = root
-        .default_namespace()
-        .or_else(|| root.tag_name().namespace())
+
+    // Detect inner <Document> namespace when wrapped in a BusinessMessage (<BizMsg> + <AppHdr>)
+    let doc_node = if root.tag_name().name() == "Document" {
+        Some(root)
+    } else {
+        root.descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == "Document")
+    };
+    let ns = doc_node
+        .and_then(|d| d.default_namespace().or_else(|| d.tag_name().namespace()))
+        .or_else(|| {
+            root.default_namespace()
+                .or_else(|| root.tag_name().namespace())
+        })
         .unwrap_or("");
 
     let title = if ns.contains("pain.001") {
         "ISO 20022 振込・送金依頼 (pain.001)"
     } else if ns.contains("pain.002") {
         "ISO 20022 支払ステータス報告 (pain.002)"
+    } else if ns.contains("pain.008") {
+        "ISO 20022 口座振替依頼 (pain.008)"
+    } else if ns.contains("pacs.002") {
+        "ISO 20022 金融機関間支払ステータス報告 (pacs.002)"
+    } else if ns.contains("pacs.004") {
+        "ISO 20022 支払返戻電文 (pacs.004)"
     } else if ns.contains("pacs.008") {
         "ISO 20022 金融機関間顧客送金 (pacs.008)"
+    } else if ns.contains("pacs.009") {
+        "ISO 20022 金融機関間資金決済・日銀ネット (pacs.009)"
     } else if ns.contains("camt.052") {
         "ISO 20022 口座入出金速報 (camt.052)"
     } else if ns.contains("camt.053") {
         "ISO 20022 口座取引明細表 (camt.053)"
     } else if ns.contains("camt.054") {
         "ISO 20022 入出金通知 (camt.054)"
+    } else if ns.contains("sese.") {
+        "ISO 20022 証券決済指図・確認電文 (sese)"
+    } else if ns.contains("semt.") {
+        "ISO 20022 証券残高・取引報告電文 (semt)"
+    } else if ns.contains("head.001") {
+        "ISO 20022 業務アプリケーションヘッダ (head.001 BAH)"
     } else {
         "ISO 20022 金融電文 XML"
     };
 
     let mut metadata = Vec::new();
+    // Extract Business Application Header (head.001 AppHdr) if present
+    if let Some(bah) = if root.tag_name().name() == "AppHdr" {
+        Some(root)
+    } else {
+        root.descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == "AppHdr")
+    } {
+        for (tag, label) in [
+            ("BizMsgIdr", "BAH 業務電文ID"),
+            ("MsgDefIdr", "BAH 電文定義ID"),
+            ("BizSvc", "BAH 業務サービス"),
+            ("CreDt", "BAH 作成日時"),
+        ] {
+            if let Some(val) = child_text(bah, tag) {
+                metadata.push(KeyValue {
+                    label: label.into(),
+                    value: val.to_owned(),
+                });
+            }
+        }
+        if let Some(fr_bic) = child_by_local(bah, "Fr").and_then(|n| {
+            n.descendants()
+                .find(|c| c.is_element() && matches!(c.tag_name().name(), "BICFI" | "BIC"))
+                .map(collect_text)
+        }) {
+            metadata.push(KeyValue {
+                label: "送信金融機関 BIC (Fr)".into(),
+                value: fr_bic,
+            });
+        }
+        if let Some(to_bic) = child_by_local(bah, "To").and_then(|n| {
+            n.descendants()
+                .find(|c| c.is_element() && matches!(c.tag_name().name(), "BICFI" | "BIC"))
+                .map(collect_text)
+        }) {
+            metadata.push(KeyValue {
+                label: "受信金融機関 BIC (To)".into(),
+                value: to_bic,
+            });
+        }
+    }
+
     if let Some(grp_hdr) = root
         .descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "GrpHdr")
@@ -98,6 +170,27 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
                 label: "受信者".into(),
                 value: nm.to_owned(),
             });
+        }
+    }
+
+    // Securities settlement / statement identifiers (sese / semt)
+    if ns.contains("sese.") || ns.contains("semt.") {
+        for (tag, label) in [
+            ("TxId", "証券取引ID"),
+            ("ISIN", "銘柄コード (ISIN)"),
+            ("SttlmDt", "決済日"),
+        ] {
+            if let Some(val) = root
+                .descendants()
+                .find(|n| n.is_element() && n.tag_name().name() == tag)
+                .map(collect_text)
+                .filter(|s| !s.is_empty())
+            {
+                metadata.push(KeyValue {
+                    label: label.into(),
+                    value: val,
+                });
+            }
         }
     }
 

@@ -27,11 +27,20 @@ const SOCIAL_INSURANCE_ROOT_MARKERS: &[&str] = &[
     "<雇用保険被保険者資格取得等確認通知書",
     "<雇用保険被保険者離職票",
     "<離職票",
+    "<時間外労働休日労働に関する協定届",
+    "<三六協定届",
+    "<就業規則届",
+    "<就業規則変更届",
+    "<労働保険概算確定保険料申告書",
+    "<労働保険料申告書",
+    "<労働者死傷病報告",
     "nenkin.go.jp/xml",
     "hellowork.mhlw.go.jp/xml",
+    "mhlw.go.jp/rouki/xml",
 ];
 
-/// Return true if bytes represent a dedicated Japanese Social or Employment Insurance notice XML.
+/// Return true if bytes represent a dedicated Japanese Social, Employment, or Labor Insurance /
+/// Labor Standards notice or filing XML.
 ///
 /// Generic `<公文書>` envelopes continue to be classified as [`DocKind::EgovOfficial`] for
 /// backward compatibility.
@@ -45,37 +54,59 @@ pub fn is_social_insurance_xml(data: &[u8]) -> bool {
         .any(|m| head.contains(m))
 }
 
-/// Inspect a Social or Employment Insurance notice XML into a [`GovDocument`].
+/// Inspect a Social, Employment, or Labor Insurance XML into a [`GovDocument`].
 pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
     let prepared = PreparedXml::from_bytes(data)?;
     let parsed = prepared.parse(data)?;
     inspect_parsed(&parsed)
 }
 
-/// Inspect a pre-parsed Social or Employment Insurance notice XML.
+/// Inspect a pre-parsed Social, Employment, or Labor Insurance XML.
 pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
     let root = parsed.root();
     let stylesheet_href = parsed.stylesheet_href.map(str::to_owned);
     let signatures = parsed.signatures();
 
-    let title = first_descendant_text(root, &["通知書名称", "帳票名称", "件名", "表題"])
-        .unwrap_or_else(|| root.tag_name().name().to_owned());
+    let title = first_descendant_text(
+        root,
+        &["通知書名称", "届出名称", "帳票名称", "件名", "表題"],
+    )
+    .unwrap_or_else(|| root.tag_name().name().to_owned());
 
     let mut metadata = Vec::new();
     for (tags, label) in [
         (
-            &["発行機関", "年金事務所名", "公共職業安定所名"][..],
-            "発行機関",
+            &[
+                "発行機関",
+                "年金事務所名",
+                "公共職業安定所名",
+                "提出先労働基準監督署",
+            ][..],
+            "発行・提出先機関",
         ),
         (&["事業所整理記号"][..], "事業所整理記号"),
-        (&["事業所番号", "適用事業所番号"][..], "事業所番号"),
-        (&["事業所名称", "事業主名称"][..], "事業所名称"),
-        (&["事業所所在地"][..], "事業所所在地"),
+        (
+            &["事業所番号", "適用事業所番号", "労働保険番号"][..],
+            "事業所・労働保険番号",
+        ),
+        (
+            &["事業所名称", "事業主名称", "事業場の名称"][..],
+            "事業所名称",
+        ),
+        (&["事業所所在地", "事業場の所在地"][..], "事業所所在地"),
+        (&["事業の種類"][..], "事業の種類"),
         (
             &["到達番号", "受付番号", "通知書番号"][..],
             "通知・受付番号",
         ),
-        (&["対象年月", "適用年月"][..], "対象・適用年月"),
+        (
+            &["対象年月", "適用年月", "協定有効期間", "保険年度"][..],
+            "対象期間・年度",
+        ),
+        (&["特別条項有無", "特別条項"][..], "特別条項"),
+        (&["災害発生日時", "発生日時"][..], "災害発生日時"),
+        (&["傷病名", "傷病の部位及び程度"][..], "傷病名・程度"),
+        (&["休業見込日数"][..], "休業見込日数"),
     ] {
         if let Some(val) = first_descendant_text(root, tags) {
             metadata.push(KeyValue {
@@ -88,25 +119,33 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
         n.is_element()
             && matches!(
                 n.tag_name().name(),
-                "通知年月日" | "決定年月日" | "交付年月日"
+                "通知年月日" | "決定年月日" | "交付年月日" | "協定成立年月日" | "提出年月日"
             )
     }) {
         let dt = format_jp_date_node(node).unwrap_or_else(|| collect_text(node).trim().to_owned());
         if !dt.is_empty() {
             metadata.push(KeyValue {
-                label: "通知・決定年月日".into(),
+                label: "通知・届出年月日".into(),
                 value: dt,
             });
         }
     }
     for (tags, label) in [
         (
-            &["納入告知額", "保険料合計額", "領収済額"][..],
+            &[
+                "納入告知額",
+                "保険料合計額",
+                "領収済額",
+                "納付すべき保険料額",
+            ][..],
             "納入告知額 / 保険料合計",
         ),
         (&["健康保険料"][..], "健康保険料"),
         (&["厚生年金保険料"][..], "厚生年金保険料"),
         (&["子ども子育て拠出金"][..], "子ども・子育て拠出金"),
+        (&["確定保険料算定基礎賃金総額", "賃金総額"][..], "賃金総額"),
+        (&["確定保険料額"][..], "確定保険料額"),
+        (&["概算保険料額"][..], "概算保険料額"),
     ] {
         if let Some(val) = first_descendant_text(root, tags) {
             metadata.push(KeyValue {
@@ -172,6 +211,78 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
                 "備考・理由".into(),
             ],
             rows: insured_rows,
+        });
+    }
+
+    // 36協定届: 業務の種類別 時間外労働上限テーブル
+    let mut overtime_rows = Vec::new();
+    for item in root.descendants().filter(|n| {
+        n.is_element()
+            && matches!(
+                n.tag_name().name(),
+                "業務明細" | "時間外労働明細" | "協定対象業務"
+            )
+    }) {
+        if overtime_rows.len() >= 128 {
+            break;
+        }
+        let job = first_descendant_text(item, &["業務の種類", "業務名"]).unwrap_or_default();
+        let workers =
+            first_descendant_text(item, &["労働者数", "対象労働者数"]).unwrap_or_default();
+        let day_lim = first_descendant_text(item, &["一日延長時間", "1日上限"]).unwrap_or_default();
+        let month_lim = first_descendant_text(item, &["一箇月延長時間", "1箇月上限", "月上限"])
+            .unwrap_or_default();
+        let year_lim =
+            first_descendant_text(item, &["一年延長時間", "1年上限", "年上限"]).unwrap_or_default();
+        if !job.is_empty() || !month_lim.is_empty() {
+            overtime_rows.push(vec![job, workers, day_lim, month_lim, year_lim]);
+        }
+    }
+    if !overtime_rows.is_empty() {
+        sections.push(TableSection {
+            title: "36協定 対象業務・延長時間上限一覧".into(),
+            headers: vec![
+                "業務の種類".into(),
+                "労働者数".into(),
+                "1日上限".into(),
+                "1箇月上限".into(),
+                "1年上限".into(),
+            ],
+            rows: overtime_rows,
+        });
+    }
+
+    // 労働保険年度更新: 保険料算定内訳テーブル
+    let mut labor_ins_rows = Vec::new();
+    for item in root
+        .descendants()
+        .filter(|n| n.is_element() && matches!(n.tag_name().name(), "保険料内訳" | "労働保険内訳"))
+    {
+        if labor_ins_rows.len() >= 64 {
+            break;
+        }
+        let kind = first_descendant_text(item, &["保険区分", "区分"]).unwrap_or_default();
+        let wages = first_descendant_text(item, &["賃金総額"])
+            .map(|v| format_yen_if_integer(&v))
+            .unwrap_or_default();
+        let rate = first_descendant_text(item, &["保険料率"]).unwrap_or_default();
+        let premium = first_descendant_text(item, &["保険料額"])
+            .map(|v| format_yen_if_integer(&v))
+            .unwrap_or_default();
+        if !kind.is_empty() || !premium.is_empty() {
+            labor_ins_rows.push(vec![kind, wages, rate, premium]);
+        }
+    }
+    if !labor_ins_rows.is_empty() {
+        sections.push(TableSection {
+            title: "労働保険料算定内訳".into(),
+            headers: vec![
+                "保険区分".into(),
+                "賃金総額".into(),
+                "保険料率".into(),
+                "保険料額".into(),
+            ],
+            rows: labor_ins_rows,
         });
     }
 

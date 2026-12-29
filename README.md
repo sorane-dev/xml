@@ -44,6 +44,7 @@ node scripts/generate-sbom.mjs --package sorane-xml --features local-viewer --ta
 
 - [`sorane-xml` Guide (General-Purpose & Japanese Official XML)](docs/gov-xml-guide.md)
 - [ADR-001: `sorane-trust`・`sorane-pdf`・`sorane-xml` の3クレート分割と段階的リポジトリ分離計画](docs/adr-001-trust-pdf-workspace-split.md)
+- [ADR-002: ETSI トラストリスト（TSL / LOTL）における `sorane-trust` と `sorane-xml` の責務境界](docs/adr-002-trust-list-boundary.md)
 - [アーキテクチャ・セキュリティ設計書（Pure Rust / Wasm 構成と Xalan-J 等との安全性比較）](docs/architecture-and-security-design.md)
 - [e-Gov・行政ポータル向け公文書ビューア導入ガイド（Adoption Readiness）](docs/egov-adoption-readiness.md)
 - [改善ロードマップ & ブラウザ×サーバー連携アーキテクチャ設計（v0.14–v1.0）](docs/roadmap-v0.14-v1.0.md)

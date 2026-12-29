@@ -28,12 +28,16 @@ pub fn is_jp_infra_aviation_xml(data: &[u8]) -> bool {
 fn is_aviation_head(head: &str) -> bool {
     head.contains("aixm.aero/schema")
         || head.contains("icao.int/iwxxm")
+        || head.contains("fixm.aero/flight")
+        || head.contains("fixm.aero/base")
         || head.contains("<aixm:AIXMBasicMessage")
         || head.contains("<AIXMBasicMessage")
         || head.contains("<iwxxm:METAR")
         || head.contains("<iwxxm:TAF")
         || head.contains("<iwxxm:SIGMET")
         || head.contains("<iwxxm:SPECI")
+        || head.contains("<fx:Flight")
+        || (head.contains("<Flight") && head.contains("fixm"))
 }
 
 fn is_hydrology_head(head: &str) -> bool {
@@ -315,19 +319,31 @@ fn inspect_aviation(
         || root
             .default_namespace()
             .is_some_and(|ns| ns.contains("aixm.aero"));
+    let is_fixm =
+        root_name == "Flight" || root.namespaces().any(|ns| ns.uri().contains("fixm.aero"));
 
     let icao = first_descendant_text(
         root,
-        &["locationIndicatorICAO", "designator", "designatorIATA"],
+        &[
+            "aircraftIdentification",
+            "locationIndicatorICAO",
+            "designator",
+            "designatorIATA",
+        ],
     );
-    let issue_time = first_descendant_text(root, &["timePosition", "beginPosition"]);
+    let issue_time = first_descendant_text(
+        root,
+        &["estimatedOffBlockTime", "timePosition", "beginPosition"],
+    );
     let wind_dir = first_descendant_text(root, &["meanWindDirection"]);
     let wind_spd = first_descendant_text(root, &["meanWindSpeed"]);
     let visibility = first_descendant_text(root, &["prevailingVisibility"]);
     let qnh = first_descendant_text(root, &["qnh"]);
     let air_temp = first_descendant_text(root, &["airTemperature"]);
 
-    let kind_label = if is_aixm {
+    let kind_label = if is_fixm {
+        "航空交通管理 FIXM 飛行計画 XML"
+    } else if is_aixm {
         "航空情報 AIXM 5.1 XML"
     } else {
         match root_name {
@@ -350,9 +366,30 @@ fn inspect_aviation(
     }];
     if let Some(v) = icao {
         metadata.push(KeyValue {
-            label: "ICAO 地点略号・識別子".into(),
+            label: if is_fixm {
+                "便名 / 航空機識別 (Callsign)"
+            } else {
+                "ICAO 地点略号・識別子"
+            }
+            .into(),
             value: v,
         });
+    }
+    if is_fixm {
+        for (tags, label) in [
+            (&["departureAerodrome", "locationIndicator"][..], "出発空港"),
+            (&["destinationAerodrome"][..], "到着空港"),
+            (&["aircraftType", "icaoModelIdentifier"][..], "機材型式"),
+            (&["routeText"][..], "飛行経路 (Route)"),
+            (&["flightRulesCategory", "flightType"][..], "飛行方式・種別"),
+        ] {
+            if let Some(val) = first_descendant_text(root, tags) {
+                metadata.push(KeyValue {
+                    label: label.into(),
+                    value: val,
+                });
+            }
+        }
     }
     if let Some(v) = issue_time {
         metadata.push(KeyValue {

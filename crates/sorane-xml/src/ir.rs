@@ -123,6 +123,20 @@ pub enum DocKind {
     JpInfraAviation,
     /// e-Rad / KAKENHI research grants, Care LIFE / intractable disease clinical records, or election results XML.
     JpResearchWelfareElection,
+    /// PMDA / CDISC Define-XML (v2.0 / v2.1) or CDISC ODM clinical trial submission XML.
+    CdiscDefineXml,
+    /// ETSI TS 119 612 Trust Service Status List (TSL / LOTL) or ETSI ASiC-E/S XML manifest.
+    EtsiTrustList,
+    /// OCCTO (電力広域的運営推進機関) wide-area power grid plan submission XML.
+    OcctoPowerPlan,
+    /// Digital archive, preservation, cultural heritage, and library search XML (METS / PREMIS / LIDO / SRU / MODS / MARCXML).
+    DigitalArchiveXml,
+    /// ISO 19115/19139 (JMP 2.0) geospatial metadata, OGC Capabilities / SensorML, IHO S-100 / IMO FAL, or JP survey XML.
+    GeoMetadataOgc,
+    /// Public transit & ITS XML (DATEX II / NeTEx / SIRI).
+    TransitItsXml,
+    /// Public education & CBT assessment XML (1EdTech IMS QTI / SCORM imsmanifest.xml).
+    EducationXml,
     /// Arbitrary XML mapped through a declarative JSON view definition.
     CustomXmlView,
     /// PDF document (metadata, XMP, extracted text, and embedded XML inspection).
@@ -162,7 +176,7 @@ impl DocKind {
             Self::SecurityAdvisoryXml => "セキュリティ・SBOM・脆弱性情報 XML",
             Self::AcademicPublicationXml => "学術論文・出版・書籍 XML (JATS / EPUB / TEI)",
             Self::WebFeedXml => "RSS / Atom 配信フィード XML",
-            Self::BimIfcXml => "BIM/CIM IFCXML 建築・土木モデル",
+            Self::BimIfcXml => "BIM/CIM IFCXML・BCF 建築・土木モデル",
             Self::DataCatalogXml => "DCAT / オープンデータカタログ RDF/XML",
             Self::AuthPolicyXml => "SAML / XACML 認証・認可ポリシー XML",
             Self::OfficeXml => "OOXML / ODF オフィス文書 XML",
@@ -170,10 +184,12 @@ impl DocKind {
             Self::PoliticalFundsReport => "政治資金収支報告書・監査報告書 XML (総務省)",
             Self::VehicleInspectionCert => "電子車検証記録事項 XML (国土交通省)",
             Self::EstatSdmx => "政府統計 e-Stat / SDMX-ML XML",
-            Self::SocialInsuranceNotice => "社会保険・雇用保険公文書 XML",
+            Self::SocialInsuranceNotice => "社会保険・雇用保険・労働基準公文書 XML",
             Self::EegsEnvReport => "EEGS 環境・エネルギー電子報告 XML (省エネ法・温対法・フロン法)",
             Self::PmdaIcsr => "PMDA / ICH E2B(R3) 個別症例安全性報告 XML",
-            Self::OecdTaxExchange => "OECD 国際税務情報交換 XML (CRS / CbCR / Pillar Two)",
+            Self::OecdTaxExchange => {
+                "OECD 国際税務情報交換・監査 XML (CRS / CbCR / CARF / FATCA / SAF-T)"
+            }
             Self::NdlDcndl => "国立国会図書館 DC-NDL (RDF/XML) メタデータ",
             Self::EuEforms => "EU eForms 公共調達公告 XML (UBL 2.3)",
             Self::UncefactCii => "UN/CEFACT CII 電子インボイス XML",
@@ -189,11 +205,22 @@ impl DocKind {
                 "環境・産廃・放射線モニタリング XML (PRTR / JWNET / 原子力規制委)"
             }
             Self::JpInfraAviation => {
-                "インフラ点検・河川水文・航空情報 XML (点検調書 / WaterML / AIXM・IWXXM)"
+                "インフラ点検・河川水文・航空情報 XML (点検調書 / WaterML / AIXM・IWXXM・FIXM)"
             }
             Self::JpResearchWelfareElection => {
                 "研究助成・介護/難病・選挙速報 XML (e-Rad / LIFE・難病 / 開票速報)"
             }
+            Self::CdiscDefineXml => "PMDA / CDISC Define-XML・ODM 臨床試験データ定義書",
+            Self::EtsiTrustList => "ETSI TS 119 612 トラストリスト (TSL/LOTL) / ASiC XML",
+            Self::OcctoPowerPlan => "電力広域的運営推進機関 (OCCTO) 計画提出 XML",
+            Self::DigitalArchiveXml => {
+                "デジタルアーカイブ長期保存・文化財・図書館 XML (METS / PREMIS / LIDO / SRU / MODS / MARCXML)"
+            }
+            Self::GeoMetadataOgc => {
+                "地理空間メタデータ・OGC・海事・公共測量 XML (ISO 19139・JMP / OGC / S-100 / 地籍調査)"
+            }
+            Self::TransitItsXml => "公共交通・ITS XML (DATEX II / NeTEx / SIRI)",
+            Self::EducationXml => "教育・CBT 評価 XML (IMS QTI / SCORM)",
             Self::CustomXmlView => "カスタム XML ビュー",
             Self::PdfDocument => "PDF 文書",
             Self::GenericXml => "XML 文書",
@@ -256,6 +283,13 @@ impl DocKind {
             Self::JpEnvMonitoring => "jp-env-monitoring",
             Self::JpInfraAviation => "jp-infra-aviation",
             Self::JpResearchWelfareElection => "jp-research-welfare-election",
+            Self::CdiscDefineXml => "cdisc-define-xml",
+            Self::EtsiTrustList => "etsi-trust-list",
+            Self::OcctoPowerPlan => "occto-power-plan",
+            Self::DigitalArchiveXml => "digital-archive-xml",
+            Self::GeoMetadataOgc => "geo-metadata-ogc",
+            Self::TransitItsXml => "transit-its-xml",
+            Self::EducationXml => "education-xml",
             Self::CustomXmlView => "custom-xml-view",
             Self::PdfDocument => "pdf-document",
             Self::GenericXml => "generic-xml",

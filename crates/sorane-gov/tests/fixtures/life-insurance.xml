@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic test fixture for sorane-gov (MIT OR Apache-2.0). -->
+<TEG800 xmlns="http://xml.e-tax.nta.go.jp/XSD/kyotsu"
+        xmlns:g="http://xml.e-tax.nta.go.jp/XSD/general"
+        xmlns:ds="http://www.w3.org/2000/09/xmldsig#"
+        VR="1.1" softNM="sorane-gov合成サンプル" sakuseiNM="架空保険" sakuseiDay="2026-10-01"
+        id="synthetic-certificate">
+  <WCA00000>架空保険株式会社</WCA00000>
+  <WCC00000><g:yyyy>2026</g:yyyy><g:mm>10</g:mm><g:dd>1</g:dd></WCC00000>
+  <WCD00000>架空 花子</WCD00000>
+  <WCE00000>
+    <WCE00010><g:yyyy>2026</g:yyyy></WCE00010>
+    <WCE00020>生命保険料控除証明書</WCE00020>
+    <WCE00030><kubun_CD>1</kubun_CD></WCE00030>
+    <WCE00040>TEST-0001</WCE00040>
+    <WCE00050>架空定期保険</WCE00050>
+    <WCE00190><WCE00310><WCE00320>
+      <WCE00330>48000</WCE00330><WCE00340>0</WCE00340><WCE00350>48000</WCE00350>
+    </WCE00320></WCE00310></WCE00190>
+  </WCE00000>
+  <WCE00000>
+    <WCE00010><g:yyyy>2026</g:yyyy></WCE00010>
+    <WCE00020>生命保険料控除証明書</WCE00020>
+    <WCE00030><kubun_CD>1</kubun_CD></WCE00030>
+    <WCE00040>TEST-0002</WCE00040>
+    <WCE00050>架空終身保険</WCE00050>
+    <WCE00190><WCE00310><WCE00320>
+      <WCE00330>126000</WCE00330><WCE00340>1500</WCE00340><WCE00350>124500</WCE00350>
+    </WCE00320></WCE00310></WCE00190>
+  </WCE00000>
+  <ds:Signature Id="synthetic-placeholder">
+    <ds:SignedInfo>
+      <ds:CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>
+      <ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>
+      <ds:Reference URI="#synthetic-certificate">
+        <ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
+        <ds:DigestValue>AA==</ds:DigestValue>
+      </ds:Reference>
+    </ds:SignedInfo>
+    <ds:SignatureValue>AA==</ds:SignatureValue>
+  </ds:Signature>
+</TEG800>

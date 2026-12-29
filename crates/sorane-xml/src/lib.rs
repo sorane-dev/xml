@@ -57,6 +57,7 @@ pub mod cli;
 pub mod diff;
 pub mod disarm;
 pub mod error;
+pub mod etsi_report;
 pub mod formats;
 pub mod geo_ir;
 pub mod ir;
@@ -103,6 +104,11 @@ pub use disarm::{DisarmedPdf, disarm_pdf};
 #[cfg(feature = "zip")]
 pub use disarm::{DisarmedZip, disarm_zip};
 pub use error::GovXmlError;
+pub use etsi_report::{
+    ETSI_VR_NS, EtsiSignatureReportEntry, main_indication_uri, render_etsi_validation_report_xml,
+    render_etsi_validation_report_xml_from_json, render_single_etsi_validation_report_xml,
+    signature_qualification_uri, sub_indication_uri,
+};
 pub use ivs::{
     DocumentFontCoverage, IvsAnalysis, IvsSequenceEntry, SpecialCharKind, analyze_ivs_text,
     analyze_ivs_xml, extract_font_coverage_html, extract_font_coverage_text,

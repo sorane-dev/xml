@@ -130,6 +130,14 @@ match while a referenced attachment fails its digest check. The Rust entry
 points are `signature::egov::verify_egov_zip` and
 `verify_egov_zip_with_policy`.
 
+#### ETSI ASiC-E / ASiC-S Containers (`.asice` / `.asics`)
+
+`classify_zip_package` classifies ETSI EN 319 162 containers (`application/vnd.etsi.asic-e+zip` or `application/vnd.etsi.asic-s+zip` in `mimetype`, or `META-INF/*signatures*.xml` / `META-INF/*ASiCManifest*.xml`) as `ZipPackageKind::Asic` without misclassifying them as ODF/EPUB `ExcludedContainer`. `verify container.asice` (and the Rust entry points `verify_asic_zip` / `verify_asic_zip_with_policy`) verifies detached `META-INF/*signatures*.xml` XAdES signatures using container-root-relative ZIP paths, verifies `META-INF/*ASiCManifest*.xml` `<DataObjectReference>` digests against raw ZIP entry bytes, rejects path traversal URIs, and only credits manifest entries into `covered_entries` when the manifest itself is covered by a matching signature.
+
+#### Verified ETSI TS 119 612 TSL Dynamic Trust-Anchor Pipeline
+
+Per ADR-002, `verify_tsl_and_extract_trust` binds `parse_etsi_trust_list` with mandatory Enveloped XMLDSig/XAdES verification against caller-supplied LOTL trust anchors (`TslVerificationOptions`) and RFC 3339 `NextUpdate` freshness validation. Downstream granted CA/TSA DER anchors (`ca_anchor_ders`, `tsa_anchor_ders`, `build_ca_validator`, `build_tsa_validator`) are extracted **only** when signature integrity, root-document coverage, PKI path/revocation checks, and `NextUpdate` checks all pass (fail-closed); `withdrawn` / inactive services are excluded.
+
 #### RFC 3161 and PDF verification
 
 The verifier checks the RFC 3161 imprint over the canonicalized XML
@@ -270,7 +278,7 @@ let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?
 
 ### Supported Fence Languages and Attributes
 
-`SUPPORTED_FENCE_LANGUAGES` registers 157 language tags covering all 63 `DocKind` domains (including `gov-xml`, `egov-xml`, `etax`, `eltax`, `carf-xml`, `fatca-xml`, `saft-xml`, `myna-xml`, `fhir-xml`, `pmda-xml`, `define-xml`, `pmda-ectd`, `jp-pint`, `ubl-xml`, `jma-xml`, `egov-law-xml`, `akoma-ntoso`, `edinet-xbrl`, `iso20022`, `landxml`, `gsi-gml`, `citygml`, `iso19139`, `ogc-capabilities`, `s100-gml`, `datex2-xml`, `netex-xml`, `siri-xml`, `occto-xml`, `moj-map`, `moj-touki`, `etsi-tsl`, `asic-xml`, `cyclonedx-xml`, `spdx-xml`, `oscal-xml`, `jats-xml`, `qti-xml`, `scorm-xml`, `ifcxml`, `bcf-xml`, `mets-xml`, `premis-xml`, `lido-xml`, `saml-xml`, `nta-public-api`, `jp-procurement`, `building-confirmation`, `fixm-xml`, `rouki-xml`, etc.). Query `FormatRegistry::fence_language_infos()` or run `sorane-xml list-formats --markdown` for the complete programmatic catalog.
+`SUPPORTED_FENCE_LANGUAGES` registers 182 language tags covering all 69 `DocKind` domains (including `gov-xml`, `egov-xml`, `etax`, `eltax`, `carf-xml`, `fatca-xml`, `saft-xml`, `myna-xml`, `fhir-xml`, `ihe-xds`, `pmda-xml`, `define-xml`, `pmda-ectd`, `jp-pint`, `ubl-xml`, `jma-xml`, `edxl-have`, `quakeml`, `stationxml`, `egov-law-xml`, `akoma-ntoso`, `legalruleml`, `edinet-xbrl`, `iso20022`, `gleif-lei`, `landxml`, `st-bridge`, `gsi-gml`, `citygml`, `iso19139`, `ogc-capabilities`, `s100-gml`, `datex2-xml`, `netex-xml`, `siri-xml`, `occto-xml`, `iec61850-scl`, `cgmes-cim`, `railml`, `opendrive`, `mic-radio`, `ddi-xml`, `epcis-xml`, `cites-permit`, `moj-map`, `moj-touki`, `etsi-tsl`, `asic-xml`, `cyclonedx-xml`, `spdx-xml`, `oscal-xml`, `jats-xml`, `qti-xml`, `scorm-xml`, `ifcxml`, `bcf-xml`, `mets-xml`, `premis-xml`, `lido-xml`, `saml-xml`, `nta-public-api`, `jp-procurement`, `building-confirmation`, `fixm-xml`, `rouki-xml`, etc.). Query `FormatRegistry::fence_language_infos()` or run `sorane-xml list-formats --markdown` for the complete programmatic catalog.
 
 `egov-law-xml`/`law-xml`, `gpx-xml`, `cyclonedx-xml`, `spdx-xml`, `dcat-xml`, `rss-xml`, and `atom-xml` intentionally use non-colliding tags so `sorane-mark`'s built-in renderers stay unshadowed.
 

@@ -24,30 +24,48 @@ const ESTAT_MARKERS: &[&str] = &[
     "e-stat.go.jp",
 ];
 
-/// Return true if bytes represent an e-Stat XML response or SDMX-ML 2.1 / 3.0 dataset.
+fn is_ddi_head(head: &str) -> bool {
+    head.contains("ddi:codebook:")
+        || head.contains("ddi:instance:")
+        || head.contains("<codeBook")
+        || head.contains("<DDIInstance")
+}
+
+/// Return true if bytes represent an e-Stat XML response, SDMX-ML 2.1 / 3.0 dataset,
+/// or DDI Codebook / DDI Lifecycle statistical microdata metadata XML.
 pub fn is_estat_sdmx_xml(data: &[u8]) -> bool {
     if !looks_like_xml(data) {
         return false;
     }
     let head = sniff_head(data, 4096);
     head.contains(SDMX_NS_MARKER)
+        || is_ddi_head(&head)
         || ESTAT_MARKERS.iter().any(|m| head.contains(m))
         || (head.contains("<StructureSpecificData") && head.contains("<DataSet"))
         || (head.contains("<GenericData") && head.contains("<DataSet"))
 }
 
-/// Inspect an e-Stat or SDMX-ML XML document into a [`GovDocument`].
+/// Inspect an e-Stat, SDMX-ML, or DDI XML document into a [`GovDocument`].
 pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
     let prepared = PreparedXml::from_bytes(data)?;
     let parsed = prepared.parse(data)?;
     inspect_parsed(&parsed)
 }
 
-/// Inspect a pre-parsed e-Stat or SDMX-ML XML document.
+/// Inspect a pre-parsed e-Stat, SDMX-ML, or DDI XML document.
 pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
     let root = parsed.root();
     let stylesheet_href = parsed.stylesheet_href.map(str::to_owned);
     let signatures = parsed.signatures();
+
+    let is_ddi = matches!(root.tag_name().name(), "codeBook" | "DDIInstance")
+        || root
+            .tag_name()
+            .namespace()
+            .is_some_and(|ns| ns.starts_with("ddi:"));
+    if is_ddi {
+        return Ok(inspect_ddi(root, stylesheet_href, signatures));
+    }
 
     let is_sdmx = root
         .tag_name()
@@ -62,6 +80,86 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
         Ok(inspect_sdmx(root, stylesheet_href, signatures))
     } else {
         Ok(inspect_estat(root, stylesheet_href, signatures))
+    }
+}
+
+fn inspect_ddi(
+    root: Node<'_, '_>,
+    stylesheet_href: Option<String>,
+    signatures: Vec<crate::ir::SignatureSummary>,
+) -> GovDocument {
+    let study_title = first_descendant_text(root, &["titl", "String", "Title"]);
+    let base = if root.tag_name().name() == "DDIInstance" {
+        "DDI Lifecycle 統計ミクロデータメタデータ XML"
+    } else {
+        "DDI Codebook 統計調査・個票メタデータ XML"
+    };
+    let title = match study_title.as_deref() {
+        Some(t) => format!("{base}（{t}）"),
+        None => base.to_owned(),
+    };
+    let mut metadata = vec![KeyValue {
+        label: "規格".into(),
+        value: "DDI (Data Documentation Initiative)".into(),
+    }];
+    for (tags, label) in [
+        (&["IDNo", "ID"][..], "調査ID"),
+        (
+            &["AuthEnty", "producer", "Agency"][..],
+            "実施機関・作成機関",
+        ),
+        (&["prodDate", "timePrd"][..], "作成日・調査時期"),
+        (&["nation", "geogCover"][..], "対象国・地域"),
+        (&["universe"][..], "調査母集団"),
+    ] {
+        if let Some(v) = first_descendant_text(root, tags) {
+            metadata.push(KeyValue {
+                label: label.into(),
+                value: v,
+            });
+        }
+    }
+
+    let mut var_rows = Vec::new();
+    for var in root
+        .descendants()
+        .filter(|n| n.is_element() && matches!(n.tag_name().name(), "var" | "Variable"))
+        .take(200)
+    {
+        let name = var
+            .attribute("name")
+            .or_else(|| var.attribute("ID"))
+            .map(str::to_owned)
+            .or_else(|| first_descendant_text(var, &["VariableName"]))
+            .unwrap_or_else(|| "-".into());
+        let label = first_descendant_text(var, &["labl", "Label"]).unwrap_or_else(|| "-".into());
+        let qstn = first_descendant_text(var, &["qstnLit", "qstn", "QuestionText"])
+            .unwrap_or_else(|| "-".into());
+        var_rows.push(vec![name, label, qstn]);
+    }
+    let mut sections = Vec::new();
+    if !var_rows.is_empty() {
+        sections.push(TableSection {
+            title: "調査変数・質問項目一覧 (dataDscr / var)".into(),
+            headers: vec!["変数名".into(), "ラベル".into(), "質問文・備考".into()],
+            rows: var_rows,
+        });
+    }
+
+    GovDocument {
+        kind: DocKind::EstatSdmx,
+        format_id: Some("estat-sdmx".into()),
+        title,
+        root_element: root.tag_name().name().to_owned(),
+        namespace: root.tag_name().namespace().map(str::to_owned),
+        stylesheet_href,
+        metadata,
+        sections,
+        fields: Vec::new(),
+        signatures,
+        package_entries: Vec::new(),
+        preview_svg: None,
+        diagnostics: Vec::new(),
     }
 }
 

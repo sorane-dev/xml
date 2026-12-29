@@ -18,6 +18,8 @@ use crate::{
 
 const JMA_NS_PREFIX: &str = "http://xml.kishou.go.jp/jmaxml1/";
 const EDXL_NS: &str = "urn:oasis:names:tc:emergency:EDXL:DE:1.0";
+const EDXL_HAVE_NS_PREFIX: &str = "urn:oasis:names:tc:emergency:EDXL:HAVE:";
+const EDXL_SITREP_NS_PREFIX: &str = "urn:oasis:names:tc:emergency:edxl:sitrep:";
 const COMMONS_NS_PREFIX: &str = "http://xml.public-commons.jp/";
 const CAP_NS_PREFIX: &str = "urn:oasis:names:tc:emergency:cap:";
 const ATOM_NS: &str = "http://www.w3.org/2005/Atom";
@@ -35,13 +37,21 @@ pub fn is_jma_xml(data: &[u8]) -> bool {
         && (head.contains("xml.kishou.go.jp") || head.contains("data.jma.go.jp/developer/xml/feed"))
 }
 
-/// Return true if bytes represent an L-Alert / Public Information Commons EDXL or CAP alert XML.
+/// Return true if bytes represent an L-Alert / Public Information Commons EDXL, CAP,
+/// EDXL-HAVE, or EDXL-SitRep alert XML.
 pub fn is_l_alert_xml(data: &[u8]) -> bool {
     if !looks_like_xml(data) {
         return false;
     }
     let head = sniff_head(data, 4096);
-    head.contains(EDXL_NS) || head.contains(COMMONS_NS_PREFIX) || head.contains(CAP_NS_PREFIX)
+    head.contains(EDXL_NS)
+        || head.contains(EDXL_HAVE_NS_PREFIX)
+        || head.contains(EDXL_SITREP_NS_PREFIX)
+        || head.contains(COMMONS_NS_PREFIX)
+        || head.contains(CAP_NS_PREFIX)
+        || head.contains("<HospitalStatus")
+        || head.contains(":HospitalStatus")
+        || (head.contains("<SitRep") && head.contains("emergency"))
 }
 
 /// Inspect a JMA, Atom feed, CAP, or L-Alert XML document into a [`GovDocument`].
@@ -257,6 +267,107 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
     // 3. Standalone OASIS CAP 1.2 / 1.1 <alert>
     if root.tag_name().name() == "alert" || root_ns.contains(CAP_NS_PREFIX) {
         return inspect_cap_alert(root, root_ns, signatures);
+    }
+
+    // 3b. OASIS EDXL-HAVE (Hospital Availability Exchange)
+    if root.tag_name().name() == "HospitalStatus" || root_ns.contains(EDXL_HAVE_NS_PREFIX) {
+        let mut hosp_rows = Vec::new();
+        for h in root
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == "Hospital")
+            .take(120)
+        {
+            let name = first_descendant_text(h, &["OrganizationName", "NameElement", "Name"])
+                .unwrap_or_else(|| "-".into());
+            let ed = first_descendant_text(
+                h,
+                &["EMSTrafficStatus", "EMSStatus", "EmergencyDepartmentStatus"],
+            )
+            .unwrap_or_else(|| "-".into());
+            let bed_type = first_descendant_text(h, &["BedType"]).unwrap_or_else(|| "-".into());
+            let avail = first_descendant_text(h, &["AvailableCount", "BaselineCount"])
+                .unwrap_or_else(|| "-".into());
+            let updated =
+                first_descendant_text(h, &["LastUpdateTime"]).unwrap_or_else(|| "-".into());
+            hosp_rows.push(vec![name, ed, bed_type, avail, updated]);
+        }
+        let mut sections = Vec::new();
+        if !hosp_rows.is_empty() {
+            sections.push(TableSection {
+                title: "災害医療・病院稼働状況一覧 (EDXL-HAVE)".into(),
+                headers: vec![
+                    "医療機関名".into(),
+                    "救急受入状況".into(),
+                    "病床種別".into(),
+                    "空床数 / 基準数".into(),
+                    "更新日時".into(),
+                ],
+                rows: hosp_rows,
+            });
+        }
+        return Ok(GovDocument {
+            kind: DocKind::LAlertCommons,
+            format_id: Some("l-alert-commons".into()),
+            title: "OASIS EDXL-HAVE 災害医療・病院稼働状況 XML".into(),
+            root_element: root.tag_name().name().to_owned(),
+            namespace: (!root_ns.is_empty()).then(|| root_ns.to_owned()),
+            stylesheet_href: None,
+            metadata: vec![KeyValue {
+                label: "規格".into(),
+                value: "OASIS EDXL-HAVE (Hospital Availability Exchange)".into(),
+            }],
+            sections,
+            fields: Vec::new(),
+            signatures,
+            package_entries: Vec::new(),
+            preview_svg: None,
+            diagnostics: Vec::new(),
+        });
+    }
+
+    // 3c. OASIS EDXL-SitRep (Situation Reporting)
+    if root.tag_name().name() == "SitRep" || root_ns.contains(EDXL_SITREP_NS_PREFIX) {
+        let incident = first_descendant_text(root, &["IncidentID", "ReportTitle", "IncidentName"]);
+        let title = match incident.as_deref() {
+            Some(inc) => format!("OASIS EDXL-SitRep 災害状況報告 XML（{inc}）"),
+            None => "OASIS EDXL-SitRep 災害状況報告 XML".to_owned(),
+        };
+        let mut metadata = vec![KeyValue {
+            label: "規格".into(),
+            value: "OASIS EDXL-SitRep (Situation Reporting)".into(),
+        }];
+        for (tags, label) in [
+            (&["MessageID"][..], "電文ID"),
+            (&["IncidentID", "IncidentName"][..], "事案ID・名称"),
+            (&["ReportTitle"][..], "報告表題"),
+            (&["Severity"][..], "重大度"),
+            (
+                &["PreparedDateTime", "ForTimePeriod"][..],
+                "作成日時・対象期間",
+            ),
+        ] {
+            if let Some(v) = first_descendant_text(root, tags) {
+                metadata.push(KeyValue {
+                    label: label.into(),
+                    value: v,
+                });
+            }
+        }
+        return Ok(GovDocument {
+            kind: DocKind::LAlertCommons,
+            format_id: Some("l-alert-commons".into()),
+            title,
+            root_element: root.tag_name().name().to_owned(),
+            namespace: (!root_ns.is_empty()).then(|| root_ns.to_owned()),
+            stylesheet_href: None,
+            metadata,
+            sections: Vec::new(),
+            fields: Vec::new(),
+            signatures,
+            package_entries: Vec::new(),
+            preview_svg: None,
+            diagnostics: Vec::new(),
+        });
     }
 
     // 4. L-Alert / Public Information Commons EDXL

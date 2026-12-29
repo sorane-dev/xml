@@ -21,3 +21,11 @@ Imported from [io7/FreePDF](https://github.com/io7/FreePDF) (`src/tests/FreePDF.
 - `slhdsa-sha2-128s.pdf` / `slhdsa-sha2-128s-root.cer`: PAdES-LT PDF signed with SLH-DSA-SHA2-128s + SHA-512 (`ETSI.CAdES.detached`), with intermediate CA, root CA, and SLH-DSA-SHA2-128s-signed CRLs embedded in `/DSS` (valid 2026–2036).
 - `slhdsa-sha2-128s-document-timestamp.pdf`: PDF document timestamp (`ETSI.RFC3161`) signed with SLH-DSA-SHA2-128s + SHA-512 and `/DSS` certificates.
 
+## ETSI ASiC-E / ASiC-S and ETSI TS 119 612 TSL fixtures (`asic/`, `tsl/`)
+
+Synthetic RSA-2048/SHA-256 fixtures generated with OpenSSL (public certificates and signed XML only; no private keys committed):
+
+- `asic/`: synthetic root CA (`ca-root.der`), sample payloads (`invoice.xml`, `attachment.txt`), `ASiCManifest` (`manifest.xml`), and `XAdESSignatures` (`signatures-asice.xml`, `signatures-asics.xml`) used to assemble in-memory `.asice` / `.asics` containers.
+- `tsl/`: synthetic LOTL root CA (`lotl-root.der`), fixed evaluation time (`time.txt`), and an Enveloped XMLDSig-signed `<TrustServiceStatusList>` (`tsl-valid.xml`) listing `pki/root.der` as `granted` and `pki/unrelated-root.der` as `withdrawn` for end-to-end LOTL -> TSL -> downstream XML validation tests.
+
+

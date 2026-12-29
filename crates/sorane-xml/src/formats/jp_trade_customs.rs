@@ -15,19 +15,36 @@ use crate::{
     },
 };
 
-/// Return true if bytes represent a NACCS/WCO customs declaration or UN/CEFACT ePhyto SPS XML.
+/// Return true if bytes represent a NACCS/WCO customs declaration, UN/CEFACT ePhyto SPS,
+/// GS1 EPCIS traceability, or CITES ePermits XML document.
 pub fn is_jp_trade_customs_xml(data: &[u8]) -> bool {
     if !looks_like_xml(data) {
         return false;
     }
     let head = sniff_head(data, 4096);
-    is_ephyto_head(&head) || is_naccs_wco_head(&head)
+    is_ephyto_head(&head)
+        || is_epcis_head(&head)
+        || is_cites_head(&head)
+        || is_naccs_wco_head(&head)
 }
 
 fn is_ephyto_head(head: &str) -> bool {
     head.contains("<SPSCertificate")
         || head.contains("urn:un:unece:uncefact:data:standard:SPSCertificate")
         || head.contains("SPSExchangedDocument")
+}
+
+fn is_epcis_head(head: &str) -> bool {
+    head.contains("urn:epcglobal:epcis:xsd:")
+        || head.contains("<EPCISDocument")
+        || head.contains(":EPCISDocument")
+}
+
+fn is_cites_head(head: &str) -> bool {
+    head.contains("urn:un:unece:uncefact:data:standard:CITES")
+        || head.contains("cites.org/")
+        || head.contains("<CITESPermit")
+        || head.contains(":CITESPermit")
 }
 
 fn is_naccs_wco_head(head: &str) -> bool {
@@ -44,14 +61,14 @@ fn is_naccs_wco_head(head: &str) -> bool {
                 || head.contains("<BorderTransportMeans")))
 }
 
-/// Inspect a NACCS/WCO customs or ePhyto SPS XML into a [`GovDocument`].
+/// Inspect a NACCS/WCO customs, ePhyto SPS, GS1 EPCIS, or CITES ePermits XML into a [`GovDocument`].
 pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
     let prepared = PreparedXml::from_bytes(data)?;
     let parsed = prepared.parse(data)?;
     inspect_parsed(&parsed)
 }
 
-/// Inspect a pre-parsed NACCS/WCO customs or ePhyto SPS XML.
+/// Inspect a pre-parsed trade, customs, traceability, or permit XML document.
 pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovXmlError> {
     let root = parsed.root();
     let stylesheet_href = parsed.stylesheet_href.map(str::to_owned);
@@ -60,6 +77,10 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
 
     if is_ephyto_head(&head) {
         Ok(inspect_ephyto(root, stylesheet_href, signatures))
+    } else if is_epcis_head(&head) {
+        Ok(inspect_epcis(root, stylesheet_href, signatures))
+    } else if is_cites_head(&head) {
+        Ok(inspect_cites(root, stylesheet_href, signatures))
     } else {
         Ok(inspect_naccs_wco(root, stylesheet_href, signatures))
     }
@@ -377,6 +398,176 @@ fn inspect_ephyto(
         title,
         root_element: root.tag_name().name().to_owned(),
         namespace: root.default_namespace().map(str::to_owned),
+        stylesheet_href,
+        metadata,
+        sections,
+        fields,
+        signatures,
+        package_entries: Vec::new(),
+        preview_svg: None,
+        diagnostics: Vec::new(),
+    }
+}
+
+fn inspect_epcis(
+    root: Node<'_, '_>,
+    stylesheet_href: Option<String>,
+    signatures: Vec<crate::ir::SignatureSummary>,
+) -> GovDocument {
+    let schema_ver = root.attribute("schemaVersion").map(str::to_owned);
+    let created = root.attribute("creationDate").map(str::to_owned);
+    let title = match schema_ver.as_deref() {
+        Some(v) => format!("GS1 EPCIS サプライチェーン・トレーサビリティ XML（v{v}）"),
+        None => "GS1 EPCIS サプライチェーン・トレーサビリティ XML".to_owned(),
+    };
+    let mut metadata = vec![KeyValue {
+        label: "規格".into(),
+        value: "GS1 EPCIS (Electronic Product Code Information Services)".into(),
+    }];
+    if let Some(v) = schema_ver {
+        metadata.push(KeyValue {
+            label: "スキーマバージョン".into(),
+            value: v,
+        });
+    }
+    if let Some(v) = created {
+        metadata.push(KeyValue {
+            label: "作成日時".into(),
+            value: v,
+        });
+    }
+
+    let mut rows = Vec::new();
+    for ev in root
+        .descendants()
+        .filter(|n| {
+            n.is_element()
+                && matches!(
+                    n.tag_name().name(),
+                    "ObjectEvent"
+                        | "AggregationEvent"
+                        | "TransactionEvent"
+                        | "TransformationEvent"
+                        | "AssociationEvent"
+                )
+        })
+        .take(200)
+    {
+        let ev_type = ev.tag_name().name().to_owned();
+        let ev_time = first_descendant_text(ev, &["eventTime"]).unwrap_or_else(|| "-".into());
+        let action = first_descendant_text(ev, &["action"]).unwrap_or_else(|| "-".into());
+        let step = first_descendant_text(ev, &["bizStep"]).unwrap_or_else(|| "-".into());
+        let epc = first_descendant_text(ev, &["epc", "parentID"]).unwrap_or_else(|| "-".into());
+        rows.push(vec![ev_type, ev_time, action, step, epc]);
+    }
+    let mut sections = Vec::new();
+    if !rows.is_empty() {
+        sections.push(TableSection {
+            title: "EPCIS トレーサビリティイベント一覧".into(),
+            headers: vec![
+                "イベント種別".into(),
+                "発生日時".into(),
+                "Action".into(),
+                "BizStep".into(),
+                "EPC / 識別子".into(),
+            ],
+            rows,
+        });
+    }
+
+    let fields = collect_leaf_fields(root, DEFAULT_MAX_FIELDS, false);
+    GovDocument {
+        kind: DocKind::JpTradeCustoms,
+        format_id: Some("jp-trade-customs".into()),
+        title,
+        root_element: root.tag_name().name().to_owned(),
+        namespace: root.tag_name().namespace().map(str::to_owned),
+        stylesheet_href,
+        metadata,
+        sections,
+        fields,
+        signatures,
+        package_entries: Vec::new(),
+        preview_svg: None,
+        diagnostics: Vec::new(),
+    }
+}
+
+fn inspect_cites(
+    root: Node<'_, '_>,
+    stylesheet_href: Option<String>,
+    signatures: Vec<crate::ir::SignatureSummary>,
+) -> GovDocument {
+    let permit_id = first_descendant_text(root, &["ID", "PermitNumber"]);
+    let title = match permit_id.as_deref() {
+        Some(id) => format!("CITES ワシントン条約電子許可証 XML（{id}）"),
+        None => "CITES ワシントン条約電子許可証 XML (ePermits)".to_owned(),
+    };
+    let mut metadata = vec![KeyValue {
+        label: "規格".into(),
+        value: "CITES ePermits / UN/CEFACT XML".into(),
+    }];
+    for (tags, label) in [
+        (&["ID", "PermitNumber"][..], "許可証番号"),
+        (
+            &["TypeCode", "PermitType"][..],
+            "許可種別 (輸出/輸入/再輸出)",
+        ),
+        (&["IssueDateTime", "IssueDate"][..], "発行日"),
+        (&["EffectiveSpecifiedPeriod", "ValidUntil"][..], "有効期限"),
+        (&["IssuerParty", "ManagementAuthority"][..], "管理当局"),
+    ] {
+        if let Some(v) = first_descendant_text(root, tags) {
+            metadata.push(KeyValue {
+                label: label.into(),
+                value: v,
+            });
+        }
+    }
+
+    let mut rows = Vec::new();
+    for item in root
+        .descendants()
+        .filter(|n| {
+            n.is_element()
+                && matches!(
+                    n.tag_name().name(),
+                    "IncludedSupplyChainTradeLineItem" | "Specimen" | "TradeLineItem"
+                )
+        })
+        .take(200)
+    {
+        let sci = first_descendant_text(item, &["ScientificName", "TaxonName"])
+            .unwrap_or_else(|| "-".into());
+        let app = first_descendant_text(item, &["AppendixCode", "Appendix"])
+            .unwrap_or_else(|| "-".into());
+        let qty = first_descendant_text(item, &["BilledQuantity", "Quantity"])
+            .unwrap_or_else(|| "-".into());
+        let src = first_descendant_text(item, &["SourceCode", "OriginCountry"])
+            .unwrap_or_else(|| "-".into());
+        rows.push(vec![sci, app, qty, src]);
+    }
+    let mut sections = Vec::new();
+    if !rows.is_empty() {
+        sections.push(TableSection {
+            title: "CITES 対象種・標本一覧".into(),
+            headers: vec![
+                "学名 (Scientific Name)".into(),
+                "附属書 (Appendix)".into(),
+                "数量".into(),
+                "入手源 / 原産国".into(),
+            ],
+            rows,
+        });
+    }
+
+    let fields = collect_leaf_fields(root, DEFAULT_MAX_FIELDS, false);
+    GovDocument {
+        kind: DocKind::JpTradeCustoms,
+        format_id: Some("jp-trade-customs".into()),
+        title,
+        root_element: root.tag_name().name().to_owned(),
+        namespace: root.tag_name().namespace().map(str::to_owned),
         stylesheet_href,
         metadata,
         sections,

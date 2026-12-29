@@ -4,8 +4,10 @@ All notable changes to `sorane-xml`, `@sorane/xml`, and the public document view
 
 ## 1.2.0 (2026-12-29)
 
-- **Workspace Extraction (`sorane-trust` & `sorane-pdf`), Sans-IO PAdES Signing & `@sorane/pdf` Wasm**:
-  - Extracted reusable pure-Rust cryptographic/trust primitives into `crates/sorane-trust` and pure-Rust PDF inspection, rendering, PDF/A-3 attachment embedding, and signing into `crates/sorane-pdf` with ADR-001 (#30).
+- **Expanded Public-Sector XML Coverage (7 New `DocKind` Domains & ADR-002)**:
+  - Added readers for ETSI Trust Lists (`etsi-trust`), OCCTO power-grid coordination (`occto`), transit/ITS feeds (`transit-its`), OGC geospatial metadata (`geo-metadata-ogc`), CDISC Define-XML (`cdisc-define`), digital archive packages (`digital-archive`), and education XML (`education-xml`), expanded enterprise/ISO 20022/OECD tax/social insurance/security/aviation readers, updated `schemas/gov-document.schema.json` and `mark_adapter`, and added `docs/adr-002-trust-list-boundary.md` (#39).
+- **Standalone `sorane-trust` & `sorane-pdf` Extraction (crates.io Consumption), Sans-IO PAdES Signing & `@sorane/pdf` Wasm**:
+  - Extracted reusable pure-Rust cryptographic/trust primitives into `sorane-trust` (`sorane-dev/trust`) and pure-Rust PDF inspection, rendering, PDF/A-3 attachment embedding, and signing into `sorane-pdf` (`sorane-dev/pdf`) with ADR-001, then switched `sorane-xml` to consume `sorane-trust 0.1.0` and `sorane-pdf 0.1.0` from crates.io (#30, #37, #38).
   - Added Sans-IO CMS signing and incremental PAdES B-B / B-LT / B-LTA signing, PDF/A-3 associated-file & XMP embedding, visible PAdES signature appearances, standalone `sorane-pdf` CLI, and `@sorane/pdf` Wasm API with WebCrypto PAdES signing and SVG Shading / Indexed raster rendering (#31, #32, #34).
 - **Post-Quantum Cryptography (PQC) Signatures & PDF/Japanese Font Improvements**:
   - Added SLH-DSA XMLDSig and SHA-3 / SHAKE digest support, plus PQC PDF interop fixtures, demo generator, and viewer sample (#25, #26).

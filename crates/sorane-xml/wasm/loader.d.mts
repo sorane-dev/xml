@@ -10,7 +10,17 @@ export interface InitXmlOptions {
   moduleUrl?: string | URL;
   wasmUrl?: string | URL;
   wasmBytes?: Uint8Array | ArrayBuffer | WebAssembly.Module;
+  wasmModule?: WebAssembly.Module;
+  wasmIntegrity?: string;
 }
+
+export function computeBytesSha384Sri(input: XmlInput): Promise<string>;
+
+export function verifyBytesSha384(
+  input: XmlInput,
+  expectedSri: string,
+  label?: string,
+): Promise<string>;
 
 export function initXml(options?: InitXmlOptions): Promise<unknown>;
 

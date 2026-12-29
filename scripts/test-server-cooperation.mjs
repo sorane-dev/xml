@@ -269,8 +269,84 @@ function sha256Hex(buf) {
   const loaded = await controller.loadBytes(new TextEncoder().encode("<Doc/>"), "sample.xml");
   assert.equal(loaded.file, "sample.xml");
   assert.equal(posted[0].origin, "https://viewer.example.go.jp");
+  assert.match(posted[0].msg.payload.input_sha384, /^sha384-[A-Za-z0-9+/]{64}$/);
   controller.destroy();
   assert.equal(listeners.size, 0);
+
+  // 4b. Embeddable Viewer SDK Protocol v2 (MessageChannel + sessionNonce + viewer_attestation)
+  const expectedWasmSri = sri384(Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+  let viewerPort = null;
+  const v2Iframe = {
+    contentWindow: {
+      postMessage: (msg, _origin, transfer = []) => {
+        if (msg.type === EMBED_MESSAGES.CONNECT) {
+          viewerPort = transfer[0];
+          const nonce = msg.payload.sessionNonce;
+          viewerPort.onmessage = (ev) => {
+            const cmd = ev.data;
+            if (cmd.type === EMBED_MESSAGES.LOAD) {
+              const actualInputSri = sri384(Buffer.from(cmd.payload.buffer));
+              viewerPort.postMessage({
+                protocol: 2,
+                type: EMBED_MESSAGES.LOADED,
+                requestId: cmd.requestId,
+                payload: {
+                  file: cmd.payload.filename,
+                  kind: "xml",
+                  documentCount: 1,
+                  verificationStatus: "ok",
+                  viewer_attestation: {
+                    protocol: 2,
+                    mode: "strict-csp",
+                    wasm_sha384: expectedWasmSri,
+                    public_trust_sha384: null,
+                    session_nonce: nonce,
+                    input_sha384: actualInputSri,
+                  },
+                },
+              });
+            }
+          };
+          viewerPort.postMessage({
+            protocol: 2,
+            type: EMBED_MESSAGES.CONNECTED,
+            requestId: msg.requestId,
+            payload: {
+              protocol: 2,
+              mode: "strict-csp",
+              sessionNonce: nonce,
+              wasm_sha384: expectedWasmSri,
+              public_trust_sha384: null,
+            },
+          });
+        }
+      },
+    },
+  };
+  const v2Controller = createEmbeddedViewer(v2Iframe, {
+    targetOrigin: "https://viewer.example.go.jp",
+    expectedWasmSha384: expectedWasmSri,
+    eventTarget: mockWindow,
+  });
+  const connected = await v2Controller.connectChannel();
+  assert.equal(connected.protocol, 2);
+  assert.equal(connected.wasm_sha384, expectedWasmSri);
+  assert.equal(v2Controller.protocol, 2);
+  const v2Loaded = await v2Controller.loadBytes(new TextEncoder().encode("<Doc v='2'/>"), "v2.xml");
+  assert.equal(v2Loaded.file, "v2.xml");
+  assert.equal(v2Loaded.viewer_attestation.wasm_sha384, expectedWasmSri);
+  assert.equal(v2Loaded.viewer_attestation.input_sha384, sri384(Buffer.from("<Doc v='2'/>", "utf8")));
+  v2Controller.destroy();
+  viewerPort?.close?.();
+
+  // Mismatched expectedWasmSha384 fails closed during connectChannel.
+  const badWasmController = createEmbeddedViewer(v2Iframe, {
+    targetOrigin: "https://viewer.example.go.jp",
+    expectedWasmSha384: `sha384-${"B".repeat(64)}`,
+    eventTarget: mockWindow,
+  });
+  await assert.rejects(() => badWasmController.connectChannel(), /WASM SHA-384 mismatch/);
+  badWasmController.destroy();
 }
 
 // 5. Zero-Trust Two-Lane Ingestion Server

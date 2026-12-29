@@ -1197,9 +1197,22 @@ function setDetails(open) {
   $("toggle-details").setAttribute("aria-expanded", String(open));
 }
 
+const pinnedWasmIntegrity = isStrictCspMode
+  ? (document.documentElement?.dataset?.wasmIntegrity || "")
+  : "";
+
 function createEngineWorker() {
   if (isStrictCspMode) {
-    return { worker: new Worker("./worker.js"), url: undefined };
+    const w = new Worker("./worker.js");
+    const rawPost = w.postMessage.bind(w);
+    w.postMessage = (message, transfer) =>
+      rawPost(
+        message && typeof message === "object"
+          ? { ...message, wasmIntegrity: pinnedWasmIntegrity }
+          : message,
+        transfer,
+      );
+    return { worker: w, url: undefined };
   }
   const workerCode = [
     $("engine").textContent, '\nconst embeddedWasm = "',

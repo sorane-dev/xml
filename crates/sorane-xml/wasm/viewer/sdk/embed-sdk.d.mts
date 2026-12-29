@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 export const EMBED_PROTOCOL_VERSION: 1;
+export const EMBED_PROTOCOL_V2: 2;
 
 export const EMBED_MESSAGES: Readonly<{
+  CONNECT: "sorane:connect";
   LOAD: "sorane:load";
   SELECT_DOCUMENT: "sorane:select-document";
   DISARM: "sorane:disarm";
@@ -10,11 +12,37 @@ export const EMBED_MESSAGES: Readonly<{
   SET_REDACTION: "sorane:set-redaction";
   PRINT: "sorane:print";
   READY: "sorane:ready";
+  CONNECTED: "sorane:connected";
   LOADED: "sorane:loaded";
   DISARMED: "sorane:disarmed";
   HANDOFF: "sorane:handoff";
   ERROR: "sorane:error";
 }>;
+
+export interface EmbeddedViewerAttestation {
+  protocol: number;
+  mode: string;
+  wasm_sha384: string | null;
+  public_trust_sha384: string | null;
+  session_nonce?: string;
+  input_sha384?: string;
+}
+
+export interface EmbeddedViewerReadyPayload {
+  protocol: number;
+  supported_protocols?: readonly number[];
+  mode: string;
+  wasm_sha384?: string | null;
+  public_trust_sha384?: string | null;
+}
+
+export interface EmbeddedViewerConnectedPayload {
+  protocol: 2;
+  mode: string;
+  sessionNonce: string | null;
+  wasm_sha384: string | null;
+  public_trust_sha384: string | null;
+}
 
 export interface EmbeddedViewerLoadedPayload {
   file: string;
@@ -25,6 +53,7 @@ export interface EmbeddedViewerLoadedPayload {
   documentCount: number;
   ivsCount?: number;
   piiCount?: number;
+  viewer_attestation?: EmbeddedViewerAttestation;
 }
 
 export interface EmbeddedViewerDisarmedPayload {
@@ -33,6 +62,7 @@ export interface EmbeddedViewerDisarmedPayload {
   output_sha256: string;
   output_safe: boolean;
   signature_invalidated: boolean;
+  viewer_attestation?: EmbeddedViewerAttestation;
 }
 
 export interface EmbeddedViewerHandoffOptions {
@@ -52,6 +82,7 @@ export interface EmbeddedViewerHandoffPayload {
   security_audit: unknown;
   verification_report: unknown;
   disarm: unknown;
+  viewer_attestation?: EmbeddedViewerAttestation;
   untrusted_content: {
     markdown: string | null;
     summary: unknown;
@@ -63,7 +94,9 @@ export interface EmbeddedViewerHandoffPayload {
 export interface EmbeddedViewerOptions {
   targetOrigin: string;
   timeoutMs?: number;
-  onReady?: (payload: { protocol: number; mode: string }) => void;
+  expectedWasmSha384?: string;
+  onReady?: (payload: EmbeddedViewerReadyPayload) => void;
+  onConnected?: (payload: EmbeddedViewerConnectedPayload) => void;
   onLoaded?: (payload: EmbeddedViewerLoadedPayload) => void;
   onDisarmed?: (payload: EmbeddedViewerDisarmedPayload) => void;
   onHandoff?: (payload: EmbeddedViewerHandoffPayload) => void;
@@ -73,6 +106,8 @@ export interface EmbeddedViewerOptions {
 
 export interface EmbeddedViewerController {
   readonly origin: string;
+  readonly protocol: number;
+  connectChannel(options?: { expectedWasmSha384?: string }): Promise<EmbeddedViewerConnectedPayload>;
   loadBytes(
     bytes: Uint8Array | ArrayBuffer,
     filename?: string,

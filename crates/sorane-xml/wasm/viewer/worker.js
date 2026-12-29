@@ -22,16 +22,65 @@ function auditSecurity(bytes, kind) {
   return JSON.parse(wasm_bindgen.audit_xml_security_json(bytes));
 }
 
+const SHA384_SRI_RE = /^sha384-[A-Za-z0-9+/]{64}$/;
+
+function bytesToBase64Worker(bytes) {
+  let binary = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+async function fetchVerifiedWasmModule(expectedSri) {
+  if (typeof expectedSri !== "string" || !SHA384_SRI_RE.test(expectedSri)) {
+    throw new Error("Missing or invalid SHA-384 integrity pin for sorane_xml_bg.wasm");
+  }
+  const subtle = self.crypto?.subtle;
+  if (!subtle) {
+    throw new Error("SubtleCrypto is required to verify WebAssembly integrity");
+  }
+  const response = await fetch("./sorane_xml_bg.wasm", {
+    integrity: expectedSri,
+    mode: "same-origin",
+    credentials: "same-origin",
+    redirect: "error",
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to fetch sorane_xml_bg.wasm (HTTP ${response.status})`);
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const digest = new Uint8Array(await subtle.digest("SHA-384", bytes));
+  const actual = `sha384-${bytesToBase64Worker(digest)}`;
+  if (actual !== expectedSri) {
+    throw new Error(`sorane_xml_bg.wasm SHA-384 mismatch (expected ${expectedSri}, got ${actual})`);
+  }
+  return WebAssembly.compile(bytes);
+}
+
 let engineReady;
-function ensureEngine() {
+let pinnedWasmIntegrity = null;
+function ensureEngine(wasmIntegrity) {
+  if (typeof embeddedWasm !== "string" && pinnedWasmIntegrity && wasmIntegrity && wasmIntegrity !== pinnedWasmIntegrity) {
+    return Promise.reject(new Error("Conflicting wasmIntegrity digest passed to engine worker"));
+  }
   if (!engineReady) {
     if (typeof wasm_bindgen !== "function") {
       importScripts("./sorane_xml.js");
     }
-    const source = typeof embeddedWasm === "string"
-      ? fromBase64(embeddedWasm)
-      : "./sorane_xml_bg.wasm";
-    engineReady = wasm_bindgen({ module_or_path: source });
+    if (typeof embeddedWasm === "string") {
+      engineReady = wasm_bindgen({ module_or_path: fromBase64(embeddedWasm) });
+    } else {
+      pinnedWasmIntegrity = wasmIntegrity ?? null;
+      engineReady = fetchVerifiedWasmModule(wasmIntegrity)
+        .then((module) => wasm_bindgen({ module_or_path: module }))
+        .catch((err) => {
+          engineReady = undefined;
+          pinnedWasmIntegrity = null;
+          throw err;
+        });
+    }
   }
   return engineReady;
 }
@@ -53,9 +102,10 @@ self.onmessage = async ({ data }) => {
     activePresets,
     sampleTrustLabel,
     previewNeeded,
+    wasmIntegrity,
   } = data;
   try {
-    await ensureEngine();
+    await ensureEngine(wasmIntegrity);
     if (mode === "extract_entry") {
       try {
         let extracted;

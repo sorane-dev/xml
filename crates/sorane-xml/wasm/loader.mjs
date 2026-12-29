@@ -22,32 +22,105 @@ function toBytes(input) {
   throw new TypeError("input must be a Uint8Array, ArrayBuffer, ArrayBufferView, or string");
 }
 
+const SHA384_SRI_RE = /^sha384-[A-Za-z0-9+/]{64}$/;
+
+function bytesToBase64(bytes) {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+  }
+  let binary = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Compute a CNSA 2.0 compliant SHA-384 SRI digest (`sha384-<base64>`) for raw bytes.
+ */
+export async function computeBytesSha384Sri(input) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error("SubtleCrypto is required to verify WebAssembly integrity");
+  }
+  const bytes = toBytes(input);
+  const digest = new Uint8Array(await subtle.digest("SHA-384", bytes));
+  return `sha384-${bytesToBase64(digest)}`;
+}
+
+/**
+ * Verify raw bytes against an expected SHA-384 SRI digest (`sha384-<64 base64 chars>`).
+ * Fails closed on invalid digest format or mismatch.
+ */
+export async function verifyBytesSha384(input, expectedSri, label = "WebAssembly artifact") {
+  if (typeof expectedSri !== "string" || !SHA384_SRI_RE.test(expectedSri)) {
+    throw new Error(`Invalid SHA-384 SRI digest for ${label}: ${String(expectedSri)}`);
+  }
+  const actual = await computeBytesSha384Sri(input);
+  if (actual !== expectedSri) {
+    throw new Error(`SHA-384 integrity mismatch for ${label} (expected ${expectedSri}, got ${actual})`);
+  }
+  return actual;
+}
+
 /**
  * Initialize and cache the `@sorane/xml` WebAssembly module.
  * Works in both browsers (`fetch`) and Node.js (`file://`).
+ * Supports pre-compiled `wasmModule` (`WebAssembly.Module`) and fail-closed `wasmIntegrity` (`sha384-...`).
  */
 export async function initXml(options = {}) {
   const variant = resolveVariant(options.variant);
+  const hasEphemeralInput = Boolean(options.wasmBytes || options.wasmModule);
   const customKey =
-    options.moduleUrl || options.wasmUrl || options.wasmBytes
-      ? `${variant}:${String(options.moduleUrl ?? "")}:${String(options.wasmUrl ?? "")}:${options.wasmBytes ? "bytes" : ""}`
+    options.moduleUrl || options.wasmUrl || options.wasmIntegrity || hasEphemeralInput
+      ? `${variant}:${String(options.moduleUrl ?? "")}:${String(options.wasmUrl ?? "")}:${String(options.wasmIntegrity ?? "")}:${hasEphemeralInput ? "direct" : ""}`
       : variant;
 
   const existing = loaded.get(customKey);
-  if (existing && !options.wasmBytes) return existing;
+  if (existing && !hasEphemeralInput) return existing;
 
   const ready = (async () => {
     const moduleTarget = options.moduleUrl ?? new URL(`./${variant}/sorane_xml.js`, import.meta.url);
     const mod = await import(typeof moduleTarget === "string" ? moduleTarget : moduleTarget.href);
 
-    if (options.wasmBytes) {
-      await mod.default({ module_or_path: options.wasmBytes });
+    if (options.wasmModule) {
+      await mod.default({ module_or_path: options.wasmModule });
+    } else if (options.wasmBytes) {
+      const bytes = toBytes(options.wasmBytes);
+      if (options.wasmIntegrity) {
+        await verifyBytesSha384(bytes, options.wasmIntegrity, "@sorane/xml Wasm bytes");
+        const compiled = await WebAssembly.compile(bytes);
+        await mod.default({ module_or_path: compiled });
+      } else {
+        await mod.default({ module_or_path: bytes });
+      }
     } else {
       const wasmTarget = options.wasmUrl ?? new URL(`./${variant}/sorane_xml_bg.wasm`, import.meta.url);
       const url = typeof wasmTarget === "string" ? new URL(wasmTarget, import.meta.url) : wasmTarget;
       if (url.protocol === "file:" && typeof process !== "undefined" && process.versions?.node) {
         const { readFile } = await import("node:fs/promises");
-        await mod.default({ module_or_path: await readFile(url) });
+        const bytes = await readFile(url);
+        if (options.wasmIntegrity) {
+          await verifyBytesSha384(bytes, options.wasmIntegrity, url.href);
+          const compiled = await WebAssembly.compile(bytes);
+          await mod.default({ module_or_path: compiled });
+        } else {
+          await mod.default({ module_or_path: bytes });
+        }
+      } else if (options.wasmIntegrity) {
+        const res = await fetch(url, {
+          integrity: options.wasmIntegrity,
+          credentials: "same-origin",
+          redirect: "error",
+        });
+        if (!res.ok) {
+          throw new Error(`Failed to fetch @sorane/xml Wasm (${res.status}): ${url.href}`);
+        }
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        await verifyBytesSha384(bytes, options.wasmIntegrity, url.href);
+        const compiled = await WebAssembly.compile(bytes);
+        await mod.default({ module_or_path: compiled });
       } else {
         await mod.default({ module_or_path: url });
       }
@@ -55,7 +128,7 @@ export async function initXml(options = {}) {
     return mod;
   })();
 
-  if (!options.wasmBytes) {
+  if (!hasEphemeralInput) {
     loaded.set(customKey, ready);
     ready.catch(() => {
       if (loaded.get(customKey) === ready) loaded.delete(customKey);

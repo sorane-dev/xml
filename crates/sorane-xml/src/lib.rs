@@ -241,8 +241,9 @@ pub use security_audit::{audit_zip_security, audit_zip_security_with_options};
 pub use signature::VerifyOptions;
 #[cfg(all(feature = "signature-verification", feature = "zip"))]
 pub use signature::asic::{
-    AsicContainerKind, AsicManifestEntryCheck, AsicManifestVerification, AsicSignatureSource,
-    AsicZipVerification, MAX_ASIC_ZIP_INPUT_BYTES, verify_asic_zip, verify_asic_zip_with_policy,
+    AsicCmsSignatureSource, AsicContainerKind, AsicManifestEntryCheck, AsicManifestVerification,
+    AsicSignatureSource, AsicTimestampSource, AsicZipVerification, MAX_ASIC_ZIP_INPUT_BYTES,
+    verify_asic_zip, verify_asic_zip_with_policy,
 };
 #[cfg(feature = "pdf-signature-verification")]
 pub use signature::pdf::{

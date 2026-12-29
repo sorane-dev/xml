@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ASiCManifest xmlns="http://uri.etsi.org/02918/v1.2.1#" xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><SigReference MimeType="application/pkcs7-signature" URI="META-INF/signature001.p7s"></SigReference><DataObjectReference MimeType="application/xml" URI="invoice.xml"><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>D6hi6CrO0agusnK/L99L3W2irYPGxuZLKsE/VpcIhN8=</ds:DigestValue></DataObjectReference></ASiCManifest>

@@ -196,7 +196,22 @@ fn is_asic_meta_inf_xml_path(path: &str) -> bool {
     if rest.contains('/') || !rest.ends_with(".xml") {
         return false;
     }
-    rest.contains("signatures") || rest.contains("asicmanifest")
+    rest.contains("signatures")
+        || rest.contains("asicmanifest")
+        || rest.contains("asicarchivemanifest")
+}
+
+#[cfg(feature = "zip")]
+fn is_asic_meta_inf_cms_or_tst_path(path: &str) -> bool {
+    let normalized = normalize_container_check_path(path);
+    let Some(rest) = normalized.strip_prefix("meta-inf/") else {
+        return false;
+    };
+    if rest.contains('/') {
+        return false;
+    }
+    (rest.ends_with(".p7s") && rest.contains("signature"))
+        || (rest.ends_with(".tst") && rest.contains("timestamp"))
 }
 
 /// Return `true` if a ZIP entry path identifies a known non-official container
@@ -286,6 +301,9 @@ pub fn classify_zip_package(data: &[u8]) -> Result<ZipPackageKind, GovXmlError> 
     }
 
     for entry in archive.entries() {
+        if is_asic_meta_inf_cms_or_tst_path(&entry.name) {
+            return Ok(ZipPackageKind::Asic);
+        }
         if is_asic_meta_inf_xml_path(&entry.name)
             && let Ok(Some(bytes)) = archive.read_entry(&entry.name)
             && crate::formats::etsi_trust::is_etsi_trust_xml(&bytes)

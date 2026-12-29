@@ -43,6 +43,14 @@ mod xades;
 pub use xades::XadesLtvInfo;
 
 const RSA_SHA256: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
+const RSA_SHA384: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha384";
+const RSA_SHA512: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512";
+const ECDSA_SHA256: &str = "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256";
+const ECDSA_SHA384: &str = "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384";
+const ECDSA_SHA512: &str = "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha512";
+const SHA256_RSA_MGF1: &str = "http://www.w3.org/2007/05/xmldsig-more#sha256-rsa-MGF1";
+const SHA384_RSA_MGF1: &str = "http://www.w3.org/2007/05/xmldsig-more#sha384-rsa-MGF1";
+const SHA512_RSA_MGF1: &str = "http://www.w3.org/2007/05/xmldsig-more#sha512-rsa-MGF1";
 const SHA256: &str = "http://www.w3.org/2001/04/xmlenc#sha256";
 const SHA384: &str = "http://www.w3.org/2001/04/xmldsig-more#sha384";
 const SHA512: &str = "http://www.w3.org/2001/04/xmlenc#sha512";
@@ -193,10 +201,10 @@ impl XmlSignatureVerification {
 
 /// Verify standalone XMLDSig signatures using their embedded X.509 public keys.
 ///
-/// Accepts RSA-SHA256 (and, with `experimental-pqc`, draft ML-DSA and SLH-DSA
-/// URIs) with SHA-256/384/512 or RFC 9231 SHA3-256/384/512 reference digests,
-/// a same-document reference URI, and canonicalization with an optional
-/// enveloped-signature transform.
+/// Accepts RSA-SHA256/384/512, RSASSA-PSS (`sha{256,384,512}-rsa-MGF1`), ECDSA-SHA256/384/512
+/// (and, with `experimental-pqc`, draft ML-DSA and SLH-DSA URIs) with SHA-256/384/512 or
+/// RFC 9231 SHA3-256/384/512 reference digests, a same-document reference URI, and
+/// canonicalization with an optional enveloped-signature transform.
 /// Results describe local integrity. PKI trust, XAdES policy, and referenced
 /// manifests require additional validation. No external resources are resolved.
 pub fn verify_xml_signatures(bytes: &[u8]) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
@@ -643,6 +651,252 @@ fn xmldsig_pqc_oid(uri: &str) -> Option<x509_cert::der::asn1::ObjectIdentifier> 
     Some(ObjectIdentifier::new_unwrap(oid_str))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExtendedXmlSigAlg {
+    RsaSha384,
+    RsaSha512,
+    EcdsaSha256,
+    EcdsaSha384,
+    EcdsaSha512,
+    RsaPssSha256,
+    RsaPssSha384,
+    RsaPssSha512,
+}
+
+impl ExtendedXmlSigAlg {
+    fn from_uri(uri: &str) -> Option<Self> {
+        match uri {
+            RSA_SHA384 => Some(Self::RsaSha384),
+            RSA_SHA512 => Some(Self::RsaSha512),
+            ECDSA_SHA256 => Some(Self::EcdsaSha256),
+            ECDSA_SHA384 => Some(Self::EcdsaSha384),
+            ECDSA_SHA512 => Some(Self::EcdsaSha512),
+            SHA256_RSA_MGF1 => Some(Self::RsaPssSha256),
+            SHA384_RSA_MGF1 => Some(Self::RsaPssSha384),
+            SHA512_RSA_MGF1 => Some(Self::RsaPssSha512),
+            _ => None,
+        }
+    }
+
+    fn is_ecdsa(self) -> bool {
+        matches!(
+            self,
+            Self::EcdsaSha256 | Self::EcdsaSha384 | Self::EcdsaSha512
+        )
+    }
+
+    fn algorithm_identifier(
+        self,
+    ) -> Result<x509_cert::spki::AlgorithmIdentifierOwned, SignatureCheck> {
+        use x509_cert::der::{Any, asn1::ObjectIdentifier};
+        use x509_cert::spki::AlgorithmIdentifierOwned;
+
+        let null_param = || Any::from_der(&[0x05, 0x00]).map_err(|_| unavailable("ASN.1 NULL"));
+        match self {
+            Self::RsaSha384 => Ok(AlgorithmIdentifierOwned {
+                oid: ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.12"),
+                parameters: Some(null_param()?),
+            }),
+            Self::RsaSha512 => Ok(AlgorithmIdentifierOwned {
+                oid: ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.13"),
+                parameters: Some(null_param()?),
+            }),
+            Self::EcdsaSha256 => Ok(AlgorithmIdentifierOwned {
+                oid: ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.2"),
+                parameters: None,
+            }),
+            Self::EcdsaSha384 => Ok(AlgorithmIdentifierOwned {
+                oid: ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.3"),
+                parameters: None,
+            }),
+            Self::EcdsaSha512 => Ok(AlgorithmIdentifierOwned {
+                oid: ObjectIdentifier::new_unwrap("1.2.840.10045.4.3.4"),
+                parameters: None,
+            }),
+            Self::RsaPssSha256 => Ok(AlgorithmIdentifierOwned {
+                oid: ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10"),
+                parameters: Some(build_rsassa_pss_params_any(
+                    &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01],
+                    32,
+                )?),
+            }),
+            Self::RsaPssSha384 => Ok(AlgorithmIdentifierOwned {
+                oid: ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10"),
+                parameters: Some(build_rsassa_pss_params_any(
+                    &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02],
+                    48,
+                )?),
+            }),
+            Self::RsaPssSha512 => Ok(AlgorithmIdentifierOwned {
+                oid: ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10"),
+                parameters: Some(build_rsassa_pss_params_any(
+                    &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03],
+                    64,
+                )?),
+            }),
+        }
+    }
+}
+
+fn der_tlv(tag: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(body.len() + 4);
+    out.push(tag);
+    if body.len() < 0x80 {
+        out.push(body.len() as u8);
+    } else if body.len() <= 0xff {
+        out.push(0x81);
+        out.push(body.len() as u8);
+    } else {
+        out.push(0x82);
+        out.extend_from_slice(&(body.len() as u16).to_be_bytes());
+    }
+    out.extend_from_slice(body);
+    out
+}
+
+/// Encode RFC 4055 `RSASSA-PSS-params` for SHA-256/384/512 + MGF1(same hash) + matching saltLength.
+fn build_rsassa_pss_params_any(
+    hash_oid_content: &[u8],
+    salt_len: u8,
+) -> Result<x509_cert::der::Any, SignatureCheck> {
+    const OID_MGF1: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08];
+    let mut hash_alg_body = der_tlv(0x06, hash_oid_content);
+    hash_alg_body.extend_from_slice(&[0x05, 0x00]); // NULL
+    let hash_alg = der_tlv(0x30, &hash_alg_body);
+
+    let mut mgf1_body = der_tlv(0x06, OID_MGF1);
+    mgf1_body.extend_from_slice(&hash_alg);
+    let mgf1_alg = der_tlv(0x30, &mgf1_body);
+
+    let salt_int = der_tlv(0x02, &[salt_len]);
+
+    let mut seq_body = Vec::new();
+    seq_body.extend_from_slice(&der_tlv(0xa0, &hash_alg));
+    seq_body.extend_from_slice(&der_tlv(0xa1, &mgf1_alg));
+    seq_body.extend_from_slice(&der_tlv(0xa2, &salt_int));
+    let der = der_tlv(0x30, &seq_body);
+    x509_cert::der::Any::from_der(&der)
+        .map_err(|_| unavailable("failed to encode RSASSA-PSS-params"))
+}
+
+/// Convert RFC 4050 / W3C XMLDSig 1.1 fixed-width raw `r || s` ECDSA signature bytes
+/// into ASN.1 DER `Ecdsa-Sig-Value ::= SEQUENCE { r INTEGER, s INTEGER }`.
+fn ecdsa_raw_to_der(raw: &[u8]) -> Result<Vec<u8>, SignatureCheck> {
+    if raw.is_empty() || !raw.len().is_multiple_of(2) || raw.len() > 256 {
+        return Err(unavailable("invalid XMLDSig ECDSA signature length"));
+    }
+    let half = raw.len() / 2;
+    let encode_pos_int = |slice: &[u8]| -> Result<Vec<u8>, SignatureCheck> {
+        let trimmed = match slice.iter().position(|&b| b != 0) {
+            Some(idx) => &slice[idx..],
+            None => return Err(unavailable("zero ECDSA signature component")),
+        };
+        let mut body = Vec::with_capacity(trimmed.len() + 1);
+        if trimmed[0] & 0x80 != 0 {
+            body.push(0x00);
+        }
+        body.extend_from_slice(trimmed);
+        Ok(der_tlv(0x02, &body))
+    };
+    let mut seq = encode_pos_int(&raw[..half])?;
+    seq.extend_from_slice(&encode_pos_int(&raw[half..])?);
+    Ok(der_tlv(0x30, &seq))
+}
+
+fn verify_extended_signature_value(
+    doc: &Document<'_>,
+    signature: NodeId,
+    signed_info: NodeId,
+    canonicalization: NodeId,
+    alg: ExtendedXmlSigAlg,
+    c14n_budget: &mut usize,
+) -> Result<SignatureCertificates, SignatureCheck> {
+    use certval::{PkiEnvironment, util::verify_signature_message_rust_crypto};
+    use x509_cert::der::asn1::{BitString, ObjectIdentifier};
+
+    const OID_RSA_ENCRYPTION: ObjectIdentifier =
+        ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.1");
+    const OID_RSASSA_PSS: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.10");
+    const OID_EC_PUBLIC_KEY: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
+
+    let (mode, prefixes) = canonicalization_parameters(doc, canonicalization)?;
+    let value = required_child(doc, signature, "SignatureValue")?;
+    let raw_bytes = decode_base64(doc, value, 2048)?;
+    let sig_bytes = if alg.is_ecdsa() {
+        ecdsa_raw_to_der(&raw_bytes)?
+    } else {
+        raw_bytes
+    };
+    let sig_bits = BitString::from_bytes(&sig_bytes)
+        .map_err(|_| unavailable("invalid signature value bytes"))?;
+    let alg_id = alg.algorithm_identifier()?;
+
+    let key_info = required_child(doc, signature, "KeyInfo")?;
+    let certificates: Vec<_> = doc
+        .child_elements_by_name_ns(key_info, XMLDSIG_NS, "X509Data")
+        .into_iter()
+        .flat_map(|x509| doc.child_elements_by_name_ns(x509, XMLDSIG_NS, "X509Certificate"))
+        .take(MAX_CERTIFICATES + 1)
+        .collect();
+    if certificates.is_empty() || certificates.len() > MAX_CERTIFICATES {
+        return Err(unavailable(
+            "expected one to eight embedded X.509 certificates",
+        ));
+    }
+
+    let signed_info_bytes = canonical_bytes(
+        doc,
+        mode,
+        &NodeSet::tree_with_comments(signed_info, doc),
+        &prefixes,
+        c14n_budget,
+    )?;
+
+    let env = PkiEnvironment::new();
+    let mut checked = false;
+    let mut result = SignatureCertificates::default();
+    for node in certificates {
+        let Ok(der) = decode_base64(doc, node, MAX_CERTIFICATE_TEXT_BYTES) else {
+            continue;
+        };
+        let Ok(cert) = Certificate::from_der(&der) else {
+            continue;
+        };
+        let spki = cert.tbs_certificate().subject_public_key_info();
+        let key_compatible = if alg.is_ecdsa() {
+            spki.algorithm.oid == OID_EC_PUBLIC_KEY
+        } else {
+            spki.algorithm.oid == OID_RSA_ENCRYPTION || spki.algorithm.oid == OID_RSASSA_PSS
+        };
+        let matching = if key_compatible {
+            checked = true;
+            verify_signature_message_rust_crypto(&env, &signed_info_bytes, &sig_bits, &alg_id, spki)
+                .is_ok()
+        } else {
+            false
+        };
+        let pool = if matching {
+            &mut result.matching
+        } else {
+            &mut result.other
+        };
+        if !pool.contains(&der) {
+            pool.push(der);
+        }
+    }
+    if !result.matching.is_empty() {
+        Ok(result)
+    } else if checked {
+        Err(SignatureCheck::Mismatch)
+    } else {
+        Err(unavailable(if alg.is_ecdsa() {
+            "no usable embedded ECDSA certificate"
+        } else {
+            "no usable embedded RSA certificate"
+        }))
+    }
+}
+
 fn verify_signature_value(
     doc: &Document<'_>,
     signature: NodeId,
@@ -664,6 +918,22 @@ fn verify_signature_value(
             signed_info,
             canonicalization,
             pqc_oid,
+            c14n_budget,
+        );
+    }
+
+    if let Some(uri) = attr(doc, method, "Algorithm")
+        && let Some(ext_alg) = ExtendedXmlSigAlg::from_uri(uri)
+    {
+        if child_elements(doc, method).next().is_some() {
+            return Err(unsupported(format!("algorithm or parameters for {uri}")));
+        }
+        return verify_extended_signature_value(
+            doc,
+            signature,
+            signed_info,
+            canonicalization,
+            ext_alg,
             c14n_budget,
         );
     }
@@ -1153,7 +1423,6 @@ impl<D: Digest> C14nSink for DigestSink<D> {
     }
 }
 
-#[cfg(feature = "experimental-pqc")]
 fn canonical_bytes(
     doc: &Document<'_>,
     mode: C14nMode,
@@ -1181,14 +1450,12 @@ fn canonical_bytes(
     Ok(sink.buf)
 }
 
-#[cfg(feature = "experimental-pqc")]
 struct BoundedBufferSink {
     buf: Vec<u8>,
     bytes: usize,
     limit: usize,
 }
 
-#[cfg(feature = "experimental-pqc")]
 impl C14nSink for BoundedBufferSink {
     fn write(&mut self, bytes: &[u8]) {
         self.bytes = self.bytes.saturating_add(bytes.len());

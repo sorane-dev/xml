@@ -6,7 +6,7 @@
 //! Per ADR-002, XML parsing and Enveloped XAdES verification live in `sorane-xml`, while
 //! `sorane-trust` remains strictly XML-free. Use [`parse_etsi_trust_list`] and
 //! [`EtsiTrustList::granted_ca_ders`] / [`EtsiTrustList::granted_tsa_ders`] **only after**
-//! verifying the TSL XML signature with [`crate::verify_xml_signatures_with_trust`].
+//! verifying the TSL XML signature with `verify_xml_signatures_with_trust`.
 
 use roxmltree::Node;
 use serde::{Deserialize, Serialize};

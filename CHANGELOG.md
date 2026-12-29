@@ -2,6 +2,20 @@
 
 All notable changes to `sorane-xml`, `@sorane/xml`, and the public document viewer are documented here.
 
+## 1.2.0 (2026-12-29)
+
+- **Workspace Extraction (`sorane-trust` & `sorane-pdf`), Sans-IO PAdES Signing & `@sorane/pdf` Wasm**:
+  - Extracted reusable pure-Rust cryptographic/trust primitives into `crates/sorane-trust` and pure-Rust PDF inspection, rendering, PDF/A-3 attachment embedding, and signing into `crates/sorane-pdf` with ADR-001 (#30).
+  - Added Sans-IO CMS signing and incremental PAdES B-B / B-LT / B-LTA signing, PDF/A-3 associated-file & XMP embedding, visible PAdES signature appearances, standalone `sorane-pdf` CLI, and `@sorane/pdf` Wasm API with WebCrypto PAdES signing and SVG Shading / Indexed raster rendering (#31, #32, #34).
+- **Post-Quantum Cryptography (PQC) Signatures & PDF/Japanese Font Improvements**:
+  - Added SLH-DSA XMLDSig and SHA-3 / SHAKE digest support, plus PQC PDF interop fixtures, demo generator, and viewer sample (#25, #26).
+  - Decoded Adobe-Japan1 `Identity-H` / `Identity-V` CIDs via `Adobe-Japan1-UCS2` and improved ZIP-attached PDF rendering via pure-Rust SVG in the viewer (#27, #29).
+- **Specification Authoring & Verification Integrations (`D1`, `D2`)**:
+  - Added `FormatRegistry::to_markdown_catalog()` and `sorane-xml list-formats --markdown` for single-source-of-truth Markdown format catalogs (#35).
+  - Surfaced PDF `/EmbeddedFiles` specification artifact kinds (`json-schema`, `spec-ir`, `cddl`, `abnf`, `ebnf`, `openapi`, `yaml`, `json`, `xml`, etc.) and lowercase hex SHA-256 digests across `sorane-pdf` (`PdfEmbeddedFile`) and `sorane-xml` (`inspect` / `audit` / `GovDocument`) (#36).
+- **Docs, Dependencies & Refactoring**:
+  - Added architecture and security design comparison against Xalan-J (`docs/architecture-vs-xalan.md`), refreshed `Cargo.lock`, and deduplicated `wasm_api` and helper utilities (#28, #33).
+
 ## 1.1.0 (2026-12-28)
 
 - **Expanded Japanese Public & Institutional XML Coverage (10 New `DocKind` Domains, 56 Total, 122 Fence Languages)**:

@@ -69,6 +69,62 @@ pub fn verify_xml_signatures_with_trust_json(
     serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
 }
 
+/// Verify detached XAdES, CAdES (`.p7s`), RFC 3161 (`.tst`), and `ASiCManifest` digests
+/// inside an ETSI ASiC-E or ASiC-S ZIP container and return JSON.
+#[cfg(all(feature = "signature-verification", feature = "zip"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn verify_asic_zip_json(bytes: &[u8]) -> Result<String, JsValue> {
+    let report =
+        crate::verify_asic_zip(bytes, None).map_err(|err| JsValue::from_str(&err.to_string()))?;
+    serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
+}
+
+/// Verify an ETSI TS 119 612 Trust Service Status List (TSL) XML against explicit LOTL trust
+/// anchors and return a JSON summary including `is_trusted`, `ca_anchor_count`,
+/// `tsa_anchor_count`, `next_update_expired`, `rejection_reasons`, and the parsed TSL.
+#[cfg(feature = "signature-verification")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
+#[allow(clippy::too_many_arguments)]
+pub fn verify_tsl_and_extract_trust_json(
+    bytes: &[u8],
+    lotl_anchors: js_sys::Array,
+    intermediates: js_sys::Array,
+    crls: js_sys::Array,
+    ocsp_responses: js_sys::Array,
+    verification_time_unix_seconds: u64,
+    require_revocation: bool,
+    allow_expired_next_update: bool,
+) -> Result<String, JsValue> {
+    let mut remaining = MAX_TOTAL_TRUST_INPUT_BYTES;
+    let mut opts = crate::TslVerificationOptions::new(
+        verification_time_unix_seconds,
+        trust_buffers(lotl_anchors, MAX_CERTIFICATE_BYTES, &mut remaining)?,
+    );
+    opts.intermediates = trust_buffers(intermediates, MAX_CERTIFICATE_BYTES, &mut remaining)?;
+    opts.crls = trust_buffers(crls, MAX_REVOCATION_EVIDENCE_BYTES, &mut remaining)?;
+    opts.ocsp_responses = trust_buffers(
+        ocsp_responses,
+        MAX_REVOCATION_EVIDENCE_BYTES,
+        &mut remaining,
+    )?;
+    opts.require_revocation = require_revocation;
+    opts.allow_expired_next_update = allow_expired_next_update;
+
+    let verified = crate::verify_tsl_and_extract_trust(bytes, &opts)
+        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+    let payload = serde_json::json!({
+        "is_trusted": verified.is_trusted(),
+        "next_update_unix_seconds": verified.next_update_unix_seconds,
+        "next_update_expired": verified.next_update_expired,
+        "ca_anchor_count": verified.ca_anchor_ders.len(),
+        "tsa_anchor_count": verified.tsa_anchor_ders.len(),
+        "rejection_reasons": verified.rejection_reasons,
+        "trust_list": verified.trust_list,
+        "tsl_signatures": verified.tsl_signatures,
+    });
+    serde_json::to_string(&payload).map_err(|err| JsValue::from_str(&err.to_string()))
+}
+
 #[cfg(feature = "signature-verification")]
 pub fn trust_buffers(
     values: js_sys::Array,
@@ -384,6 +440,7 @@ pub fn verify_local_document_json(
 ) -> Result<String, JsValue> {
     use crate::signature::{
         SignatureValidation,
+        asic::{is_asic_zip, verify_asic_zip_with_policy},
         egov::verify_egov_zip_with_policy,
         pdf::verify_pdf_signatures,
         pki::{
@@ -451,6 +508,12 @@ pub fn verify_local_document_json(
     let report = match kind {
         "xml" => serde_json::to_string(
             &verify_xml_signatures_with_policy(bytes, policy).map_err(|e| js_error(Box::new(e)))?,
+        ),
+        "asic" => serde_json::to_string(
+            &verify_asic_zip_with_policy(bytes, policy).map_err(|e| js_error(Box::new(e)))?,
+        ),
+        "zip" if is_asic_zip(bytes) => serde_json::to_string(
+            &verify_asic_zip_with_policy(bytes, policy).map_err(|e| js_error(Box::new(e)))?,
         ),
         "zip" => serde_json::to_string(
             &verify_egov_zip_with_policy(bytes, policy).map_err(|e| js_error(Box::new(e)))?,

@@ -26,6 +26,8 @@ Imported from [io7/FreePDF](https://github.com/io7/FreePDF) (`src/tests/FreePDF.
 Synthetic RSA-2048/SHA-256 fixtures generated with OpenSSL (public certificates and signed XML only; no private keys committed):
 
 - `asic/`: synthetic root CA (`ca-root.der`), sample payloads (`invoice.xml`, `attachment.txt`), `ASiCManifest` (`manifest.xml`), and `XAdESSignatures` (`signatures-asice.xml`, `signatures-asics.xml`) used to assemble in-memory `.asice` / `.asics` containers.
+- `asic-cades/`: synthetic root CA (`ca-root.der`), detached CAdES `.p7s` signatures (`signature001.p7s`, `signature-asics.p7s`), RFC 3161 `.tst` tokens (`timestamp001.tst`, `timestamp-asics.tst`), and manifests (`manifest-cades.xml`, `archive-manifest.xml`).
+- `xmldsig-algs/`: synthetic root CAs (`rsa-ca.der`, `ec256-ca.der`, `ec384-ca.der`) and Enveloped XMLDSig samples signed with RSA-SHA384, RSA-SHA512, RSASSA-PSS (`sha256-rsa-MGF1`), ECDSA-SHA256 (P-256), and ECDSA-SHA384 (P-384).
 - `tsl/`: synthetic LOTL root CA (`lotl-root.der`), fixed evaluation time (`time.txt`), and an Enveloped XMLDSig-signed `<TrustServiceStatusList>` (`tsl-valid.xml`) listing `pki/root.der` as `granted` and `pki/unrelated-root.der` as `withdrawn` for end-to-end LOTL -> TSL -> downstream XML validation tests.
 
 

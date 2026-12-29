@@ -26,6 +26,7 @@ use crate::{
             MAX_REVOCATION_EVIDENCE_BYTES, MAX_TOTAL_TRUST_INPUT_BYTES, MAX_TRUST_INPUTS_PER_TYPE,
             TimestampValidator,
         },
+        tsl::{TslVerificationOptions, verify_tsl_and_extract_trust},
         xml::{MAX_XML_SIGNATURE_INPUT_BYTES, verify_xml_signatures_with_policy},
     },
     xml_util::{DEFAULT_MAX_XML_BYTES, escape_html},
@@ -81,6 +82,7 @@ fn print_usage(bin_name: &str) {
          \x20 {bin_name} inspect <file.xml|file.zip|file.pdf> [--json|--html|--print-html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 {bin_name} audit <file.xml|file.xsl|file.svg|file.zip|file.pdf> [--json]\n\
          \x20 {bin_name} verify <file|dir>... [--format json|sarif|summary] [--ltv-bundle <bundle.json>] [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
+         \x20     [--tsl <tsl.xml>]... [--lotl-anchor <cert>]... [--allow-expired-tsl]\n\
          \x20     [--tsa-trust-anchor <cert>]... [--tsa-intermediate <cert>]... [--tsa-crl <file>]... [--tsa-ocsp <file>]...\n\
          \x20 {bin_name} render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
          \x20 {bin_name} diff <before.xml> <after.xml> [--json|--html]\n\
@@ -162,6 +164,9 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     let mut format = VerifyFormat::Json;
     let mut at = None;
     let mut ltv_bundle_path: Option<&str> = None;
+    let mut tsl_paths: Vec<&str> = Vec::new();
+    let mut lotl_anchors: Vec<Vec<u8>> = Vec::new();
+    let mut allow_expired_tsl = false;
     let mut options = CertificateValidationOptions::new(0, Vec::new());
     let mut tsa = CertificateValidationOptions::new(0, Vec::new());
     let mut remaining_bytes = MAX_TOTAL_TRUST_INPUT_BYTES;
@@ -176,6 +181,19 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
                     args.next()
                         .ok_or("--ltv-bundle requires a bundle JSON file path")?,
                 );
+                continue;
+            }
+            "--tsl" => {
+                let file = args.next().ok_or("--tsl requires a TSL XML file path")?;
+                if tsl_paths.len() >= MAX_TRUST_INPUTS_PER_TYPE {
+                    return Err("too many --tsl files".into());
+                }
+                tsl_paths.push(file);
+                continue;
+            }
+            "--lotl-anchor" => (&mut lotl_anchors, "CERTIFICATE", MAX_CERTIFICATE_BYTES),
+            "--allow-expired-tsl" => {
+                allow_expired_tsl = true;
                 continue;
             }
             "--trust-anchor" => (
@@ -253,6 +271,71 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     if raw_paths.is_empty() {
         return Err("missing input file path".into());
     }
+    if !tsl_paths.is_empty() && lotl_anchors.is_empty() {
+        return Err("--tsl requires at least one --lotl-anchor certificate".into());
+    }
+    if tsl_paths.is_empty() && (!lotl_anchors.is_empty() || allow_expired_tsl) {
+        return Err("--lotl-anchor and --allow-expired-tsl require --tsl".into());
+    }
+    let eval_time = if !tsl_paths.is_empty()
+        || !options.trust_anchors.is_empty()
+        || !tsa.trust_anchors.is_empty()
+    {
+        Some(match at {
+            Some(value) => value,
+            None => SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|err| err.to_string())?
+                .as_secs(),
+        })
+    } else {
+        None
+    };
+    if let Some(verify_ts) = eval_time
+        && !tsl_paths.is_empty()
+    {
+        let mut tsl_opts = TslVerificationOptions::new(verify_ts, lotl_anchors);
+        tsl_opts.allow_expired_next_update = allow_expired_tsl;
+        for tsl_path in &tsl_paths {
+            let tsl_file = fs::File::open(tsl_path)
+                .map_err(|err| format!("failed to open TSL '{tsl_path}': {err}"))?;
+            let tsl_bytes = read_limited(tsl_file, tsl_path, MAX_XML_SIGNATURE_INPUT_BYTES)?;
+            let verified_tsl = verify_tsl_and_extract_trust(&tsl_bytes, &tsl_opts)
+                .map_err(|err| format!("TSL '{tsl_path}' verification failed: {err}"))?;
+            if !verified_tsl.is_trusted() {
+                return Err(format!(
+                    "TSL '{tsl_path}' is not trusted: {}",
+                    verified_tsl.rejection_reasons.join("; ")
+                ));
+            }
+            for (target, label, ders) in [
+                (
+                    &mut options.trust_anchors,
+                    "TSL CA anchor",
+                    verified_tsl.ca_anchor_ders,
+                ),
+                (
+                    &mut tsa.trust_anchors,
+                    "TSL TSA anchor",
+                    verified_tsl.tsa_anchor_ders,
+                ),
+            ] {
+                for der in ders {
+                    if target.iter().any(|existing| existing == &der) {
+                        continue;
+                    }
+                    if target.len() >= MAX_TRUST_INPUTS_PER_TYPE {
+                        return Err(format!("too many {label} entries from --tsl"));
+                    }
+                    if der.len() > MAX_CERTIFICATE_BYTES || der.len() > remaining_bytes {
+                        return Err(format!("{label} exceeds trust input size limit"));
+                    }
+                    remaining_bytes -= der.len();
+                    target.push(der);
+                }
+            }
+        }
+    }
     let trust_requested = !options.trust_anchors.is_empty();
     let tsa_requested = !tsa.trust_anchors.is_empty();
     if let Some(bundle_path) = ltv_bundle_path {
@@ -311,25 +394,19 @@ fn run_verify(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
             || !options.ocsp_responses.is_empty()
             || options.require_revocation)
     {
-        return Err("certificate validation options require --trust-anchor".into());
+        return Err("certificate validation options require --trust-anchor or --tsl".into());
     }
     if !tsa_requested
         && (!tsa.intermediates.is_empty() || !tsa.crls.is_empty() || !tsa.ocsp_responses.is_empty())
     {
-        return Err("timestamp validation options require --tsa-trust-anchor".into());
+        return Err("timestamp validation options require --tsa-trust-anchor or --tsl".into());
     }
-    if at.is_some() && !trust_requested && !tsa_requested {
-        return Err("--at requires certificate or timestamp trust anchors".into());
+    if at.is_some() && !trust_requested && !tsa_requested && tsl_paths.is_empty() {
+        return Err("--at requires certificate, timestamp, or TSL trust anchors".into());
     }
-    if trust_requested || tsa_requested {
-        options.verification_time_unix_seconds = match at {
-            Some(value) => value,
-            None => SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_err(|err| err.to_string())?
-                .as_secs(),
-        };
-        tsa.verification_time_unix_seconds = options.verification_time_unix_seconds;
+    if let Some(verify_ts) = eval_time {
+        options.verification_time_unix_seconds = verify_ts;
+        tsa.verification_time_unix_seconds = verify_ts;
     }
     let validator = trust_requested
         .then(|| CertificateValidator::new(&options))
@@ -636,23 +713,46 @@ fn verify_single_file(
                     .iter()
                     .flat_map(|source| &source.signatures)
                     .all(|sig| xml_signature_matches(sig, trust_requested, tsa_requested));
-                let passed = report.integrity_matches() && xml_ok;
-                let sig_count: usize = report.sources.iter().map(|s| s.signatures.len()).sum();
+                let cms_ok = report.cms_sources.iter().all(|src| {
+                    src.check == SignatureCheck::Match
+                        && (!trust_requested
+                            || src
+                                .certificate_path
+                                .as_ref()
+                                .is_some_and(|path| path.meets_trust_requirements()))
+                        && (!tsa_requested
+                            || src
+                                .timestamp
+                                .as_ref()
+                                .is_some_and(|stamp| stamp.trusted_interval().is_some()))
+                });
+                let tst_ok = report.timestamp_sources.iter().all(|src| {
+                    src.evidence.check == SignatureCheck::Match
+                        && (!tsa_requested || src.evidence.trusted_interval().is_some())
+                });
+                let passed = report.integrity_matches() && xml_ok && cms_ok && tst_ok;
+                let xml_sig_count: usize = report.sources.iter().map(|s| s.signatures.len()).sum();
+                let cms_sig_count = report.cms_sources.len();
+                let tst_count = report.timestamp_sources.len();
+                let total_artifacts = xml_sig_count + cms_sig_count + tst_count;
                 let manifest_count = report.manifests.len();
                 let mut issues = Vec::new();
-                if sig_count == 0 {
+                if total_artifacts == 0 {
                     issues.push(VerifyIssue {
                         rule_id: "SORANE-SIG-003",
                         level: "warning",
-                        message: "No verifiable signature found in ASiC container".into(),
+                        message: "No verifiable signature or timestamp found in ASiC container"
+                            .into(),
                     });
                 } else if !report.integrity_matches() {
                     issues.push(VerifyIssue {
                         rule_id: "SORANE-SIG-001",
                         level: "error",
-                        message: "ASiC container signature or manifest digest check failed".into(),
+                        message:
+                            "ASiC container signature, timestamp, or manifest digest check failed"
+                                .into(),
                     });
-                } else if !xml_ok {
+                } else if !xml_ok || !cms_ok || !tst_ok {
                     issues.push(VerifyIssue {
                         rule_id: "SORANE-SIG-002",
                         level: "warning",
@@ -663,7 +763,7 @@ fn verify_single_file(
                 }
                 let summary = if passed {
                     format!(
-                        "ASiC verified ({sig_count} signature(s), {manifest_count} manifest(s), {} covered entry(ies))",
+                        "ASiC verified ({xml_sig_count} XAdES, {cms_sig_count} CAdES, {tst_count} TST, {manifest_count} manifest(s), {} covered entry(ies))",
                         report.covered_entries.len()
                     )
                 } else if let Some(first) = issues.first() {

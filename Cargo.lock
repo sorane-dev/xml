@@ -661,6 +661,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
+name = "hayro-ccitt"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7386a71562102ab9cdf8c0d48b30112f0fcd44660539c6b671a1d48a91c58833"
+
+[[package]]
+name = "hayro-jbig2"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6401fb0161ebf988b07b23e5b65589f130b3aa4cc812d474af5792729f468af6"
+dependencies = [
+ "hayro-ccitt",
+]
+
+[[package]]
+name = "hayro-jpeg2000"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a290bb5f51468fc428edf8099674e85ce10fdf5257d9b3cc144a3b7eb94f1776"
+
+[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1466,11 +1487,13 @@ dependencies = [
 
 [[package]]
 name = "sorane-pdf"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed8c288499715df24783db3a1f838602bd88737771ff82eb2d6c737bca87bcd1"
+checksum = "b5bcc1697c43c2aaeb94004cba43df75095fadea019d0254229a08306db31535"
 dependencies = [
  "der",
+ "hayro-jbig2",
+ "hayro-jpeg2000",
  "hex",
  "lopdf",
  "miniz_oxide",
@@ -1482,9 +1505,9 @@ dependencies = [
 
 [[package]]
 name = "sorane-trust"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1766a62d0cfa5001ac44585dbd5c2d44b3ee6355fa240e7f5ddb369ddce1358a"
+checksum = "6411e2e9198e8de4e4791eb43282d535570bff987fe5b51db6ba6f606dea0a78"
 dependencies = [
  "certval",
  "cms",

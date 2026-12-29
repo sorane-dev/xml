@@ -15,8 +15,8 @@ pub mod tsl;
 pub mod xml;
 
 pub use sorane_trust::{
-    SignatureCheck, SignatureValidation, SignerTrust, VerifyOptions, certificate, cms, pki,
-    timestamp,
+    SignatureCheck, SignatureValidation, SignerTrust, SigningEkuPolicy, VerifyOptions, cades,
+    certificate, cms, eidas, jades, lote, pki, timestamp, trust_list,
 };
 
 fn check_status_name(check: &SignatureCheck) -> &'static str {

@@ -28,9 +28,10 @@ use x509_cert::{
 use super::{
     SignatureCheck, SignatureValidation, SignerTrust,
     certificate::EmbeddedCertificate,
-    pki::CertificatePathReport,
-    pki::CertificateValidator,
+    eidas::{CryptoPolicy, EidasValidationReport, evaluate_eidas_signature},
+    pki::{CertificatePathReport, CertificatePathStatus, CertificateValidator, RevocationStatus},
     timestamp::{TimestampEvidence, signer_paths},
+    trust_list::TrustListPool,
 };
 use crate::{
     GovXmlError,
@@ -237,6 +238,100 @@ pub fn verify_xml_signatures_with_policy(
     verify_xml(bytes, policy, None)
 }
 
+/// Combined XMLDSig/XAdES verification result and eIDAS qualification report (`ETSI EN 319 102-1`).
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XmlSignatureEidasAssessment {
+    /// Detailed XMLDSig / XAdES integrity, certificate path, and timestamp verification result.
+    pub verification: XmlSignatureVerification,
+    /// Structured eIDAS / ETSI EN 319 102-1 qualification and validation report.
+    pub eidas: EidasValidationReport,
+}
+
+/// Evaluate eIDAS signature/seal qualification (`ETSI EN 319 102-1` / `CIR (EU) 2025/1945`) for
+/// a verified [`XmlSignatureVerification`] using its matching signer certificate DER and a
+/// verified [`TrustListPool`].
+pub fn evaluate_xml_signature_eidas(
+    verification: &XmlSignatureVerification,
+    signer_cert_der: &[u8],
+    trust_pool: &TrustListPool,
+    crypto_policy: Option<&CryptoPolicy>,
+) -> EidasValidationReport {
+    let integrity = if verification.integrity_matches() {
+        SignatureCheck::Match
+    } else if verification.signature_value != SignatureCheck::Match {
+        verification.signature_value.clone()
+    } else {
+        verification
+            .references
+            .iter()
+            .find(|r| r.digest != SignatureCheck::Match)
+            .map(|r| r.digest.clone())
+            .unwrap_or_else(|| unavailable("missing SignedInfo references"))
+    };
+
+    let best_ts = verification
+        .timestamps
+        .iter()
+        .filter(|ev| ev.trusted_interval().is_some())
+        .min_by_key(|ev| ev.latest_unix_seconds.unwrap_or(u64::MAX));
+
+    let fallback_path = CertificatePathReport {
+        verification_time_unix_seconds: 0,
+        status: CertificatePathStatus::Indeterminate,
+        chain: Vec::new(),
+        revocation: RevocationStatus::NotChecked,
+        reason: Some("certificate path validator was not configured".into()),
+        matched_anchor_sha256: None,
+        direct_trust_anchor: false,
+    };
+    let path_report = verification
+        .certificate_path
+        .as_ref()
+        .unwrap_or(&fallback_path);
+
+    evaluate_eidas_signature(
+        &integrity,
+        path_report,
+        signer_cert_der,
+        best_ts,
+        trust_pool,
+        crypto_policy,
+    )
+}
+
+/// Verify standalone XML signatures and evaluate eIDAS qualification against a verified
+/// [`TrustListPool`].
+pub fn verify_xml_signatures_with_trust_pool(
+    bytes: &[u8],
+    policy: SignatureValidation<'_>,
+    trust_pool: &TrustListPool,
+    crypto_policy: Option<&CryptoPolicy>,
+) -> Result<Vec<XmlSignatureEidasAssessment>, GovXmlError> {
+    let verified = verify_xml_inner_with_signers(
+        bytes,
+        policy,
+        None,
+        PackageReferenceMode::SiblingOnly,
+        false,
+    )?;
+    Ok(verified
+        .into_iter()
+        .map(|(verification, signer_der)| {
+            let eidas = evaluate_xml_signature_eidas(
+                &verification,
+                signer_der.as_deref().unwrap_or(&[]),
+                trust_pool,
+                crypto_policy,
+            );
+            XmlSignatureEidasAssessment {
+                verification,
+                eidas,
+            }
+        })
+        .collect())
+}
+
 pub(super) type PackageDigest<'a> =
     dyn FnMut(&str, XmlDigestAlgorithm) -> Result<Option<Vec<u8>>, SignatureCheck> + 'a;
 
@@ -263,14 +358,16 @@ pub(super) fn verify_xml(
     )
 }
 
+pub(super) type VerifiedXmlWithSigner = (XmlSignatureVerification, Option<Vec<u8>>);
+
 #[cfg(feature = "zip")]
-pub(super) fn verify_xml_with_package_mode(
+pub(super) fn verify_xml_with_package_mode_and_signers(
     bytes: &[u8],
     policy: SignatureValidation<'_>,
     package_digest: &mut PackageDigest<'_>,
     package_mode: PackageReferenceMode,
-) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
-    verify_xml_inner(bytes, policy, Some(package_digest), package_mode, false)
+) -> Result<Vec<VerifiedXmlWithSigner>, GovXmlError> {
+    verify_xml_inner_with_signers(bytes, policy, Some(package_digest), package_mode, false)
 }
 
 #[cfg(feature = "zip")]
@@ -291,10 +388,25 @@ pub(super) fn verify_issued_xml(
 fn verify_xml_inner(
     bytes: &[u8],
     policy: SignatureValidation<'_>,
-    mut package_digest: Option<&mut PackageDigest<'_>>,
+    package_digest: Option<&mut PackageDigest<'_>>,
     package_mode: PackageReferenceMode,
     issued_only: bool,
 ) -> Result<Vec<XmlSignatureVerification>, GovXmlError> {
+    Ok(
+        verify_xml_inner_with_signers(bytes, policy, package_digest, package_mode, issued_only)?
+            .into_iter()
+            .map(|(report, _)| report)
+            .collect(),
+    )
+}
+
+fn verify_xml_inner_with_signers(
+    bytes: &[u8],
+    policy: SignatureValidation<'_>,
+    mut package_digest: Option<&mut PackageDigest<'_>>,
+    package_mode: PackageReferenceMode,
+    issued_only: bool,
+) -> Result<Vec<VerifiedXmlWithSigner>, GovXmlError> {
     if bytes.len() > MAX_XML_SIGNATURE_INPUT_BYTES {
         return Err(GovXmlError::SizeLimit(format!(
             "signature verification accepts at most {MAX_XML_SIGNATURE_INPUT_BYTES} input bytes"
@@ -378,7 +490,7 @@ fn verify_xml_inner(
     signatures
         .into_iter()
         .map(|signature| {
-            let mut report = verify_signature(
+            let (mut report, signer_der) = verify_signature(
                 &doc,
                 &ids,
                 signature,
@@ -403,7 +515,7 @@ fn verify_xml_inner(
                         }
                 });
             }
-            Ok(report)
+            Ok((report, signer_der))
         })
         .collect()
 }
@@ -464,7 +576,7 @@ fn verify_signature(
     policy: SignatureValidation<'_>,
     package_digest: &mut Option<&mut PackageDigest<'_>>,
     package_mode: PackageReferenceMode,
-) -> Result<XmlSignatureVerification, GovXmlError> {
+) -> Result<(XmlSignatureVerification, Option<Vec<u8>>), GovXmlError> {
     let (xades_ltv, ltv_evidence) = xades::extract_ltv(doc, signature);
     let mut result = XmlSignatureVerification {
         id: attr(doc, signature, "Id").map(str::to_owned),
@@ -481,12 +593,12 @@ fn verify_signature(
         xades_ltv,
     };
     let Ok(signed_info) = required_child(doc, signature, "SignedInfo") else {
-        return Ok(result);
+        return Ok((result, None));
     };
     let children: Vec<_> = child_elements(doc, signed_info).collect();
     let [canonicalization, method, references @ ..] = children.as_slice() else {
         result.signature_value = unavailable("incomplete SignedInfo structure");
-        return Ok(result);
+        return Ok((result, None));
     };
     if !is_dsig(doc, *canonicalization, "CanonicalizationMethod")
         || !is_dsig(doc, *method, "SignatureMethod")
@@ -496,7 +608,7 @@ fn verify_signature(
             .all(|&node| is_dsig(doc, node, "Reference"))
     {
         result.signature_value = unavailable("invalid SignedInfo structure");
-        return Ok(result);
+        return Ok((result, None));
     }
     *count += references.len();
     if *count > reference_limit {
@@ -518,6 +630,7 @@ fn verify_signature(
             )
         })
         .collect();
+    let mut signer_der: Option<Vec<u8>> = None;
     match verify_signature_value(
         doc,
         signature,
@@ -580,12 +693,13 @@ fn verify_signature(
                         SignerTrust::Indeterminate
                     };
                 }
-                return Ok(result);
+                return Ok((result, None));
             }
             let unique_signer = match certificates.matching.as_slice() {
                 [signer] => Some(signer),
                 _ => None,
             };
+            signer_der = unique_signer.cloned();
             result.matching_certificate_sha256 =
                 unique_signer.map(|der| hex::encode(Sha256::digest(der)));
             if let Some(validator) = effective_signer {
@@ -615,7 +729,7 @@ fn verify_signature(
         }
         Err(check) => result.signature_value = check,
     }
-    Ok(result)
+    Ok((result, signer_der))
 }
 
 #[derive(Default)]

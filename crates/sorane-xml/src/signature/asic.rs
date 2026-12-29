@@ -15,20 +15,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use der::Encode;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::{
     SignatureCheck, SignatureValidation, SignerTrust,
+    cades::{CadesLevel, CadesSignedAttributes, verify_cades_detached},
     certificate::EmbeddedCertificate,
-    cms::{self, MAX_CMS_BYTES, malformed, oid, unavailable, unsupported},
+    cms::{self, MAX_CMS_BYTES, oid, unavailable, unsupported},
+    eidas::{CryptoPolicy, EidasValidationReport},
     pki::{CertificatePathReport, CertificateValidator},
-    timestamp::{TimestampEvidence, inspect_token, signer_paths},
+    timestamp::{TimestampEvidence, inspect_token},
+    trust_list::TrustListPool,
     xml::{
         MAX_XML_SIGNATURE_INPUT_BYTES, PackageReferenceMode, XmlDigestAlgorithm,
-        XmlReferenceTarget, XmlSignatureVerification, normalize_container_relative_path,
-        verify_xml_with_package_mode,
+        XmlReferenceTarget, XmlSignatureVerification, evaluate_xml_signature_eidas,
+        normalize_container_relative_path, verify_xml_with_package_mode_and_signers,
     },
 };
 use crate::{
@@ -43,7 +44,14 @@ const MAX_METADATA_BYTES: usize = 32 * 1024 * 1024;
 const MAX_MANIFEST_ENTRIES: usize = 256;
 const MAX_CMS_OR_TST_SOURCES: usize = 32;
 const ID_DATA: der::asn1::ObjectIdentifier = oid("1.2.840.113549.1.7.1");
-const SIGNATURE_TIMESTAMP: der::asn1::ObjectIdentifier = oid("1.2.840.113549.1.9.16.2.14");
+
+fn is_zero_usize(value: &usize) -> bool {
+    *value == 0
+}
+
+fn is_zero_triple(value: &(usize, usize, usize)) -> bool {
+    *value == (0, 0, 0)
+}
 
 /// Recognized ETSI EN 319 162 ASiC container profile.
 #[non_exhaustive]
@@ -116,6 +124,10 @@ pub struct AsicSignatureSource {
     pub name: String,
     /// Signatures verified inside this XML file.
     pub signatures: Vec<XmlSignatureVerification>,
+    /// Optional per-signature eIDAS qualification reports (populated by
+    /// [`verify_asic_zip_with_trust_pool`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub eidas_reports: Vec<EidasValidationReport>,
 }
 
 /// Verification result for one detached CAdES / CMS signature (`META-INF/*signature*.p7s`).
@@ -150,6 +162,22 @@ pub struct AsicCmsSignatureSource {
     /// Optional CAdES-T RFC 3161 signature timestamp (`id-aa-signatureTimeStampToken`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<TimestampEvidence>,
+    /// Detected CAdES Baseline conformance level (`ETSI EN 319 122-1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cades_level: Option<CadesLevel>,
+    /// Extracted CAdES signed attributes (`signing-time`, `signing-certificate-v2`, policy OID, MIME).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cades_signed_attributes: Option<CadesSignedAttributes>,
+    /// Count of embedded `archive-time-stamp-v3` / `v2` unsigned attributes.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub archive_timestamp_count: usize,
+    /// Count of embedded CAdES LTV `(certificates, crls, ocsp_responses)`.
+    #[serde(default, skip_serializing_if = "is_zero_triple")]
+    pub embedded_ltv_counts: (usize, usize, usize),
+    /// Optional eIDAS qualification & ETSI EN 319 102-1 report (populated by
+    /// [`verify_asic_zip_with_trust_pool`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eidas: Option<EidasValidationReport>,
 }
 
 /// Verification result for one detached RFC 3161 timestamp (`META-INF/*timestamp*.tst`).
@@ -268,6 +296,26 @@ pub fn verify_asic_zip_with_policy(
     bytes: &[u8],
     policy: SignatureValidation<'_>,
 ) -> Result<AsicZipVerification, GovXmlError> {
+    verify_asic_zip_inner(bytes, policy, None, None)
+}
+
+/// Verify an ETSI ASiC-E or ASiC-S ZIP container with signer/TSA trust policies and evaluate
+/// eIDAS qualification (`ETSI EN 319 102-1`) against a verified [`TrustListPool`].
+pub fn verify_asic_zip_with_trust_pool(
+    bytes: &[u8],
+    policy: SignatureValidation<'_>,
+    trust_pool: &TrustListPool,
+    crypto_policy: Option<&CryptoPolicy>,
+) -> Result<AsicZipVerification, GovXmlError> {
+    verify_asic_zip_inner(bytes, policy, Some(trust_pool), crypto_policy)
+}
+
+fn verify_asic_zip_inner(
+    bytes: &[u8],
+    policy: SignatureValidation<'_>,
+    trust_pool: Option<&TrustListPool>,
+    crypto_policy: Option<&CryptoPolicy>,
+) -> Result<AsicZipVerification, GovXmlError> {
     if bytes.len() > MAX_ASIC_ZIP_INPUT_BYTES {
         return Err(GovXmlError::SizeLimit(
             "compressed ASiC ZIP limit exceeded".into(),
@@ -337,13 +385,15 @@ pub fn verify_asic_zip_with_policy(
             let mut resolve = |target: &str, alg: XmlDigestAlgorithm| {
                 resolve_entry_digest(&archive, &entries, &mut digests, target, alg)
             };
-            let signatures = verify_xml_with_package_mode(
+            let verified_with_signers = verify_xml_with_package_mode_and_signers(
                 &xml,
                 policy,
                 &mut resolve,
                 PackageReferenceMode::ContainerRelativePath,
             )?;
-            for sig in &signatures {
+            let mut signatures = Vec::with_capacity(verified_with_signers.len());
+            let mut eidas_reports = Vec::new();
+            for (sig, signer_der) in verified_with_signers {
                 if sig.integrity_matches() {
                     for reference in &sig.references {
                         if let Some(XmlReferenceTarget::PackageEntry { name: entry_name }) =
@@ -353,10 +403,20 @@ pub fn verify_asic_zip_with_policy(
                         }
                     }
                 }
+                if let Some(pool) = trust_pool {
+                    eidas_reports.push(evaluate_xml_signature_eidas(
+                        &sig,
+                        signer_der.as_deref().unwrap_or(&[]),
+                        pool,
+                        crypto_policy,
+                    ));
+                }
+                signatures.push(sig);
             }
             sources.push(AsicSignatureSource {
                 name: name.to_owned(),
                 signatures,
+                eidas_reports,
             });
         } else if is_asic_manifest_xml_path(name) {
             manifest_paths.push((name, *entry));
@@ -410,7 +470,15 @@ pub fn verify_asic_zip_with_policy(
                             "ASiC CMS signature size limit exceeded".into(),
                         ));
                     }
-                    verify_asic_detached_cms(&sig_path, name, &sig_bytes, &xml, policy)
+                    verify_asic_detached_cms(
+                        &sig_path,
+                        name,
+                        &sig_bytes,
+                        &xml,
+                        policy,
+                        trust_pool,
+                        crypto_policy,
+                    )
                 } else {
                     AsicCmsSignatureSource::failed(
                         sig_path,
@@ -506,8 +574,15 @@ pub fn verify_asic_zip_with_policy(
             && let Some(target_entry) = entries.get(target_name)
         {
             let target_bytes = archive.read_signed_entry(target_entry)?;
-            let res =
-                verify_asic_detached_cms(name, target_name, &sig_bytes, &target_bytes, policy);
+            let res = verify_asic_detached_cms(
+                name,
+                target_name,
+                &sig_bytes,
+                &target_bytes,
+                policy,
+                trust_pool,
+                crypto_policy,
+            );
             if res.check == SignatureCheck::Match {
                 covered.insert(target_name.to_owned());
             }
@@ -599,6 +674,11 @@ impl AsicCmsSignatureSource {
             certificate_path: None,
             historical_certificate_path: None,
             timestamp: None,
+            cades_level: None,
+            cades_signed_attributes: None,
+            archive_timestamp_count: 0,
+            embedded_ltv_counts: (0, 0, 0),
+            eidas: None,
         }
     }
 }
@@ -609,90 +689,69 @@ fn verify_asic_detached_cms(
     cms_bytes: &[u8],
     target_bytes: &[u8],
     policy: SignatureValidation<'_>,
+    trust_pool: Option<&TrustListPool>,
+    crypto_policy: Option<&CryptoPolicy>,
 ) -> AsicCmsSignatureSource {
-    let mut report = AsicCmsSignatureSource::failed(
-        sig_name.to_owned(),
-        Some(target_name.to_owned()),
-        unavailable("detached CMS signature could not be verified"),
-    );
-    let check = match check_asic_detached_cms(cms_bytes, target_bytes, policy, &mut report) {
-        Ok(c) => c,
-        Err(c) => c,
-    };
-    report.check = check;
-    report
-}
-
-fn check_asic_detached_cms(
-    cms_bytes: &[u8],
-    target_bytes: &[u8],
-    policy: SignatureValidation<'_>,
-    report: &mut AsicCmsSignatureSource,
-) -> Result<SignatureCheck, SignatureCheck> {
-    let decoded = cms::decode_signed_data(cms_bytes, false)?;
-    if decoded.encap_content_info.econtent_type != ID_DATA
-        || decoded.encap_content_info.econtent.is_some()
-    {
-        return Err(unsupported("expected detached CMS id-data SignedData"));
-    }
-    let signer = decoded
-        .signer_infos
-        .0
-        .get(0)
-        .filter(|_| decoded.signer_infos.0.len() == 1)
-        .ok_or_else(|| unavailable("expected one CMS signer in ASiC signature"))?;
-
-    let verified = cms::verify_signer(&decoded, signer, &[target_bytes])?;
-    report.embedded_certificates = EmbeddedCertificate::for_signers(
-        std::slice::from_ref(&verified.certificate),
-        &verified.intermediates,
-    );
-    report.has_certificate_binding = verified.has_certificate_binding;
-    report.matching_certificate_sha256 = Some(hex::encode(Sha256::digest(&verified.certificate)));
-
-    if let Some(attrs) = &signer.unsigned_attrs {
-        let tokens = cms::attribute_values(attrs, SIGNATURE_TIMESTAMP);
-        let mut best: Option<TimestampEvidence> = None;
-        for token in tokens {
-            let evidence = match token.to_der() {
-                Ok(encoded) => {
-                    inspect_token(&encoded, &[signer.signature.as_bytes()], false, policy.tsa)
-                }
-                Err(_) => TimestampEvidence::failed(malformed()),
-            };
-            let better = match &best {
-                None => true,
-                Some(current) => {
-                    (evidence.trusted_interval().is_some() && current.trusted_interval().is_none())
-                        || (evidence.check == SignatureCheck::Match
-                            && current.check != SignatureCheck::Match)
-                }
-            };
-            if better {
-                best = Some(evidence);
-            }
+    match cms::decode_signed_data(cms_bytes, false) {
+        Ok(decoded)
+            if decoded.encap_content_info.econtent_type != ID_DATA
+                || decoded.encap_content_info.econtent.is_some() =>
+        {
+            return AsicCmsSignatureSource::failed(
+                sig_name.to_owned(),
+                Some(target_name.to_owned()),
+                unsupported("expected detached CMS id-data SignedData"),
+            );
         }
-        report.timestamp = best;
+        Err(check) => {
+            return AsicCmsSignatureSource::failed(
+                sig_name.to_owned(),
+                Some(target_name.to_owned()),
+                check,
+            );
+        }
+        Ok(_) => {}
     }
 
-    if let Some(validator) = policy.signer {
-        let interval = report
-            .timestamp
-            .as_ref()
-            .filter(|_| verified.has_certificate_binding)
-            .and_then(TimestampEvidence::trusted_interval);
-        let (selected, historical) = signer_paths(
-            validator,
-            &verified.certificate,
-            &verified.intermediates,
-            interval,
-        );
-        report.signer_trust = SignerTrust::from_path(&selected);
-        report.certificate_path = Some(selected);
-        report.historical_certificate_path = historical;
+    let cades = verify_cades_detached(cms_bytes, target_bytes, policy, trust_pool, crypto_policy);
+    let matching_certificate_sha256 = cades
+        .embedded_certificates
+        .iter()
+        .find(|cert| cert.matching_key)
+        .map(|cert| cert.sha256.clone());
+
+    let mut best_ts: Option<TimestampEvidence> = None;
+    for evidence in cades.signature_timestamps {
+        let better = match &best_ts {
+            None => true,
+            Some(current) => {
+                (evidence.trusted_interval().is_some() && current.trusted_interval().is_none())
+                    || (evidence.check == SignatureCheck::Match
+                        && current.check != SignatureCheck::Match)
+            }
+        };
+        if better {
+            best_ts = Some(evidence);
+        }
     }
 
-    Ok(SignatureCheck::Match)
+    AsicCmsSignatureSource {
+        name: sig_name.to_owned(),
+        target_entry: Some(target_name.to_owned()),
+        check: cades.integrity,
+        matching_certificate_sha256,
+        embedded_certificates: cades.embedded_certificates,
+        has_certificate_binding: cades.signed_attributes.has_signing_certificate_v2,
+        signer_trust: cades.signer_trust,
+        certificate_path: cades.certificate_path,
+        historical_certificate_path: cades.historical_certificate_path,
+        timestamp: best_ts,
+        cades_level: Some(cades.level),
+        cades_signed_attributes: Some(cades.signed_attributes),
+        archive_timestamp_count: cades.archive_timestamp_count,
+        embedded_ltv_counts: cades.embedded_ltv_counts,
+        eidas: cades.eidas,
+    }
 }
 
 fn resolve_entry_digest<'a>(

@@ -9,9 +9,12 @@ pub mod boring_xml;
 pub mod building_confirmation;
 #[cfg(feature = "jp-gov")]
 pub mod cals;
+pub mod cdisc_define;
 #[cfg(feature = "jp-gov")]
 pub mod deduction_cert;
+pub mod digital_archive;
 pub mod edinet_xbrl;
+pub mod education_xml;
 #[cfg(feature = "jp-gov")]
 pub mod eegs;
 pub mod egov;
@@ -21,9 +24,11 @@ pub mod enterprise_xml;
 pub mod estat_sdmx;
 #[cfg(feature = "jp-gov")]
 pub mod etax;
+pub mod etsi_trust;
 pub mod eu_eforms;
 pub mod fhir;
 pub mod generic;
+pub mod geo_metadata_ogc;
 pub(crate) mod geo_svg;
 #[cfg(feature = "jp-gov")]
 pub mod gsi_dem;
@@ -56,6 +61,8 @@ pub mod myna;
 pub mod ndl_dcndl;
 #[cfg(feature = "jp-gov")]
 pub mod nta_public_api;
+#[cfg(feature = "jp-gov")]
+pub mod occto;
 pub mod oecd_tax;
 #[cfg(feature = "jp-gov")]
 pub mod plateau;
@@ -75,6 +82,7 @@ pub mod security_xml;
 pub mod social_insurance;
 #[cfg(feature = "jp-gov")]
 pub mod tax_cert_poa;
+pub mod transit_its;
 pub mod uncefact_cii;
 #[cfg(feature = "jp-gov")]
 pub mod vehicle_inspection;

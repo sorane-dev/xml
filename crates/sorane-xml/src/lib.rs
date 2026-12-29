@@ -144,6 +144,9 @@ pub use formats::egov::{
 };
 #[cfg(feature = "jp-gov")]
 pub use formats::etax::{EtaxFormRef, EtaxTypedDocument, parse_etax_typed};
+pub use formats::etsi_trust::{
+    EtsiLotlPointer, EtsiTrustList, EtsiTrustService, parse_etsi_trust_list,
+};
 pub use formats::fhir::{
     Locale, inspect_fhir_with_options, inspect_with_locale, is_fhir_json, is_hl7_v2,
 };

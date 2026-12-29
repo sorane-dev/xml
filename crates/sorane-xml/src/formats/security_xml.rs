@@ -54,10 +54,24 @@ pub fn is_security_xml(data: &[u8]) -> bool {
     if root == "data-stream-collection" && ns_str.contains("scap.nist.gov/schema/scap/source") {
         return true;
     }
+    if ns_str.starts_with("http://csrc.nist.gov/ns/oscal/")
+        && matches!(
+            root.as_str(),
+            "catalog"
+                | "profile"
+                | "component-definition"
+                | "system-security-plan"
+                | "assessment-plan"
+                | "assessment-results"
+                | "plan-of-action-and-milestones"
+        )
+    {
+        return true;
+    }
     false
 }
 
-/// Inspect a security SBOM, vulnerability advisory, or SCAP XML document into a [`GovDocument`].
+/// Inspect a security SBOM, vulnerability advisory, SCAP, or NIST OSCAL XML document into a [`GovDocument`].
 pub fn inspect(data: &[u8]) -> Result<GovDocument, GovXmlError> {
     let prepared = PreparedXml::from_bytes(data)?;
     let parsed = prepared.parse(data)?;
@@ -78,6 +92,8 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
     let (title, metadata, sections) =
         if root_name == "bom" && root_ns.starts_with("http://cyclonedx.org/schema/bom/") {
             inspect_cyclonedx(root, root_ns)
+        } else if root_ns.starts_with("http://csrc.nist.gov/ns/oscal/") {
+            inspect_oscal(root, root_name)
         } else if root_name == "RDF" && has_ns_uri(root, "http://spdx.org/rdf/terms#") {
             inspect_spdx(root)
         } else if root_name == "VULDEF-Document"
@@ -433,6 +449,110 @@ fn inspect_scap(root: Node<'_, '_>) -> (String, Vec<KeyValue>, Vec<TableSection>
             rows,
         });
     }
+    (title, metadata, sections)
+}
+
+fn inspect_oscal(
+    root: Node<'_, '_>,
+    root_name: &str,
+) -> (String, Vec<KeyValue>, Vec<TableSection>) {
+    let model_label = match root_name {
+        "catalog" => "NIST OSCAL 管理策カタログ (Catalog)",
+        "profile" => "NIST OSCAL ベースラインプロファイル (Profile)",
+        "component-definition" => "NIST OSCAL コンポーネント定義 (Component Definition)",
+        "system-security-plan" => "NIST OSCAL システムセキュリティ計画 (SSP)",
+        "assessment-plan" => "NIST OSCAL セキュリティ評価計画 (AP)",
+        "assessment-results" => "NIST OSCAL セキュリティ評価結果 (AR)",
+        "plan-of-action-and-milestones" => "NIST OSCAL 是正計画 (POA&M)",
+        _ => "NIST OSCAL セキュリティ評価 XML",
+    };
+
+    let meta_node = child_by_local(root, "metadata");
+    let doc_title = meta_node.and_then(|m| child_text(m, "title").map(str::to_owned));
+    let title = match doc_title.as_deref() {
+        Some(t) => format!("{model_label}（{}）", truncate_chars(t, 60)),
+        None => model_label.to_owned(),
+    };
+
+    let mut metadata = vec![KeyValue {
+        label: "モデル種別".into(),
+        value: model_label.into(),
+    }];
+    push_kv(
+        &mut metadata,
+        "UUID",
+        root.attribute("uuid").map(str::to_owned),
+    );
+    if let Some(m) = meta_node {
+        push_kv(&mut metadata, "タイトル", doc_title);
+        push_kv(
+            &mut metadata,
+            "バージョン",
+            child_text(m, "version").map(str::to_owned),
+        );
+        push_kv(
+            &mut metadata,
+            "OSCAL バージョン",
+            child_text(m, "oscal-version").map(str::to_owned),
+        );
+        push_kv(
+            &mut metadata,
+            "最終更新日時",
+            child_text(m, "last-modified").map(str::to_owned),
+        );
+        push_kv(
+            &mut metadata,
+            "公開日時",
+            child_text(m, "published").map(str::to_owned),
+        );
+    }
+
+    let mut sections = Vec::new();
+    let mut ctrl_rows = Vec::new();
+    for item in root
+        .descendants()
+        .filter(|n| {
+            n.is_element()
+                && matches!(
+                    n.tag_name().name(),
+                    "control" | "implemented-requirement" | "finding" | "risk" | "poam-item"
+                )
+        })
+        .take(MAX_ROWS)
+    {
+        let kind = item.tag_name().name().to_owned();
+        let id = item
+            .attribute("id")
+            .or_else(|| item.attribute("control-id"))
+            .or_else(|| item.attribute("uuid"))
+            .unwrap_or("-")
+            .to_owned();
+        let item_title = child_text(item, "title")
+            .or_else(|| child_text(item, "description"))
+            .map(|s| truncate_chars(&collapse_ws(s), 100))
+            .unwrap_or_else(|| "-".into());
+        let status = item
+            .descendants()
+            .find(|n| n.is_element() && matches!(n.tag_name().name(), "status" | "state"))
+            .and_then(|s| s.attribute("state").or_else(|| s.text()))
+            .unwrap_or("-")
+            .trim()
+            .to_owned();
+        ctrl_rows.push(vec![kind, id, item_title, status]);
+    }
+    if !ctrl_rows.is_empty() {
+        sections.push(TableSection {
+            title: "OSCAL 管理策・評価結果・リスク一覧".into(),
+            headers: vec![
+                "種別".into(),
+                "ID / Control-ID".into(),
+                "タイトル / 内容".into(),
+                "状態".into(),
+            ],
+            rows: ctrl_rows,
+        });
+    }
+
     (title, metadata, sections)
 }
 

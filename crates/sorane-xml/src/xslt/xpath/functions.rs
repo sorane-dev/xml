@@ -180,22 +180,36 @@ pub(super) fn eval_func<'a, 'i, 'e>(
                 return Err(GovXmlError::Xslt("translate() requires 3 arguments".into()));
             }
             let s = eval_expr(&args[0], ctx)?.to_xpath_string();
-            let from: Vec<char> = eval_expr(&args[1], ctx)?
-                .to_xpath_string()
-                .chars()
-                .collect();
-            let to: Vec<char> = eval_expr(&args[2], ctx)?
-                .to_xpath_string()
-                .chars()
-                .collect();
-            let mut out = String::with_capacity(s.len());
-            for ch in s.chars() {
-                if let Some(pos) = from.iter().position(|&c| c == ch) {
-                    if let Some(&repl) = to.get(pos) {
-                        out.push(repl);
+            let from_str = eval_expr(&args[1], ctx)?.to_xpath_string();
+            let to_str = eval_expr(&args[2], ctx)?.to_xpath_string();
+            let mut to_chars = to_str.chars();
+            let mut map: std::collections::HashMap<char, Option<char>> =
+                std::collections::HashMap::new();
+            for (idx, from_ch) in from_str.chars().enumerate() {
+                if idx & 63 == 0 {
+                    ctx.tick()?;
+                }
+                let replacement = to_chars.next();
+                map.entry(from_ch).or_insert(replacement);
+            }
+            let mut out = String::with_capacity(s.len().min(ctx.max_string_bytes));
+            for (idx, ch) in s.chars().enumerate() {
+                if idx & 63 == 0 {
+                    ctx.tick()?;
+                }
+                let emitted = match map.get(&ch) {
+                    Some(Some(repl)) => Some(*repl),
+                    Some(None) => None,
+                    None => Some(ch),
+                };
+                if let Some(c) = emitted {
+                    if out.len().saturating_add(c.len_utf8()) > ctx.max_string_bytes {
+                        return Err(GovXmlError::SizeLimit(format!(
+                            "XPath translate() result exceeds {} bytes",
+                            ctx.max_string_bytes
+                        )));
                     }
-                } else {
-                    out.push(ch);
+                    out.push(c);
                 }
             }
             Ok(XVal::String(out))

@@ -2,12 +2,17 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::xml_util::escape_xml;
-use roxmltree::{Document, Node};
+use crate::xml_util::{MAX_XML_BYTES, MAX_XML_DEPTH, escape_xml, parse_xml_bounded};
+use roxmltree::Node;
 use serde::{Deserialize, Serialize};
 
 use crate::error::FilingError;
 use crate::mapping::infer_vc_claim;
+
+/// Maximum repeatable element count per group path during skeleton expansion.
+const MAX_REPEATABLE_COPIES: usize = 1_024;
+/// Maximum total expanded XML size in bytes (16 MiB).
+const MAX_EXPANDED_XML_BYTES: usize = MAX_XML_BYTES;
 
 /// Inferred input type for a skeleton XML form field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,8 +106,7 @@ impl DynamicFormSchema {
     pub fn from_skeleton_xml(xml: &[u8]) -> Result<Self, FilingError> {
         let xml_str = std::str::from_utf8(xml.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml))
             .map_err(|e| FilingError::Xml(format!("skeleton XML is not valid UTF-8: {e}")))?;
-        let doc = Document::parse(xml_str)
-            .map_err(|e| FilingError::Xml(format!("failed to parse skeleton XML: {e}")))?;
+        let doc = parse_xml_bounded(xml_str, "skeleton XML")?;
         let root = doc.root_element();
 
         let mut fields = Vec::new();
@@ -111,9 +115,10 @@ impl DynamicFormSchema {
             root,
             &format!("/{}", root.tag_name().name()),
             None,
+            0,
             &mut fields,
             &mut repeatable_groups,
-        );
+        )?;
 
         Ok(Self {
             root_name: root.tag_name().name().to_string(),
@@ -226,8 +231,7 @@ pub fn fill_skeleton_xml(
     .map_err(|e| FilingError::Xml(format!("skeleton XML is not valid UTF-8: {e}")))?;
 
     let xml_str = expand_repeatable_elements(raw_str, values)?;
-    let doc = Document::parse(&xml_str)
-        .map_err(|e| FilingError::Xml(format!("failed to parse skeleton XML: {e}")))?;
+    let doc = parse_xml_bounded(&xml_str, "skeleton XML")?;
     let root = doc.root_element();
 
     let mut targets: Vec<(usize, usize, String)> = Vec::new();
@@ -236,6 +240,7 @@ pub fn fill_skeleton_xml(
         &format!("/{}", root.tag_name().name()),
         &xml_str,
         values,
+        0,
         &mut targets,
     )?;
 
@@ -244,6 +249,15 @@ pub fn fill_skeleton_xml(
 
     let mut out = xml_str;
     for (start, end, replacement) in targets {
+        let new_len = out
+            .len()
+            .saturating_sub(end.saturating_sub(start))
+            .saturating_add(replacement.len());
+        if new_len > MAX_EXPANDED_XML_BYTES {
+            return Err(FilingError::LimitExceeded(format!(
+                "filled skeleton XML exceeds {MAX_EXPANDED_XML_BYTES} bytes"
+            )));
+        }
         out.replace_range(start..end, &replacement);
     }
     Ok(out.into_bytes())
@@ -253,6 +267,11 @@ fn expand_repeatable_elements(
     xml_str: &str,
     values: &BTreeMap<String, String>,
 ) -> Result<String, FilingError> {
+    if xml_str.len() > MAX_EXPANDED_XML_BYTES {
+        return Err(FilingError::LimitExceeded(format!(
+            "skeleton XML exceeds {MAX_EXPANDED_XML_BYTES} bytes"
+        )));
+    }
     // Collect max requested index per base group path (e.g. "/届書/明細" -> 3).
     let mut requested: BTreeMap<String, usize> = BTreeMap::new();
     for xpath in values.keys() {
@@ -264,6 +283,11 @@ fn expand_repeatable_elements(
             {
                 let base = &seg[..bracket];
                 let group_path = format!("{prefix}/{base}");
+                if idx > MAX_REPEATABLE_COPIES {
+                    return Err(FilingError::LimitExceeded(format!(
+                        "repeatable index {idx} for '{group_path}' exceeds limit ({MAX_REPEATABLE_COPIES})"
+                    )));
+                }
                 let entry = requested.entry(group_path).or_insert(1);
                 if idx > *entry {
                     *entry = idx;
@@ -283,16 +307,16 @@ fn expand_repeatable_elements(
         if target_count <= 1 {
             continue;
         }
-        let doc = Document::parse(&current)
-            .map_err(|e| FilingError::Xml(format!("failed to parse XML during expansion: {e}")))?;
+        let doc = parse_xml_bounded(&current, "skeleton XML during expansion")?;
         let root = doc.root_element();
         let mut matches: Vec<(usize, usize)> = Vec::new();
         find_nodes_by_base_path(
             root,
             &format!("/{}", root.tag_name().name()),
             &group_path,
+            0,
             &mut matches,
-        );
+        )?;
         if matches.is_empty() || matches.len() >= target_count {
             continue;
         }
@@ -306,7 +330,28 @@ fn expand_repeatable_elements(
             .filter(|s| s.chars().all(|c| c == ' ' || c == '\t'))
             .unwrap_or("");
         let extra_copies = target_count - matches.len();
-        let mut insertion = String::new();
+        if extra_copies > MAX_REPEATABLE_COPIES {
+            return Err(FilingError::LimitExceeded(format!(
+                "repeatable expansion count {extra_copies} for '{group_path}' exceeds limit ({MAX_REPEATABLE_COPIES})"
+            )));
+        }
+        let per_copy_bytes = 1usize
+            .checked_add(indent.len())
+            .and_then(|n| n.checked_add(template.len()))
+            .ok_or_else(|| FilingError::LimitExceeded("expanded XML size overflow".into()))?;
+        let added_bytes = extra_copies
+            .checked_mul(per_copy_bytes)
+            .ok_or_else(|| FilingError::LimitExceeded("expanded XML size overflow".into()))?;
+        let projected_len = current
+            .len()
+            .checked_add(added_bytes)
+            .ok_or_else(|| FilingError::LimitExceeded("expanded XML size overflow".into()))?;
+        if projected_len > MAX_EXPANDED_XML_BYTES {
+            return Err(FilingError::LimitExceeded(format!(
+                "expanded skeleton XML ({projected_len} bytes) exceeds limit ({MAX_EXPANDED_XML_BYTES} bytes)"
+            )));
+        }
+        let mut insertion = String::with_capacity(added_bytes);
         for _ in 0..extra_copies {
             insertion.push('\n');
             insertion.push_str(indent);
@@ -321,31 +366,44 @@ fn find_nodes_by_base_path(
     node: Node<'_, '_>,
     current_base_path: &str,
     target_base_path: &str,
+    depth: usize,
     out: &mut Vec<(usize, usize)>,
-) {
+) -> Result<(), FilingError> {
+    if depth > MAX_XML_DEPTH {
+        return Err(FilingError::LimitExceeded(format!(
+            "skeleton XML nesting depth exceeds limit ({MAX_XML_DEPTH})"
+        )));
+    }
     if current_base_path == target_base_path {
         let r = node.range();
         out.push((r.start, r.end));
-        return;
+        return Ok(());
     }
     if !target_base_path.starts_with(current_base_path) {
-        return;
+        return Ok(());
     }
     for child in node.children().filter(|c| c.is_element()) {
         let child_path = format!("{current_base_path}/{}", child.tag_name().name());
-        find_nodes_by_base_path(child, &child_path, target_base_path, out);
+        find_nodes_by_base_path(child, &child_path, target_base_path, depth + 1, out)?;
     }
+    Ok(())
 }
 
 fn collect_leaf_fields(
     node: Node<'_, '_>,
     current_xpath: &str,
     current_repeatable_group: Option<&str>,
+    depth: usize,
     out: &mut Vec<FormField>,
     repeatable_groups: &mut Vec<String>,
-) {
+) -> Result<(), FilingError> {
+    if depth > MAX_XML_DEPTH {
+        return Err(FilingError::LimitExceeded(format!(
+            "skeleton XML nesting depth exceeds limit ({MAX_XML_DEPTH})"
+        )));
+    }
     if node.tag_name().name() == "Signature" {
-        return;
+        return Ok(());
     }
     let child_elements: Vec<Node<'_, '_>> = node.children().filter(|c| c.is_element()).collect();
     if child_elements.is_empty() {
@@ -375,7 +433,7 @@ fn collect_leaf_fields(
             options,
             constraints: None,
         });
-        return;
+        return Ok(());
     }
 
     let (child_paths, child_groups) = indexed_child_xpaths(&child_elements, current_xpath);
@@ -393,8 +451,16 @@ fn collect_leaf_fields(
         .zip(child_groups)
     {
         let next_group = child_group.as_deref().or(current_repeatable_group);
-        collect_leaf_fields(child, &child_xpath, next_group, out, repeatable_groups);
+        collect_leaf_fields(
+            child,
+            &child_xpath,
+            next_group,
+            depth + 1,
+            out,
+            repeatable_groups,
+        )?;
     }
+    Ok(())
 }
 
 fn collect_fill_targets(
@@ -402,8 +468,14 @@ fn collect_fill_targets(
     current_xpath: &str,
     xml_str: &str,
     values: &BTreeMap<String, String>,
+    depth: usize,
     targets: &mut Vec<(usize, usize, String)>,
 ) -> Result<(), FilingError> {
+    if depth > MAX_XML_DEPTH {
+        return Err(FilingError::LimitExceeded(format!(
+            "skeleton XML nesting depth exceeds limit ({MAX_XML_DEPTH})"
+        )));
+    }
     if node.tag_name().name() == "Signature" {
         return Ok(());
     }
@@ -441,7 +513,7 @@ fn collect_fill_targets(
 
     let (child_paths, _) = indexed_child_xpaths(&child_elements, current_xpath);
     for (child, child_xpath) in child_elements.into_iter().zip(child_paths) {
-        collect_fill_targets(child, &child_xpath, xml_str, values, targets)?;
+        collect_fill_targets(child, &child_xpath, xml_str, values, depth + 1, targets)?;
     }
     Ok(())
 }
@@ -822,5 +894,47 @@ mod tests {
         assert!(filled_str.contains("<報酬月額>300000</報酬月額>"));
         assert!(filled_str.contains("<氏名>空音 花子</氏名>"));
         assert!(filled_str.contains("<報酬月額>320000</報酬月額>"));
+    }
+
+    #[test]
+    fn bounds_repeatable_expansion_depth_and_rejects_dtd() {
+        let skeleton = b"<Root><Row><Val/></Row></Root>";
+
+        // Excessive repeatable index must return LimitExceeded without OOM.
+        let mut huge_idx = BTreeMap::new();
+        huge_idx.insert("/Root/Row[5000]/Val".into(), "x".into());
+        assert!(matches!(
+            fill_skeleton_xml(skeleton, &huge_idx),
+            Err(FilingError::LimitExceeded(_))
+        ));
+
+        // Large template repeated within count cap but exceeding 16 MiB must return LimitExceeded.
+        let big_row = format!(
+            "<Root><Row><Pad>{}</Pad><Val/></Row></Root>",
+            "A".repeat(40_000)
+        );
+        let mut big_expand = BTreeMap::new();
+        big_expand.insert("/Root/Row[500]/Val".into(), "x".into());
+        assert!(matches!(
+            fill_skeleton_xml(big_row.as_bytes(), &big_expand),
+            Err(FilingError::LimitExceeded(_))
+        ));
+
+        // DTD rejected.
+        let dtd = b"<!DOCTYPE Root [<!ENTITY a 'b'>]><Root><Val/></Root>";
+        assert!(DynamicFormSchema::from_skeleton_xml(dtd).is_err());
+
+        // Deeply nested skeleton (> 128) rejected.
+        let mut deep = String::new();
+        for _ in 0..140 {
+            deep.push_str("<a>");
+        }
+        for _ in 0..140 {
+            deep.push_str("</a>");
+        }
+        assert!(matches!(
+            DynamicFormSchema::from_skeleton_xml(deep.as_bytes()),
+            Err(FilingError::LimitExceeded(_))
+        ));
     }
 }

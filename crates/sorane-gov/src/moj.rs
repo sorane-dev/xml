@@ -84,6 +84,7 @@ impl MojRegistrationDraft {
             });
         }
         let mut seen_paths = BTreeSet::new();
+        seen_paths.insert("registration.xml".to_string());
         for att in &self.attachments {
             match validate_relative_archive_path(&att.file_name) {
                 Err(msg) => issues.push(PreflightIssue {
@@ -92,7 +93,8 @@ impl MojRegistrationDraft {
                     message: msg,
                 }),
                 Ok(clean) => {
-                    if !seen_paths.insert(clean.clone()) {
+                    let full = format!("attachments/{clean}");
+                    if !seen_paths.insert(full) {
                         issues.push(PreflightIssue {
                             severity: IssueSeverity::Error,
                             code: "MOJ_DUPLICATE_PATH".into(),
@@ -181,7 +183,7 @@ impl MojRegistrationDraft {
                     xml,
                     "    <SHORUI title=\"{}\" file=\"{}\" sha256=\"{}\"/>",
                     escape_xml(&att.document_title),
-                    escape_xml(&att.file_name),
+                    escape_xml(att.file_name.trim()),
                     file.sha256
                 );
             }
@@ -200,8 +202,10 @@ impl MojRegistrationDraft {
             .add("registration.xml", meta, &reg_xml)
             .map_err(|e| FilingError::Zip(e.to_string()))?;
         for att in &self.attachments {
+            let clean = validate_relative_archive_path(&att.file_name)
+                .map_err(FilingError::InvalidInput)?;
             writer
-                .add(&format!("attachments/{}", att.file_name), meta, &att.bytes)
+                .add(&format!("attachments/{clean}"), meta, &att.bytes)
                 .map_err(|e| FilingError::Zip(e.to_string()))?;
         }
         writer.finish().map_err(|e| FilingError::Zip(e.to_string()))

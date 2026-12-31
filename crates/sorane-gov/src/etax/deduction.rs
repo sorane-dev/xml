@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use crate::error::FilingError;
-use roxmltree::Document;
+use crate::xml_util::parse_xml_bounded;
 use serde::{Deserialize, Serialize};
 
 /// Category of an NTA e-Tax deduction or income certificate XML.
@@ -54,8 +54,7 @@ pub struct MedicalExpenseSummary {
 pub fn parse_deduction_certificate(xml: &[u8]) -> Result<DeductionSummary, FilingError> {
     let xml_str = std::str::from_utf8(xml.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml))
         .map_err(|e| FilingError::Xml(format!("deduction XML is not valid UTF-8: {e}")))?;
-    let doc = Document::parse(xml_str)
-        .map_err(|e| FilingError::Xml(format!("failed to parse deduction XML: {e}")))?;
+    let doc = parse_xml_bounded(xml_str, "deduction XML")?;
     let root = doc.root_element();
     let root_tag = root.tag_name().name().to_string();
 
@@ -116,8 +115,7 @@ pub fn parse_deduction_certificate(xml: &[u8]) -> Result<DeductionSummary, Filin
 pub fn parse_withholding_slip(xml: &[u8]) -> Result<WithholdingSummary, FilingError> {
     let xml_str = std::str::from_utf8(xml.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml))
         .map_err(|e| FilingError::Xml(format!("withholding XML is not valid UTF-8: {e}")))?;
-    let doc = Document::parse(xml_str)
-        .map_err(|e| FilingError::Xml(format!("failed to parse withholding XML: {e}")))?;
+    let doc = parse_xml_bounded(xml_str, "withholding XML")?;
     let root = doc.root_element();
 
     let mut summary = WithholdingSummary::default();
@@ -152,8 +150,7 @@ pub fn parse_withholding_slip(xml: &[u8]) -> Result<WithholdingSummary, FilingEr
 pub fn parse_medical_notice(xml: &[u8]) -> Result<MedicalExpenseSummary, FilingError> {
     let xml_str = std::str::from_utf8(xml.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml))
         .map_err(|e| FilingError::Xml(format!("medical XML is not valid UTF-8: {e}")))?;
-    let doc = Document::parse(xml_str)
-        .map_err(|e| FilingError::Xml(format!("failed to parse medical XML: {e}")))?;
+    let doc = parse_xml_bounded(xml_str, "medical XML")?;
     let root = doc.root_element();
 
     let mut summary = MedicalExpenseSummary::default();

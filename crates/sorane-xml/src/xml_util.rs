@@ -863,7 +863,18 @@ pub fn extract_stylesheet_href(xml: &str) -> Option<String> {
 
 fn is_safe_relative_stylesheet_href(href: &str) -> bool {
     let trimmed = href.trim();
-    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
+    if trimmed.is_empty()
+        || href.chars().any(|c| c.is_control())
+        || trimmed.starts_with('#')
+        || trimmed.starts_with("//")
+        || trimmed.starts_with('/')
+        || trimmed.contains('\\')
+        || trimmed.split('/').any(|seg| seg == "..")
+    {
+        return false;
+    }
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         return false;
     }
     if let Some((scheme, _)) = trimmed.split_once(':')

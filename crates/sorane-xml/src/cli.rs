@@ -769,10 +769,19 @@ fn collect_verifiable_files(dir: &Path, depth: usize, out: &mut Vec<String>) -> 
         if name.to_string_lossy().starts_with('.') {
             continue;
         }
+        let file_type = entry.file_type().map_err(|err| {
+            format!(
+                "failed to inspect entry '{}': {err}",
+                entry.path().display()
+            )
+        })?;
+        if file_type.is_symlink() {
+            continue;
+        }
         let path = entry.path();
-        if path.is_dir() {
+        if file_type.is_dir() {
             collect_verifiable_files(&path, depth + 1, out)?;
-        } else if path.is_file() && has_verifiable_extension(&path) {
+        } else if file_type.is_file() && has_verifiable_extension(&path) {
             if out.len() >= MAX_BATCH_FILES {
                 return Err(format!("batch limit exceeded ({MAX_BATCH_FILES} files)"));
             }
@@ -1750,6 +1759,11 @@ fn read_trust_input(path: &str, label: &str, limit: usize) -> Result<Vec<u8>, St
     Ok(der)
 }
 
+fn read_limited_utf8(path: &str, limit: usize) -> Result<String, String> {
+    let bytes = read_limited(open_input(path)?, path, limit)?;
+    String::from_utf8(bytes).map_err(|e| format!("'{path}' is not valid UTF-8: {e}"))
+}
+
 fn build_registry(view_files: &[&str], views_dirs: &[&str]) -> Result<FormatRegistry, String> {
     let mut reg = FormatRegistry::builtin();
     for dir in views_dirs {
@@ -1757,8 +1771,7 @@ fn build_registry(view_files: &[&str], views_dirs: &[&str]) -> Result<FormatRegi
             .map_err(|e| e.to_string())?;
     }
     for vf in view_files {
-        let text =
-            fs::read_to_string(vf).map_err(|e| format!("failed to read view '{vf}': {e}"))?;
+        let text = read_limited_utf8(vf, DEFAULT_MAX_XML_BYTES)?;
         reg.register_views_json_str(&text)
             .map_err(|e| format!("invalid view '{vf}': {e}"))?;
     }
@@ -1779,8 +1792,7 @@ fn run_validate_view(args: &[String]) -> Result<(), String> {
         if path.is_dir() {
             count += reg.register_views_dir(path).map_err(|e| e.to_string())?;
         } else {
-            let text =
-                fs::read_to_string(path).map_err(|e| format!("failed to read '{arg}': {e}"))?;
+            let text = read_limited_utf8(arg, DEFAULT_MAX_XML_BYTES)?;
             count += reg
                 .register_views_json_str(&text)
                 .map_err(|e| format!("invalid view '{arg}': {e}"))?;
@@ -2127,4 +2139,50 @@ fn run_ltv_request(args: &[String]) -> Result<(), String> {
         serde_json::to_string_pretty(&req).map_err(|e| e.to_string())?
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_limited_utf8_rejects_oversized_file() {
+        let dir =
+            std::env::temp_dir().join(format!("sorane_cli_limit_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let file_path = dir.join("big.json");
+        fs::write(&file_path, "x".repeat(128)).expect("write temp file");
+
+        let path_str = file_path.to_string_lossy().into_owned();
+        assert!(read_limited_utf8(&path_str, 64).is_err());
+        assert_eq!(
+            read_limited_utf8(&path_str, 128)
+                .expect("within limit")
+                .len(),
+            128
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn collect_verifiable_files_skips_file_and_directory_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let dir =
+            std::env::temp_dir().join(format!("sorane_cli_symlink_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let real_xml = dir.join("real.xml");
+        fs::write(&real_xml, b"<ok/>").expect("write real.xml");
+        symlink(&real_xml, dir.join("link.xml")).expect("symlink file");
+        symlink(&dir, dir.join("loop_dir")).expect("symlink dir loop");
+
+        let mut out = Vec::new();
+        collect_verifiable_files(&dir, 0, &mut out).expect("collect files");
+        assert_eq!(out.len(), 1, "symlinks must be skipped: {out:?}");
+        assert!(out[0].ends_with("real.xml"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

@@ -10,13 +10,15 @@ use bergshamra_xml::{NodeKind, NodeSet, XmlDocument};
 use sha2::{Digest, Sha256};
 
 use crate::error::FilingError;
-use crate::xml_util::escape_xml;
+use crate::xml_util::{escape_xml, parse_xml_bounded};
 
 const DS_NS: &str = "http://www.w3.org/2000/09/xmldsig#";
+const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 const C14N_ALG: &str = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
 const ENVELOPED_TRANSFORM: &str = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
 const RSA_SHA256_ALG: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
 const SHA256_ALG: &str = "http://www.w3.org/2001/04/xmlenc#sha256";
+const MAX_C14N_BYTES: usize = 32 * 1024 * 1024;
 
 /// Abstract XML-DSig signer (implemented by JPKI card, PKCS#11, or software keys).
 pub trait XmlSigner {
@@ -27,15 +29,60 @@ pub trait XmlSigner {
     fn certificate_der(&self) -> &[u8];
 }
 
-struct VecSink(Vec<u8>);
+struct VecSink {
+    buf: Vec<u8>,
+    limit: usize,
+    overflowed: bool,
+}
 
-impl C14nSink for VecSink {
-    fn write(&mut self, bytes: &[u8]) {
-        self.0.extend_from_slice(bytes);
+impl VecSink {
+    fn with_limit(limit: usize) -> Self {
+        Self {
+            buf: Vec::new(),
+            limit,
+            overflowed: false,
+        }
     }
 }
 
+impl C14nSink for VecSink {
+    fn write(&mut self, bytes: &[u8]) {
+        if self.overflowed {
+            return;
+        }
+        if self.buf.len().saturating_add(bytes.len()) > self.limit {
+            self.overflowed = true;
+            self.buf.clear();
+            return;
+        }
+        self.buf.extend_from_slice(bytes);
+    }
+}
+
+fn element_matches_target_id(
+    doc: &bergshamra_xml::Document<'_>,
+    node: bergshamra_xml::NodeId,
+    id: &str,
+) -> bool {
+    if !matches!(doc.node_kind(node), Some(NodeKind::Element(_))) {
+        return false;
+    }
+    doc.get_attribute_exact(node, None, "Id") == Some(id)
+        || doc.get_attribute_exact(node, None, "id") == Some(id)
+        || doc.get_attribute_exact(node, None, "ID") == Some(id)
+        || doc.get_attribute_exact(node, Some(XML_NS), "id") == Some(id)
+}
+
 fn canonicalize_inclusive(xml: &str, target_id: Option<&str>) -> Result<Vec<u8>, FilingError> {
+    canonicalize_inclusive_with_limit(xml, target_id, MAX_C14N_BYTES)
+}
+
+fn canonicalize_inclusive_with_limit(
+    xml: &str,
+    target_id: Option<&str>,
+    max_c14n_bytes: usize,
+) -> Result<Vec<u8>, FilingError> {
+    parse_xml_bounded(xml, "XML for canonicalization")?;
     let parsed = XmlDocument::parse(xml.to_owned())
         .map_err(|e| FilingError::Xml(format!("failed to parse XML for canonicalization: {e}")))?;
     let doc = parsed
@@ -44,15 +91,26 @@ fn canonicalize_inclusive(xml: &str, target_id: Option<&str>) -> Result<Vec<u8>,
 
     let root = doc.root();
     let target_node = match target_id {
-        Some(id) => doc
-            .descendants(root)
-            .into_iter()
-            .find(|&n| {
-                matches!(doc.node_kind(n), Some(NodeKind::Element(_)))
-                    && (doc.get_attribute(n, "Id") == Some(id)
-                        || doc.get_attribute(n, "id") == Some(id))
-            })
-            .ok_or_else(|| FilingError::Xml(format!("target element Id=\"{id}\" not found")))?,
+        Some(id) => {
+            let matches: Vec<_> = doc
+                .descendants(root)
+                .into_iter()
+                .filter(|&n| element_matches_target_id(&doc, n, id))
+                .collect();
+            match matches.as_slice() {
+                [] => {
+                    return Err(FilingError::Xml(format!(
+                        "target element Id=\"{id}\" not found"
+                    )));
+                }
+                [single] => *single,
+                _ => {
+                    return Err(FilingError::Xml(format!(
+                        "duplicate target element Id=\"{id}\" rejected"
+                    )));
+                }
+            }
+        }
         None => doc
             .children(root)
             .iter()
@@ -62,11 +120,16 @@ fn canonicalize_inclusive(xml: &str, target_id: Option<&str>) -> Result<Vec<u8>,
     };
 
     let nodes = NodeSet::tree_with_comments(target_node, &doc);
-    let mut sink = VecSink(Vec::new());
+    let mut sink = VecSink::with_limit(max_c14n_bytes);
     let prefixes: &[&str] = &[];
     canonicalize_doc_to(&doc, C14nMode::Inclusive, Some(&nodes), prefixes, &mut sink)
         .map_err(|e| FilingError::Xml(format!("canonicalization failed: {e}")))?;
-    Ok(sink.0)
+    if sink.overflowed {
+        return Err(FilingError::LimitExceeded(format!(
+            "canonicalized XML exceeds {max_c14n_bytes} bytes"
+        )));
+    }
+    Ok(sink.buf)
 }
 
 /// Sign an XML document by inserting `<Signature xmlns="http://www.w3.org/2000/09/xmldsig#">`
@@ -92,6 +155,11 @@ pub fn sign_xml_sha256_with_target(
 ) -> Result<Vec<u8>, FilingError> {
     let xml_str = std::str::from_utf8(xml.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml))
         .map_err(|e| FilingError::Xml(format!("XML is not valid UTF-8: {e}")))?;
+
+    // Pre-validate XML with DTDs disabled and bounded size, node count, and depth before
+    // invoking bergshamra_xml, and locate the exact root element byte range.
+    let prevalidated = parse_xml_bounded(xml_str, "XML to sign")?;
+    let root_range = prevalidated.root_element().range();
 
     let (ref_uri, transforms_xml) = match target_id {
         Some(id) => (
@@ -170,9 +238,30 @@ pub fn sign_xml_sha256_with_target(
         cert = cert_b64,
     );
 
-    let close_pos = xml_str
+    let root_slice = &xml_str[root_range.clone()];
+    if let Some(before_self_close) = root_slice.strip_suffix("/>") {
+        let qname = before_self_close
+            .get(1..)
+            .and_then(|s| s.split(|c: char| c.is_ascii_whitespace()).next())
+            .filter(|q| !q.is_empty())
+            .ok_or_else(|| FilingError::Xml("malformed self-closing root element".to_string()))?;
+        let mut out =
+            String::with_capacity(xml_str.len() + signature_block.len() + qname.len() + 4);
+        out.push_str(&xml_str[..root_range.start]);
+        out.push_str(before_self_close);
+        out.push('>');
+        out.push_str(&signature_block);
+        out.push_str("</");
+        out.push_str(qname);
+        out.push('>');
+        out.push_str(&xml_str[root_range.end..]);
+        return Ok(out.into_bytes());
+    }
+
+    let rel_close = root_slice
         .rfind("</")
         .ok_or_else(|| FilingError::Xml("XML root element has no closing tag".to_string()))?;
+    let close_pos = root_range.start + rel_close;
 
     let mut out = String::with_capacity(xml_str.len() + signature_block.len());
     out.push_str(&xml_str[..close_pos]);
@@ -247,5 +336,56 @@ mod tests {
             .replace("1000", "9999");
         let bad = verify_xml_signatures(tampered.as_bytes()).expect("verify tampered");
         assert!(!bad[0].integrity_matches());
+    }
+
+    #[test]
+    fn rejects_dtd_duplicate_ids_and_c14n_overflow() {
+        let signer = TestSigner::new();
+
+        // DTD rejected before bergshamra_xml.
+        let dtd_xml = br#"<?xml version="1.0"?><!DOCTYPE Root [<!ENTITY x "y">]><Root/>"#;
+        assert!(sign_enveloped_xml_sha256(dtd_xml, &signer, None).is_err());
+
+        // Duplicate Id / ID / xml:id targets rejected.
+        let dup_id_xml = br#"<Root><Body Id="Dup">1</Body><Body ID="Dup">2</Body></Root>"#;
+        assert!(sign_xml_sha256_with_target(dup_id_xml, Some("Dup"), &signer, None).is_err());
+
+        let dup_xml_id = br#"<Root><Body Id="Dup">1</Body><Body xml:id="Dup">2</Body></Root>"#;
+        assert!(sign_xml_sha256_with_target(dup_xml_id, Some("Dup"), &signer, None).is_err());
+
+        // Bounded C14N sink rejects output exceeding limit.
+        let big = format!("<Root>{}</Root>", "A".repeat(256));
+        assert!(matches!(
+            canonicalize_inclusive_with_limit(&big, None, 64),
+            Err(FilingError::LimitExceeded(_))
+        ));
+    }
+
+    #[test]
+    fn signs_root_with_trailing_comment_containing_close_tag_and_self_closing_root() {
+        let signer = TestSigner::new();
+
+        // Trailing comment containing `</Fake>` must not confuse closing-tag insertion.
+        let with_comment =
+            b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><Application><Name>Sorane</Name></Application><!-- </Fake> -->";
+        let signed = sign_enveloped_xml_sha256(with_comment, &signer, Some("SigC"))
+            .expect("sign with trailing comment");
+        let signed_str = String::from_utf8(signed.clone()).expect("utf8");
+        assert!(
+            signed_str.ends_with("</Application><!-- </Fake> -->"),
+            "signature must be inserted before </Application>, got: {signed_str}"
+        );
+        let reports = verify_xml_signatures(&signed).expect("verify");
+        assert_eq!(reports.len(), 1);
+        assert!(reports[0].integrity_matches(), "{reports:?}");
+
+        // Self-closing root element with trailing comment expands and verifies cleanly.
+        let self_closing =
+            b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><Application a=\"1\"/><!-- </Fake> -->";
+        let signed_sc = sign_enveloped_xml_sha256(self_closing, &signer, Some("SigSC"))
+            .expect("sign self-closing root");
+        let reports_sc = verify_xml_signatures(&signed_sc).expect("verify self-closing");
+        assert_eq!(reports_sc.len(), 1);
+        assert!(reports_sc[0].integrity_matches(), "{reports_sc:?}");
     }
 }

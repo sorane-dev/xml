@@ -4,9 +4,8 @@ use std::fmt::Write as _;
 
 use crate::error::FilingError;
 use crate::mapping::iso_to_wareki;
-use crate::xml_util::escape_xml;
+use crate::xml_util::{escape_xml, parse_xml_bounded};
 use crate::xmldsig_sign::{XmlSigner, sign_xml_sha256_with_target};
-use roxmltree::Document;
 use serde::{Deserialize, Serialize};
 
 use crate::etax::deduction::WithholdingSummary;
@@ -243,8 +242,7 @@ impl EltaxPackage {
 pub fn validate_eltax_xml(xml: &[u8]) -> Result<XtxValidationReport, FilingError> {
     let xml_str = std::str::from_utf8(xml.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml))
         .map_err(|e| FilingError::Xml(format!("eLTAX XML is not valid UTF-8: {e}")))?;
-    let doc = Document::parse(xml_str)
-        .map_err(|e| FilingError::Xml(format!("failed to parse eLTAX XML: {e}")))?;
+    let doc = parse_xml_bounded(xml_str, "eLTAX XML")?;
     let root = doc.root_element();
 
     let mut issues = Vec::new();

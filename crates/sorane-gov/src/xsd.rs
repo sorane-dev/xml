@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use roxmltree::{Document, Node};
+use roxmltree::Node;
 use serde::{Deserialize, Serialize};
 
 use crate::error::FilingError;
 use crate::skeleton_form::{
     DynamicFormSchema, FieldConstraints, FieldMetadataOverride, FieldOption, FieldType,
 };
+use crate::xml_util::parse_xml_bounded;
 
 const XS_NS: &str = "http://www.w3.org/2001/XMLSchema";
+const MAX_XSD_DEPTH: usize = 64;
+const MAX_XSD_VISITS: usize = 65_536;
 
 /// A single field-level validation issue against [`DynamicFormSchema`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,12 +43,11 @@ pub fn extract_xsd_overrides(
 ) -> Result<BTreeMap<String, FieldMetadataOverride>, FilingError> {
     let xsd_str = std::str::from_utf8(xsd_bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xsd_bytes))
         .map_err(|e| FilingError::Xml(format!("XSD is not valid UTF-8: {e}")))?;
-    let doc = Document::parse(xsd_str)
-        .map_err(|e| FilingError::Xml(format!("failed to parse XSD: {e}")))?;
+    let doc = parse_xml_bounded(xsd_str, "XSD")?;
     let root = doc.root_element();
 
     let mut named_simple_types: HashMap<String, SimpleTypeSpec> = HashMap::new();
-    let mut named_complex_types: HashMap<String, Node<'_, '_>> = HashMap::new();
+    let mut named_complex_types: HashMap<&str, Node<'_, '_>> = HashMap::new();
 
     for child in root.children().filter(|c| c.is_element()) {
         if is_xs(child, "simpleType")
@@ -55,11 +57,13 @@ pub fn extract_xsd_overrides(
         } else if is_xs(child, "complexType")
             && let Some(name) = child.attribute("name")
         {
-            named_complex_types.insert(name.to_string(), child);
+            named_complex_types.insert(name, child);
         }
     }
 
     let mut overrides = BTreeMap::new();
+    let mut active_types: HashSet<&str> = HashSet::new();
+    let mut remaining_visits = MAX_XSD_VISITS;
     for child in root.children().filter(|c| c.is_element()) {
         if is_xs(child, "element")
             && let Some(name) = child.attribute("name")
@@ -70,6 +74,9 @@ pub fn extract_xsd_overrides(
                 &xpath,
                 &named_simple_types,
                 &named_complex_types,
+                &mut active_types,
+                0,
+                &mut remaining_visits,
                 &mut overrides,
             );
         }
@@ -77,20 +84,42 @@ pub fn extract_xsd_overrides(
     Ok(overrides)
 }
 
-fn collect_element_overrides(
-    elem: Node<'_, '_>,
+#[allow(clippy::too_many_arguments)]
+fn collect_element_overrides<'a>(
+    elem: Node<'a, 'a>,
     xpath: &str,
     simple_types: &HashMap<String, SimpleTypeSpec>,
-    complex_types: &HashMap<String, Node<'_, '_>>,
+    complex_types: &HashMap<&'a str, Node<'a, 'a>>,
+    active_types: &mut HashSet<&'a str>,
+    depth: usize,
+    remaining_visits: &mut usize,
     out: &mut BTreeMap<String, FieldMetadataOverride>,
 ) {
+    if depth >= MAX_XSD_DEPTH || *remaining_visits == 0 {
+        return;
+    }
+    *remaining_visits -= 1;
+
     let required = elem.attribute("minOccurs").is_some_and(|v| v == "1");
 
     let mut spec = SimpleTypeSpec::default();
     if let Some(type_attr) = elem.attribute("type") {
         let local_type = type_attr.split(':').next_back().unwrap_or(type_attr);
-        if let Some(ct) = complex_types.get(local_type) {
-            walk_complex_type(*ct, xpath, simple_types, complex_types, out);
+        if let Some((&canonical_name, &ct)) = complex_types.get_key_value(local_type) {
+            if !active_types.insert(canonical_name) {
+                return;
+            }
+            walk_complex_type(
+                ct,
+                xpath,
+                simple_types,
+                complex_types,
+                active_types,
+                depth + 1,
+                remaining_visits,
+                out,
+            );
+            active_types.remove(canonical_name);
             return;
         }
         if let Some(st) = simple_types.get(local_type) {
@@ -101,7 +130,16 @@ fn collect_element_overrides(
     }
 
     if let Some(inline_ct) = elem.children().find(|c| is_xs(*c, "complexType")) {
-        walk_complex_type(inline_ct, xpath, simple_types, complex_types, out);
+        walk_complex_type(
+            inline_ct,
+            xpath,
+            simple_types,
+            complex_types,
+            active_types,
+            depth + 1,
+            remaining_visits,
+            out,
+        );
         return;
     }
 
@@ -133,14 +171,24 @@ fn collect_element_overrides(
     }
 }
 
-fn walk_complex_type(
-    ct: Node<'_, '_>,
+#[allow(clippy::too_many_arguments)]
+fn walk_complex_type<'a>(
+    ct: Node<'a, 'a>,
     parent_xpath: &str,
     simple_types: &HashMap<String, SimpleTypeSpec>,
-    complex_types: &HashMap<String, Node<'_, '_>>,
+    complex_types: &HashMap<&'a str, Node<'a, 'a>>,
+    active_types: &mut HashSet<&'a str>,
+    depth: usize,
+    remaining_visits: &mut usize,
     out: &mut BTreeMap<String, FieldMetadataOverride>,
 ) {
+    if depth >= MAX_XSD_DEPTH || *remaining_visits == 0 {
+        return;
+    }
     for child in ct.descendants().filter(|n| is_xs(*n, "element")) {
+        if *remaining_visits == 0 {
+            return;
+        }
         // Only process direct element children under sequence/all/choice inside this complexType
         let is_nested_in_inner_ct = child
             .ancestors()
@@ -152,7 +200,16 @@ fn walk_complex_type(
         }
         if let Some(name) = child.attribute("name") {
             let child_xpath = format!("{parent_xpath}/{name}");
-            collect_element_overrides(child, &child_xpath, simple_types, complex_types, out);
+            collect_element_overrides(
+                child,
+                &child_xpath,
+                simple_types,
+                complex_types,
+                active_types,
+                depth + 1,
+                remaining_visits,
+                out,
+            );
         }
     }
 }
@@ -367,5 +424,30 @@ mod tests {
         good.insert("/雇用保険資格取得届/個人番号".into(), "123456789012".into());
         good.insert("/雇用保険資格取得届/取得区分".into(), "1".into());
         assert!(schema.validate_values(&good).is_empty());
+    }
+
+    #[test]
+    fn guards_against_recursive_complex_type_cycles_and_dtds() {
+        let cyclic_xsd = br#"<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <xs:complexType name="NodeA">
+    <xs:sequence>
+      <xs:element name="Leaf" type="xs:integer" minOccurs="1"/>
+      <xs:element name="Next" type="NodeB"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:complexType name="NodeB">
+    <xs:sequence>
+      <xs:element name="Back" type="NodeA"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="Root" type="NodeA"/>
+</xs:schema>"#;
+        let overrides =
+            extract_xsd_overrides(cyclic_xsd).expect("cyclic XSD must not overflow stack");
+        assert!(overrides.contains_key("/Root/Leaf"));
+
+        let dtd_xsd = br#"<?xml version="1.0"?><!DOCTYPE xs:schema [<!ENTITY x "y">]><xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"/>"#;
+        assert!(extract_xsd_overrides(dtd_xsd).is_err());
     }
 }

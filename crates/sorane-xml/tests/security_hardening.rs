@@ -836,3 +836,469 @@ fn egov_issued_doc_prefers_signed_body_metadata_over_unsigned_front() {
         .map(|kv| kv.value.as_str());
     assert_eq!(subject, Some("正規署名済み件名"));
 }
+
+#[test]
+fn stylesheet_href_rejects_traversal_absolute_backslash_drive_and_control_chars() {
+    use sorane_xml::xml_util::extract_stylesheet_href;
+
+    for bad in [
+        r#"<?xml-stylesheet type="text/xsl" href="/etc/passwd"?><Root/>"#,
+        r#"<?xml-stylesheet type="text/xsl" href="../evil.xsl"?><Root/>"#,
+        r#"<?xml-stylesheet type="text/xsl" href=".."?><Root/>"#,
+        r#"<?xml-stylesheet type="text/xsl" href="a/../b.xsl"?><Root/>"#,
+        r#"<?xml-stylesheet type="text/xsl" href="a/.."?><Root/>"#,
+        r#"<?xml-stylesheet type="text/xsl" href="\windows\win.ini"?><Root/>"#,
+        r#"<?xml-stylesheet type="text/xsl" href="sub\style.xsl"?><Root/>"#,
+        r#"<?xml-stylesheet type="text/xsl" href="C:\evil.xsl"?><Root/>"#,
+        r#"<?xml-stylesheet type="text/xsl" href="C:evil.xsl"?><Root/>"#,
+        "<?xml-stylesheet type=\"text/xsl\" href=\"evil.xsl\0\"?><Root/>",
+        "<?xml-stylesheet type=\"text/xsl\" href=\"a\nb.xsl\"?><Root/>",
+    ] {
+        assert_eq!(
+            extract_stylesheet_href(bad),
+            None,
+            "must reject unsafe stylesheet href: {bad:?}"
+        );
+    }
+    assert_eq!(
+        extract_stylesheet_href(
+            r#"<?xml-stylesheet type="text/xsl" href="styles/main.xsl"?><Root/>"#
+        )
+        .as_deref(),
+        Some("styles/main.xsl")
+    );
+
+    // GovDocument CDR must strip traversal xml-stylesheet PIs rather than preserving them.
+    let disarmed = disarm_xml(
+        br#"<?xml version="1.0"?><?xml-stylesheet type="text/xsl" href="../evil.xsl"?><Root/>"#,
+        &DisarmOptions::gov_document(),
+    )
+    .expect("disarm xml");
+    assert!(!disarmed.xml.contains("xml-stylesheet"));
+}
+
+#[cfg(feature = "zip")]
+#[test]
+fn zip_audit_detects_duplicate_entry_shadowing_and_symlinks() {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320u32 & mask);
+            }
+        }
+        !crc
+    }
+    fn build_raw_zip(entries: &[(&str, &[u8], u16, u32)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut cd = Vec::new();
+        for &(name, body, version_made_by, external_attrs) in entries {
+            let off = out.len() as u32;
+            let c = crc32(body);
+            let n = name.as_bytes();
+            let sz = body.len() as u32;
+            out.extend_from_slice(&[0x50, 0x4B, 0x03, 0x04]);
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0x0800u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&c.to_le_bytes());
+            out.extend_from_slice(&sz.to_le_bytes());
+            out.extend_from_slice(&sz.to_le_bytes());
+            out.extend_from_slice(&(n.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(n);
+            out.extend_from_slice(body);
+
+            cd.extend_from_slice(&[0x50, 0x4B, 0x01, 0x02]);
+            cd.extend_from_slice(&version_made_by.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&0x0800u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&c.to_le_bytes());
+            cd.extend_from_slice(&sz.to_le_bytes());
+            cd.extend_from_slice(&sz.to_le_bytes());
+            cd.extend_from_slice(&(n.len() as u16).to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&external_attrs.to_le_bytes());
+            cd.extend_from_slice(&off.to_le_bytes());
+            cd.extend_from_slice(n);
+        }
+        let cd_off = out.len() as u32;
+        let cd_sz = cd.len() as u32;
+        let cnt = entries.len() as u16;
+        out.extend_from_slice(&cd);
+        out.extend_from_slice(&[0x50, 0x4B, 0x05, 0x06]);
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&cnt.to_le_bytes());
+        out.extend_from_slice(&cnt.to_le_bytes());
+        out.extend_from_slice(&cd_sz.to_le_bytes());
+        out.extend_from_slice(&cd_off.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    // 1. Duplicate entry shadowing: benign first entry, XXE second entry.
+    let xxe = br#"<?xml version="1.0"?><!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]><a/>"#;
+    let dup_zip = build_raw_zip(&[("notice.xml", b"<ok/>", 20, 0), ("notice.xml", xxe, 20, 0)]);
+    let report = audit_zip_security(&dup_zip);
+    assert!(!report.safe, "duplicate ZIP entry must fail audit");
+    let codes: Vec<SecurityFindingCode> = report.findings.iter().map(|f| f.code).collect();
+    assert!(
+        codes.contains(&SecurityFindingCode::ZipEntryUnsafePath),
+        "expected ZipEntryUnsafePath for duplicate entry: {codes:?}"
+    );
+    assert!(
+        codes.contains(&SecurityFindingCode::ExternalEntityDeclaration),
+        "expected shadowed XXE entry to also be audited: {codes:?}"
+    );
+
+    // CDR drops the duplicate entry and repacks cleanly.
+    let disarmed = disarm_zip(&dup_zip, &DisarmOptions::strict()).expect("disarm dup zip");
+    assert!(disarmed.report.output_safe);
+    assert!(
+        disarmed
+            .report
+            .actions
+            .iter()
+            .any(|a| a.rule_id == "CDR-ZIP-DUPLICATE")
+    );
+
+    // 2. Unix symlink entry in ZIP is flagged as ZipEntryUnsafePath.
+    let symlink_zip = build_raw_zip(&[(
+        "sym.xml",
+        b"/etc/passwd",
+        (3u16 << 8) | 20,
+        0o120777u32 << 16,
+    )]);
+    let sym_report = audit_zip_security(&symlink_zip);
+    assert!(!sym_report.safe);
+    assert!(
+        sym_report
+            .findings
+            .iter()
+            .any(|f| f.code == SecurityFindingCode::ZipEntryUnsafePath),
+        "expected ZipEntryUnsafePath for symlink entry: {:?}",
+        sym_report.findings
+    );
+}
+
+#[cfg(all(feature = "zip", feature = "pdf"))]
+#[test]
+fn zip_audits_and_disarms_embedded_pdfs() {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320u32 & mask);
+            }
+        }
+        !crc
+    }
+    fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut cd = Vec::new();
+        for &(name, body) in entries {
+            let off = out.len() as u32;
+            let c = crc32(body);
+            let n = name.as_bytes();
+            let sz = body.len() as u32;
+            out.extend_from_slice(&[0x50, 0x4B, 0x03, 0x04]);
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0x0800u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&c.to_le_bytes());
+            out.extend_from_slice(&sz.to_le_bytes());
+            out.extend_from_slice(&sz.to_le_bytes());
+            out.extend_from_slice(&(n.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(n);
+            out.extend_from_slice(body);
+
+            cd.extend_from_slice(&[0x50, 0x4B, 0x01, 0x02]);
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&0x0800u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&c.to_le_bytes());
+            cd.extend_from_slice(&sz.to_le_bytes());
+            cd.extend_from_slice(&sz.to_le_bytes());
+            cd.extend_from_slice(&(n.len() as u16).to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&off.to_le_bytes());
+            cd.extend_from_slice(n);
+        }
+        let cd_off = out.len() as u32;
+        let cd_sz = cd.len() as u32;
+        let cnt = entries.len() as u16;
+        out.extend_from_slice(&cd);
+        out.extend_from_slice(&[0x50, 0x4B, 0x05, 0x06]);
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&cnt.to_le_bytes());
+        out.extend_from_slice(&cnt.to_le_bytes());
+        out.extend_from_slice(&cd_sz.to_le_bytes());
+        out.extend_from_slice(&cd_off.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    // Minimal valid PDF with a /JavaScript /OpenAction payload.
+    let objs: Vec<&[u8]> = vec![
+        b"<< /Type /Catalog /Pages 2 0 R /OpenAction 5 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>",
+        b"<< /Length 14 >>\nstream\nBT (Hi) Tj ET\nendstream",
+        b"<< /Type /Action /S /JavaScript /JS (app.alert(1);) >>",
+    ];
+    let mut hostile_pdf = Vec::new();
+    hostile_pdf.extend_from_slice(b"%PDF-1.7\n");
+    let mut offsets = vec![0usize];
+    for (i, obj) in objs.iter().enumerate() {
+        offsets.push(hostile_pdf.len());
+        hostile_pdf.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+        hostile_pdf.extend_from_slice(obj);
+        hostile_pdf.extend_from_slice(b"\nendobj\n");
+    }
+    let xref_off = hostile_pdf.len();
+    hostile_pdf.extend_from_slice(format!("xref\n0 {}\n", objs.len() + 1).as_bytes());
+    hostile_pdf.extend_from_slice(b"0000000000 65535 f \n");
+    for off in &offsets[1..] {
+        hostile_pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    hostile_pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_off}\n%%EOF\n",
+            objs.len() + 1
+        )
+        .as_bytes(),
+    );
+
+    let zip = build_zip(&[
+        ("attachment.pdf", &hostile_pdf),
+        ("broken.pdf", b"%PDF-1.7\ngarbage"),
+    ]);
+
+    // 1. audit_zip_security detects PdfJavaScript inside attachment.pdf.
+    let audit = audit_zip_security(&zip);
+    assert!(!audit.safe);
+    assert!(
+        audit
+            .findings
+            .iter()
+            .any(|f| f.code == SecurityFindingCode::PdfJavaScript),
+        "expected PdfJavaScript finding in ZIP audit: {:?}",
+        audit.findings
+    );
+
+    // 2. GovDocument profile disarms valid PDF (stripping JS) and blocks unparseable PDF.
+    let gov = disarm_zip(&zip, &DisarmOptions::gov_document()).expect("gov disarm zip");
+    assert!(gov.report.output_safe, "gov output must be safe");
+    assert!(gov.retained_entries.contains(&"attachment.pdf".to_owned()));
+    assert!(!gov.retained_entries.contains(&"broken.pdf".to_owned()));
+    assert!(
+        gov.report
+            .actions
+            .iter()
+            .any(|a| a.rule_id == "CDR-ZIP-UNSAFE-PDF")
+    );
+    let reaudit = audit_zip_security(&gov.bytes);
+    assert!(reaudit.safe, "re-audit findings: {:?}", reaudit.findings);
+
+    // 3. Strict profile blocks PDF entries outright.
+    let strict = disarm_zip(&zip, &DisarmOptions::strict()).expect("strict disarm zip");
+    assert!(strict.retained_entries.is_empty());
+}
+
+#[cfg(feature = "jp-gov")]
+#[test]
+fn plateau_streaming_handles_multibyte_utf8_at_header_slice_boundary_and_deep_header() {
+    use sorane_xml::formats::plateau::parse_plateau_citygml_streaming;
+
+    // Pad with multi-byte Japanese characters so root_open.1 + 131_072 lands mid-UTF-8 char.
+    let mut xml = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0" xmlns:gml="http://www.opengis.net/gml">
+<gml:description>"#,
+    );
+    while xml.len() < 140_000 {
+        xml.push('あ');
+    }
+    xml.push_str(
+        r#"</gml:description>
+<core:cityObjectMember><bldg:Building xmlns:bldg="http://www.opengis.net/citygml/building/2.0" gml:id="b1"/></core:cityObjectMember>
+</core:CityModel>"#,
+    );
+    let parsed =
+        parse_plateau_citygml_streaming(xml.as_bytes()).expect("must not panic on UTF-8 boundary");
+    assert_eq!(parsed.version, "2.0");
+
+    // Deeply nested header (>128) falls back cleanly to bounded stub parsing without stack/DOM DoS.
+    let mut deep = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8"?><core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0">"#,
+    );
+    for _ in 0..160 {
+        deep.push_str("<a>");
+    }
+    for _ in 0..160 {
+        deep.push_str("</a>");
+    }
+    deep.push_str("</core:CityModel>");
+    let parsed_deep =
+        parse_plateau_citygml_streaming(deep.as_bytes()).expect("bounded fallback on deep header");
+    assert_eq!(parsed_deep.version, "2.0");
+}
+
+#[cfg(feature = "xslt")]
+#[test]
+fn xpath_translate_is_linear_preserves_first_match_and_enforces_byte_limit() {
+    use sorane_xml::xslt::{PureRustXslt1Engine, XsltEngine, XsltOptions};
+
+    // First-occurrence rule: duplicate 'a' in from-string must use first replacement '1'.
+    let xsl_first = r#"<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+      <xsl:template match="/"><out><xsl:value-of select="translate('abca', 'aba', '123')"/></out></xsl:template>
+    </xsl:stylesheet>"#;
+    let res = PureRustXslt1Engine::new()
+        .transform("<r/>", xsl_first, None, &XsltOptions::default())
+        .expect("translate first-match");
+    assert!(
+        res.content.contains("<out>12c1</out>"),
+        "got: {:?}",
+        res.content
+    );
+
+    // 1-byte ASCII -> 4-byte emoji amplification must fail when exceeding max_output_bytes.
+    let xml = format!("<r>{}</r>", "a".repeat(2_000));
+    let xsl_amp = r#"<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+      <xsl:template match="/"><xsl:value-of select="translate(/r, 'a', '😀')"/></xsl:template>
+    </xsl:stylesheet>"#;
+    let opts = XsltOptions {
+        max_output_bytes: 4_096,
+        ..XsltOptions::default()
+    };
+    let err = PureRustXslt1Engine::new()
+        .transform(&xml, xsl_amp, None, &opts)
+        .expect_err("translate byte amplification must hit SizeLimit");
+    assert!(
+        err.to_string().contains("translate()"),
+        "unexpected error: {err}"
+    );
+}
+
+#[cfg(all(feature = "zip", not(feature = "pdf")))]
+#[test]
+fn zip_disarm_blocks_pdfs_when_pdf_feature_disabled() {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320u32 & mask);
+            }
+        }
+        !crc
+    }
+    let name = b"doc.pdf";
+    let body = b"%PDF-1.7\n1 0 obj<<>>endobj";
+    let c = crc32(body);
+    let sz = body.len() as u32;
+    let mut out = Vec::new();
+    out.extend_from_slice(&[0x50, 0x4B, 0x03, 0x04]);
+    out.extend_from_slice(&20u16.to_le_bytes());
+    out.extend_from_slice(&0x0800u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&c.to_le_bytes());
+    out.extend_from_slice(&sz.to_le_bytes());
+    out.extend_from_slice(&sz.to_le_bytes());
+    out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(name);
+    out.extend_from_slice(body);
+    let cd_off = out.len() as u32;
+    let mut cd = Vec::new();
+    cd.extend_from_slice(&[0x50, 0x4B, 0x01, 0x02]);
+    cd.extend_from_slice(&20u16.to_le_bytes());
+    cd.extend_from_slice(&20u16.to_le_bytes());
+    cd.extend_from_slice(&0x0800u16.to_le_bytes());
+    cd.extend_from_slice(&0u16.to_le_bytes());
+    cd.extend_from_slice(&0u16.to_le_bytes());
+    cd.extend_from_slice(&0u16.to_le_bytes());
+    cd.extend_from_slice(&c.to_le_bytes());
+    cd.extend_from_slice(&sz.to_le_bytes());
+    cd.extend_from_slice(&sz.to_le_bytes());
+    cd.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    cd.extend_from_slice(&0u16.to_le_bytes());
+    cd.extend_from_slice(&0u16.to_le_bytes());
+    cd.extend_from_slice(&0u16.to_le_bytes());
+    cd.extend_from_slice(&0u16.to_le_bytes());
+    cd.extend_from_slice(&0u32.to_le_bytes());
+    cd.extend_from_slice(&0u32.to_le_bytes());
+    cd.extend_from_slice(name);
+    let cd_sz = cd.len() as u32;
+    out.extend_from_slice(&cd);
+    out.extend_from_slice(&[0x50, 0x4B, 0x05, 0x06]);
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&cd_sz.to_le_bytes());
+    out.extend_from_slice(&cd_off.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+
+    let gov =
+        disarm_zip(&out, &DisarmOptions::gov_document()).expect("disarm zip without pdf feature");
+    assert!(gov.retained_entries.is_empty());
+    assert!(
+        gov.report
+            .actions
+            .iter()
+            .any(|a| a.rule_id == "CDR-ZIP-UNSANITIZED-PDF")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn register_views_dir_skips_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    let dir = std::env::temp_dir().join(format!(
+        "sorane_views_dir_symlink_test_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let target = dir.join("target_view");
+    std::fs::write(
+        &target,
+        r#"{"version":2,"id":"sym-view","title":"Sym","root":{"name":"Sym"},"entries":[]}"#,
+    )
+    .expect("write target");
+    symlink(&target, dir.join("linked.json")).expect("create symlink");
+
+    let mut reg = sorane_xml::FormatRegistry::empty();
+    let count = reg.register_views_dir(&dir).expect("register_views_dir");
+    assert_eq!(count, 0, "symlinked .json view file must be skipped");
+    let _ = std::fs::remove_dir_all(&dir);
+}

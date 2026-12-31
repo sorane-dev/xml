@@ -188,6 +188,8 @@ impl EctdSequencePackage {
             });
         }
         let mut seen_paths = BTreeSet::new();
+        seen_paths.insert(format!("{}/index.xml", self.sequence_number));
+        seen_paths.insert(format!("{}/m1/jp/jp-regional.xml", self.sequence_number));
         for leaf in &self.leaves {
             let rel = leaf.relative_path.trim_start_matches('/');
             match validate_relative_archive_path(rel) {
@@ -216,7 +218,7 @@ impl EctdSequencePackage {
                 "{}/{}/{}",
                 self.sequence_number,
                 leaf.module.dir_name(),
-                rel
+                rel.trim()
             );
             let res = inspect_submission_file(
                 &full_path,
@@ -247,7 +249,7 @@ impl EctdSequencePackage {
             let href = format!(
                 "{}/{}",
                 leaf.module.dir_name(),
-                leaf.relative_path.trim_start_matches('/')
+                leaf.relative_path.trim_start_matches('/').trim()
             );
             let _ = writeln!(
                 xml,
@@ -290,7 +292,7 @@ impl EctdSequencePackage {
             if leaf.module != EctdModule::M1 {
                 continue;
             }
-            let href = leaf.relative_path.trim_start_matches('/');
+            let href = leaf.relative_path.trim_start_matches('/').trim();
             let _ = writeln!(
                 xml,
                 "  <leaf ID=\"{}\" operation=\"{}\" checksum=\"{}\" checksum-type=\"sha-256\" xlink:href=\"{}\"><title>{}</title></leaf>",
@@ -334,11 +336,9 @@ impl EctdSequencePackage {
             )
             .map_err(|e| FilingError::Zip(e.to_string()))?;
         for leaf in &self.leaves {
-            let path = format!(
-                "{seq}/{}/{}",
-                leaf.module.dir_name(),
-                leaf.relative_path.trim_start_matches('/')
-            );
+            let clean = validate_relative_archive_path(leaf.relative_path.trim_start_matches('/'))
+                .map_err(FilingError::InvalidInput)?;
+            let path = format!("{seq}/{}/{clean}", leaf.module.dir_name());
             writer
                 .add(&path, meta, &leaf.pdf_bytes)
                 .map_err(|e| FilingError::Zip(e.to_string()))?;
@@ -411,8 +411,31 @@ mod tests {
         bad_seq.sequence_number = "12".into();
         assert!(bad_seq.build_sequence_zip().is_err());
 
-        let mut bad_path = pkg;
+        let mut bad_path = pkg.clone();
         bad_path.leaves[0].relative_path = "../../secret.pdf".into();
         assert!(bad_path.build_sequence_zip().is_err());
+
+        // Colliding with reserved m1/jp/jp-regional.xml must fail preflight and ZIP build.
+        let mut reserved = pkg.clone();
+        reserved.leaves[0].relative_path = "jp/jp-regional.xml".into();
+        assert!(!reserved.preflight().valid);
+        assert!(reserved.build_sequence_zip().is_err());
+
+        // Leading/trailing whitespace is trimmed consistently in ZIP entry path.
+        let mut padded = pkg.clone();
+        padded.leaves[0].relative_path = "  jp/12-application.pdf  ".into();
+        let padded_zip = padded.build_sequence_zip().expect("trimmed path builds");
+        let padded_arch = sorane_xml::zip::ZipArchive::open(&padded_zip).unwrap();
+        assert!(
+            padded_arch
+                .names()
+                .contains(&"0000/m1/jp/12-application.pdf".to_string())
+        );
+
+        // Control chars rejected.
+        let mut ctrl = pkg;
+        ctrl.leaves[0].relative_path = "jp/12\napp.pdf".into();
+        assert!(!ctrl.preflight().valid);
+        assert!(ctrl.build_sequence_zip().is_err());
     }
 }

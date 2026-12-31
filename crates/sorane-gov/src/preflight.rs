@@ -168,13 +168,19 @@ pub fn inspect_submission_file(
 }
 
 /// Validate that a ZIP entry relative path is non-empty, uses forward slashes,
-/// and contains no absolute prefixes, backslashes, NUL bytes, or `.`/`..` segments.
+/// and contains no absolute prefixes, Windows drive prefixes, backslashes, control characters,
+/// or `.`/`..` segments.
 pub fn validate_relative_archive_path(path: &str) -> Result<String, String> {
+    if path.chars().any(|c| c.is_control()) {
+        return Err(format!("制御文字を含む不正なアーカイブパスです: '{path}'"));
+    }
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return Err("アーカイブ内のファイルパスが空です".into());
     }
-    if trimmed.starts_with('/') || trimmed.contains('\\') || trimmed.contains('\0') {
+    let bytes = trimmed.as_bytes();
+    let has_drive_prefix = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if trimmed.starts_with('/') || trimmed.contains('\\') || has_drive_prefix {
         return Err(format!("不正なアーカイブパスです: '{path}'"));
     }
     let parts: Vec<&str> = trimmed.split('/').collect();

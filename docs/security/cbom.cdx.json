@@ -27,6 +27,7 @@
           { "location": "crates/sorane-gov/src/package.rs" },
           { "location": "crates/sorane-gov/src/preflight.rs" },
           { "location": "crates/sorane-gov/src/xmldsig_sign.rs" },
+          { "location": "crates/sorane-ooxml/src/opc.rs" },
           { "location": "crates/sorane-xml/src/registry.rs" },
           { "location": "crates/sorane-xml/src/signature/xml.rs" },
           { "location": "crates/sorane-xml/src/signature/xml/xades.rs" },

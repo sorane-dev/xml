@@ -1302,3 +1302,75 @@ fn register_views_dir_skips_symlinks() {
     assert_eq!(count, 0, "symlinked .json view file must be skipped");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(feature = "signature-verification")]
+#[test]
+fn xmldsig_c14n_precheck_rejects_namespace_amplification_bomb_rapidly() {
+    use sorane_xml::{GovXmlError, verify_xml_signatures};
+    use std::time::{Duration, Instant};
+
+    // 400 long xmlns declarations on root (~120 bytes each ≈ 48 KiB in-scope per element)
+    // paired with 2,000 child elements -> ~96 MiB estimated namespace footprint (> 64 MiB cap)
+    // from only ~60 KiB of XML input.
+    let mut xml = String::with_capacity(96 * 1024);
+    xml.push_str(
+        r#"<?xml version="1.0" encoding="UTF-8"?><Root xmlns:ds="http://www.w3.org/2000/09/xmldsig#""#,
+    );
+    let pad = "a".repeat(90);
+    for i in 0..400 {
+        xml.push_str(&format!(
+            r#" xmlns:p{i:03}="https://example.invalid/ns/{i:03}/{pad}""#
+        ));
+    }
+    xml.push('>');
+    // Mix nested containers and sibling leaves while staying well below MAX_XML_DEPTH.
+    for g in 0..20 {
+        xml.push_str(&format!("<g{g}>"));
+        for _ in 0..100 {
+            xml.push_str("<x/>");
+        }
+        xml.push_str(&format!("</g{g}>"));
+    }
+    xml.push_str(
+        r#"<ds:Signature><ds:SignedInfo>
+          <ds:CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"/>
+          <ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>
+          <ds:Reference URI="">
+            <ds:Transforms>
+              <ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/>
+            </ds:Transforms>
+            <ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/>
+            <ds:DigestValue>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</ds:DigestValue>
+          </ds:Reference>
+        </ds:SignedInfo><ds:SignatureValue>AA==</ds:SignatureValue></ds:Signature></Root>"#,
+    );
+    assert!(
+        xml.len() < 128 * 1024,
+        "bomb input should stay small ({} bytes)",
+        xml.len()
+    );
+
+    let started = Instant::now();
+    let err = verify_xml_signatures(xml.as_bytes())
+        .expect_err("C14N namespace amplification bomb must be rejected");
+    let elapsed = started.elapsed();
+
+    assert!(
+        matches!(err, GovXmlError::SizeLimit(ref msg) if msg.contains("namespace footprint")),
+        "expected SizeLimit for namespace footprint, got: {err:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "C14N pre-check took too long ({elapsed:?})"
+    );
+
+    // Normal XML with typical namespaces and elements must not trip the pre-check.
+    let mut normal = String::from(
+        r#"<?xml version="1.0" encoding="UTF-8"?><Root xmlns="urn:example:doc" xmlns:ds="http://www.w3.org/2000/09/xmldsig#">"#,
+    );
+    for _ in 0..200 {
+        normal.push_str("<Item>ok</Item>");
+    }
+    normal.push_str("</Root>");
+    assert!(verify_xml_signatures(normal.as_bytes()).is_ok());
+}

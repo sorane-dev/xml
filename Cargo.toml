@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/sorane-xml", "crates/sorane-gov"]
+exclude = ["fuzz"]
 resolver = "3"
 
 [profile.wasm-release]

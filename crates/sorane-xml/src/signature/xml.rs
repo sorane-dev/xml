@@ -64,6 +64,7 @@ const ENVELOPED: &str = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
 pub const MAX_XML_SIGNATURE_INPUT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_C14N_BYTES: usize = 32 * 1024 * 1024;
 const MAX_TOTAL_C14N_BYTES: usize = 64 * 1024 * 1024;
+const MAX_C14N_ESTIMATED_BYTES: usize = MAX_C14N_BYTES * 2;
 const MAX_SIGNATURES: usize = 16;
 const MAX_REFERENCES: usize = 64;
 const MAX_CERTIFICATES: usize = 8;
@@ -442,6 +443,7 @@ fn verify_xml_inner_with_signers(
             "signature verification accepts XML depth up to {MAX_XML_DEPTH}"
         )));
     }
+    check_c14n_namespace_footprint(&parsed)?;
     drop(parsed);
 
     let doc = uppsala::parse(&xml).map_err(|error| GovXmlError::XmlParse(error.to_string()))?;
@@ -1577,6 +1579,43 @@ impl C14nSink for BoundedBufferSink {
             self.buf.extend_from_slice(bytes);
         }
     }
+}
+
+/// Estimate the worst-case namespace-inheritance canonicalization footprint across
+/// all elements before invoking `bergshamra_c14n::canonicalize_doc_to`.
+///
+/// `C14nSink::write` cannot short-circuit `canonicalize_doc_to` once a byte cap is
+/// exceeded, so a small XML declaring many long `xmlns:*` bindings on an ancestor
+/// with thousands of descendant elements could otherwise trigger multi-gigabyte
+/// CPU amplification inside C14N.
+fn check_c14n_namespace_footprint(doc: &roxmltree::Document<'_>) -> Result<(), GovXmlError> {
+    let mut stack = vec![doc.root_element()];
+    let mut estimated: usize = 0;
+    while let Some(node) = stack.pop() {
+        let mut in_scope_ns_bytes: usize = 0;
+        for ns in node.namespaces() {
+            // ` xmlns:prefix="uri"` (10 fixed bytes) or ` xmlns="uri"` (9 fixed bytes).
+            let decl_len = match ns.name() {
+                Some(prefix) => 10usize
+                    .saturating_add(prefix.len())
+                    .saturating_add(ns.uri().len()),
+                None => 9usize.saturating_add(ns.uri().len()),
+            };
+            in_scope_ns_bytes = in_scope_ns_bytes.saturating_add(decl_len);
+            if estimated.saturating_add(in_scope_ns_bytes) > MAX_C14N_ESTIMATED_BYTES {
+                return Err(GovXmlError::SizeLimit(format!(
+                    "estimated XML canonicalization namespace footprint exceeds {MAX_C14N_ESTIMATED_BYTES} bytes"
+                )));
+            }
+        }
+        estimated = estimated.saturating_add(in_scope_ns_bytes);
+        for child in node.children() {
+            if child.is_element() {
+                stack.push(child);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn child_elements<'a>(doc: &'a Document<'_>, parent: NodeId) -> impl Iterator<Item = NodeId> + 'a {

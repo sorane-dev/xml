@@ -87,6 +87,9 @@ impl CalsDeliveryPackage {
         }
 
         let mut seen_paths = BTreeSet::new();
+        seen_paths.insert("INDEX_C.XML".to_string());
+        seen_paths.insert("DRAWINGS/DRAWING.XML".to_string());
+        seen_paths.insert("PHOTO/PHOTO.XML".to_string());
         for (dir, file_name, bytes) in self
             .drawings
             .iter()
@@ -170,7 +173,7 @@ impl CalsDeliveryPackage {
             let _ = writeln!(
                 xml,
                 "    <報告書ファイル名>REPORT/{}</報告書ファイル名>",
-                escape_xml(&rep.file_name)
+                escape_xml(rep.file_name.trim())
             );
             xml.push_str("  </報告書ファイル情報>\n");
         }
@@ -194,7 +197,7 @@ impl CalsDeliveryPackage {
             let _ = writeln!(
                 xml,
                 "    <図面ファイル名>{}</図面ファイル名>",
-                escape_xml(&d.file_name)
+                escape_xml(d.file_name.trim())
             );
             xml.push_str("  </図面情報>\n");
         }
@@ -225,7 +228,7 @@ impl CalsDeliveryPackage {
             let _ = writeln!(
                 xml,
                 "    <写真ファイル名>{}</写真ファイル名>",
-                escape_xml(&p.file_name)
+                escape_xml(p.file_name.trim())
             );
             xml.push_str("  </写真情報>\n");
         }
@@ -259,8 +262,10 @@ impl CalsDeliveryPackage {
                 )
                 .map_err(|e| FilingError::Zip(e.to_string()))?;
             for d in &self.drawings {
+                let clean = validate_relative_archive_path(&d.file_name)
+                    .map_err(FilingError::InvalidInput)?;
                 writer
-                    .add(&format!("DRAWINGS/{}", d.file_name), meta, &d.bytes)
+                    .add(&format!("DRAWINGS/{clean}"), meta, &d.bytes)
                     .map_err(|e| FilingError::Zip(e.to_string()))?;
             }
         }
@@ -269,14 +274,18 @@ impl CalsDeliveryPackage {
                 .add("PHOTO/PHOTO.XML", meta, self.build_photo_xml().as_bytes())
                 .map_err(|e| FilingError::Zip(e.to_string()))?;
             for p in &self.photos {
+                let clean = validate_relative_archive_path(&p.file_name)
+                    .map_err(FilingError::InvalidInput)?;
                 writer
-                    .add(&format!("PHOTO/{}", p.file_name), meta, &p.bytes)
+                    .add(&format!("PHOTO/{clean}"), meta, &p.bytes)
                     .map_err(|e| FilingError::Zip(e.to_string()))?;
             }
         }
         for r in &self.reports {
+            let clean =
+                validate_relative_archive_path(&r.file_name).map_err(FilingError::InvalidInput)?;
             writer
-                .add(&format!("REPORT/{}", r.file_name), meta, &r.bytes)
+                .add(&format!("REPORT/{clean}"), meta, &r.bytes)
                 .map_err(|e| FilingError::Zip(e.to_string()))?;
         }
 
@@ -337,8 +346,20 @@ mod tests {
         bad.drawings[0].file_name = "../evil.p21".into();
         assert!(bad.build_delivery_zip().is_err());
 
-        let mut dup = pkg;
+        let mut dup = pkg.clone();
         dup.drawings.push(dup.drawings[0].clone());
         assert!(dup.build_delivery_zip().is_err());
+
+        // Reserved DRAWINGS/DRAWING.XML collision must fail preflight and build.
+        let mut reserved = pkg.clone();
+        reserved.drawings[0].file_name = "DRAWING.XML".into();
+        assert!(!reserved.preflight().valid);
+        assert!(reserved.build_delivery_zip().is_err());
+
+        // Drive prefix and control characters rejected.
+        let mut drive = pkg;
+        drive.drawings[0].file_name = "C:DWG001.P21".into();
+        assert!(!drive.preflight().valid);
+        assert!(drive.build_delivery_zip().is_err());
     }
 }

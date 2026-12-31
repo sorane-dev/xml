@@ -235,6 +235,7 @@ impl<'a, T: SyncHttpTransport> EgovFilingClient<'a, T> {
         path: &str,
         accept: &str,
     ) -> Result<Vec<u8>, FilingError> {
+        validate_access_token(access_token)?;
         let url = self.endpoint(path);
         let auth = format!("Bearer {access_token}");
         let req = HttpRequest {
@@ -310,24 +311,29 @@ impl<'a, T: SyncHttpTransport> EgovFilingClient<'a, T> {
         file_name: &str,
         zip_bytes: &[u8],
     ) -> Result<SubmissionReceipt, FilingError> {
-        if file_name.trim().is_empty() || file_name.contains(['"', '\r', '\n', '/', '\\']) {
+        validate_access_token(access_token)?;
+        if file_name.trim().is_empty()
+            || file_name.chars().any(|c| c.is_control())
+            || file_name.contains(['"', '\r', '\n', '/', '\\'])
+        {
             return Err(FilingError::InvalidInput(format!(
                 "invalid submission file_name: {file_name}"
             )));
         }
         let url = self.endpoint("shinsei/v2/applications");
         let auth = format!("Bearer {access_token}");
-        let content_type = format!("multipart/form-data; boundary={MULTIPART_BOUNDARY}");
+        let boundary = select_multipart_boundary(zip_bytes);
+        let content_type = format!("multipart/form-data; boundary={boundary}");
 
         let mut body = Vec::with_capacity(zip_bytes.len() + 256);
         body.extend_from_slice(
             format!(
-                "--{MULTIPART_BOUNDARY}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{file_name}\"\r\nContent-Type: application/zip\r\n\r\n"
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{file_name}\"\r\nContent-Type: application/zip\r\n\r\n"
             )
             .as_bytes(),
         );
         body.extend_from_slice(zip_bytes);
-        body.extend_from_slice(format!("\r\n--{MULTIPART_BOUNDARY}--\r\n").as_bytes());
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
         let req = HttpRequest {
             method: "POST",
@@ -417,9 +423,39 @@ impl<'a, T: SyncHttpTransport> EgovFilingClient<'a, T> {
     }
 }
 
+fn select_multipart_boundary(payload: &[u8]) -> String {
+    let mut boundary = MULTIPART_BOUNDARY.to_string();
+    let mut counter = 0u64;
+    while payload
+        .windows(boundary.len())
+        .any(|w| w == boundary.as_bytes())
+    {
+        counter += 1;
+        boundary = format!("{MULTIPART_BOUNDARY}-{counter:x}");
+    }
+    boundary
+}
+
+fn validate_access_token(access_token: &str) -> Result<(), FilingError> {
+    if access_token.is_empty()
+        || access_token.contains(['\r', '\n'])
+        || access_token.chars().any(|c| c.is_control())
+    {
+        return Err(FilingError::InvalidInput(
+            "invalid access_token: must not be empty or contain control characters".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_id(label: &str, value: &str) -> Result<(), FilingError> {
     let trimmed = value.trim();
-    if trimmed.is_empty() || trimmed.contains(['/', '\\', '?', '#']) {
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || value.chars().any(|c| c.is_control())
+        || trimmed.contains(['/', '\\', '?', '#'])
+    {
         return Err(FilingError::InvalidInput(format!(
             "invalid {label}: {value}"
         )));
@@ -552,5 +588,75 @@ mod tests {
                 .windows(12)
                 .any(|w| w == b"PK\x03\x04DATA\r\n--")
         );
+    }
+
+    #[test]
+    fn avoids_multipart_boundary_collision_and_rejects_bad_tokens_and_ids() {
+        let mut payload = b"PK\x03\x04".to_vec();
+        payload.extend_from_slice(MULTIPART_BOUNDARY.as_bytes());
+        payload.extend_from_slice(b"TAIL");
+
+        struct CaptureHeadersTransport {
+            content_type: RefCell<String>,
+            body: RefCell<Vec<u8>>,
+        }
+        impl SyncHttpTransport for CaptureHeadersTransport {
+            fn send(&self, req: &HttpRequest<'_>) -> Result<HttpResponse, String> {
+                for &(k, v) in req.headers {
+                    if k.eq_ignore_ascii_case("Content-Type") {
+                        *self.content_type.borrow_mut() = v.to_string();
+                    }
+                }
+                *self.body.borrow_mut() = req.body.unwrap_or_default().to_vec();
+                Ok(HttpResponse {
+                    status: 200,
+                    body: br#"{"arrive_id":"A1"}"#.to_vec(),
+                })
+            }
+        }
+
+        let transport = CaptureHeadersTransport {
+            content_type: RefCell::new(String::new()),
+            body: RefCell::new(Vec::new()),
+        };
+        let client = EgovFilingClient::new(&transport, EgovApiConfig::default());
+        client
+            .submit_application_zip("tok_ok", "pkg.zip", &payload)
+            .expect("collision-free submit");
+
+        let ct = transport.content_type.borrow();
+        let boundary = ct
+            .strip_prefix("multipart/form-data; boundary=")
+            .expect("boundary header");
+        assert_ne!(boundary, MULTIPART_BOUNDARY);
+        assert!(
+            !payload
+                .windows(boundary.len())
+                .any(|w| w == boundary.as_bytes()),
+            "chosen boundary must not occur in zip_bytes"
+        );
+        let body = transport.body.borrow();
+        let closing = format!("\r\n--{boundary}--\r\n");
+        assert!(body.ends_with(closing.as_bytes()));
+
+        // Reject CRLF/control chars in access_token.
+        assert!(
+            client
+                .get_application_status("tok\r\nX-Injected: 1", "123")
+                .is_err()
+        );
+        assert!(
+            client
+                .submit_application_zip("tok\nbad", "pkg.zip", b"PK\x03\x04")
+                .is_err()
+        );
+
+        // Reject ".", "..", and control chars in IDs.
+        for bad_id in [".", "..", "id\r\n", "id\0"] {
+            assert!(
+                client.get_application_status("tok_ok", bad_id).is_err(),
+                "must reject invalid id: {bad_id:?}"
+            );
+        }
     }
 }

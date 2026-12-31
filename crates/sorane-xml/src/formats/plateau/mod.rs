@@ -17,8 +17,9 @@ use crate::{
     error::GovXmlError,
     ir::{DocKind, FieldEntry, GovDocument, KeyValue, TableSection},
     xml_util::{
-        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, XmlParseOptions, decode_xml_bytes, escape_xml,
-        looks_like_xml, sniff_head, truncate_chars,
+        DEFAULT_MAX_FIELDS, DoctypePolicy, ParsedXml, PreparedXml, XmlParseOptions,
+        decode_xml_bytes, escape_xml, looks_like_xml, parse_xml_with_options, sniff_head,
+        truncate_chars,
     },
 };
 
@@ -808,12 +809,19 @@ pub fn parse_plateau_citygml_streaming_with_codelists(
     // Parse header (everything before the first cityObjectMember) for version, i-UR, name, Envelope.
     let first_member = find_next_member_open(&xml_str, root_open.1);
     let header_end = first_member.map(|(s, _)| s).unwrap_or(xml_str.len());
-    let header_body = &xml_str[root_open.1..header_end.min(root_open.1 + 131_072)];
+    let mut header_slice_end = header_end.min(root_open.1.saturating_add(131_072));
+    while header_slice_end > root_open.1 && !xml_str.is_char_boundary(header_slice_end) {
+        header_slice_end -= 1;
+    }
+    let header_body = &xml_str[root_open.1..header_slice_end];
     let close_tag = format!("</{}>", extract_tag_qname(root_tag_str));
     let header_doc_str = format!("{root_tag_str}{header_body}{close_tag}");
+    let header_opts = XmlParseOptions::default()
+        .with_max_bytes(MAX_MEMBER_XML_BYTES)
+        .with_doctype_policy(DoctypePolicy::RejectAll);
 
     let (version, iur_modules, model_name, srs_name, envelope_raw, env_dim) =
-        if let Ok(doc) = roxmltree::Document::parse(&header_doc_str) {
+        if let Ok(doc) = parse_xml_with_options(&header_doc_str, header_opts) {
             let root = doc.root_element();
             let v = detect_citygml_version(root).to_owned();
             let iur = detect_iur_modules(root);
@@ -824,7 +832,7 @@ pub fn parse_plateau_citygml_streaming_with_codelists(
             (v, iur, name, srs, env, dim)
         } else {
             let stub_str = format!("{root_tag_str}{close_tag}");
-            let doc = roxmltree::Document::parse(&stub_str)
+            let doc = parse_xml_with_options(&stub_str, header_opts)
                 .map_err(|e| GovXmlError::XmlParse(format!("invalid CityModel root: {e}")))?;
             let root = doc.root_element();
             (

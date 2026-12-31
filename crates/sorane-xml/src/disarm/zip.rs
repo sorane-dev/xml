@@ -96,9 +96,7 @@ fn disarm_zip_inner(
                 });
                 continue;
             }
-            let Some(nested_raw) = archive.read_entry_with_budget(&name, remaining_budget)? else {
-                continue;
-            };
+            let nested_raw = archive.read_entry_info_with_budget(entry, remaining_budget)?;
             let nested = disarm_zip_inner(&nested_raw, options, depth + 1, remaining_budget)?;
             signature_present |= nested.report.signature_present;
             for act in nested.report.actions {
@@ -127,9 +125,7 @@ fn disarm_zip_inner(
             continue;
         }
 
-        let Some(raw) = archive.read_entry_with_budget(&name, remaining_budget)? else {
-            continue;
-        };
+        let raw = archive.read_entry_info_with_budget(entry, remaining_budget)?;
 
         // Content-sniff disguised archives, PDFs, SVG, HTML, and XML regardless of extension.
         if crate::zip::is_zip_bytes(&raw) {
@@ -142,15 +138,56 @@ fn disarm_zip_inner(
             });
             continue;
         }
-        if options.profile == DisarmProfile::Strict && raw.starts_with(b"%PDF-") {
-            blocked_entries.push(name.clone());
-            actions.push(DisarmAction {
-                kind: DisarmActionKind::Blocked,
-                rule_id: "CDR-ZIP-DISALLOWED-PDF".into(),
-                location: Some(name),
-                detail: "blocked active PDF entry under strict CDR profile".into(),
-            });
-            continue;
+        if ext == "pdf" || raw.starts_with(b"%PDF-") {
+            if options.profile == DisarmProfile::Strict {
+                blocked_entries.push(name.clone());
+                actions.push(DisarmAction {
+                    kind: DisarmActionKind::Blocked,
+                    rule_id: "CDR-ZIP-DISALLOWED-PDF".into(),
+                    location: Some(name),
+                    detail: "blocked active PDF entry under strict CDR profile".into(),
+                });
+                continue;
+            }
+            #[cfg(feature = "pdf")]
+            {
+                match super::disarm_pdf(&raw, options) {
+                    Ok(d) => {
+                        signature_present |= d.report.signature_present;
+                        for act in d.report.actions {
+                            actions.push(DisarmAction {
+                                location: Some(match act.location {
+                                    Some(loc) => format!("{name}:{loc}"),
+                                    None => name.clone(),
+                                }),
+                                ..act
+                            });
+                        }
+                        clean_entries.push((name, d.bytes));
+                    }
+                    Err(err) => {
+                        blocked_entries.push(name.clone());
+                        actions.push(DisarmAction {
+                            kind: DisarmActionKind::Blocked,
+                            rule_id: "CDR-ZIP-UNSAFE-PDF".into(),
+                            location: Some(name),
+                            detail: format!("blocked unsafe PDF entry: {err}"),
+                        });
+                    }
+                }
+                continue;
+            }
+            #[cfg(not(feature = "pdf"))]
+            {
+                blocked_entries.push(name.clone());
+                actions.push(DisarmAction {
+                    kind: DisarmActionKind::Blocked,
+                    rule_id: "CDR-ZIP-UNSANITIZED-PDF".into(),
+                    location: Some(name),
+                    detail: "blocked PDF entry because PDF CDR feature is disabled".into(),
+                });
+                continue;
+            }
         }
 
         let is_svg_content = ext == "svg" || sniff_svg_entry(&raw);

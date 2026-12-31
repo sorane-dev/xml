@@ -3,6 +3,8 @@
 //! Pure-Rust, `#![forbid(unsafe_code)]` ZIP writer using `miniz_oxide` (Deflate)
 //! with UTF-8 filename flag (`0x0800`) for Japanese filing archives.
 
+use std::collections::BTreeSet;
+
 use miniz_oxide::deflate::compress_to_vec;
 
 /// General-purpose bit flag bit 11 (UTF-8 filename & comment encoding).
@@ -40,6 +42,34 @@ struct RecordedEntry {
 pub struct ZipWriter {
     buf: Vec<u8>,
     entries: Vec<RecordedEntry>,
+    seen_names: BTreeSet<String>,
+}
+
+fn validate_zip_entry_name(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err("ZIP entry name must not be empty".into());
+    }
+    if name.chars().any(|c| c.is_control()) {
+        return Err(format!(
+            "ZIP entry name contains control characters: {name:?}"
+        ));
+    }
+    if name.starts_with('/') || name.contains('\\') {
+        return Err(format!("unsafe ZIP entry name rejected: {name:?}"));
+    }
+    let bytes = name.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Err(format!("drive-prefixed ZIP entry name rejected: {name:?}"));
+    }
+    if name
+        .split('/')
+        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+    {
+        return Err(format!(
+            "ZIP entry name contains invalid path segment: {name:?}"
+        ));
+    }
+    Ok(())
 }
 
 impl ZipWriter {
@@ -50,6 +80,10 @@ impl ZipWriter {
 
     /// Add a file entry with UTF-8 path `name` and raw payload `data`.
     pub fn add(&mut self, name: &str, meta: EntryMeta, data: &[u8]) -> Result<(), String> {
+        validate_zip_entry_name(name)?;
+        if self.seen_names.contains(name) {
+            return Err(format!("duplicate ZIP entry name rejected: '{name}'"));
+        }
         let name_bytes = name.as_bytes();
         if name_bytes.len() > u16::MAX as usize {
             return Err("ZIP entry name exceeds 65535 bytes".into());
@@ -92,6 +126,7 @@ impl ZipWriter {
         self.buf.extend_from_slice(name_bytes);
         self.buf.extend_from_slice(&compressed_cow);
 
+        self.seen_names.insert(name.to_string());
         self.entries.push(RecordedEntry {
             name: name_bytes.to_vec(),
             crc32: crc,
@@ -162,4 +197,41 @@ pub(crate) fn crc32_ieee(data: &[u8]) -> u32 {
         }
     }
     !crc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_unsafe_paths_and_duplicates() {
+        let mut w = ZipWriter::new();
+        let meta = EntryMeta::new();
+        for bad in [
+            "",
+            "/abs.xml",
+            "dir\\file.xml",
+            "../escape.xml",
+            "a/../b.xml",
+            ".",
+            "a/./b.xml",
+            "C:evil.xml",
+            "C:/evil.xml",
+            "bad\0name.xml",
+            "bad\nname.xml",
+            "trailing/",
+        ] {
+            assert!(
+                w.add(bad, meta, b"x").is_err(),
+                "ZipWriter::add must reject unsafe path: {bad:?}"
+            );
+        }
+        w.add("ok/file.xml", meta, b"<ok/>").expect("valid path");
+        assert!(
+            w.add("ok/file.xml", meta, b"<dup/>").is_err(),
+            "duplicate entry path must be rejected"
+        );
+        let zip = w.finish().expect("finish");
+        assert!(zip.starts_with(b"PK\x03\x04"));
+    }
 }

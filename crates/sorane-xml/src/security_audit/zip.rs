@@ -37,7 +37,7 @@ pub fn audit_zip_security_with_options(
         }
     };
 
-    let expanded = match archive.expand_nested_zips(1) {
+    let expanded = match archive.expand_nested_zips_all(1) {
         Ok(items) => items,
         Err(err) => {
             push_zip_error(&mut findings, err);
@@ -51,7 +51,32 @@ pub fn audit_zip_security_with_options(
         }
     };
 
-    for (path, entry_bytes) in &expanded {
+    for dup_path in expanded.duplicate_paths {
+        all_safe = false;
+        blocked_by_strict_parser = true;
+        findings.push(finding(
+            SecurityFindingCode::ZipEntryUnsafePath,
+            format!("duplicate ZIP entry path '{dup_path}' detected (entry shadowing risk)"),
+            Some(dup_path),
+            None,
+        ));
+    }
+
+    for (path, entry_bytes) in &expanded.entries {
+        #[cfg(feature = "pdf")]
+        if should_audit_pdf_zip_entry(path, entry_bytes) {
+            let sub = super::audit_pdf_security_with_options(entry_bytes, options);
+            blocked_by_strict_parser |= sub.blocked_by_strict_parser;
+            all_safe &= sub.safe;
+            for mut f in sub.findings {
+                f.location = Some(match f.location {
+                    Some(loc) => format!("{path}: {loc}"),
+                    None => path.clone(),
+                });
+                findings.push(f);
+            }
+            continue;
+        }
         if !should_audit_zip_entry(path, entry_bytes) {
             continue;
         }
@@ -96,6 +121,9 @@ fn push_zip_error(findings: &mut Vec<SecurityFinding>, err: GovXmlError) {
             let code = if lower.contains("traversal")
                 || lower.contains("unsafe")
                 || lower.contains("absolute")
+                || lower.contains("symlink")
+                || lower.contains("drive-prefixed")
+                || lower.contains("duplicate")
                 || lower.contains("..")
             {
                 SecurityFindingCode::ZipEntryUnsafePath
@@ -111,6 +139,11 @@ fn push_zip_error(findings: &mut Vec<SecurityFinding>, err: GovXmlError) {
             None,
         )),
     }
+}
+
+#[cfg(feature = "pdf")]
+fn should_audit_pdf_zip_entry(path: &str, bytes: &[u8]) -> bool {
+    path.to_ascii_lowercase().ends_with(".pdf") || bytes.starts_with(b"%PDF-")
 }
 
 fn should_audit_zip_entry(path: &str, bytes: &[u8]) -> bool {

@@ -3,7 +3,7 @@
 //! Pure-Rust bounded ZIP reader using the Central Directory, with CP932/Shift_JIS
 //! filename decoding, Zip-Slip protection, and bounded nested-ZIP expansion.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use encoding_rs::SHIFT_JIS;
 use miniz_oxide::inflate::decompress_to_vec_with_limit;
@@ -40,6 +40,12 @@ pub struct ZipEntryInfo {
     #[cfg(feature = "signature-verification")]
     name_range: std::ops::Range<usize>,
     is_dir: bool,
+}
+
+/// Expanded ZIP entries preserving duplicates along with any duplicate normalized paths detected.
+pub(crate) struct ExpandedZipEntries {
+    pub(crate) entries: Vec<(String, Vec<u8>)>,
+    pub(crate) duplicate_paths: Vec<String>,
 }
 
 /// Bounded read-only ZIP archive backed by an in-memory byte slice.
@@ -97,6 +103,7 @@ impl<'a> ZipArchive<'a> {
                     "invalid central directory signature".into(),
                 ));
             }
+            let version_made_by = read_u16(data, pos + 4);
             let flags = read_u16(data, pos + 8);
             if (flags & 1) != 0 {
                 return Err(GovXmlError::Unsupported(
@@ -110,6 +117,7 @@ impl<'a> ZipArchive<'a> {
             let name_len = read_u16(data, pos + 28) as usize;
             let extra_len = read_u16(data, pos + 30) as usize;
             let comment_len = read_u16(data, pos + 32) as usize;
+            let external_attrs = read_u32(data, pos + 38);
             let local_header_offset = read_u32(data, pos + 42) as usize;
 
             let meta_end = pos + 46;
@@ -128,6 +136,13 @@ impl<'a> ZipArchive<'a> {
             let decoded_name = decode_entry_name(raw_name, (flags & UTF8_FLAG) != 0);
             let is_dir = decoded_name.ends_with('/') || decoded_name.ends_with('\\');
             let name = normalize_entry_path(&decoded_name, is_dir)?;
+
+            // Reject Unix symlink entries (Central Directory host OS == 3 and st_mode S_IFLNK == 0o120000).
+            if (version_made_by >> 8) == 3 && ((external_attrs >> 16) & 0o170000) == 0o120000 {
+                return Err(GovXmlError::Zip(format!(
+                    "unsafe ZIP symlink entry rejected: '{name}'"
+                )));
+            }
 
             if !is_dir {
                 if uncompressed_size > MAX_ENTRY_BYTES {
@@ -199,8 +214,8 @@ impl<'a> ZipArchive<'a> {
         self.read_entry_with_budget(name, &mut budget)
     }
 
-    /// Extract and decompress a single entry while enforcing a caller-tracked cumulative byte budget,
-    /// verifying declared uncompressed size and IEEE CRC-32.
+    /// Extract and decompress a single entry by name while enforcing a caller-tracked cumulative
+    /// byte budget, verifying declared uncompressed size and IEEE CRC-32.
     pub(crate) fn read_entry_with_budget(
         &self,
         name: &str,
@@ -209,6 +224,19 @@ impl<'a> ZipArchive<'a> {
         let Some(entry) = self.entries.iter().find(|e| !e.is_dir && e.name == name) else {
             return Ok(None);
         };
+        self.read_entry_info_with_budget(entry, remaining_budget)
+            .map(Some)
+    }
+
+    /// Extract and decompress a specific [`ZipEntryInfo`] directly from its `local_header_offset`
+    /// while enforcing a caller-tracked cumulative byte budget, verifying declared uncompressed
+    /// size and IEEE CRC-32.
+    pub(crate) fn read_entry_info_with_budget(
+        &self,
+        entry: &ZipEntryInfo,
+        remaining_budget: &mut usize,
+    ) -> Result<Vec<u8>, GovXmlError> {
+        let name = &entry.name;
         let (data_start, data_end) = lfh_data_span(
             self.data,
             entry.local_header_offset,
@@ -216,7 +244,16 @@ impl<'a> ZipArchive<'a> {
             name,
         )?;
         let compressed = &self.data[data_start..data_end];
-        let limit = MAX_ENTRY_BYTES.min(*remaining_budget);
+        let max_allowed = MAX_ENTRY_BYTES.min(*remaining_budget);
+        if entry.uncompressed_size > max_allowed {
+            return Err(GovXmlError::SizeLimit(format!(
+                "ZIP entry '{name}' exceeds remaining byte budget ({max_allowed} bytes)"
+            )));
+        }
+        let limit = entry
+            .uncompressed_size
+            .min(MAX_ENTRY_BYTES)
+            .min(*remaining_budget);
         let bytes = match entry.method {
             0 => {
                 if compressed.len() > limit {
@@ -250,7 +287,7 @@ impl<'a> ZipArchive<'a> {
             )));
         }
         *remaining_budget = remaining_budget.saturating_sub(bytes.len());
-        Ok(Some(bytes))
+        Ok(bytes)
     }
 
     /// Read an entry for signature verification, requiring consistent ZIP headers.
@@ -277,7 +314,8 @@ impl<'a> ZipArchive<'a> {
         {
             return Err(invalid());
         }
-        let bytes = self.read_entry(&entry.name)?.ok_or_else(invalid)?;
+        let mut budget = MAX_ENTRY_BYTES;
+        let bytes = self.read_entry_info_with_budget(entry, &mut budget)?;
         if bytes.len() != entry.uncompressed_size {
             return Err(invalid());
         }
@@ -291,16 +329,44 @@ impl<'a> ZipArchive<'a> {
         max_depth: usize,
     ) -> Result<BTreeMap<String, Vec<u8>>, GovXmlError> {
         let mut out = BTreeMap::new();
+        let mut seen = BTreeSet::new();
         let mut remaining_budget: usize = MAX_TOTAL_BYTES;
         let mut file_count: usize = 0;
         self.expand_into(
             "",
             max_depth,
             &mut out,
+            &mut seen,
             &mut remaining_budget,
             &mut file_count,
         )?;
         Ok(out)
+    }
+
+    /// Expand every entry directly by local header offset (preserving duplicate entries rather
+    /// than overwriting them) and collect any duplicate normalized paths detected at any level.
+    pub(crate) fn expand_nested_zips_all(
+        &self,
+        max_depth: usize,
+    ) -> Result<ExpandedZipEntries, GovXmlError> {
+        let mut entries = Vec::new();
+        let mut duplicate_paths = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut remaining_budget: usize = MAX_TOTAL_BYTES;
+        let mut file_count: usize = 0;
+        self.expand_all_into(
+            "",
+            max_depth,
+            &mut entries,
+            &mut duplicate_paths,
+            &mut seen,
+            &mut remaining_budget,
+            &mut file_count,
+        )?;
+        Ok(ExpandedZipEntries {
+            entries,
+            duplicate_paths,
+        })
     }
 
     fn expand_into(
@@ -308,25 +374,36 @@ impl<'a> ZipArchive<'a> {
         prefix: &str,
         remaining_depth: usize,
         out: &mut BTreeMap<String, Vec<u8>>,
+        seen: &mut BTreeSet<String>,
         remaining_budget: &mut usize,
         file_count: &mut usize,
     ) -> Result<(), GovXmlError> {
         for entry in self.entries() {
-            let bytes = self
-                .read_entry_with_budget(&entry.name, remaining_budget)?
-                .ok_or_else(|| GovXmlError::Zip(format!("missing entry '{}'", entry.name)))?;
+            let bytes = self.read_entry_info_with_budget(entry, remaining_budget)?;
             let virtual_path = if prefix.is_empty() {
                 entry.name.clone()
             } else {
                 format!("{prefix}/{}", entry.name)
             };
+            if !seen.insert(virtual_path.clone()) {
+                return Err(GovXmlError::Zip(format!(
+                    "duplicate ZIP entry '{virtual_path}' rejected"
+                )));
+            }
 
             if remaining_depth > 0
                 && is_zip_bytes(&bytes)
                 && let Some(stem) = nested_zip_stem(&virtual_path)
             {
                 let inner = ZipArchive::open(&bytes)?;
-                inner.expand_into(stem, remaining_depth - 1, out, remaining_budget, file_count)?;
+                inner.expand_into(
+                    stem,
+                    remaining_depth - 1,
+                    out,
+                    seen,
+                    remaining_budget,
+                    file_count,
+                )?;
                 continue;
             }
 
@@ -337,6 +414,56 @@ impl<'a> ZipArchive<'a> {
                 )));
             }
             out.insert(virtual_path, bytes);
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn expand_all_into(
+        &self,
+        prefix: &str,
+        remaining_depth: usize,
+        out: &mut Vec<(String, Vec<u8>)>,
+        duplicates: &mut Vec<String>,
+        seen: &mut BTreeSet<String>,
+        remaining_budget: &mut usize,
+        file_count: &mut usize,
+    ) -> Result<(), GovXmlError> {
+        for entry in self.entries() {
+            let bytes = self.read_entry_info_with_budget(entry, remaining_budget)?;
+            let virtual_path = if prefix.is_empty() {
+                entry.name.clone()
+            } else {
+                format!("{prefix}/{}", entry.name)
+            };
+            if !seen.insert(virtual_path.clone()) {
+                duplicates.push(virtual_path.clone());
+            }
+
+            if remaining_depth > 0
+                && is_zip_bytes(&bytes)
+                && let Some(stem) = nested_zip_stem(&virtual_path)
+            {
+                let inner = ZipArchive::open(&bytes)?;
+                inner.expand_all_into(
+                    stem,
+                    remaining_depth - 1,
+                    out,
+                    duplicates,
+                    seen,
+                    remaining_budget,
+                    file_count,
+                )?;
+                continue;
+            }
+
+            *file_count += 1;
+            if *file_count > MAX_ZIP_ENTRIES {
+                return Err(GovXmlError::SizeLimit(format!(
+                    "expanded archive exceeds {MAX_ZIP_ENTRIES} files"
+                )));
+            }
+            out.push((virtual_path, bytes));
         }
         Ok(())
     }
@@ -622,6 +749,104 @@ mod tests {
         assert_eq!(
             archive.read_entry("通知書.xml").unwrap().as_deref(),
             Some(b"<notice/>".as_slice())
+        );
+    }
+
+    #[test]
+    fn rejects_unix_symlink_entries() {
+        let mut zip = build_zip(&[(b"link.xml", true, b"/etc/passwd")]);
+        // Locate Central Directory signature PK\x01\x02 and set Unix host OS (3) + S_IFLNK (0o120777).
+        let cd_pos = zip
+            .windows(4)
+            .position(|w| w == CD_SIG)
+            .expect("central directory header");
+        let version_made_by: u16 = (3u16 << 8) | 20;
+        let external_attrs: u32 = 0o120777u32 << 16;
+        zip[cd_pos + 4..cd_pos + 6].copy_from_slice(&version_made_by.to_le_bytes());
+        zip[cd_pos + 38..cd_pos + 42].copy_from_slice(&external_attrs.to_le_bytes());
+        let err = ZipArchive::open(&zip).expect_err("Unix symlink entry must be rejected");
+        assert!(
+            err.to_string().contains("symlink"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn tightens_deflate_limit_to_declared_uncompressed_size() {
+        let real_payload = vec![b'A'; 65_536];
+        let deflated = miniz_oxide::deflate::compress_to_vec(&real_payload, 6);
+        let name = b"bomb.xml";
+        let crc = crc32(&real_payload);
+        let declared_uncompressed: u32 = 8; // lies about uncompressed size
+        let comp_len = deflated.len() as u32;
+        let name_len = name.len() as u16;
+
+        let mut out = Vec::new();
+        out.extend_from_slice(&LFH_SIG);
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&UTF8_FLAG.to_le_bytes());
+        out.extend_from_slice(&8u16.to_le_bytes()); // deflate
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&comp_len.to_le_bytes());
+        out.extend_from_slice(&declared_uncompressed.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name);
+        out.extend_from_slice(&deflated);
+
+        let cd_offset = out.len() as u32;
+        let mut cd = Vec::new();
+        cd.extend_from_slice(&CD_SIG);
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&UTF8_FLAG.to_le_bytes());
+        cd.extend_from_slice(&8u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&crc.to_le_bytes());
+        cd.extend_from_slice(&comp_len.to_le_bytes());
+        cd.extend_from_slice(&declared_uncompressed.to_le_bytes());
+        cd.extend_from_slice(&name_len.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u32.to_le_bytes());
+        cd.extend_from_slice(&0u32.to_le_bytes());
+        cd.extend_from_slice(name);
+        let cd_size = cd.len() as u32;
+        out.extend_from_slice(&cd);
+
+        out.extend_from_slice(&EOCD_SIG);
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+
+        let archive = ZipArchive::open(&out).expect("headers valid");
+        let err = archive
+            .read_entry("bomb.xml")
+            .expect_err("deflate stream exceeding declared uncompressed_size must fail");
+        assert!(matches!(err, GovXmlError::SizeLimit(_)), "err={err:?}");
+    }
+
+    #[test]
+    fn duplicate_entries_read_distinct_payloads_and_are_flagged() {
+        let zip = build_zip(&[(b"doc.xml", true, b"<ok/>"), (b"doc.xml", true, b"<evil/>")]);
+        let archive = ZipArchive::open(&zip).expect("open duplicate zip");
+        let expanded = archive.expand_nested_zips_all(1).expect("expand all");
+        assert_eq!(expanded.duplicate_paths, vec!["doc.xml".to_string()]);
+        assert_eq!(expanded.entries.len(), 2);
+        assert_eq!(expanded.entries[0].1, b"<ok/>");
+        assert_eq!(expanded.entries[1].1, b"<evil/>");
+        assert!(
+            archive.expand_nested_zips(1).is_err(),
+            "expand_nested_zips must reject duplicate paths"
         );
     }
 }

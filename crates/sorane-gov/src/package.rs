@@ -75,7 +75,16 @@ impl PackageManifest {
             ));
         }
         let base = package_base_name.trim();
-        if base.is_empty() || base.contains('/') || base.contains('\\') || base.contains("..") {
+        let base_bytes = base.as_bytes();
+        let has_drive_prefix =
+            base_bytes.len() >= 2 && base_bytes[0].is_ascii_alphabetic() && base_bytes[1] == b':';
+        if base.is_empty()
+            || package_base_name.chars().any(|c| c.is_control())
+            || has_drive_prefix
+            || base.contains('/')
+            || base.contains('\\')
+            || base.contains("..")
+        {
             return Err(FilingError::InvalidInput(format!(
                 "invalid package_base_name: {package_base_name}"
             )));
@@ -94,6 +103,7 @@ impl PackageManifest {
 
         let mut dirs = BTreeSet::new();
         let mut seen_names = BTreeSet::new();
+        seen_names.insert("構成管理情報.xml".to_string());
 
         for form in &self.forms {
             validate_entry_path(&form.file_name, &mut dirs, &mut seen_names)?;
@@ -238,7 +248,14 @@ fn validate_entry_path(
     dirs: &mut BTreeSet<String>,
     seen_names: &mut BTreeSet<String>,
 ) -> Result<(), FilingError> {
-    if path.is_empty() || path.starts_with('/') || path.contains('\\') || path.contains('\0') {
+    let bytes = path.as_bytes();
+    let has_drive_prefix = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if path.is_empty()
+        || path.chars().any(|c| c.is_control())
+        || has_drive_prefix
+        || path.starts_with('/')
+        || path.contains('\\')
+    {
         return Err(FilingError::InvalidInput(format!(
             "invalid entry path: {path}"
         )));
@@ -356,5 +373,32 @@ mod tests {
         };
         let err = manifest.validate("pkg").unwrap_err();
         assert!(matches!(err, FilingError::LimitExceeded(_)));
+    }
+
+    #[test]
+    fn rejects_drive_prefixes_control_chars_and_reserved_manifest_collision() {
+        for bad_name in [
+            "C:form.xml",
+            "C:/form.xml",
+            "form\n.xml",
+            "構成管理情報.xml",
+        ] {
+            let manifest = PackageManifest {
+                procedure_id: "4950086801020000".into(),
+                procedure_name: "Test".into(),
+                applicant_name: None,
+                signature_mode: SignatureMode::Standard,
+                forms: vec![FormEntry {
+                    file_name: bad_name.into(),
+                    form_id: "F1".into(),
+                    xml_bytes: b"<Form/>".to_vec(),
+                }],
+                attachments: vec![],
+            };
+            assert!(
+                manifest.validate("pkg").is_err(),
+                "must reject form path: {bad_name:?}"
+            );
+        }
     }
 }

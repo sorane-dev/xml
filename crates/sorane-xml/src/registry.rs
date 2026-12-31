@@ -882,6 +882,8 @@ impl FormatRegistry {
     /// Load and register all `*.json` view files in `dir` in sorted filename order.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn register_views_dir(&mut self, dir: &std::path::Path) -> Result<usize, GovXmlError> {
+        use std::io::Read as _;
+
         let mut paths = Vec::new();
         let read_dir = std::fs::read_dir(dir).map_err(|e| {
             GovXmlError::InvalidDefinition(format!(
@@ -896,12 +898,20 @@ impl FormatRegistry {
                     dir.display()
                 ))
             })?;
+            let file_type = entry.file_type().map_err(|e| {
+                GovXmlError::InvalidDefinition(format!(
+                    "failed to inspect view entry '{}': {e}",
+                    entry.path().display()
+                ))
+            })?;
+            if file_type.is_symlink() || !file_type.is_file() {
+                continue;
+            }
             let path = entry.path();
-            if path.is_file()
-                && path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            if path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
             {
                 paths.push(path);
             }
@@ -910,9 +920,30 @@ impl FormatRegistry {
 
         let mut total = 0usize;
         for path in paths {
-            let text = std::fs::read_to_string(&path).map_err(|e| {
+            let file = std::fs::File::open(&path).map_err(|e| {
                 GovXmlError::InvalidDefinition(format!(
-                    "failed to read view file '{}': {e}",
+                    "failed to open view file '{}': {e}",
+                    path.display()
+                ))
+            })?;
+            let mut bytes = Vec::new();
+            file.take(DEFAULT_MAX_XML_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| {
+                    GovXmlError::InvalidDefinition(format!(
+                        "failed to read view file '{}': {e}",
+                        path.display()
+                    ))
+                })?;
+            if bytes.len() > DEFAULT_MAX_XML_BYTES {
+                return Err(GovXmlError::SizeLimit(format!(
+                    "view file '{}' exceeds {DEFAULT_MAX_XML_BYTES}-byte limit",
+                    path.display()
+                )));
+            }
+            let text = String::from_utf8(bytes).map_err(|e| {
+                GovXmlError::InvalidDefinition(format!(
+                    "view file '{}' is not valid UTF-8: {e}",
                     path.display()
                 ))
             })?;

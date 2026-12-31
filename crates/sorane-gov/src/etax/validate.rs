@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use crate::error::FilingError;
-use roxmltree::Document;
+use crate::xml_util::parse_xml_bounded;
 use serde::{Deserialize, Serialize};
 
 const DS_NS: &str = "http://www.w3.org/2000/09/xmldsig#";
@@ -34,8 +34,7 @@ pub struct XtxValidationReport {
 pub fn validate_xtx_xml(xml: &[u8]) -> Result<XtxValidationReport, FilingError> {
     let xml_str = std::str::from_utf8(xml.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml))
         .map_err(|e| FilingError::Xml(format!("e-Tax .xtx is not valid UTF-8: {e}")))?;
-    let doc = Document::parse(xml_str)
-        .map_err(|e| FilingError::Xml(format!("failed to parse e-Tax .xtx XML: {e}")))?;
+    let doc = parse_xml_bounded(xml_str, "e-Tax .xtx XML")?;
     let root = doc.root_element();
 
     let mut issues = Vec::new();
@@ -299,5 +298,8 @@ mod tests {
                 .iter()
                 .any(|i| i.code == "ETAX_CATALOG_UNLISTED_FORM")
         );
+
+        let dtd = b"<!DOCTYPE DATA [<!ENTITY a 'b'>]><DATA/>";
+        assert!(validate_xtx_xml(dtd).is_err());
     }
 }

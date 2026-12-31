@@ -118,7 +118,8 @@ jobs:
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
           rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
           repo_dir="$(pwd)"
-          if [[ "${{ matrix.target }}" == *windows* ]]; then
+          target="${{ matrix.target }}"
+          if [[ "$target" == *windows* ]]; then
             home_win="${USERPROFILE:-$(cygpath -w "$HOME")}"
             cargo_win="$(cygpath -w "$cargo_home")"
             rustup_win="$(cygpath -w "$rustup_home")"
@@ -155,8 +156,9 @@ jobs:
           cp "target/${target}/release/sorane-xml${exe}" "$stage/"
           cp "crates/sorane-xml/README.md" "$stage/README.md"
           cp LICENSE-MIT LICENSE-APACHE "$stage/"
-          archive="$RUNNER_TEMP/artifacts/${dir_name}.${{ matrix.ext }}"
-          if [[ "${{ matrix.ext }}" == "tar.gz" ]]; then
+          ext="${{ matrix.ext }}"
+          archive="$RUNNER_TEMP/artifacts/${dir_name}.${ext}"
+          if [[ "$ext" == "tar.gz" ]]; then
             tar -C "$RUNNER_TEMP/stage" -czf "$archive" "$dir_name"
           else
             (cd "$RUNNER_TEMP/stage" && 7z a -tzip "$archive" "$dir_name")

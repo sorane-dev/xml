@@ -622,3 +622,123 @@ fn rich_xlsx_with_styles_chart_and_comments_passes_strict_html_sandbox() {
     assert_eq!(sanitized.stripped_elements, 0);
     assert_eq!(sanitized.stripped_attributes, 0);
 }
+
+#[cfg(all(feature = "pdf", feature = "local-viewer"))]
+#[test]
+fn pdf_a3_embeds_ooxml_source_html_and_envelope_for_archival_preview_and_mode_a_verify() {
+    // Build a minimal valid 1-page PDF 1.4 document with proper xref offsets.
+    fn build_minimal_pdf() -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"%PDF-1.4\n");
+        let mut offsets = vec![0usize];
+        let objs: &[&[u8]] = &[
+            b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+            b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>\nendobj\n",
+            b"4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n",
+        ];
+        for obj in objs {
+            offsets.push(out.len());
+            out.extend_from_slice(obj);
+        }
+        let xref_pos = out.len();
+        out.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes(),
+        );
+        for off in &offsets[1..] {
+            out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
+                objs.len() + 1
+            )
+            .as_bytes(),
+        );
+        out
+    }
+
+    let ct = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+</Types>"#;
+    let root_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#;
+    let wb = r#"<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="長期保存予算" sheetId="1" r:id="rId1"/></sheets>
+</workbook>"#
+        .as_bytes();
+    let wb_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>"#;
+    let sheet1 = r#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>PDF/A-3 長期保存原本テスト</t></is></c></row></sheetData>
+</worksheet>"#
+        .as_bytes();
+
+    let xlsx = build_stored_zip(&[
+        ("[Content_Types].xml", ct),
+        ("_rels/.rels", root_rels),
+        ("xl/workbook.xml", wb),
+        ("xl/_rels/workbook.xml.rels", wb_rels),
+        ("xl/worksheets/sheet1.xml", sheet1),
+    ]);
+
+    let base_pdf = build_minimal_pdf();
+    let (archived_pdf, rendered) = sorane_xml::embed_ooxml_archive_in_pdf_a3(
+        &base_pdf,
+        "budget.xlsx",
+        &xlsx,
+        &OoxmlRenderOptions::default(),
+    )
+    .expect("embed_ooxml_archive_in_pdf_a3");
+    assert!(archived_pdf.len() > base_pdf.len());
+    assert!(rendered.body_html.contains("PDF/A-3 長期保存原本テスト"));
+
+    // 1. Viewer preview of the PDF/A-3 classifies embedded `budget.xlsx` as `kind: "ooxml"` (`source: "pdf"`).
+    let pdf_preview_json =
+        sorane_xml::pipeline::preview_local_document_json_string(&archived_pdf, "pdf")
+            .expect("preview PDF/A-3 with embedded OOXML");
+    let pdf_preview: serde_json::Value =
+        serde_json::from_str(&pdf_preview_json).expect("valid PDF preview JSON");
+    let atts = pdf_preview["attachments"]
+        .as_array()
+        .expect("attachments array");
+    let xlsx_att = atts
+        .iter()
+        .find(|a| a["path"] == "budget.xlsx")
+        .expect("budget.xlsx listed in PDF attachments");
+    assert_eq!(xlsx_att["kind"], "ooxml");
+    assert_eq!(xlsx_att["source"], "pdf");
+
+    // 2. Extracting `budget.xlsx` from PDF/A-3 and previewing as OOXML recovers the exact content.
+    let extracted_xlsx = sorane_xml::extract_local_pdf_embedded_bytes(&archived_pdf, "budget.xlsx")
+        .expect("extract budget.xlsx from PDF/A-3");
+    assert_eq!(extracted_xlsx, xlsx);
+    let ooxml_preview =
+        sorane_xml::pipeline::preview_local_document_json_string(&extracted_xlsx, "ooxml")
+            .expect("preview extracted xlsx");
+    assert!(ooxml_preview.contains("PDF/A-3 長期保存原本テスト"));
+
+    // 3. Mode A verification over the PDF/A-3 embedded trio (Source + Alternative HTML + Supplement Envelope).
+    let verified = sorane_xml::verify_ooxml_archive_in_pdf_a3(
+        &archived_pdf,
+        "budget.xlsx",
+        &OoxmlRenderOptions::default(),
+    )
+    .expect("verify_ooxml_archive_in_pdf_a3");
+    assert_eq!(
+        verified.resulting_trust_state,
+        RenderTrustState::ServerVerified
+    );
+    assert!(verified.input_sha256_matches);
+    assert!(verified.output_sha256_matches);
+    assert!(verified.recomputed_output_matches);
+}

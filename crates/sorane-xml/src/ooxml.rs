@@ -126,6 +126,111 @@ pub fn verify_pptx_svg_envelope(
     )?)
 }
 
+/// Canonical OOXML MIME type for an [`OoxmlKind`].
+pub const fn ooxml_mime_type(kind: OoxmlKind) -> &'static str {
+    match kind {
+        OoxmlKind::Docx => {
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        }
+        OoxmlKind::Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        OoxmlKind::Pptx => {
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        }
+        OoxmlKind::UnknownOpc | _ => "application/octet-stream",
+    }
+}
+
+/// Archive an OOXML original attachment (Lane A, ISO 19005-3 `/AFRelationship /Source`),
+/// its deterministic Strict-CSP HTML5 rendering (`/AFRelationship /Alternative`), and its
+/// Mode A [`RenderEnvelope`] JSON (`/AFRelationship /Supplement`) into an existing PDF as a
+/// self-contained PDF/A-3 hybrid document via [`sorane_pdf::embed_pdf_attachments`].
+///
+/// The resulting PDF/A-3 can later be inspected in `viewer-strict` (which previews both the PDF
+/// pages and the embedded OOXML attachment) and cryptographically re-verified via
+/// [`verify_ooxml_archive_in_pdf_a3`].
+#[cfg(feature = "pdf")]
+pub fn embed_ooxml_archive_in_pdf_a3(
+    base_pdf: &[u8],
+    source_filename: &str,
+    ooxml_bytes: &[u8],
+    render_options: &OoxmlRenderOptions,
+) -> Result<(Vec<u8>, RenderedOoxml), GovXmlError> {
+    let rendered = render_ooxml_html_with_options(ooxml_bytes, render_options)?;
+    let stem = source_filename
+        .rsplit_once('.')
+        .map(|(s, _)| s)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("attachment");
+    let html_name = format!("{stem}-rendered.html");
+    let env_name = format!("{stem}-render-envelope.json");
+    let env_json = serde_json::to_vec_pretty(&rendered.envelope)
+        .map_err(|e| GovXmlError::InvalidDefinition(format!("envelope serialize error: {e}")))?;
+
+    let mut source_spec = sorane_pdf::PdfAttachmentSpec::new(
+        source_filename,
+        ooxml_mime_type(rendered.kind),
+        ooxml_bytes.to_vec(),
+    );
+    source_spec.relationship = sorane_pdf::PdfAfRelationship::Source;
+    source_spec.description = Some("Lane A original OOXML attachment".into());
+
+    let mut html_spec = sorane_pdf::PdfAttachmentSpec::new(
+        html_name,
+        "text/html",
+        rendered.document_html.as_bytes().to_vec(),
+    );
+    html_spec.relationship = sorane_pdf::PdfAfRelationship::Alternative;
+    html_spec.description = Some("Lane C deterministic Strict-CSP HTML5 rendering".into());
+
+    let mut env_spec = sorane_pdf::PdfAttachmentSpec::new(env_name, "application/json", env_json);
+    env_spec.relationship = sorane_pdf::PdfAfRelationship::Supplement;
+    env_spec.description = Some("ADR-003 Mode A RenderEnvelope JSON".into());
+
+    let archived_pdf =
+        sorane_pdf::embed_pdf_attachments(base_pdf, &[source_spec, html_spec, env_spec])?;
+    Ok((archived_pdf, rendered))
+}
+
+/// Extract an archived OOXML source attachment, its Strict-CSP HTML rendering, and its
+/// [`RenderEnvelope`] from a PDF/A-3 hybrid document created by
+/// [`embed_ooxml_archive_in_pdf_a3`], then run Mode A deterministic re-verification.
+#[cfg(feature = "pdf")]
+pub fn verify_ooxml_archive_in_pdf_a3(
+    pdf_a3_bytes: &[u8],
+    source_filename: &str,
+    render_options: &OoxmlRenderOptions,
+) -> Result<RenderVerificationResult, GovXmlError> {
+    let info = crate::pdf::inspect_pdf(pdf_a3_bytes)?;
+    let stem = source_filename
+        .rsplit_once('.')
+        .map(|(s, _)| s)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("attachment");
+    let html_name = format!("{stem}-rendered.html");
+    let env_name = format!("{stem}-render-envelope.json");
+
+    let find = |name: &str| -> Result<&[u8], GovXmlError> {
+        info.embedded_files
+            .iter()
+            .find(|ef| ef.name == name)
+            .map(|ef| ef.bytes.as_slice())
+            .ok_or_else(|| {
+                GovXmlError::InvalidDefinition(format!(
+                    "PDF/A-3 archive missing expected embedded file '{name}'"
+                ))
+            })
+    };
+
+    let orig_bytes = find(source_filename)?;
+    let html_bytes = find(&html_name)?;
+    let env_bytes = find(&env_name)?;
+    let envelope: RenderEnvelope = serde_json::from_slice(env_bytes).map_err(|e| {
+        GovXmlError::InvalidDefinition(format!("invalid embedded RenderEnvelope JSON: {e}"))
+    })?;
+
+    verify_ooxml_html_envelope(orig_bytes, &envelope, html_bytes, render_options)
+}
+
 /// Inspect an OOXML package and convert it into a unified [`GovDocument`] (`DocKind::OfficeXml`)
 /// compatible with `to_html()`, `to_printable_html()`, `to_markdown()`, and PII scanning.
 pub fn inspect_ooxml_document(bytes: &[u8]) -> Result<GovDocument, GovXmlError> {

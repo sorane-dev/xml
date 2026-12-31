@@ -127,11 +127,13 @@ pub use ooxml::{
     RenderedPptxSlide, UnrenderedObjectNotice, audit_ooxml, audit_ooxml_with_options,
     build_render_envelope, canonical_options_sha256, gov_document_from_ooxml, inspect_ooxml,
     inspect_ooxml_document, inspect_ooxml_with_options, is_cfb_encrypted_ooxml, is_ooxml_bytes,
-    render_ooxml_html, render_ooxml_html_with_options, render_ooxml_ir_json,
+    ooxml_mime_type, render_ooxml_html, render_ooxml_html_with_options, render_ooxml_ir_json,
     render_ooxml_ir_json_with_options, render_pptx_slides_svg, render_pptx_slides_svg_with_options,
     verify_ooxml_html_envelope, verify_ooxml_ir_json_envelope, verify_pptx_svg_envelope,
     verify_render_envelope_deterministic,
 };
+#[cfg(all(feature = "ooxml", feature = "pdf"))]
+pub use ooxml::{embed_ooxml_archive_in_pdf_a3, verify_ooxml_archive_in_pdf_a3};
 #[cfg(feature = "pdf")]
 pub use pdf::{
     PdfEmbeddedFile, PdfInspection, PdfRenderedPage, inspect_pdf, inspect_pdf_document,

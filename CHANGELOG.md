@@ -2,6 +2,20 @@
 
 All notable changes to `sorane-xml`, `@sorane/xml`, and the public document viewer are documented here.
 
+## 1.3.1 (2026-12-31)
+
+- **Security Hardening across `sorane-xml` & `sorane-gov` (#50, #52)**:
+  - Fixed ZIP duplicate-entry audit shadowing by reading entries directly from `local_header_offset` (`read_entry_info_with_budget`), emitting Critical findings for duplicate normalized paths in `audit_zip_security`, rejecting Unix symlink entries (`S_IFLNK = 0o120000`), and tightening `miniz_oxide` inflate bounds.
+  - Hardened `is_safe_relative_stylesheet_href` to reject leading `/`, `\`, `..` segments, Windows drive prefixes, and control characters so `disarm_xml` never preserves traversal/UNC `<?xml-stylesheet?>` hrefs.
+  - Audited and disarmed embedded `.pdf` / `%PDF-` entries inside ZIPs under non-Strict CDR profiles (blocking when `pdf` feature is disabled).
+  - Added iterative XMLDSig C14N namespace-amplification pre-check (`check_c14n_namespace_footprint`) rejecting multi-megabyte namespace expansion bombs before invoking `bergshamra_c14n`.
+  - Hardened `sorane-gov` with shared `parse_xml_bounded` (`allow_dtd: false`, size/node/depth caps), recursive XSD `<xs:complexType>` cycle/depth guards, bounded `skeleton_form` repeatable expansion, bounded XMLDSig `VecSink` / duplicate-ID rejection / DOM-range root insertion, ZipSlip & duplicate checks in `ZipWriter::add`, reserved manifest pre-seeding, and e-Gov client multipart boundary / ID / header injection guards.
+  - Fixed PLATEAU UTF-8 char-boundary slicing panic, XPath `translate()` O(N) & byte-cap enforcement, and CLI/registry symlink skipping & bounded view JSON reads.
+- **Downstream Security Upgrades**:
+  - Upgraded `sorane-trust` to `0.2.2` and `sorane-pdf` to `0.2.1`.
+- **CI & Fuzzing**:
+  - Added `deny.toml`, CI `security-gates` (`actionlint`, `cargo-deny`, `cargo-audit`), CodeQL, Dependabot, and standalone `fuzz/` targets (`fuzz_xml_audit`, `fuzz_zip_audit`, `fuzz_xslt`, `fuzz_plateau`).
+
 ## 1.3.0 (2026-12-29)
 
 - **`sorane-trust 0.2.0` & `sorane-pdf 0.2.0` Integration, eIDAS Qualification & 2-Stage LOTL → TSL Trust Pipeline**:

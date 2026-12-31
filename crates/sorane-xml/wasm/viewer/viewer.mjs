@@ -77,6 +77,7 @@ const xslCatalogClient = xslCatalogUrl ? createXslCatalogClient({ catalogUrl: xs
 const tsaProxyUrl = isStrictCspMode ? (document.documentElement?.dataset?.tsaProxy || "") : "";
 const revocationProxyEndpoint = isStrictCspMode ? (document.documentElement?.dataset?.revocationProxy || "") : "";
 const ingestEndpoint = isStrictCspMode ? (document.documentElement?.dataset?.ingestEndpoint || "") : "";
+const renderEndpoint = isStrictCspMode ? (document.documentElement?.dataset?.renderEndpoint || "") : "";
 let previewRenderSeq = 0;
 
 const WORKER_TIMEOUT_MS = 60_000;
@@ -121,6 +122,8 @@ let ltvRequestUrl;
 let ltvBundleUrl;
 let redactedMdUrl;
 let redactedJsonUrl;
+let ooxmlRenderUrl;
+let ooxmlEnvelopeUrl;
 let previewStyleUrl;
 let printFitStyleUrl;
 let dragDepth = 0;
@@ -928,10 +931,11 @@ function showPreview(result) {
   const cdrTools = $("cdr-ai-tools");
   const runDisarmBtn = $("run-disarm");
   const diffTools = $("diff-tools");
+  const ooxmlTools = $("ooxml-render-tools");
   const exportHandoffBtn = $("export-handoff");
   const submitHandoffBtn = $("submit-handoff");
   if (cdrTools) cdrTools.hidden = false;
-  if (runDisarmBtn) runDisarmBtn.disabled = !currentFile;
+  if (runDisarmBtn) runDisarmBtn.disabled = !currentFile || result.kind === "ooxml";
   const runRedactBtn = $("run-redact");
   if (runRedactBtn) runRedactBtn.disabled = (result.kind !== "xml" && result.kind !== "pdf") || !currentFile;
   if (exportHandoffBtn) exportHandoffBtn.disabled = !currentFile;
@@ -940,6 +944,22 @@ function showPreview(result) {
     submitHandoffBtn.disabled = !ingestEndpoint || !currentFile;
   }
   if (diffTools) diffTools.hidden = result.kind !== "xml";
+  const isOoxmlExportable = result.kind === "ooxml" && !result.preview?.security_audit?.is_encrypted;
+  if (ooxmlTools) ooxmlTools.hidden = !isOoxmlExportable;
+  const runOoxmlBtn = $("run-ooxml-export");
+  if (runOoxmlBtn) runOoxmlBtn.disabled = !isOoxmlExportable || !currentFile;
+  const formatSelect = $("ooxml-export-format");
+  if (formatSelect) {
+    const svgOpt = formatSelect.querySelector('option[value="strict-csp-svg"]');
+    const isPptx = result.preview?.ooxml_info?.kind === "ooxml-pptx";
+    if (svgOpt) svgOpt.disabled = !isPptx;
+    if (!isPptx && formatSelect.value === "strict-csp-svg") formatSelect.value = "strict-csp-html";
+  }
+  const submitOoxmlBtn = $("submit-ooxml-render");
+  if (submitOoxmlBtn) {
+    submitOoxmlBtn.hidden = !renderEndpoint || !isOoxmlExportable;
+    submitOoxmlBtn.disabled = !renderEndpoint || !isOoxmlExportable || !currentFile;
+  }
   if (result.kind === "pdf" && currentFile) {
     setOriginalPdfLink(new Blob([currentFile], { type: "application/pdf" }), currentFile.name, "main");
   }
@@ -1172,6 +1192,32 @@ function clearLtv() {
   ltvEvidence = { crls: [], ocsp: [], intermediates: [], bundle: null };
 }
 
+function clearOoxmlExport() {
+  if (ooxmlRenderUrl) URL.revokeObjectURL(ooxmlRenderUrl);
+  if (ooxmlEnvelopeUrl) URL.revokeObjectURL(ooxmlEnvelopeUrl);
+  ooxmlRenderUrl = undefined;
+  ooxmlEnvelopeUrl = undefined;
+  for (const key of ["download-ooxml-render", "download-ooxml-envelope"]) {
+    const node = $(key);
+    if (node) {
+      node.removeAttribute("href");
+      node.hidden = true;
+    }
+  }
+  const runBtn = $("run-ooxml-export");
+  if (runBtn) runBtn.disabled = true;
+  const submitBtn = $("submit-ooxml-render");
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.hidden = true;
+  }
+  const statusEl = $("ooxml-export-status");
+  if (statusEl) {
+    statusEl.textContent = "";
+    statusEl.hidden = true;
+  }
+}
+
 function clearPreview() {
   closeExternalLink();
   previewRenderSeq++;
@@ -1181,6 +1227,7 @@ function clearPreview() {
   clearDisarm();
   clearDiff();
   clearLtv();
+  clearOoxmlExport();
   stopExtractWorker();
   clearPdfDisplay();
   if (markdownUrl) URL.revokeObjectURL(markdownUrl);
@@ -1200,7 +1247,7 @@ function clearPreview() {
   }
   const runDisarmBtn = $("run-disarm");
   if (runDisarmBtn) runDisarmBtn.disabled = true;
-  for (const key of ["pdf-frame", "preview-picker", "preview-frame", "print-document", "download-original-pdf", "document-information", "cdr-ai-tools", "diff-tools"]) {
+  for (const key of ["pdf-frame", "preview-picker", "preview-frame", "print-document", "download-original-pdf", "document-information", "cdr-ai-tools", "ooxml-render-tools", "diff-tools"]) {
     const node = $(key);
     if (node) node.hidden = true;
   }
@@ -2107,6 +2154,104 @@ $("submit-handoff")?.addEventListener("click", async () => {
     }
   } finally {
     if (btn) btn.disabled = !currentFile || !ingestEndpoint;
+  }
+});
+
+const OOXML_EXPORT_META = {
+  "strict-csp-html": { ext: "html", mime: "text/html;charset=utf-8", label: "Strict-CSP HTML5" },
+  "strict-csp-svg": { ext: "svg", mime: "image/svg+xml;charset=utf-8", label: "Strict-CSP SVG" },
+  "ir-json": { ext: "ir.json", mime: "application/json;charset=utf-8", label: "構造化 IR JSON" },
+};
+
+$("run-ooxml-export")?.addEventListener("click", async () => {
+  if (!currentFile || currentKind !== "ooxml") return;
+  const btn = $("run-ooxml-export");
+  const statusEl = $("ooxml-export-status");
+  const format = $("ooxml-export-format")?.value || "strict-csp-html";
+  const meta = OOXML_EXPORT_META[format] ?? OOXML_EXPORT_META["strict-csp-html"];
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.textContent = `${meta.label} と RenderEnvelope を生成しています…`;
+    statusEl.hidden = false;
+  }
+  try {
+    const exported = await exportCurrentRender({ format });
+    const stem = (currentFile.name || "attachment").replace(/\.[^.]+$/, "") || "attachment";
+    if (ooxmlRenderUrl) URL.revokeObjectURL(ooxmlRenderUrl);
+    if (ooxmlEnvelopeUrl) URL.revokeObjectURL(ooxmlEnvelopeUrl);
+    const renderBlob = new Blob([exported.payload], { type: meta.mime });
+    const envBlob = new Blob([JSON.stringify(exported.envelope, null, 2)], {
+      type: "application/json;charset=utf-8",
+    });
+    ooxmlRenderUrl = URL.createObjectURL(renderBlob);
+    ooxmlEnvelopeUrl = URL.createObjectURL(envBlob);
+    const renderLink = $("download-ooxml-render");
+    if (renderLink) {
+      renderLink.href = ooxmlRenderUrl;
+      renderLink.download = `${stem}-rendered.${meta.ext}`;
+      renderLink.hidden = false;
+    }
+    const envLink = $("download-ooxml-envelope");
+    if (envLink) {
+      envLink.href = ooxmlEnvelopeUrl;
+      envLink.download = `${stem}-render-envelope.json`;
+      envLink.hidden = false;
+    }
+    if (statusEl) {
+      const sha = exported.envelope?.output?.sha256 || "";
+      statusEl.textContent = `${meta.label}（${fmt.format(renderBlob.size)} バイト）と RenderEnvelope を生成しました（出力 SHA-256: ${sha.slice(0, 16)}… / 決定論的 Mode A 検証対応）。`;
+    }
+  } catch (error) {
+    if (statusEl) {
+      statusEl.textContent = `レンダリング出力の生成に失敗しました: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  } finally {
+    if (btn) btn.disabled = !currentFile || currentKind !== "ooxml";
+  }
+});
+
+$("submit-ooxml-render")?.addEventListener("click", async () => {
+  if (!currentFile || currentKind !== "ooxml" || !renderEndpoint) return;
+  const btn = $("submit-ooxml-render");
+  const statusEl = $("ooxml-export-status");
+  const format = $("ooxml-export-format")?.value || "strict-csp-html";
+  if (btn) btn.disabled = true;
+  if (statusEl) {
+    statusEl.textContent = "原本（Lane A）とレンダリング結果＋RenderEnvelope（Lane C）を同一オリジンサーバへ送信しています…";
+    statusEl.hidden = false;
+  }
+  try {
+    const resolved = new URL(renderEndpoint, window.location.href);
+    if (resolved.origin !== window.location.origin) {
+      throw new Error("同一オリジン以外の Lane C エンドポイントへは送信できません。");
+    }
+    const [originalBuf, exported] = await Promise.all([
+      currentFile.arrayBuffer(),
+      exportCurrentRender({ format }),
+    ]);
+    const res = await fetch(resolved.href, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        original_base64: bytesToBase64(new Uint8Array(originalBuf)),
+        rendered_base64: bytesToBase64(new Uint8Array(exported.payload)),
+        envelope: exported.envelope,
+      }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(body?.error || `HTTP ${res.status}`);
+    }
+    if (statusEl) {
+      statusEl.textContent = `Lane C サーバ送信・検証が完了しました（trust_state: ${body?.trust_state || "accepted"} / HTTP ${res.status}）。`;
+    }
+  } catch (error) {
+    if (statusEl) {
+      statusEl.textContent = `Lane C サーバ送信に失敗しました: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  } finally {
+    if (btn) btn.disabled = !currentFile || currentKind !== "ooxml" || !renderEndpoint;
   }
 });
 

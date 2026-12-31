@@ -210,6 +210,26 @@
           <p id="handoff-status" class="setting-note" aria-live="polite" hidden></p>
           <p id="webmcp-status" class="setting-note" hidden></p>
         </details>
+        <details id="ooxml-render-tools" class="settings" hidden>
+          <summary>OOXML レンダリング出力・RenderEnvelope（Mode A 検証用）</summary>
+          <p class="setting-note">Strict-CSP HTML5 / SVG / 構造化 IR JSON と暗号学的ハッシュ契約（<code>RenderEnvelope</code> JSON）を出力します。サーバ側の <code>sorane-xml verify-render</code> や Lane C API で改ざん検知・決定論的再検証が可能です。</p>
+          <div class="setting-actions">
+            <label>出力形式
+              <select id="ooxml-export-format">
+                <option value="strict-csp-html" selected>Strict-CSP HTML5（印刷用 @page 付）</option>
+                <option value="strict-csp-svg">Strict-CSP SVG（PPTX スライド向け）</option>
+                <option value="ir-json">構造化 IR JSON（業務システム連携向け）</option>
+              </select>
+            </label>
+            <div class="cdr-actions">
+              <button id="run-ooxml-export" type="button" class="button primary" disabled>レンダリング結果＋Envelopeを生成</button>
+              <a id="download-ooxml-render" class="button" hidden>レンダリング結果を保存</a>
+              <a id="download-ooxml-envelope" class="button" download="render-envelope.json" hidden>RenderEnvelope (JSON) を保存</a>
+              <button id="submit-ooxml-render" type="button" class="button" disabled hidden>Lane C サーバへ安全送信</button>
+            </div>
+          </div>
+          <p id="ooxml-export-status" class="setting-note" aria-live="polite" hidden></p>
+        </details>
         <details id="diff-tools" class="settings" hidden>
           <summary>XML 差分比較（セマンティック Diff）</summary>
           <p class="setting-note">表示中の XML を比較元として、別の XML ファイルとの構造化差分（追加・削除・変更）をブラウザ内で計算します。</p>

@@ -20,3 +20,21 @@ Plug [`server.mjs`](./server.mjs) into Node 22, Cloudflare Workers, Deno, or Bun
 - **Mode A (`mode: "mode_a"`, primary)**: Applicant browser submits `{ original_base64, rendered_base64, envelope }`. The server always runs `serverSanitize` and deterministically recomputes the output from Lane A original bytes via `serverRecompute`, promoting `trust_state` to `"server_verified"` only on exact SHA-256 + `options_sha256` match (blocking Split-View spoofing with HTTP `422`).
 - **Mode B (`mode: "mode_b"`)**: Authenticated staff browser registers a cached render (`trust_state: "staff_cached"`) after `authorizeStaff` and `serverSanitize`.
 - **Mode C (`mode: "mode_c"`)**: Applicant signs the rendered payload as the legal original (`trust_state: "applicant_signed_render"`) verified via `verifyApplicantSignature`.
+
+### Wiring Mode A with the Native `sorane-xml` CLI
+
+```js
+import {
+  createRenderSubmissionHandler,
+  createSoraneCliRenderRecomputer,
+} from "./server.mjs";
+
+const handleModeA = createRenderSubmissionHandler({
+  mode: "mode_a",
+  serverSanitize: async (bytes) => ({ safe: true, cleanBytes: bytes }),
+  serverRecompute: createSoraneCliRenderRecomputer({ binPath: "sorane-xml" }),
+});
+```
+
+For standalone verification against `sorane-xml verify-render --json`, use `createSoraneCliRenderVerifier({ binPath: "sorane-xml" })`.
+In `viewer-strict`, set `data-render-endpoint="/api/render-submit"` on `<html>` (same-origin only) to enable direct Lane C submission from the OOXML export panel.

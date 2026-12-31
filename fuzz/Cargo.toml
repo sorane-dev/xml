@@ -1,0 +1,42 @@
+[package]
+name = "sorane-xml-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+sorane-xml = { path = "../crates/sorane-xml", features = ["xslt", "zip", "pdf", "jp-gov", "signature-verification"] }
+
+[[bin]]
+name = "fuzz_xml_audit"
+path = "fuzz_targets/fuzz_xml_audit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_zip_audit"
+path = "fuzz_targets/fuzz_zip_audit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_xslt"
+path = "fuzz_targets/fuzz_xslt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_plateau"
+path = "fuzz_targets/fuzz_plateau.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

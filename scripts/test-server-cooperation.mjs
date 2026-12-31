@@ -644,4 +644,197 @@ function sha256Hex(buf) {
   assert.equal(kindOf(new TextEncoder().encode("<?xml version=\"1.0\"?><Doc/>"), "doc.xml"), "xml");
 }
 
-console.log("All browser-server cooperation, font provider, Embeddable SDK, two-lane ingestion, and OOXML viewer detection tests passed.");
+// 9. Viewer OOXML RenderEnvelope export panel & Real sorane-xml CLI Mode A E2E
+{
+  const { existsSync } = await import("node:fs");
+  const { mkdtemp, readFile, rm, writeFile } = await import("node:fs/promises");
+  const { execFile } = await import("node:child_process");
+  const { tmpdir } = await import("node:os");
+  const { join, resolve } = await import("node:path");
+  const {
+    createRenderSubmissionHandler,
+    createSoraneCliRenderRecomputer,
+    createSoraneCliRenderVerifier,
+  } = await import("../examples/two-lane-ingestion/server.mjs");
+  const { buildStoredZip } = await import(
+    "../crates/sorane-xml/wasm/viewer/modules/zip-drop.mjs"
+  );
+
+  // 9a. Verify viewer.html exposes the Strict-CSP OOXML RenderEnvelope export controls.
+  const viewerHtml = await readFile(
+    resolve("crates/sorane-xml/wasm/viewer/viewer.html"),
+    "utf8",
+  );
+  for (const id of [
+    "ooxml-render-tools",
+    "ooxml-export-format",
+    "run-ooxml-export",
+    "download-ooxml-render",
+    "download-ooxml-envelope",
+    "submit-ooxml-render",
+    "ooxml-export-status",
+  ]) {
+    assert.ok(viewerHtml.includes(`id="${id}"`), `viewer.html missing #${id}`);
+  }
+  assert.ok(!/\son[a-z]+\s*=/i.test(viewerHtml), "viewer.html must remain free of inline event handlers");
+
+  // 9b. Real end-to-end Mode A test against native `sorane-xml` CLI binary (when built).
+  const candidateBins = [
+    process.env.SORANE_XML_BIN,
+    resolve("target/debug/sorane-xml"),
+    resolve("target/release/sorane-xml"),
+  ].filter(Boolean);
+  const binPath = candidateBins.find((p) => existsSync(p));
+
+  if (binPath) {
+    const enc = new TextEncoder();
+    const docxBytes = buildStoredZip([
+      {
+        path: "[Content_Types].xml",
+        bytes: enc.encode(`<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`),
+      },
+      {
+        path: "_rels/.rels",
+        bytes: enc.encode(`<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`),
+      },
+      {
+        path: "word/document.xml",
+        bytes: enc.encode(`<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body><w:p><w:r><w:t>実CLI往復モードA検証ドキュメント</w:t></w:r></w:p></w:body>
+</w:document>`),
+      },
+    ]);
+
+    const tmpDir = await mkdtemp(join(tmpdir(), "sorane-mode-a-e2e-"));
+    try {
+      const docxPath = join(tmpDir, "attachment.docx");
+      const htmlPath = join(tmpDir, "rendered.html");
+      const htmlEnvPath = join(tmpDir, "html-envelope.json");
+      const irPath = join(tmpDir, "rendered.ir.json");
+      const irEnvPath = join(tmpDir, "ir-envelope.json");
+      await writeFile(docxPath, docxBytes);
+
+      const runCli = (args) =>
+        new Promise((res, rej) =>
+          execFile(binPath, args, (err, stdout, stderr) =>
+            err ? rej(new Error(stderr || err.message)) : res(stdout),
+          ),
+        );
+
+      // Produce client-side Strict-CSP HTML + RenderEnvelope AND IR JSON + RenderEnvelope.
+      await runCli([
+        "render-ooxml", "--format", "html",
+        "--out", htmlPath, "--envelope-out", htmlEnvPath, docxPath,
+      ]);
+      await runCli([
+        "render-ooxml", "--format", "ir-json",
+        "--out", irPath, "--envelope-out", irEnvPath, docxPath,
+      ]);
+
+      const [renderedHtmlBytes, htmlEnvelope, renderedIrBytes, irEnvelope] = await Promise.all([
+        readFile(htmlPath),
+        readFile(htmlEnvPath, "utf8").then(JSON.parse),
+        readFile(irPath),
+        readFile(irEnvPath, "utf8").then(JSON.parse),
+      ]);
+
+      const realModeAHandler = createRenderSubmissionHandler({
+        mode: "mode_a",
+        serverSanitize: async (bytes) => ({ safe: true, cleanBytes: bytes }),
+        serverRecompute: createSoraneCliRenderRecomputer({ binPath }),
+      });
+
+      // Honest HTML submission -> 200 server_verified
+      const okHtml = await realModeAHandler(
+        new Request("https://portal.example.go.jp/api/render-submit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            original_base64: Buffer.from(docxBytes).toString("base64"),
+            rendered_base64: renderedHtmlBytes.toString("base64"),
+            envelope: htmlEnvelope,
+          }),
+        }),
+      );
+      assert.equal(okHtml.status, 200);
+      const okHtmlBody = await okHtml.json();
+      assert.equal(okHtmlBody.trust_state, "server_verified");
+      assert.equal(okHtmlBody.lane_c_presentation.format, "strict-csp-html");
+
+      // Honest IR JSON submission -> 200 server_verified
+      const okIr = await realModeAHandler(
+        new Request("https://portal.example.go.jp/api/render-submit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            original_base64: Buffer.from(docxBytes).toString("base64"),
+            rendered_base64: renderedIrBytes.toString("base64"),
+            envelope: irEnvelope,
+          }),
+        }),
+      );
+      assert.equal(okIr.status, 200);
+      const okIrBody = await okIr.json();
+      assert.equal(okIrBody.trust_state, "server_verified");
+      assert.equal(okIrBody.lane_c_presentation.format, "ir-json");
+
+      // Split-View spoofing attack: mutate rendered HTML AND forge matching envelope.output.sha256
+      const spoofedHtmlBytes = Buffer.from(
+        renderedHtmlBytes.toString("utf8").replace("実CLI往復モードA検証ドキュメント", "改ざんされた申請内容"),
+        "utf8",
+      );
+      const forgedEnv = {
+        ...htmlEnvelope,
+        output: {
+          ...htmlEnvelope.output,
+          sha256: sha256Hex(spoofedHtmlBytes),
+          byte_len: spoofedHtmlBytes.length,
+        },
+      };
+      const spoofedRes = await realModeAHandler(
+        new Request("https://portal.example.go.jp/api/render-submit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            original_base64: Buffer.from(docxBytes).toString("base64"),
+            rendered_base64: spoofedHtmlBytes.toString("base64"),
+            envelope: forgedEnv,
+          }),
+        }),
+      );
+      assert.equal(spoofedRes.status, 422);
+      assert.equal((await spoofedRes.json()).trust_state, "verification_mismatch");
+
+      // Standalone CLI verifier adapter check (honest + tampered)
+      const verifyRender = createSoraneCliRenderVerifier({ binPath });
+      const vOk = await verifyRender({
+        originalBytes: docxBytes,
+        envelope: htmlEnvelope,
+        renderedBytes: renderedHtmlBytes,
+      });
+      assert.equal(vOk.verified, true);
+      assert.equal(vOk.trustState, "server_verified");
+
+      const vBad = await verifyRender({
+        originalBytes: docxBytes,
+        envelope: forgedEnv,
+        renderedBytes: spoofedHtmlBytes,
+      });
+      assert.equal(vBad.verified, false);
+      assert.equal(vBad.trustState, "verification_mismatch");
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  }
+}
+
+console.log("All browser-server cooperation, font provider, Embeddable SDK, two-lane ingestion, OOXML viewer detection, and real Mode A E2E tests passed.");

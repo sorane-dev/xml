@@ -417,3 +417,125 @@ export function createRenderSubmissionHandler({
     });
   };
 }
+
+const CLI_FORMAT_MAP = {
+  "strict-csp-html": { flag: "html", ext: "html" },
+  "strict-csp-svg": { flag: "svg", ext: "svg" },
+  "ir-json": { flag: "ir-json", ext: "json" },
+};
+
+/**
+ * Create a Node.js `serverRecompute` adapter backed by the native `sorane-xml` CLI binary
+ * (`sorane-xml render-ooxml`). Plug directly into `createRenderSubmissionHandler({ mode: "mode_a", ... })`.
+ *
+ * Uses `execFile` without a shell and isolated `0o700` temporary directories cleaned up in `finally`.
+ */
+export function createSoraneCliRenderRecomputer({
+  binPath = "sorane-xml",
+  showTrackChanges = false,
+  includeHidden = false,
+  timeoutMs = 30_000,
+} = {}) {
+  return async function serverRecompute(originalBytes, envelope) {
+    const fmt = CLI_FORMAT_MAP[envelope?.output?.format];
+    if (!fmt) {
+      throw new Error(`Unsupported deterministic render format for CLI recompute: ${envelope?.output?.format}`);
+    }
+    const [{ execFile }, { mkdtemp, readFile, rm, writeFile }, { tmpdir }, { join }] = await Promise.all([
+      import("node:child_process"),
+      import("node:fs/promises"),
+      import("node:os"),
+      import("node:path"),
+    ]);
+    const dir = await mkdtemp(join(tmpdir(), "sorane-recompute-"));
+    try {
+      const origPath = join(dir, "original.bin");
+      const outPath = join(dir, `recomputed.${fmt.ext}`);
+      const envPath = join(dir, "envelope.json");
+      await writeFile(origPath, originalBytes, { mode: 0o600 });
+
+      const args = ["render-ooxml", "--format", fmt.flag, "--out", outPath, "--envelope-out", envPath];
+      if (showTrackChanges) args.push("--show-track-changes");
+      if (includeHidden) args.push("--include-hidden");
+      args.push(origPath);
+
+      await new Promise((resolve, reject) => {
+        execFile(binPath, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, _stdout, stderr) => {
+          if (err) {
+            reject(new Error(`sorane-xml render-ooxml failed: ${stderr || err.message}`));
+            return;
+          }
+          resolve();
+        });
+      });
+
+      const [outputBuf, recomputedEnvRaw] = await Promise.all([
+        readFile(outPath),
+        readFile(envPath, "utf8"),
+      ]);
+      const recomputedEnv = JSON.parse(recomputedEnvRaw);
+      return {
+        outputBytes: new Uint8Array(outputBuf),
+        optionsSha256: recomputedEnv?.renderer?.options_sha256,
+      };
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
+}
+
+/**
+ * Create a standalone Mode A verifier backed by `sorane-xml verify-render --json`.
+ *
+ * Returns `{ verified: boolean, trustState: string, report: object }`.
+ */
+export function createSoraneCliRenderVerifier({
+  binPath = "sorane-xml",
+  showTrackChanges = false,
+  includeHidden = false,
+  timeoutMs = 30_000,
+} = {}) {
+  return async function verifyRender({ originalBytes, envelope, renderedBytes }) {
+    const [{ execFile }, { mkdtemp, rm, writeFile }, { tmpdir }, { join }] = await Promise.all([
+      import("node:child_process"),
+      import("node:fs/promises"),
+      import("node:os"),
+      import("node:path"),
+    ]);
+    const dir = await mkdtemp(join(tmpdir(), "sorane-verify-render-"));
+    try {
+      const origPath = join(dir, "original.bin");
+      const envPath = join(dir, "envelope.json");
+      const renderedPath = join(dir, "rendered.bin");
+      await Promise.all([
+        writeFile(origPath, originalBytes, { mode: 0o600 }),
+        writeFile(envPath, JSON.stringify(envelope), { mode: 0o600 }),
+        writeFile(renderedPath, renderedBytes, { mode: 0o600 }),
+      ]);
+
+      const args = ["verify-render", "--json"];
+      if (showTrackChanges) args.push("--show-track-changes");
+      if (includeHidden) args.push("--include-hidden");
+      args.push(origPath, envPath, renderedPath);
+
+      const stdout = await new Promise((resolve, reject) => {
+        execFile(binPath, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, out, stderr) => {
+          if (out && out.trim().startsWith("{")) {
+            resolve(out);
+            return;
+          }
+          reject(new Error(`sorane-xml verify-render failed: ${stderr || err?.message}`));
+        });
+      });
+
+      const report = JSON.parse(stdout);
+      return {
+        verified: report.resulting_trust_state === "server_verified",
+        trustState: report.resulting_trust_state,
+        report,
+      };
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  };
+}

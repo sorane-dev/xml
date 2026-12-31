@@ -806,6 +806,68 @@ pub fn preview_local_document_json_string(bytes: &[u8], kind: &str) -> Result<St
                 "diagnostics": package.diagnostics,
             })
         }
+        #[cfg(feature = "ooxml")]
+        "ooxml" => {
+            let ooxml_audit = crate::audit_ooxml(bytes);
+            if ooxml_audit.is_encrypted {
+                let html = "<!DOCTYPE html><html lang=\"ja\"><head><meta charset=\"utf-8\"><title>暗号化 OOXML 添付ファイル</title></head><body><article class=\"ooxml-doc\"><div class=\"ooxml-banner ooxml-banner-warn\" role=\"alert\"><strong>パスワード保護（暗号化）された OOXML ファイルです:</strong> 電子申請の添付ファイルはパスワードを解除してから提出してください。</div></article></body></html>";
+                serde_json::json!({
+                    "sha256": sha256,
+                    "security_audit": ooxml_audit,
+                    "documents": [{
+                        "path": "ooxml-encrypted.html",
+                        "title": "暗号化 OOXML（パスワード保護）",
+                        "doc_kind": "office-xml",
+                        "html": html,
+                        "structured": false,
+                        "markdown": "# 暗号化 OOXML\n\nパスワード保護された OOXML ファイルのため内容をプレビューできません。",
+                        "summary": null,
+                    }],
+                    "diagnostics": ["password-protected OOXML container (EncryptedPackage) detected"],
+                })
+            } else {
+                let inspected = crate::inspect_ooxml(bytes)?;
+                let summary_doc = crate::gov_document_from_ooxml(&inspected);
+                let markdown = summary_doc.to_markdown();
+                let summary = compact_summary(&summary_doc);
+                let rendered = crate::render_ooxml_html(bytes)?;
+                let mut diagnostics = inspected.diagnostics.clone();
+                diagnostics.extend(rendered.diagnostics.iter().cloned());
+                serde_json::json!({
+                    "sha256": sha256,
+                    "security_audit": ooxml_audit,
+                    "ooxml_info": {
+                        "kind": inspected.kind.as_str(),
+                        "label": inspected.kind.label(),
+                        "part_count": inspected.part_paths.len(),
+                        "media_count": inspected.media_assets.len(),
+                        "unrendered_count": rendered.unrendered_objects.len(),
+                    },
+                    "ooxml_envelope": rendered.envelope,
+                    "documents": [
+                        {
+                            "path": "ooxml-render.html",
+                            "title": format!("{} (Strict-CSP プレビュー)", rendered.title),
+                            "doc_kind": summary_doc.kind.as_str(),
+                            "html": rendered.document_html,
+                            "structured": false,
+                            "markdown": markdown,
+                            "summary": summary,
+                        },
+                        {
+                            "path": "ooxml-metadata",
+                            "title": format!("{} (メタデータ・抽出テキスト)", rendered.title),
+                            "doc_kind": summary_doc.kind.as_str(),
+                            "html": summary_doc.printable_html(false),
+                            "structured": true,
+                            "markdown": markdown,
+                            "summary": summary,
+                        },
+                    ],
+                    "diagnostics": diagnostics,
+                })
+            }
+        }
         _ => {
             return Err(GovXmlError::Unsupported(
                 "unsupported local viewer preview format".into(),

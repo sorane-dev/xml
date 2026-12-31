@@ -3,14 +3,44 @@
 import { $, element, fromBase64 } from "./dom.mjs";
 import { VIEWER_MIB } from "./zip-drop.mjs";
 
-export const FILE_SIZE_LIMITS = { xml: 16 * VIEWER_MIB, zip: 64 * VIEWER_MIB, pdf: 32 * VIEWER_MIB };
+export const FILE_SIZE_LIMITS = { xml: 16 * VIEWER_MIB, zip: 64 * VIEWER_MIB, pdf: 32 * VIEWER_MIB, ooxml: 64 * VIEWER_MIB };
 export const PLATEAU_GML_LIMIT = 64 * VIEWER_MIB;
 export const TRUST_PEM_LABELS = ["CERTIFICATE", "CERTIFICATE", "X509 CRL", "OCSP RESPONSE"];
 export const TRUST_INPUT_SIZES = [64 * 1024, 64 * 1024, 16 * VIEWER_MIB, 16 * VIEWER_MIB];
 
-export function kindOf(bytes) {
+const OOXML_EXT_RE = /\.(?:docx|docm|dotx|dotm|xlsx|xlsm|xltx|xltm|pptx|pptm|potx|potm|ppsx|ppsm)$/i;
+
+function headContainsAscii(bytes, needle) {
+  const limit = Math.min(bytes.length, 4096);
+  const nLen = needle.length;
+  for (let i = 0; i + nLen <= limit; i++) {
+    let ok = true;
+    for (let j = 0; j < nLen; j++) {
+      if (bytes[i + j] !== needle.charCodeAt(j)) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
+export function kindOf(bytes, filename = "") {
+  // CFB container (password-protected OOXML EncryptedPackage or legacy Office)
+  if (bytes.length >= 8
+      && bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0
+      && bytes[4] === 0xa1 && bytes[5] === 0xb1 && bytes[6] === 0x1a && bytes[7] === 0xe1) {
+    return "ooxml";
+  }
   if (bytes[0] === 0x50 && bytes[1] === 0x4b
-      && ((bytes[2] === 3 && bytes[3] === 4) || (bytes[2] === 5 && bytes[3] === 6))) return "zip";
+      && ((bytes[2] === 3 && bytes[3] === 4) || (bytes[2] === 5 && bytes[3] === 6))) {
+    if ((typeof filename === "string" && OOXML_EXT_RE.test(filename.trim()))
+        || headContainsAscii(bytes, "[Content_Types].xml")) {
+      return "ooxml";
+    }
+    return "zip";
+  }
   const limit = Math.min(bytes.length, 1024);
   for (let i = 0; i + 5 <= limit; i++) {
     if (bytes[i] === 0x3c) break;

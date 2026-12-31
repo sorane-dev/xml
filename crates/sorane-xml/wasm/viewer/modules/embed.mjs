@@ -16,6 +16,7 @@ export function setupEmbedBridge({
   onSelectDocument,
   onDisarm,
   onExportHandoff,
+  onExportRender,
   onSetRedaction,
   onPrint,
 } = {}) {
@@ -80,14 +81,14 @@ export function setupEmbedBridge({
     };
   }
 
-  function postToHost(type, payload, requestId = undefined, error = undefined, forceWindow = false) {
+  function postToHost(type, payload, requestId = undefined, error = undefined, forceWindow = false, transfer = []) {
     const msg = { protocol: forceWindow ? 1 : activeProtocol, type, payload };
     if (requestId) msg.requestId = requestId;
     if (error) msg.error = error;
     if (!forceWindow && activePort) {
-      activePort.postMessage(msg);
+      activePort.postMessage(msg, transfer);
     } else {
-      window.parent.postMessage(msg, allowedOrigin);
+      window.parent.postMessage(msg, allowedOrigin, transfer);
     }
   }
 
@@ -203,6 +204,16 @@ export function setupEmbedBridge({
         case "sorane:export-handoff": {
           const handoff = await onExportHandoff?.(msg.payload || {});
           postToHost("sorane:handoff", attachAttestation(handoff), reqId);
+          break;
+        }
+        case "sorane:export-render": {
+          if (typeof onExportRender !== "function") {
+            postToHost("sorane:error", null, reqId, "Render export is not enabled in this viewer build");
+            break;
+          }
+          const exported = await onExportRender(msg.payload || {});
+          const transfer = exported?.payload instanceof ArrayBuffer ? [exported.payload] : [];
+          postToHost("sorane:render-exported", attachAttestation(exported), reqId, undefined, false, transfer);
           break;
         }
         case "sorane:set-redaction":

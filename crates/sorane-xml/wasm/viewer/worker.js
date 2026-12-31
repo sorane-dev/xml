@@ -14,7 +14,10 @@ function preview(bytes, kind) {
   return JSON.parse(wasm_bindgen.preview_local_document_json(bytes, kind));
 }
 
-function auditSecurity(bytes, kind) {
+function auditSecurity(bytes, kind, filename) {
+  if (kind === "ooxml" && typeof wasm_bindgen.audit_ooxml_json === "function") {
+    return JSON.parse(wasm_bindgen.audit_ooxml_json(bytes, filename || undefined));
+  }
   if (kind === "pdf" && typeof wasm_bindgen.audit_pdf_security_json === "function") {
     return JSON.parse(wasm_bindgen.audit_pdf_security_json(bytes));
   }
@@ -282,15 +285,48 @@ self.onmessage = async ({ data }) => {
       }
       return;
     }
+    if (mode === "export_render") {
+      try {
+        const format = data.format || "strict-csp-html";
+        if (kind !== "ooxml") {
+          throw new Error("export_render は現在 OOXML (.docx/.xlsx/.pptx) 添付ファイルに対応しています。");
+        }
+        let parsed;
+        let payloadText;
+        if (format === "strict-csp-svg") {
+          if (typeof wasm_bindgen.render_pptx_slides_svg_json !== "function") {
+            throw new Error("このビルドには PPTX SVG レンダリング機能が含まれていません。");
+          }
+          parsed = JSON.parse(wasm_bindgen.render_pptx_slides_svg_json(bytes));
+          payloadText = parsed.combined_svg;
+        } else {
+          if (typeof wasm_bindgen.render_ooxml_html_json !== "function") {
+            throw new Error("このビルドには OOXML HTML レンダリング機能が含まれていません。");
+          }
+          parsed = JSON.parse(wasm_bindgen.render_ooxml_html_json(bytes));
+          payloadText = parsed.document_html;
+        }
+        const encoded = new TextEncoder().encode(payloadText);
+        self.postMessage(
+          { mode: "export_render", envelope: parsed.envelope, bytes: encoded },
+          [encoded.buffer],
+        );
+      } catch (error) {
+        self.postMessage({ mode: "export_render", renderExportError: errorText(error) });
+      }
+      return;
+    }
     const result = { kind, usesPublicTrust, activePresets, sampleTrustLabel };
     try {
-      result.securityAudit = auditSecurity(bytes, kind);
+      result.securityAudit = auditSecurity(bytes, kind, data.fileName);
     } catch (error) {
       result.auditError = errorText(error);
     }
     try {
       if (trustError) throw new Error(trustError);
-      if (kind === "xml" && bytes.length > MAX_XML_SIGNATURE_BYTES) {
+      if (kind === "ooxml") {
+        result.verificationSkipped = "OOXML 添付ファイルのため電子署名検証は対象外です（セキュリティ監査・Strict-CSP プレビューを実行しました）。";
+      } else if (kind === "xml" && bytes.length > MAX_XML_SIGNATURE_BYTES) {
         result.verificationSkipped = "16 MiB を超える XML のため署名検証を省略しました（プレビューのみ表示）。";
       } else {
         result.report = JSON.parse(wasm_bindgen.verify_local_document_json(

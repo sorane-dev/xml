@@ -1,6 +1,6 @@
 # ADR-003: 電子申請添付ファイル向け OOXML 処理基盤（`sorane-ooxml`）およびブラウザ→サーバー・レンダリング連携設計
 
-- **ステータス**: Accepted（Phase 1〜3 実装完了）
+- **ステータス**: Accepted（Phase 1〜3・JSON Schema・CLI・`viewer-strict`・OMML・DrawingML グラフ・ZIP 内 OOXML 添付・Lane C `ir-json` 実装完了）
 - **対象リポジトリ**: `sorane-dev/xml`（将来的に `sorane-dev/ooxml` へ分離可能）
 - **関連文書**: [ADR-001: 3クレート分割と独立リポジトリ化](adr-001-trust-pdf-workspace-split.md), [改善ロードマップ & ブラウザ×サーバー連携アーキテクチャ設計](roadmap-v0.14-v1.0.md), [Zero-Trust Two-Lane Document Ingestion](../examples/two-lane-ingestion/README.md)
 

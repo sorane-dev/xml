@@ -16,9 +16,11 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod audit;
+pub mod chart_svg;
 pub mod envelope;
 pub mod error;
 pub mod inspect;
+pub mod omml;
 pub mod opc;
 pub mod pptx_svg;
 pub mod render;
@@ -26,6 +28,10 @@ pub mod render;
 pub use audit::{
     OoxmlAuditOptions, OoxmlAuditReport, OoxmlFinding, OoxmlFindingCode, OoxmlSeverity,
     audit_ooxml, audit_ooxml_with_options,
+};
+pub use chart_svg::{
+    ChartData, ChartKind, ChartSeries, MAX_CHART_POINTS, MAX_CHART_SERIES, parse_drawingml_chart,
+    render_chart_html_figure, render_chart_standalone_svg, render_chart_svg_group,
 };
 pub use envelope::{
     RENDER_ENVELOPE_SCHEMA_VERSION, RenderAuditSummary, RenderEnvelope, RenderOutputFormat,
@@ -36,9 +42,11 @@ pub use envelope::{
 pub use error::OoxmlError;
 pub use inspect::{
     OoxmlAppProperties, OoxmlCoreProperties, OoxmlInspectOptions, OoxmlInspection, OoxmlMediaAsset,
-    OoxmlParagraph, OoxmlSheetSummary, OoxmlSlideSummary, inspect_ooxml,
-    inspect_ooxml_with_options,
+    OoxmlParagraph, OoxmlSheetSummary, OoxmlSlideSummary, RenderedOoxmlIr, inspect_ooxml,
+    inspect_ooxml_with_options, render_ooxml_ir_json, render_ooxml_ir_json_with_options,
+    verify_ooxml_ir_json_envelope,
 };
+pub use omml::{MAX_OMML_DEPTH, render_omml_html, render_omml_mathml, render_omml_plain_text};
 pub use opc::{
     ContentTypes, MAX_OPC_ENTRIES, MAX_OPC_ENTRY_BYTES, MAX_OPC_TOTAL_BYTES, MAX_OPC_XML_NODES,
     OoxmlKind, OpcEntryInfo, OpcLimits, OpcPackage, OpcRelationship, is_cfb_container,

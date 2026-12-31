@@ -1013,3 +1013,91 @@ fn append_bounded_line(dst: &mut String, line: &str, max_chars: usize) {
         dst.push(ch);
     }
 }
+
+/// Deterministic structured IR JSON output (`RenderOutputFormat::IrJson`) and its Mode A
+/// [`crate::envelope::RenderEnvelope`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RenderedOoxmlIr {
+    /// Classified OOXML document kind.
+    pub kind: OoxmlKind,
+    /// Canonical deterministic JSON serialization of `inspection`.
+    pub ir_json: String,
+    /// Structured OPC / document inspection model.
+    pub inspection: OoxmlInspection,
+    /// Cryptographic envelope binding `ir_json` to the Lane A original attachment bytes.
+    pub envelope: crate::envelope::RenderEnvelope,
+}
+
+/// Inspect an OOXML attachment and emit deterministic Lane C IR JSON + [`crate::envelope::RenderEnvelope`].
+pub fn render_ooxml_ir_json(bytes: &[u8]) -> Result<RenderedOoxmlIr, OoxmlError> {
+    render_ooxml_ir_json_with_options(bytes, &OoxmlInspectOptions::default())
+}
+
+/// Inspect an OOXML attachment with explicit options and emit deterministic Lane C IR JSON +
+/// [`crate::envelope::RenderEnvelope`].
+pub fn render_ooxml_ir_json_with_options(
+    bytes: &[u8],
+    options: &OoxmlInspectOptions,
+) -> Result<RenderedOoxmlIr, OoxmlError> {
+    let audit_opts = crate::audit::OoxmlAuditOptions {
+        limits: options.limits.clone(),
+        filename: None,
+    };
+    let audit_report = crate::audit::audit_ooxml_with_options(bytes, &audit_opts);
+    let inspection = inspect_ooxml_with_options(bytes, options)?;
+    let ir_json = serde_json::to_string(&inspection).map_err(|e| {
+        OoxmlError::InvalidPackage(format!("failed to serialize OoxmlInspection JSON: {e}"))
+    })?;
+    let options_sha256 = crate::envelope::canonical_options_sha256(options)?;
+    let envelope = crate::envelope::build_render_envelope(
+        bytes,
+        inspection.kind,
+        options_sha256,
+        crate::envelope::RenderOutputFormat::IrJson,
+        ir_json.as_bytes(),
+        true,
+        crate::envelope::RenderTrustState::ClientSupplied,
+        &audit_report,
+        inspection.unrendered_objects.clone(),
+    );
+    Ok(RenderedOoxmlIr {
+        kind: inspection.kind,
+        ir_json,
+        inspection,
+        envelope,
+    })
+}
+
+/// Mode A server-side deterministic re-verification for a client-supplied OOXML IR JSON payload.
+pub fn verify_ooxml_ir_json_envelope(
+    original_bytes: &[u8],
+    claimed_envelope: &crate::envelope::RenderEnvelope,
+    claimed_ir_bytes: &[u8],
+    options: &OoxmlInspectOptions,
+) -> Result<crate::envelope::RenderVerificationResult, OoxmlError> {
+    let expected_options_sha256 = crate::envelope::canonical_options_sha256(options)?;
+    let mut res = crate::envelope::verify_render_envelope_deterministic(
+        original_bytes,
+        claimed_envelope,
+        claimed_ir_bytes,
+        |orig| {
+            Ok(render_ooxml_ir_json_with_options(orig, options)?
+                .ir_json
+                .into_bytes())
+        },
+    )?;
+    if claimed_envelope.output.format != crate::envelope::RenderOutputFormat::IrJson {
+        res.diagnostics.push(format!(
+            "expected ir-json envelope format, got {}",
+            claimed_envelope.output.format.as_str()
+        ));
+        res.resulting_trust_state = crate::envelope::RenderTrustState::VerificationMismatch;
+    }
+    if claimed_envelope.renderer.options_sha256 != expected_options_sha256 {
+        res.diagnostics
+            .push("renderer.options_sha256 does not match server inspection options".into());
+        res.resulting_trust_state = crate::envelope::RenderTrustState::VerificationMismatch;
+    }
+    Ok(res)
+}

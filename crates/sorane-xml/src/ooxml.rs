@@ -5,15 +5,17 @@
 //! backed by [`sorane_ooxml`] (ADR-003).
 
 pub use sorane_ooxml::{
-    OOXML_PRINT_CSS, OoxmlAppProperties, OoxmlAuditOptions, OoxmlAuditReport, OoxmlCoreProperties,
-    OoxmlFinding, OoxmlFindingCode, OoxmlInspectOptions, OoxmlInspection, OoxmlKind,
-    OoxmlMediaAsset, OoxmlParagraph, OoxmlRenderOptions, OoxmlSeverity, OoxmlSheetSummary,
-    OoxmlSlideSummary, OpcLimits, PptxSvgOptions, RENDER_ENVELOPE_SCHEMA_VERSION,
-    RenderAuditSummary, RenderEnvelope, RenderOutputFormat, RenderOutputInfo, RenderRendererInfo,
-    RenderTrustState, RenderVerificationResult, RenderedOoxml, RenderedPptx, RenderedPptxSlide,
-    UnrenderedObjectNotice, audit_ooxml, audit_ooxml_with_options, build_render_envelope,
-    canonical_options_sha256, is_cfb_encrypted_ooxml, is_ooxml_bytes,
-    verify_render_envelope_deterministic,
+    ChartData, ChartKind, ChartSeries, OOXML_PRINT_CSS, OoxmlAppProperties, OoxmlAuditOptions,
+    OoxmlAuditReport, OoxmlCoreProperties, OoxmlFinding, OoxmlFindingCode, OoxmlInspectOptions,
+    OoxmlInspection, OoxmlKind, OoxmlMediaAsset, OoxmlParagraph, OoxmlRenderOptions, OoxmlSeverity,
+    OoxmlSheetSummary, OoxmlSlideSummary, OpcLimits, PptxSvgOptions,
+    RENDER_ENVELOPE_SCHEMA_VERSION, RenderAuditSummary, RenderEnvelope, RenderOutputFormat,
+    RenderOutputInfo, RenderRendererInfo, RenderTrustState, RenderVerificationResult,
+    RenderedOoxml, RenderedOoxmlIr, RenderedPptx, RenderedPptxSlide, UnrenderedObjectNotice,
+    audit_ooxml, audit_ooxml_with_options, build_render_envelope, canonical_options_sha256,
+    is_cfb_encrypted_ooxml, is_ooxml_bytes, parse_drawingml_chart, render_chart_html_figure,
+    render_chart_standalone_svg, render_chart_svg_group, render_omml_html, render_omml_mathml,
+    render_omml_plain_text, verify_render_envelope_deterministic,
 };
 
 use crate::{
@@ -32,6 +34,36 @@ pub fn inspect_ooxml_with_options(
     options: &OoxmlInspectOptions,
 ) -> Result<OoxmlInspection, GovXmlError> {
     Ok(sorane_ooxml::inspect_ooxml_with_options(bytes, options)?)
+}
+
+/// Inspect an OOXML package and emit deterministic Lane C IR JSON with a Mode A [`RenderEnvelope`].
+pub fn render_ooxml_ir_json(bytes: &[u8]) -> Result<RenderedOoxmlIr, GovXmlError> {
+    Ok(sorane_ooxml::render_ooxml_ir_json(bytes)?)
+}
+
+/// Inspect an OOXML package with options and emit deterministic Lane C IR JSON with a Mode A [`RenderEnvelope`].
+pub fn render_ooxml_ir_json_with_options(
+    bytes: &[u8],
+    options: &OoxmlInspectOptions,
+) -> Result<RenderedOoxmlIr, GovXmlError> {
+    Ok(sorane_ooxml::render_ooxml_ir_json_with_options(
+        bytes, options,
+    )?)
+}
+
+/// Verify a client-supplied OOXML IR JSON payload and [`RenderEnvelope`] against Lane A original bytes (Mode A).
+pub fn verify_ooxml_ir_json_envelope(
+    original_bytes: &[u8],
+    envelope: &RenderEnvelope,
+    supplied_ir_json: &[u8],
+    options: &OoxmlInspectOptions,
+) -> Result<RenderVerificationResult, GovXmlError> {
+    Ok(sorane_ooxml::verify_ooxml_ir_json_envelope(
+        original_bytes,
+        envelope,
+        supplied_ir_json,
+        options,
+    )?)
 }
 
 /// Render an OOXML attachment (DOCX / XLSX / PPTX) to deterministic Strict-CSP HTML5 + CSS Paged Media.

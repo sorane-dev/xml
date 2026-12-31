@@ -103,8 +103,8 @@ fn print_usage(bin_name: &str) {
          \x20     [--lote <lote.jws>]... [--lote-anchor <cert>]...\n\
          \x20     [--tsa-trust-anchor <cert>]... [--tsa-intermediate <cert>]... [--tsa-crl <file>]... [--tsa-ocsp <file>]...\n\
          \x20 {bin_name} render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
-         \x20 {bin_name} render-ooxml <file.docx|file.xlsx|file.pptx> [--format html|svg] [--out <file>] [--envelope-out <envelope.json>] [--show-track-changes] [--include-hidden]\n\
-         \x20 {bin_name} verify-render <original.docx|xlsx|pptx> <envelope.json> <rendered.html|svg> [--show-track-changes] [--include-hidden] [--json]\n\
+         \x20 {bin_name} render-ooxml <file.docx|file.xlsx|file.pptx> [--format html|svg|ir-json] [--out <file>] [--envelope-out <envelope.json>] [--show-track-changes] [--include-hidden]\n\
+         \x20 {bin_name} verify-render <original.docx|xlsx|pptx> <envelope.json> <rendered.html|svg|json> [--show-track-changes] [--include-hidden] [--json]\n\
          \x20 {bin_name} diff <before.xml> <after.xml> [--json|--html]\n\
          \x20 {bin_name} font-coverage <file.xml> [--json]\n\
          \x20 {bin_name} redact <file.xml> [--mode mask|pseudonymize] [--json]\n\
@@ -2243,9 +2243,14 @@ fn run_render_ooxml(args: &[String]) -> Result<(), String> {
         match args[i].as_str() {
             "--format" => {
                 i += 1;
-                let v = args.get(i).ok_or("--format requires html or svg")?.as_str();
-                if !matches!(v, "html" | "svg") {
-                    return Err(format!("unsupported --format '{v}' (expected html or svg)"));
+                let v = args
+                    .get(i)
+                    .ok_or("--format requires html, svg, or ir-json")?
+                    .as_str();
+                if !matches!(v, "html" | "svg" | "ir-json") {
+                    return Err(format!(
+                        "unsupported --format '{v}' (expected html, svg, or ir-json)"
+                    ));
                 }
                 format = v;
             }
@@ -2283,6 +2288,9 @@ fn run_render_ooxml(args: &[String]) -> Result<(), String> {
         let deck =
             crate::render_pptx_slides_svg_with_options(&bytes, &opts).map_err(|e| e.to_string())?;
         (deck.combined_svg, deck.envelope)
+    } else if format == "ir-json" {
+        let rendered = crate::render_ooxml_ir_json(&bytes).map_err(|e| e.to_string())?;
+        (rendered.ir_json, rendered.envelope)
     } else {
         let mut opts = crate::OoxmlRenderOptions::default();
         opts.show_track_changes = show_track_changes;
@@ -2330,7 +2338,7 @@ fn run_verify_render(args: &[String], bin_name: &str) -> Result<ExitCode, String
 
     if positional.len() != 3 {
         return Err(
-            "verify-render requires <original.docx|xlsx|pptx> <envelope.json> <rendered.html|svg>"
+            "verify-render requires <original.docx|xlsx|pptx> <envelope.json> <rendered.html|svg|json>"
                 .into(),
         );
     }
@@ -2354,9 +2362,14 @@ fn run_verify_render(args: &[String], bin_name: &str) -> Result<ExitCode, String
             crate::verify_ooxml_html_envelope(&orig_bytes, &envelope, &rendered_bytes, &opts)
                 .map_err(|e| e.to_string())?
         }
+        crate::RenderOutputFormat::IrJson => {
+            let opts = crate::OoxmlInspectOptions::default();
+            crate::verify_ooxml_ir_json_envelope(&orig_bytes, &envelope, &rendered_bytes, &opts)
+                .map_err(|e| e.to_string())?
+        }
         other => {
             return Err(format!(
-                "verify-render supports deterministic strict-csp-html and strict-csp-svg envelopes, got '{}'",
+                "verify-render supports deterministic strict-csp-html, strict-csp-svg, and ir-json envelopes, got '{}'",
                 other.as_str()
             ));
         }

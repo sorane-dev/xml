@@ -766,6 +766,19 @@ async function showAttachmentPreview(attachment, selectVal, renderToken) {
       showPdfBlob(blob, baseName, selectVal);
       return;
     }
+    if (attachment.kind === "ooxml") {
+      const copy = new Uint8Array(bytes);
+      const res = await runAuxWorkerTask({ mode: "preview_ooxml", bytes: copy }, [copy.buffer]);
+      if (renderToken !== previewRenderSeq) return;
+      if (res.previewError) throw new Error(res.previewError);
+      const firstDoc = res.preview?.documents?.[0];
+      if (!firstDoc?.html) {
+        throw new Error("OOXML 添付ファイルのプレビューを生成できませんでした。");
+      }
+      $("preview-message").replaceChildren();
+      await renderPreparedPreview({ html: firstDoc.html, structured: false }, renderToken);
+      return;
+    }
     $("preview-message").replaceChildren();
     let html;
     if (attachment.kind === "image") {

@@ -1145,3 +1145,13 @@ pub fn render_pptx_slides_svg_json(bytes: &[u8]) -> Result<String, JsValue> {
         crate::render_pptx_slides_svg(bytes).map_err(|err| JsValue::from_str(&err.to_string()))?;
     serde_json::to_string(&rendered).map_err(|err| JsValue::from_str(&err.to_string()))
 }
+
+/// Render an OOXML attachment into deterministic Lane C IR JSON together with its Mode A
+/// [`crate::RenderEnvelope`] as JSON.
+#[cfg(feature = "ooxml")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn render_ooxml_ir_json(bytes: &[u8]) -> Result<String, JsValue> {
+    let rendered =
+        crate::render_ooxml_ir_json(bytes).map_err(|err| JsValue::from_str(&err.to_string()))?;
+    serde_json::to_string(&rendered).map_err(|err| JsValue::from_str(&err.to_string()))
+}

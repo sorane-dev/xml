@@ -272,6 +272,15 @@ self.onmessage = async ({ data }) => {
       }
       return;
     }
+    if (mode === "preview_ooxml") {
+      try {
+        const ooxmlPreview = preview(bytes, "ooxml");
+        self.postMessage({ mode, preview: ooxmlPreview });
+      } catch (error) {
+        self.postMessage({ mode, previewError: errorText(error) });
+      }
+      return;
+    }
     if (mode === "render_pdf_page") {
       try {
         if (typeof wasm_bindgen.render_pdf_page_svg !== "function") {
@@ -299,6 +308,12 @@ self.onmessage = async ({ data }) => {
           }
           parsed = JSON.parse(wasm_bindgen.render_pptx_slides_svg_json(bytes));
           payloadText = parsed.combined_svg;
+        } else if (format === "ir-json") {
+          if (typeof wasm_bindgen.render_ooxml_ir_json !== "function") {
+            throw new Error("このビルドには OOXML IR JSON 出力機能が含まれていません。");
+          }
+          parsed = JSON.parse(wasm_bindgen.render_ooxml_ir_json(bytes));
+          payloadText = parsed.ir_json;
         } else {
           if (typeof wasm_bindgen.render_ooxml_html_json !== "function") {
             throw new Error("このビルドには OOXML HTML レンダリング機能が含まれていません。");

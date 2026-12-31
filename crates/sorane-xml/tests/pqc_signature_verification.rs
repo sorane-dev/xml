@@ -77,10 +77,8 @@ mod pqc_crypto {
         Signature as P256Signature, SigningKey as P256SigningKey, signature::Signer as _,
     };
     use sha2::{Digest, Sha256, Sha512};
-    use sha3::{
-        Sha3_256, Sha3_384, Sha3_512, Shake128, Shake256,
-        digest::{ExtendableOutput, Update},
-    };
+    use sha3::{Sha3_256, Sha3_384, Sha3_512};
+    use shake::{ExtendableOutput, Shake128, Shake256, Update};
     use slh_dsa::{Sha2_128f, Sha2_256f, Shake128f, SigningKey as SlhSigningKey};
     use sorane_xml::{
         signature::{

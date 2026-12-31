@@ -77,7 +77,11 @@ jobs:
           cargo test --locked -p sorane-xml --no-default-features
           cargo test --locked -p sorane-xml --no-default-features --features xslt,zip
           cargo test --locked -p sorane-xml --all-features
-          cargo package --locked -p sorane-xml
+          cargo clippy --locked -p sorane-ooxml --all-targets -- -D warnings
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-ooxml --no-deps
+          cargo check --locked -p sorane-ooxml --target wasm32-unknown-unknown --lib
+          cargo test --locked -p sorane-ooxml
+          cargo package --locked -p sorane-ooxml -p sorane-xml
           cargo clippy --locked -p sorane-gov --all-targets -- -D warnings
           RUSTDOCFLAGS="-D warnings" cargo doc --locked -p sorane-gov --no-deps
           cargo check --locked -p sorane-gov --target wasm32-unknown-unknown --lib

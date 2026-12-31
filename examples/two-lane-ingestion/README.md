@@ -12,3 +12,11 @@ Reference implementation of the **Browser-Side Rendering + Zero-Trust Two-Lane S
 ## Usage
 
 Plug [`server.mjs`](./server.mjs) into Node 22, Cloudflare Workers, Deno, or Bun by supplying a `serverDisarm` function backed by `@sorane/xml` (`disarmDocumentJson` / `processDocumentJson`) or a native Rust `sorane-xml` service.
+
+## Lane C: Browser-to-Server Render Submission (ADR-003)
+
+[`server.mjs`](./server.mjs) also exports `createRenderSubmissionHandler` implementing the ADR-003 Lane C presentation store for browser-rendered OOXML / PDF / XML outputs (`Strict-CSP HTML`, `Strict-CSP SVG`, `IR JSON`, thumbnails, or `PDF/A`):
+
+- **Mode A (`mode: "mode_a"`, primary)**: Applicant browser submits `{ original_base64, rendered_base64, envelope }`. The server always runs `serverSanitize` and deterministically recomputes the output from Lane A original bytes via `serverRecompute`, promoting `trust_state` to `"server_verified"` only on exact SHA-256 + `options_sha256` match (blocking Split-View spoofing with HTTP `422`).
+- **Mode B (`mode: "mode_b"`)**: Authenticated staff browser registers a cached render (`trust_state: "staff_cached"`) after `authorizeStaff` and `serverSanitize`.
+- **Mode C (`mode: "mode_c"`)**: Applicant signs the rendered payload as the legal original (`trust_state: "applicant_signed_render"`) verified via `verifyApplicantSignature`.

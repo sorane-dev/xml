@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/sorane-xml", "crates/sorane-gov"]
+members = ["crates/sorane-xml", "crates/sorane-gov", "crates/sorane-ooxml"]
 exclude = ["fuzz"]
 resolver = "3"
 

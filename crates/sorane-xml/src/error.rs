@@ -70,3 +70,18 @@ impl From<sorane_pdf::PdfError> for GovXmlError {
         }
     }
 }
+
+#[cfg(feature = "ooxml")]
+impl From<sorane_ooxml::OoxmlError> for GovXmlError {
+    fn from(err: sorane_ooxml::OoxmlError) -> Self {
+        match err {
+            sorane_ooxml::OoxmlError::SizeLimit(msg) => Self::SizeLimit(msg),
+            sorane_ooxml::OoxmlError::Zip(msg) => Self::Zip(msg),
+            sorane_ooxml::OoxmlError::XmlParse(msg) => Self::XmlParse(msg),
+            sorane_ooxml::OoxmlError::EncryptedPackage(msg)
+            | sorane_ooxml::OoxmlError::Unsupported(msg) => Self::Unsupported(msg),
+            sorane_ooxml::OoxmlError::InvalidPackage(msg) => Self::InvalidDefinition(msg),
+            other => Self::InvalidDefinition(other.to_string()),
+        }
+    }
+}

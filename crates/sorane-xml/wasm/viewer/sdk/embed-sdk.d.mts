@@ -9,6 +9,7 @@ export const EMBED_MESSAGES: Readonly<{
   SELECT_DOCUMENT: "sorane:select-document";
   DISARM: "sorane:disarm";
   EXPORT_HANDOFF: "sorane:export-handoff";
+  EXPORT_RENDER: "sorane:export-render";
   SET_REDACTION: "sorane:set-redaction";
   PRINT: "sorane:print";
   READY: "sorane:ready";
@@ -16,6 +17,7 @@ export const EMBED_MESSAGES: Readonly<{
   LOADED: "sorane:loaded";
   DISARMED: "sorane:disarmed";
   HANDOFF: "sorane:handoff";
+  RENDER_EXPORTED: "sorane:render-exported";
   ERROR: "sorane:error";
 }>;
 
@@ -46,7 +48,7 @@ export interface EmbeddedViewerConnectedPayload {
 
 export interface EmbeddedViewerLoadedPayload {
   file: string;
-  kind: "xml" | "zip" | "pdf";
+  kind: "xml" | "zip" | "pdf" | "ooxml";
   sha256?: string;
   verificationStatus: string;
   securityAuditSafe?: boolean;
@@ -91,6 +93,55 @@ export interface EmbeddedViewerHandoffPayload {
   };
 }
 
+export type RenderOutputFormat =
+  | "strict-csp-html"
+  | "strict-csp-svg"
+  | "ir-json"
+  | "thumbnail-png"
+  | "thumbnail-webp"
+  | "pdf-a";
+
+export type RenderTrustState =
+  | "client_supplied"
+  | "server_verified"
+  | "verification_mismatch"
+  | "staff_cached"
+  | "applicant_signed_render";
+
+export interface EmbeddedViewerExportRenderOptions {
+  format?: RenderOutputFormat;
+  include_envelope?: boolean;
+  show_track_changes?: boolean;
+  include_hidden_sheets?: boolean;
+  include_hidden_slides?: boolean;
+}
+
+export interface RenderEnvelopeJson {
+  schema_version: "1.0";
+  input_sha256: string;
+  input_kind: string;
+  renderer: {
+    engine: string;
+    version: string;
+    options_sha256: string;
+  };
+  output: {
+    format: RenderOutputFormat;
+    sha256: string;
+    byte_len: number;
+    deterministic: boolean;
+  };
+  trust_state: RenderTrustState;
+  audit_summary: Record<string, unknown>;
+  unrendered_objects: Array<{ part: string; kind: string; reason: string }>;
+}
+
+export interface EmbeddedViewerRenderExportedPayload {
+  envelope: RenderEnvelopeJson;
+  payload: ArrayBuffer | Uint8Array;
+  viewer_attestation?: EmbeddedViewerAttestation;
+}
+
 export interface EmbeddedViewerOptions {
   targetOrigin: string;
   timeoutMs?: number;
@@ -100,6 +151,7 @@ export interface EmbeddedViewerOptions {
   onLoaded?: (payload: EmbeddedViewerLoadedPayload) => void;
   onDisarmed?: (payload: EmbeddedViewerDisarmedPayload) => void;
   onHandoff?: (payload: EmbeddedViewerHandoffPayload) => void;
+  onRenderExported?: (payload: EmbeddedViewerRenderExportedPayload) => void;
   onError?: (error: string, payload?: unknown) => void;
   eventTarget?: Pick<Window, "addEventListener" | "removeEventListener">;
 }
@@ -116,6 +168,7 @@ export interface EmbeddedViewerController {
   selectDocument(indexOrPath: number | string): Promise<void>;
   disarm(profile?: "gov_document" | "strict" | "ai_ingest"): Promise<EmbeddedViewerDisarmedPayload>;
   exportHandoff(options?: EmbeddedViewerHandoffOptions): Promise<EmbeddedViewerHandoffPayload>;
+  exportRender(options?: EmbeddedViewerExportRenderOptions): Promise<EmbeddedViewerRenderExportedPayload>;
   setRedaction(enabled: boolean): Promise<void>;
   print(): Promise<void>;
   destroy(): void;

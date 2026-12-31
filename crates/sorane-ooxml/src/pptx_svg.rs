@@ -219,6 +219,7 @@ pub fn render_pptx_slides_svg_with_options(
     }
 
     let mut unrendered_objects = collect_pptx_package_unrendered(&pkg);
+    let mut rendered_charts: BTreeSet<String> = BTreeSet::new();
     let mut diagnostics = Vec::new();
     let mut slides = Vec::new();
     let mut hidden_slide_count = 0usize;
@@ -308,6 +309,7 @@ pub fn render_pptx_slides_svg_with_options(
             embedded_image_bytes: &mut embedded_image_bytes,
             remaining_budget: &mut remaining_budget,
             unrendered: &mut unrendered_objects,
+            rendered_charts: &mut rendered_charts,
             diagnostics: &mut diagnostics,
         };
 
@@ -329,6 +331,10 @@ pub fn render_pptx_slides_svg_with_options(
         });
     }
 
+    if !rendered_charts.is_empty() {
+        unrendered_objects
+            .retain(|item| !(item.kind == "chart" && rendered_charts.contains(&item.part)));
+    }
     dedup_unrendered(&mut unrendered_objects);
 
     let combined_svg = build_stacked_deck_svg(&slides, slide_w, slide_h);
@@ -403,6 +409,7 @@ struct SlideRenderContext<'a> {
     embedded_image_bytes: &'a mut usize,
     remaining_budget: &'a mut usize,
     unrendered: &'a mut Vec<UnrenderedObjectNotice>,
+    rendered_charts: &'a mut BTreeSet<String>,
     diagnostics: &'a mut Vec<String>,
 }
 
@@ -674,32 +681,50 @@ fn render_tx_body_svg(
             .and_then(|ppr| ppr.attribute("algn"))
             .unwrap_or("l");
 
-        for r in p
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name() == "r")
-        {
-            if let Some(rpr) = r
-                .children()
-                .find(|n| n.is_element() && n.tag_name().name() == "rPr")
-            {
-                if let Some(sz) = rpr.attribute("sz").and_then(|v| v.parse::<f64>().ok()) {
-                    // OOXML sz is in hundredths of a point; 1pt ≈ 1.333px at 96dpi
-                    font_px = (sz / 100.0 * 1.25).clamp(10.0, 56.0);
+        for child in p.children().filter(|n| n.is_element()) {
+            match child.tag_name().name() {
+                "r" | "fld" => {
+                    if let Some(rpr) = child
+                        .children()
+                        .find(|n| n.is_element() && n.tag_name().name() == "rPr")
+                    {
+                        if let Some(sz) = rpr.attribute("sz").and_then(|v| v.parse::<f64>().ok()) {
+                            // OOXML sz is in hundredths of a point; 1pt ≈ 1.333px at 96dpi
+                            font_px = (sz / 100.0 * 1.25).clamp(10.0, 56.0);
+                        }
+                        if matches!(rpr.attribute("b"), Some("1" | "true")) {
+                            bold = true;
+                        }
+                        if let Some(c) = extract_direct_solid_fill(rpr, theme_colors) {
+                            text_fill = c;
+                        }
+                    }
+                    for t in child
+                        .children()
+                        .filter(|n| n.is_element() && n.tag_name().name() == "t")
+                    {
+                        if let Some(txt) = t.text() {
+                            text.push_str(txt);
+                        }
+                    }
                 }
-                if matches!(rpr.attribute("b"), Some("1" | "true")) {
-                    bold = true;
+                "oMath" | "oMathPara" => {
+                    let math_txt = crate::omml::render_omml_plain_text(child);
+                    if !math_txt.is_empty() {
+                        text.push_str(&math_txt);
+                    }
                 }
-                if let Some(c) = extract_direct_solid_fill(rpr, theme_colors) {
-                    text_fill = c;
+                "m" => {
+                    if let Some(omath) = child.descendants().find(|n| {
+                        n.is_element() && matches!(n.tag_name().name(), "oMathPara" | "oMath")
+                    }) {
+                        let math_txt = crate::omml::render_omml_plain_text(omath);
+                        if !math_txt.is_empty() {
+                            text.push_str(&math_txt);
+                        }
+                    }
                 }
-            }
-            for t in r
-                .children()
-                .filter(|n| n.is_element() && n.tag_name().name() == "t")
-            {
-                if let Some(txt) = t.text() {
-                    text.push_str(txt);
-                }
+                _ => {}
             }
         }
 
@@ -822,16 +847,61 @@ fn render_graphic_frame(
         return;
     }
 
-    let has_chart = frame
+    if let Some(chart_ref) = frame
         .descendants()
-        .any(|n| n.is_element() && n.tag_name().name() == "chart");
+        .find(|n| n.is_element() && n.tag_name().name() == "chart")
+    {
+        if let Some(rid) = chart_ref
+            .attributes()
+            .find(|a| a.name() == "id")
+            .map(|a| a.value())
+            && let Some((target, is_ext, _)) = ctx.slide_rels.get(rid)
+            && !*is_ext
+            && ctx.pkg.has_part(target)
+        {
+            match ctx.pkg.read_part_with_budget(target, ctx.remaining_budget) {
+                Ok(chart_bytes) => {
+                    match crate::chart_svg::parse_drawingml_chart(&chart_bytes, &ctx.options.limits)
+                    {
+                        Ok(Some(chart_data)) => {
+                            svg.push_str(&crate::chart_svg::render_chart_svg_group(
+                                &chart_data,
+                                x,
+                                y,
+                                w,
+                                h,
+                            ));
+                            svg.push('\n');
+                            ctx.rendered_charts.insert(target.clone());
+                            return;
+                        }
+                        Ok(None) => {}
+                        Err(err) => {
+                            ctx.diagnostics
+                                .push(format!("failed to parse PPTX chart '{target}': {err}"));
+                        }
+                    }
+                }
+                Err(err) => {
+                    ctx.diagnostics
+                        .push(format!("failed to read PPTX chart '{target}': {err}"));
+                }
+            }
+        }
+        emit_placeholder_box(svg, x, y, w, h, "[未描画グラフ: 原本確認要]");
+        ctx.unrendered.push(UnrenderedObjectNotice {
+            part: ctx.slide_path.to_owned(),
+            kind: "chart".into(),
+            reason: "DrawingML chart inside PPTX slide requires original file inspection".into(),
+        });
+        return;
+    }
+
     let has_diagram = frame
         .descendants()
         .any(|n| n.is_element() && n.tag_name().name() == "relIds");
 
-    let (kind, label) = if has_chart {
-        ("chart", "[未描画グラフ: 原本確認要]")
-    } else if has_diagram {
+    let (kind, label) = if has_diagram {
         ("smartart", "[未描画 SmartArt: 原本確認要]")
     } else {
         ("graphic_frame", "[未描画オブジェクト: 原本確認要]")

@@ -601,6 +601,36 @@ fn classify_attachment_mime(path: &str, kind_hint: &str) -> Option<(&'static str
     if lower.ends_with(".webp") {
         return Some(("image", "image/webp"));
     }
+    if lower.ends_with(".docx") {
+        return Some((
+            "ooxml",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ));
+    }
+    if lower.ends_with(".xlsx") {
+        return Some((
+            "ooxml",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ));
+    }
+    if lower.ends_with(".pptx") {
+        return Some((
+            "ooxml",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ));
+    }
+    if lower.ends_with(".docm") {
+        return Some(("ooxml", "application/vnd.ms-word.document.macroEnabled.12"));
+    }
+    if lower.ends_with(".xlsm") {
+        return Some(("ooxml", "application/vnd.ms-excel.sheet.macroEnabled.12"));
+    }
+    if lower.ends_with(".pptm") {
+        return Some((
+            "ooxml",
+            "application/vnd.ms-powerpoint.presentation.macroEnabled.12",
+        ));
+    }
     if kind_hint == "csv" || lower.ends_with(".csv") {
         return Some(("text", "text/csv;charset=utf-8"));
     }

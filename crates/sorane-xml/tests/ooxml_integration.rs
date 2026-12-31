@@ -390,5 +390,168 @@ fn cli_ooxml_audit_inspect_render_and_verify_render() {
         serde_json::from_slice(&verify_bad.stdout).expect("parse tampered verify-render JSON");
     assert_eq!(bad_val["resulting_trust_state"], "verification_mismatch");
 
+    // 6. render-ooxml --format ir-json + verify-render (honest -> PASS)
+    let ir_path = tmp_dir.join("ir.json");
+    let ir_env_path = tmp_dir.join("ir-envelope.json");
+    let render_ir = Command::new(bin)
+        .args(["render-ooxml", "--format", "ir-json", "--out"])
+        .arg(&ir_path)
+        .arg("--envelope-out")
+        .arg(&ir_env_path)
+        .arg(&docx_path)
+        .output()
+        .expect("run sorane-xml render-ooxml --format ir-json");
+    assert!(
+        render_ir.status.success(),
+        "render-ooxml ir-json failed: {}",
+        String::from_utf8_lossy(&render_ir.stderr)
+    );
+    let verify_ir = Command::new(bin)
+        .args(["verify-render", "--json"])
+        .arg(&docx_path)
+        .arg(&ir_env_path)
+        .arg(&ir_path)
+        .output()
+        .expect("run sorane-xml verify-render ir-json");
+    assert!(
+        verify_ir.status.success(),
+        "verify-render ir-json failed: {}",
+        String::from_utf8_lossy(&verify_ir.stderr)
+    );
+    let ir_val: serde_json::Value =
+        serde_json::from_slice(&verify_ir.stdout).expect("parse ir verify-render JSON");
+    assert_eq!(ir_val["resulting_trust_state"], "server_verified");
+
     let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[cfg(feature = "local-viewer")]
+#[test]
+fn zip_package_classifies_and_previews_embedded_ooxml_attachments() {
+    let ct = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+    let root_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+    let docx_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body><w:p><w:r><w:t>電子申請ZIP内のWord添付資料</w:t></w:r></w:p></w:body>
+</w:document>"#
+        .as_bytes();
+    let docx_bytes = build_stored_zip(&[
+        ("[Content_Types].xml", ct),
+        ("_rels/.rels", root_rels),
+        ("word/document.xml", docx_xml),
+    ]);
+
+    let app_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Application><Title>電子申請テスト</Title></Application>"#
+        .as_bytes();
+
+    let filing_zip = build_stored_zip(&[
+        ("application.xml", app_xml),
+        ("attachments/proposal.docx", &docx_bytes),
+    ]);
+
+    let zip_preview_json =
+        sorane_xml::pipeline::preview_local_document_json_string(&filing_zip, "zip")
+            .expect("preview_local_document_json_string for filing ZIP");
+    let zip_preview: serde_json::Value =
+        serde_json::from_str(&zip_preview_json).expect("valid ZIP preview JSON");
+    let attachments = zip_preview["attachments"]
+        .as_array()
+        .expect("attachments array");
+    let docx_att = attachments
+        .iter()
+        .find(|a| a["path"] == "attachments/proposal.docx")
+        .expect("proposal.docx listed in attachments");
+    assert_eq!(docx_att["kind"], "ooxml");
+    assert_eq!(
+        docx_att["mime_type"],
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    );
+
+    let extracted =
+        sorane_xml::extract_local_zip_entry_bytes(&filing_zip, "attachments/proposal.docx")
+            .expect("extract embedded docx from filing ZIP");
+    let ooxml_preview_json =
+        sorane_xml::pipeline::preview_local_document_json_string(&extracted, "ooxml")
+            .expect("preview extracted docx");
+    assert!(ooxml_preview_json.contains("電子申請ZIP内のWord添付資料"));
+}
+
+#[test]
+fn docx_omml_and_chart_pass_strict_html_sandbox_and_pptx_chart_passes_strict_svg_disarm() {
+    let ct = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+    let root_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+    let doc_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdC" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/>
+</Relationships>"#;
+    let docx_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"
+            xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p><m:oMath><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath></w:p>
+    <w:p><w:r><w:drawing><c:chart r:id="rIdC"/></w:drawing></w:r></w:p>
+  </w:body>
+</w:document>"#
+        .as_bytes();
+    let chart_xml = br#"<?xml version="1.0" encoding="UTF-8"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+  <c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser>
+    <c:cat><c:strRef><c:strCache><c:pt idx="0"><c:v>Q1</c:v></c:pt></c:strCache></c:strRef></c:cat>
+    <c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>100</c:v></c:pt></c:numCache></c:numRef></c:val>
+  </c:ser></c:barChart></c:plotArea></c:chart>
+</c:chartSpace>"#;
+    let docx = build_stored_zip(&[
+        ("[Content_Types].xml", ct),
+        ("_rels/.rels", root_rels),
+        ("word/_rels/document.xml.rels", doc_rels),
+        ("word/document.xml", docx_xml),
+        ("word/charts/chart1.xml", chart_xml),
+    ]);
+
+    let rendered = render_ooxml_html(&docx).expect("render docx with omml + chart");
+    #[cfg(feature = "xslt")]
+    {
+        let sanitized = sorane_xml::sandbox::sanitize_form_html(
+            &rendered.body_html,
+            &sorane_xml::sandbox::SandboxOptions::strict(),
+        );
+        assert_eq!(sanitized.stripped_elements, 0);
+        assert_eq!(sanitized.stripped_attributes, 0);
+    }
+
+    let chart_data = sorane_xml::ooxml::parse_drawingml_chart(
+        chart_xml,
+        &sorane_xml::ooxml::OpcLimits::default(),
+    )
+    .expect("parse chart")
+    .expect("supported chart");
+    let chart_svg = sorane_xml::ooxml::render_chart_standalone_svg(&chart_data, 480, 320);
+    let disarmed =
+        sorane_xml::disarm_svg(chart_svg.as_bytes(), &sorane_xml::DisarmOptions::strict())
+            .expect("disarm_svg on chart svg");
+    assert!(disarmed.report.output_safe);
+    assert!(
+        disarmed.report.actions.is_empty(),
+        "Chart SVG must not trigger CDR stripping actions: {:?}",
+        disarmed.report.actions
+    );
 }

@@ -67,7 +67,22 @@ body { font-family: "Bunsen Mincho", "BIZ UDPGothic", "Hiragino Sans", "Yu Gothi
 .ooxml-sheet-break { page-break-before: always; break-before: page; }
 .ooxml-sheet-title { font-size: 11.5pt; margin: 0 0 6pt 0; border-left: 3pt solid #1d4ed8; padding-left: 6pt; }
 .ooxml-badge-hidden { display: inline-block; font-size: 7.5pt; background: #e2e8f0; color: #334155; padding: 1pt 5pt; border-radius: 3pt; margin-left: 6pt; }
-.ooxml-footnotes { border-top: 0.75pt solid #94a3b8; margin-top: 14pt; padding-top: 6pt; font-size: 8.5pt; }
+.ooxml-footnotes, .ooxml-endnotes, .ooxml-comments { border-top: 0.75pt solid #94a3b8; margin-top: 14pt; padding-top: 6pt; font-size: 8.5pt; }
+.ooxml-comments { border-color: #d97706; background: #fffbeb; padding: 6pt 10pt; }
+.ooxml-comment-meta { font-weight: bold; color: #78350f; margin-right: 4pt; }
+.ooxml-math { font-family: "Cambria Math", "STIX Two Math", "Bunsen Mincho", serif; font-style: italic; }
+.ooxml-math-block { display: block; text-align: center; margin: 8pt 0; font-family: "Cambria Math", "STIX Two Math", "Bunsen Mincho", serif; font-size: 10.5pt; }
+.ooxml-frac { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; margin: 0 2pt; line-height: 1.15; }
+.ooxml-frac-num { border-bottom: 0.75pt solid currentColor; padding: 0 3pt; }
+.ooxml-frac-sep { display: none; }
+.ooxml-frac-den { padding: 0 3pt; }
+.ooxml-rad-body { border-top: 0.75pt solid currentColor; padding: 0 2pt; }
+.ooxml-bar-top { text-decoration: overline; }
+.ooxml-bar-bot { text-decoration: underline; }
+.ooxml-matrix { display: inline-table; width: auto; vertical-align: middle; border-left: 1pt solid #0f172a; border-right: 1pt solid #0f172a; margin: 0 3pt; }
+.ooxml-matrix td { border: none; padding: 1pt 4pt; text-align: center; }
+.ooxml-chart { margin: 8pt 0 10pt 0; border: 0.5pt solid #cbd5e1; padding: 6pt 8pt; background: #f8fafc; }
+.ooxml-chart-caption { font-weight: bold; font-size: 9pt; margin-bottom: 4pt; color: #0f172a; }
 .ooxml-unrendered-summary { margin-top: 12pt; border-top: 1pt solid #cbd5e1; padding-top: 6pt; font-size: 8.5pt; }
 "#;
 
@@ -287,7 +302,7 @@ pub fn render_ooxml_html_with_options(
                 }
                 body_html.push_str("</section>\n");
             }
-            unrendered_objects.extend(deck.unrendered_objects);
+            unrendered_objects = deck.unrendered_objects;
             diagnostics.extend(deck.diagnostics);
         }
         OoxmlKind::UnknownOpc => {
@@ -406,6 +421,7 @@ struct DocxContext<'a> {
     /// Remaining OPC decompression budget.
     remaining_budget: &'a mut usize,
     unrendered: &'a mut Vec<UnrenderedObjectNotice>,
+    rendered_charts: &'a mut BTreeSet<String>,
     diagnostics: &'a mut Vec<String>,
 }
 
@@ -434,6 +450,8 @@ fn render_docx_body(
     let mut header_paths = Vec::new();
     let mut footer_paths = Vec::new();
     let mut footnote_path = None;
+    let mut endnote_path = None;
+    let mut comments_path = None;
     for r in doc_rels {
         let target = if r.target_mode_external {
             r.target.clone()
@@ -449,6 +467,10 @@ fn render_docx_body(
                 footer_paths.push(target.clone());
             } else if r.rel_type.ends_with("/footnotes") {
                 footnote_path = Some(target.clone());
+            } else if r.rel_type.ends_with("/endnotes") {
+                endnote_path = Some(target.clone());
+            } else if r.rel_type.ends_with("/comments") {
+                comments_path = Some(target.clone());
             }
         }
         rels_map.insert(r.id, (target, r.target_mode_external, r.rel_type));
@@ -460,6 +482,7 @@ fn render_docx_body(
 
     let heading_levels = parse_docx_heading_styles(pkg, options, remaining_budget);
     let list_ordered = parse_docx_numbering(pkg, options, remaining_budget);
+    let mut rendered_charts = BTreeSet::new();
 
     let mut ctx = DocxContext {
         pkg,
@@ -470,6 +493,7 @@ fn render_docx_body(
         embedded_image_bytes: 0,
         remaining_budget,
         unrendered,
+        rendered_charts: &mut rendered_charts,
         diagnostics,
     };
 
@@ -547,6 +571,110 @@ fn render_docx_body(
         }
     }
 
+    // Optional endnotes.
+    if let Some(ep) = endnote_path
+        && let Ok(exml) = read_safe_xml(
+            ctx.pkg,
+            &ep,
+            ctx.options.limits.max_xml_nodes,
+            ctx.remaining_budget,
+        )
+        && let Ok(edoc) = parse_roxml_bounded(&exml, ctx.options.limits.max_xml_nodes)
+    {
+        let mut notes = Vec::new();
+        for en_node in edoc
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == "endnote")
+        {
+            let en_type = en_node
+                .attributes()
+                .find(|a| a.name() == "type")
+                .map(|a| a.value())
+                .unwrap_or("normal");
+            if matches!(en_type, "separator" | "continuationSeparator") {
+                continue;
+            }
+            let id = en_node
+                .attributes()
+                .find(|a| a.name() == "id")
+                .map(|a| a.value())
+                .unwrap_or("");
+            let mut nbuf = String::new();
+            render_docx_block_children(en_node, &mut ctx, &mut nbuf, 64);
+            if !nbuf.trim().is_empty() {
+                notes.push((id.to_owned(), nbuf));
+            }
+        }
+        if !notes.is_empty() {
+            out.push_str("<aside class=\"ooxml-endnotes\">\n<h4>文末脚注</h4>\n<ol>\n");
+            for (id, html) in notes {
+                let _ = writeln!(
+                    out,
+                    "<li data-endnote-id=\"{}\">{html}</li>",
+                    escape_html(&id)
+                );
+            }
+            out.push_str("</ol>\n</aside>\n");
+        }
+    }
+
+    // Optional comments disclosure (reviewer visibility in electronic filing).
+    if let Some(cp) = comments_path
+        && let Ok(cxml) = read_safe_xml(
+            ctx.pkg,
+            &cp,
+            ctx.options.limits.max_xml_nodes,
+            ctx.remaining_budget,
+        )
+        && let Ok(cdoc) = parse_roxml_bounded(&cxml, ctx.options.limits.max_xml_nodes)
+    {
+        let mut comments = Vec::new();
+        for cnode in cdoc
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name() == "comment")
+            .take(128)
+        {
+            let id = cnode
+                .attributes()
+                .find(|a| a.name() == "id")
+                .map(|a| a.value())
+                .unwrap_or("");
+            let author = cnode
+                .attributes()
+                .find(|a| a.name() == "author")
+                .map(|a| a.value())
+                .unwrap_or("不明");
+            let date = cnode
+                .attributes()
+                .find(|a| a.name() == "date")
+                .map(|a| a.value())
+                .unwrap_or("");
+            let mut cbuf = String::new();
+            render_docx_block_children(cnode, &mut ctx, &mut cbuf, 32);
+            if !cbuf.trim().is_empty() {
+                comments.push((id.to_owned(), author.to_owned(), date.to_owned(), cbuf));
+            }
+        }
+        if !comments.is_empty() {
+            out.push_str(
+                "<aside class=\"ooxml-comments\">\n<h4>文書内コメント（審査確認用開示）</h4>\n<ul>\n",
+            );
+            for (id, author, date, html) in comments {
+                let meta = if date.is_empty() {
+                    format!("[#{} {}]", id, author)
+                } else {
+                    format!("[#{} {} / {}]", id, author, date)
+                };
+                let _ = writeln!(
+                    out,
+                    "<li><span class=\"ooxml-comment-meta\">{}</span>{html}</li>",
+                    escape_html(&meta)
+                );
+            }
+            out.push_str("</ul>\n</aside>\n");
+        }
+    }
+
     // Optional footers.
     for fp in &footer_paths {
         if let Ok(fxml) = read_safe_xml(
@@ -564,6 +692,12 @@ fn render_docx_body(
                 out.push_str("</footer>\n");
             }
         }
+    }
+
+    if !ctx.rendered_charts.is_empty() {
+        let rendered = ctx.rendered_charts.clone();
+        ctx.unrendered
+            .retain(|item| !(item.kind == "chart" && rendered.contains(&item.part)));
     }
 
     Ok(())
@@ -654,6 +788,15 @@ fn render_docx_block_children(
                         out,
                         max_blocks.saturating_sub(blocks_rendered),
                     );
+                }
+            }
+            "oMathPara" | "oMath" => {
+                close_open_list(&mut open_list, out);
+                blocks_rendered += 1;
+                let html = crate::omml::render_omml_html(child, true);
+                if !html.is_empty() {
+                    out.push_str(&html);
+                    out.push('\n');
                 }
             }
             _ => {}
@@ -779,16 +922,10 @@ fn render_docx_inline_children(
                 }
             }
             "oMath" | "oMathPara" => {
-                let mut math_text = String::new();
-                for desc in child.descendants().filter(|n| n.is_element()) {
-                    if desc.tag_name().name() == "t"
-                        && let Some(t) = desc.text()
-                    {
-                        math_text.push_str(t);
-                    }
-                }
-                if !math_text.trim().is_empty() {
-                    let _ = write!(out, "<code>{}</code>", escape_html(math_text.trim()));
+                let is_display = child.tag_name().name() == "oMathPara";
+                let html = crate::omml::render_omml_html(child, is_display);
+                if !html.is_empty() {
+                    out.push_str(&html);
                 }
             }
             _ => {}
@@ -833,6 +970,11 @@ fn render_docx_run(run: roxmltree::Node<'_, '_>, ctx: &mut DocxContext<'_>, out:
             "footnoteReference" => {
                 if let Some(id) = word_attr(child, "id") {
                     let _ = write!(out, "<sup>[{}]</sup>", escape_html(id));
+                }
+            }
+            "endnoteReference" => {
+                if let Some(id) = word_attr(child, "id") {
+                    let _ = write!(out, "<sup>[E{}]</sup>", escape_html(id));
                 }
             }
             "drawing" => render_docx_drawing(child, ctx, &mut content),
@@ -956,6 +1098,39 @@ fn render_docx_drawing(
     }
 
     if !found_blip {
+        if let Some(chart_ref) = drawing
+            .descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == "chart")
+            && let Some(rid) = chart_ref
+                .attributes()
+                .find(|a| a.name() == "id")
+                .map(|a| a.value())
+            && let Some((target, is_ext, _)) = ctx.rels.get(rid).cloned()
+            && !is_ext
+            && ctx.pkg.has_part(&target)
+        {
+            match ctx.pkg.read_part_with_budget(&target, ctx.remaining_budget) {
+                Ok(chart_bytes) => {
+                    match crate::chart_svg::parse_drawingml_chart(&chart_bytes, &ctx.options.limits)
+                    {
+                        Ok(Some(chart_data)) => {
+                            out.push_str(&crate::chart_svg::render_chart_html_figure(&chart_data));
+                            ctx.rendered_charts.insert(target);
+                            return;
+                        }
+                        Ok(None) => {}
+                        Err(err) => {
+                            ctx.diagnostics
+                                .push(format!("failed to parse DOCX chart '{target}': {err}"));
+                        }
+                    }
+                }
+                Err(err) => {
+                    ctx.diagnostics
+                        .push(format!("failed to read DOCX chart '{target}': {err}"));
+                }
+            }
+        }
         // DrawingML chart, SmartArt, or vector shape without raster blip.
         let mut shape_text = String::new();
         for t in drawing

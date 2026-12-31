@@ -7,8 +7,12 @@ license = "MIT OR Apache-2.0"
 description = "Clean-room, #![forbid(unsafe_code)] OOXML (.docx/.xlsx/.pptx) security auditor, bounded OPC inspector, and deterministic render envelope for e-filing attachments"
 homepage = "https://sorane.dev"
 repository = "https://github.com/sorane-dev/xml"
+readme = "README.md"
 keywords = ["ooxml", "docx", "xlsx", "pptx", "security"]
 categories = ["parser-implementations", "wasm"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [dependencies]
 encoding_rs = "0.8"

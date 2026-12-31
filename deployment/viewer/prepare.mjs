@@ -11,18 +11,30 @@ const names = [
   "sorane_xml_bg.wasm", "public-trust.json", "licenses.txt", "manifest.json",
 ];
 const sumsName = "SHA256SUMS.txt";
+const sigName = "manifest.json.sig.json";
 const pagePolicy = "default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; " +
   "style-src 'self' blob:; font-src data:; img-src data:; frame-src 'self'; object-src 'none'; " +
   "base-uri 'none'; form-action 'none'";
 
 export function readBundle(source, expected) {
   assert.match(expected, /^[0-9a-f]{64}$/, "Provide the approved SHA-256 of SHA256SUMS.txt");
-  assert.deepEqual(readdirSync(source).sort(), [...names, sumsName].sort(), "Unexpected bundle contents");
+  const actualEntries = readdirSync(source).sort();
+  const hasSig = actualEntries.includes(sigName);
+  const expectedEntries = [...names, sumsName, ...(hasSig ? [sigName] : [])].sort();
+  assert.deepEqual(actualEntries, expectedEntries, "Unexpected bundle contents");
   const files = new Map();
-  for (const name of [...names, sumsName]) {
+  for (const name of expectedEntries) {
     const file = join(source, name);
     assert.ok(lstatSync(file).isFile(), "Expected a regular file: " + name);
     files.set(name, readFileSync(file));
+  }
+  if (hasSig) {
+    const manifestSri = "sha384-" + createHash("sha384").update(files.get("manifest.json")).digest("base64");
+    const sigEnv = JSON.parse(files.get(sigName).toString("utf8"));
+    assert.equal(sigEnv.schema, "sorane-viewer-signature/1", "Invalid signature envelope schema");
+    assert.equal(sigEnv.manifest_schema, "sorane-viewer-manifest/1", "Invalid manifest_schema in signature");
+    assert.equal(sigEnv.manifest_sha384, manifestSri, "Signature manifest_sha384 mismatch");
+    assert.ok(Array.isArray(sigEnv.signatures) && sigEnv.signatures.length > 0, "Empty signature envelope");
   }
   const sums = files.get(sumsName);
   assert.equal(hash(sums), expected, "Unapproved viewer checksums");
@@ -64,7 +76,7 @@ export function headers(origin) {
   const { page, worker } = policies(origin);
   return `/viewer/*
   ! Access-Control-Allow-Origin
-  Strict-Transport-Security: max-age=63072000; includeSubDomains
+  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer

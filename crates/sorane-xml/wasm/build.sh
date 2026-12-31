@@ -32,6 +32,8 @@ cp "$repo/crates/sorane-xml/wasm/loader.mjs" \
   "$repo/crates/sorane-xml/wasm/README.md" \
   "$repo/LICENSE-APACHE" "$repo/LICENSE-MIT" "$scratch/"
 
+node "$repo/crates/sorane-xml/wasm/emit-manifest.mjs" "$scratch"
+
 version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$repo/crates/sorane-xml/Cargo.toml" | head -n 1)
 cat > "$scratch/package.json" <<EOF
 {
@@ -65,6 +67,8 @@ cat > "$scratch/package.json" <<EOF
     "viewer.html",
     "loader.mjs",
     "loader.d.mts",
+    "manifest.json",
+    "SHA256SUMS.txt",
     "embed-sdk.mjs",
     "embed-sdk.d.mts",
     "README.md",
@@ -82,6 +86,7 @@ cat > "$scratch/package.json" <<EOF
       "types": "./loader.d.mts",
       "import": "./loader.mjs"
     },
+    "./manifest.json": "./manifest.json",
     "./embed-sdk": {
       "types": "./embed-sdk.d.mts",
       "import": "./embed-sdk.mjs"

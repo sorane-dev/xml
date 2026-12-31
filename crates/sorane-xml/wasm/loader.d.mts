@@ -12,6 +12,8 @@ export interface InitXmlOptions {
   wasmBytes?: Uint8Array | ArrayBuffer | WebAssembly.Module;
   wasmModule?: WebAssembly.Module;
   wasmIntegrity?: string;
+  manifestUrl?: string | URL;
+  allowUnverified?: boolean;
 }
 
 export function computeBytesSha384Sri(input: XmlInput): Promise<string>;

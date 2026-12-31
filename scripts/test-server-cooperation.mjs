@@ -443,4 +443,174 @@ function sha256Hex(buf) {
   }
 }
 
+// 7. ADR-003 Phase 3: Embeddable SDK exportRender + Lane C Browser-to-Server Render Submission (Modes A / B / C)
+{
+  const { createRenderSubmissionHandler } = await import("../examples/two-lane-ingestion/server.mjs");
+
+  // 7a. Embeddable SDK `exportRender` round-trip
+  const hostOrigin = "https://viewer.example.go.jp";
+  const listeners = new Set();
+  const fakeEventTarget = {
+    addEventListener(type, fn) {
+      if (type === "message") listeners.add(fn);
+    },
+    removeEventListener(type, fn) {
+      if (type === "message") listeners.delete(fn);
+    },
+  };
+  let lastPosted = null;
+  const fakeContentWindow = {
+    postMessage(msg, origin) {
+      lastPosted = { msg, origin };
+      if (msg.type === EMBED_MESSAGES.EXPORT_RENDER) {
+        const reply = {
+          type: EMBED_MESSAGES.RENDER_EXPORTED,
+          requestId: msg.requestId,
+          payload: {
+            envelope: {
+              schema_version: "1.0",
+              input_sha256: "a".repeat(64),
+              input_kind: "ooxml-docx",
+              renderer: { engine: "sorane-ooxml", version: "0.1.0", options_sha256: "b".repeat(64) },
+              output: { format: msg.payload.format, sha256: "c".repeat(64), byte_len: 12, deterministic: true },
+              trust_state: "client_supplied",
+              audit_summary: { safe: true },
+              unrendered_objects: [],
+            },
+            payload: new Uint8Array([60, 112, 62, 79, 75, 60, 47, 112, 62]).buffer,
+          },
+        };
+        for (const fn of listeners) {
+          fn({ origin: hostOrigin, source: fakeContentWindow, data: reply });
+        }
+      }
+    },
+  };
+  let callbackSeen = null;
+  const ctrl = createEmbeddedViewer(
+    { contentWindow: fakeContentWindow },
+    {
+      targetOrigin: hostOrigin,
+      eventTarget: fakeEventTarget,
+      onRenderExported: (p) => {
+        callbackSeen = p;
+      },
+    },
+  );
+  const exported = await ctrl.exportRender({ format: "strict-csp-html", show_track_changes: true });
+  assert.equal(lastPosted.msg.type, EMBED_MESSAGES.EXPORT_RENDER);
+  assert.equal(lastPosted.msg.payload.show_track_changes, true);
+  assert.equal(exported.envelope.output.format, "strict-csp-html");
+  assert.equal(callbackSeen.envelope.input_kind, "ooxml-docx");
+  ctrl.destroy();
+
+  // 7b. Lane C Mode A: Honest deterministic submission -> server_verified; spoofed -> 422
+  const origBytes = new TextEncoder().encode("SYNTHETIC_DOCX_BYTES");
+  const renderedHtml = new TextEncoder().encode("<article class=\"ooxml-doc\"><p>OK</p></article>");
+  const optionsSha = sha256Hex(new TextEncoder().encode("default-opts"));
+  const modeAHandler = createRenderSubmissionHandler({
+    mode: "mode_a",
+    serverSanitize: async (bytes) => ({ safe: true, cleanBytes: bytes }),
+    serverRecompute: async () => ({ outputBytes: renderedHtml, optionsSha256: optionsSha }),
+  });
+
+  const honestEnvelope = {
+    schema_version: "1.0",
+    input_sha256: sha256Hex(origBytes),
+    input_kind: "ooxml-docx",
+    renderer: { engine: "sorane-ooxml", version: "0.1.0", options_sha256: optionsSha },
+    output: {
+      format: "strict-csp-html",
+      sha256: sha256Hex(renderedHtml),
+      byte_len: renderedHtml.length,
+      deterministic: true,
+    },
+    trust_state: "client_supplied",
+    audit_summary: { safe: true },
+    unrendered_objects: [],
+  };
+
+  const modeAOk = await modeAHandler(
+    new Request("https://portal.example.go.jp/api/render-submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        original_base64: Buffer.from(origBytes).toString("base64"),
+        rendered_base64: Buffer.from(renderedHtml).toString("base64"),
+        envelope: honestEnvelope,
+      }),
+    }),
+  );
+  assert.equal(modeAOk.status, 200);
+  const modeAJson = await modeAOk.json();
+  assert.equal(modeAJson.trust_state, "server_verified");
+
+  // Split-View spoofing: attacker sends forged HTML matching envelope.output.sha256, but serverRecompute catches it!
+  const spoofedHtml = new TextEncoder().encode("<article><p>FAKE</p></article>");
+  const spoofedRes = await modeAHandler(
+    new Request("https://portal.example.go.jp/api/render-submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        original_base64: Buffer.from(origBytes).toString("base64"),
+        rendered_base64: Buffer.from(spoofedHtml).toString("base64"),
+        envelope: {
+          ...honestEnvelope,
+          output: {
+            ...honestEnvelope.output,
+            sha256: sha256Hex(spoofedHtml),
+            byte_len: spoofedHtml.length,
+          },
+        },
+      }),
+    }),
+  );
+  assert.equal(spoofedRes.status, 422);
+  assert.equal((await spoofedRes.json()).trust_state, "verification_mismatch");
+
+  // 7c. Lane C Mode B (staff cache): unauthorized -> 403, authorized -> staff_cached
+  const modeBHandler = createRenderSubmissionHandler({
+    mode: "mode_b",
+    authorizeStaff: async (req) => req.headers.get("X-Staff-Role") === "reviewer",
+    serverSanitize: async (bytes) => ({ safe: true, cleanBytes: bytes }),
+  });
+  const unauthB = await modeBHandler(
+    new Request("https://portal.example.go.jp/api/staff-cache", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rendered_base64: Buffer.from(renderedHtml).toString("base64"), envelope: honestEnvelope }),
+    }),
+  );
+  assert.equal(unauthB.status, 403);
+  const authB = await modeBHandler(
+    new Request("https://portal.example.go.jp/api/staff-cache", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Staff-Role": "reviewer" },
+      body: JSON.stringify({ rendered_base64: Buffer.from(renderedHtml).toString("base64"), envelope: honestEnvelope }),
+    }),
+  );
+  assert.equal(authB.status, 200);
+  assert.equal((await authB.json()).trust_state, "staff_cached");
+
+  // 7d. Lane C Mode C (applicant-signed render): valid signature -> applicant_signed_render
+  const modeCHandler = createRenderSubmissionHandler({
+    mode: "mode_c",
+    serverSanitize: async (bytes) => ({ safe: true, cleanBytes: bytes }),
+    verifyApplicantSignature: async ({ signature }) => signature === "VALID_SIG",
+  });
+  const modeCOk = await modeCHandler(
+    new Request("https://portal.example.go.jp/api/signed-render", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        rendered_base64: Buffer.from(renderedHtml).toString("base64"),
+        envelope: honestEnvelope,
+        signature: "VALID_SIG",
+      }),
+    }),
+  );
+  assert.equal(modeCOk.status, 200);
+  assert.equal((await modeCOk.json()).trust_state, "applicant_signed_render");
+}
+
 console.log("All browser-server cooperation, font provider, Embeddable SDK, and two-lane ingestion tests passed.");

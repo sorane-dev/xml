@@ -16,6 +16,7 @@ export const EMBED_MESSAGES = Object.freeze({
   SELECT_DOCUMENT: "sorane:select-document",
   DISARM: "sorane:disarm",
   EXPORT_HANDOFF: "sorane:export-handoff",
+  EXPORT_RENDER: "sorane:export-render",
   SET_REDACTION: "sorane:set-redaction",
   PRINT: "sorane:print",
   // Viewer -> Host
@@ -24,6 +25,7 @@ export const EMBED_MESSAGES = Object.freeze({
   LOADED: "sorane:loaded",
   DISARMED: "sorane:disarmed",
   HANDOFF: "sorane:handoff",
+  RENDER_EXPORTED: "sorane:render-exported",
   ERROR: "sorane:error",
 });
 
@@ -79,6 +81,7 @@ export function createEmbeddedViewer(
     onLoaded,
     onDisarmed,
     onHandoff,
+    onRenderExported,
     onError,
     eventTarget = typeof window !== "undefined" ? window : undefined,
   } = {},
@@ -148,6 +151,9 @@ export function createEmbeddedViewer(
         break;
       case EMBED_MESSAGES.HANDOFF:
         onHandoff?.(msg.payload ?? {});
+        break;
+      case EMBED_MESSAGES.RENDER_EXPORTED:
+        onRenderExported?.(msg.payload ?? {});
         break;
       case EMBED_MESSAGES.ERROR:
         onError?.(msg.error || "Embedded viewer error", msg.payload);
@@ -287,6 +293,22 @@ export function createEmbeddedViewer(
     },
     exportHandoff(options = {}) {
       return sendCommand(EMBED_MESSAGES.EXPORT_HANDOFF, options, { expectReply: true });
+    },
+    exportRender(options = {}) {
+      const normalized = {
+        format: options.format || "strict-csp-html",
+        include_envelope: options.include_envelope !== false,
+        ...(options.show_track_changes !== undefined
+          ? { show_track_changes: Boolean(options.show_track_changes) }
+          : {}),
+        ...(options.include_hidden_sheets !== undefined
+          ? { include_hidden_sheets: Boolean(options.include_hidden_sheets) }
+          : {}),
+        ...(options.include_hidden_slides !== undefined
+          ? { include_hidden_slides: Boolean(options.include_hidden_slides) }
+          : {}),
+      };
+      return sendCommand(EMBED_MESSAGES.EXPORT_RENDER, normalized, { expectReply: true });
     },
     setRedaction(enabled) {
       return sendCommand(EMBED_MESSAGES.SET_REDACTION, { enabled: Boolean(enabled) });

@@ -1105,3 +1105,43 @@ pub fn verify_pdf_signatures_with_trust_json(
         .map_err(|err| JsValue::from_str(&err.to_string()))?;
     serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
 }
+
+/// Audit an OOXML (`.docx` / `.xlsx` / `.pptx`) attachment for macros, active external links,
+/// DDE, OLE/ActiveX, XXE, Zip Slip, encrypted containers, and review disclosures as JSON.
+#[cfg(feature = "ooxml")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn audit_ooxml_json(bytes: &[u8], filename: Option<String>) -> Result<String, JsValue> {
+    let mut opts = crate::OoxmlAuditOptions::default();
+    opts.filename = filename;
+    let report = crate::audit_ooxml_with_options(bytes, &opts);
+    serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
+}
+
+/// Inspect an OOXML attachment's OPC metadata, structure, media assets, and unrendered objects as JSON.
+#[cfg(feature = "ooxml")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn inspect_ooxml_json(bytes: &[u8]) -> Result<String, JsValue> {
+    let inspected =
+        crate::inspect_ooxml(bytes).map_err(|err| JsValue::from_str(&err.to_string()))?;
+    serde_json::to_string(&inspected).map_err(|err| JsValue::from_str(&err.to_string()))
+}
+
+/// Render an OOXML attachment (DOCX / XLSX / PPTX) into deterministic Strict-CSP HTML5 + CSS Paged Media
+/// together with its Mode A [`crate::RenderEnvelope`] as JSON.
+#[cfg(feature = "ooxml")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn render_ooxml_html_json(bytes: &[u8]) -> Result<String, JsValue> {
+    let rendered =
+        crate::render_ooxml_html(bytes).map_err(|err| JsValue::from_str(&err.to_string()))?;
+    serde_json::to_string(&rendered).map_err(|err| JsValue::from_str(&err.to_string()))
+}
+
+/// Render a PPTX attachment into deterministic Strict-CSP SVGs together with its Mode A
+/// [`crate::RenderEnvelope`] as JSON.
+#[cfg(feature = "ooxml")]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn render_pptx_slides_svg_json(bytes: &[u8]) -> Result<String, JsValue> {
+    let rendered =
+        crate::render_pptx_slides_svg(bytes).map_err(|err| JsValue::from_str(&err.to_string()))?;
+    serde_json::to_string(&rendered).map_err(|err| JsValue::from_str(&err.to_string()))
+}

@@ -1,0 +1,20 @@
+[package]
+name = "sorane-ooxml"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT OR Apache-2.0"
+description = "Clean-room, #![forbid(unsafe_code)] OOXML (.docx/.xlsx/.pptx) security auditor, bounded OPC inspector, and deterministic render envelope for e-filing attachments"
+homepage = "https://sorane.dev"
+repository = "https://github.com/sorane-dev/xml"
+keywords = ["ooxml", "docx", "xlsx", "pptx", "security"]
+categories = ["parser-implementations", "wasm"]
+
+[dependencies]
+encoding_rs = "0.8"
+hex = "0.4"
+miniz_oxide = "0.9"
+roxmltree = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = { version = "0.11", default-features = false }

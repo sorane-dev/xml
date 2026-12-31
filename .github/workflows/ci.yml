@@ -211,3 +211,7 @@ jobs:
           ./cargo-audit audit
           rm -f ./cargo-audit
 
+  security-triad:
+    uses: sorane-dev/sorane/.github/workflows/reusable-security-triad.yml@e22c6a30dc8d033019f79d2e0da8242a26c468f4
+
+

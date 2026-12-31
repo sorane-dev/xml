@@ -12,7 +12,7 @@ All notable changes to `sorane-xml`, `@sorane/xml`, and the public document view
   - Hardened `sorane-gov` with shared `parse_xml_bounded` (`allow_dtd: false`, size/node/depth caps), recursive XSD `<xs:complexType>` cycle/depth guards, bounded `skeleton_form` repeatable expansion, bounded XMLDSig `VecSink` / duplicate-ID rejection / DOM-range root insertion, ZipSlip & duplicate checks in `ZipWriter::add`, reserved manifest pre-seeding, and e-Gov client multipart boundary / ID / header injection guards.
   - Fixed PLATEAU UTF-8 char-boundary slicing panic, XPath `translate()` O(N) & byte-cap enforcement, and CLI/registry symlink skipping & bounded view JSON reads.
 - **Downstream Security Upgrades**:
-  - Upgraded `sorane-trust` to `0.2.2` and `sorane-pdf` to `0.2.1`.
+  - Upgraded `sorane-trust` to `0.2.2` and `sorane-pdf` to `0.2.2`.
 - **CI & Fuzzing**:
   - Added `deny.toml`, CI `security-gates` (`actionlint`, `cargo-deny`, `cargo-audit`), CodeQL, Dependabot, and standalone `fuzz/` targets (`fuzz_xml_audit`, `fuzz_zip_audit`, `fuzz_xslt`, `fuzz_plateau`).
 

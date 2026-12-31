@@ -1504,9 +1504,9 @@ dependencies = [
 
 [[package]]
 name = "sorane-pdf"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "443b6f0e28184da380d5e6a11a39046dfb00ab105ae30157d234249c3a922c57"
+checksum = "e3148bc5ab8e7999addcc06c89ff91a4fc7248b5c3594e384eea6f5144a4974f"
 dependencies = [
  "der",
  "hayro-jbig2",

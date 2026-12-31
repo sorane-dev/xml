@@ -555,3 +555,70 @@ fn docx_omml_and_chart_pass_strict_html_sandbox_and_pptx_chart_passes_strict_svg
         disarmed.report.actions
     );
 }
+
+#[cfg(feature = "xslt")]
+#[test]
+fn rich_xlsx_with_styles_chart_and_comments_passes_strict_html_sandbox() {
+    let ct = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+</Types>"#;
+    let root_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#;
+    let wb = r#"<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="見積明細" sheetId="1" r:id="rId1"/></sheets>
+</workbook>"#
+        .as_bytes();
+    let wb_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>"#;
+    let styles = r#"<?xml version="1.0" encoding="UTF-8"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1"><numFmt numFmtId="164" formatCode="¥#,##0"/></numFmts>
+  <fonts count="2"><font/><font><b/></font></fonts>
+  <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill></fills>
+  <cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0"/><xf numFmtId="164" fontId="1" fillId="2"/></cellXfs>
+</styleSheet>"#
+        .as_bytes();
+    let sheet1 = br#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData><row r="1"><c r="A1" s="1"><v>500000</v></c></row></sheetData>
+  <pageSetup orientation="landscape"/>
+</worksheet>"#;
+    let sheet1_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rIdCom" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/>
+</Relationships>"#;
+    let comments1 = r#"<?xml version="1.0" encoding="UTF-8"?>
+<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <authors><author>担当者</author></authors>
+  <commentList><comment ref="A1" authorId="0"><text><t>税込金額</t></text></comment></commentList>
+</comments>"#
+        .as_bytes();
+    let xlsx = build_stored_zip(&[
+        ("[Content_Types].xml", ct),
+        ("_rels/.rels", root_rels),
+        ("xl/workbook.xml", wb),
+        ("xl/_rels/workbook.xml.rels", wb_rels),
+        ("xl/styles.xml", styles),
+        ("xl/worksheets/sheet1.xml", sheet1),
+        ("xl/worksheets/_rels/sheet1.xml.rels", sheet1_rels),
+        ("xl/comments1.xml", comments1),
+    ]);
+
+    let rendered = render_ooxml_html(&xlsx).expect("render rich xlsx");
+    assert!(rendered.body_html.contains("¥500,000"));
+    assert!(rendered.body_html.contains("税込金額"));
+    let sanitized = sorane_xml::sandbox::sanitize_form_html(
+        &rendered.body_html,
+        &sorane_xml::sandbox::SandboxOptions::strict(),
+    );
+    assert_eq!(sanitized.stripped_elements, 0);
+    assert_eq!(sanitized.stripped_attributes, 0);
+}

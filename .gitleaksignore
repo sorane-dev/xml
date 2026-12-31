@@ -1,0 +1,6 @@
+# Reviewed false positives in reachable Git history (CODE-CI-02).
+# Never add path-wide ignores; list exact commit:file:rule:line fingerprints only.
+
+# Synthetic JAdES/LoTE test fixture JWS tokens (offline verifier unit tests, not real credentials).
+b10f8dbfb1a2cc1f21c222bf03afe2c26c545ef2:crates/sorane-xml/tests/signature-fixtures/lote-jades/lote-valid.jws:jwt:1
+b10f8dbfb1a2cc1f21c222bf03afe2c26c545ef2:crates/sorane-xml/tests/signature-fixtures/lote-jades/lote-tampered.jws:jwt:1

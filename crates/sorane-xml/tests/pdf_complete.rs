@@ -414,20 +414,53 @@ fn pdf_cff_cidfont_and_ccitt_group4_render_without_placeholders() {
 
 #[test]
 fn pdf_pades_lta_doctimestamp_incremental_update_is_not_flagged_as_shadow_attack() {
+    let placeholder_br = b"/ByteRange [0 00100 00110 00000]";
     let sig_pdf_objs = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>".to_vec(),
-        b"<< /Type /Sig /SubFilter /ETSI.CAdES.detached /ByteRange [0 100 110 200] >>".to_vec(),
+        [
+            b"<< /Type /Sig /SubFilter /ETSI.CAdES.detached ".as_slice(),
+            placeholder_br.as_slice(),
+            b" /Contents <00> >>".as_slice(),
+        ]
+        .concat(),
     ];
     let mut pdf = build_pdf(&sig_pdf_objs, None);
-    // Append a legitimate PAdES-LTA DocTimeStamp update (re-emitting Catalog/Page/DocTimeStamp without new streams)
+    let base_len = pdf.len();
+    let base_xref = String::from_utf8_lossy(&pdf)
+        .rsplit_once("startxref\n")
+        .and_then(|(_, rest)| rest.lines().next())
+        .and_then(|s| s.parse::<usize>().ok())
+        .expect("base startxref");
+    let br_pos = pdf
+        .windows(placeholder_br.len())
+        .position(|w| w == placeholder_br)
+        .expect("ByteRange placeholder");
+    let actual_br = format!("/ByteRange [0 00100 00110 {:05}]", base_len - 110);
+    assert_eq!(actual_br.len(), placeholder_br.len());
+    pdf[br_pos..br_pos + actual_br.len()].copy_from_slice(actual_br.as_bytes());
+
+    // Append a structurally valid PAdES-LTA DocTimeStamp incremental update.
+    let off1 = pdf.len();
+    pdf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>\nendobj\n");
+    let off5 = pdf.len();
+    pdf.extend_from_slice(b"5 0 obj\n<< /Fields [6 0 R] /SigFlags 3 >>\nendobj\n");
+    let off6 = pdf.len();
     pdf.extend_from_slice(
-        b"\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm 5 0 R >>\nendobj\n\
-3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Annots [6 0 R] >>\nendobj\n\
-6 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Sig /V 7 0 R >>\nendobj\n\
-7 0 obj\n<< /Type /DocTimeStamp /SubFilter /ETSI.RFC3161 /ByteRange [0 300 350 100] /Contents <30820100> >>\nendobj\n\
-startxref\n500\n%%EOF\n",
+        b"6 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Sig /Rect [0 0 0 0] /F 132 /V 7 0 R >>\nendobj\n",
+    );
+    let off7 = pdf.len();
+    pdf.extend_from_slice(
+        b"7 0 obj\n<< /Type /DocTimeStamp /SubFilter /ETSI.RFC3161 /ByteRange [0 300 350 100] /Contents <30820100> >>\nendobj\n",
+    );
+    let inc_xref = pdf.len();
+    pdf.extend_from_slice(
+        format!(
+            "xref\n1 1\n{off1:010} 00000 n \n5 3\n{off5:010} 00000 n \n{off6:010} 00000 n \n{off7:010} 00000 n \n\
+trailer\n<< /Size 8 /Root 1 0 R /Prev {base_xref} >>\nstartxref\n{inc_xref}\n%%EOF\n"
+        )
+        .as_bytes(),
     );
     let report = audit_pdf_security(&pdf);
     assert!(

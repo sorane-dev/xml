@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, sign as cryptoSign } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
@@ -125,12 +125,37 @@ async function runCli(argv) {
   let auditTelemetry = "";
   let embedParentOrigin = "";
   let ingestEndpoint = "";
+  const signers = [];
+  let pendingSignKey = null;
+  let pendingSignKeyId = null;
+  let pendingSignAlg = null;
+  const flushSigner = () => {
+    if (pendingSignKey === null) return;
+    signers.push({
+      keyPath: pendingSignKey,
+      keyId: pendingSignKeyId ?? `viewer-key-${signers.length + 1}`,
+      alg: pendingSignAlg,
+    });
+    pendingSignKey = null;
+    pendingSignKeyId = null;
+    pendingSignAlg = null;
+  };
   const positional = [];
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--strict-csp") {
       strictCsp = true;
     } else if (argv[i] === "--webmcp") {
       webMcp = true;
+    } else if (argv[i] === "--sign-key") {
+      flushSigner();
+      pendingSignKey = argv[++i] ?? "";
+      if (!pendingSignKey) throw new Error("--sign-key requires a PKCS#8 PEM path");
+    } else if (argv[i] === "--sign-key-id") {
+      pendingSignKeyId = argv[++i] ?? "";
+      if (!pendingSignKeyId) throw new Error("--sign-key-id requires a value");
+    } else if (argv[i] === "--sign-alg") {
+      pendingSignAlg = argv[++i] ?? "";
+      if (!pendingSignAlg) throw new Error("--sign-alg requires a value");
     } else if (argv[i] === "--revocation-proxy") {
       revocationProxy = validateSameOriginPath("--revocation-proxy", argv[++i] ?? "");
     } else if (argv[i] === "--tsa-proxy") {
@@ -154,6 +179,17 @@ async function runCli(argv) {
     } else {
       positional.push(argv[i]);
     }
+  }
+  flushSigner();
+  if (signers.length === 0 && process.env.SORANE_VIEWER_SIGN_KEY) {
+    signers.push({
+      keyPath: process.env.SORANE_VIEWER_SIGN_KEY,
+      keyId: process.env.SORANE_VIEWER_SIGN_KEY_ID || "env-viewer-key-1",
+      alg: process.env.SORANE_VIEWER_SIGN_ALG || null,
+    });
+  }
+  if (signers.length > 0 && !strictCsp) {
+    throw new Error("--sign-key requires --strict-csp (offline single-file viewer does not emit manifest.json)");
   }
 
   const [scratch, dest] = positional;
@@ -299,7 +335,12 @@ async function runCli(argv) {
     }
 
     const manifest = `${JSON.stringify({
+      schema: "sorane-viewer-manifest/1",
+      viewer_id: "sorane-xml-viewer",
       mode: "strict-csp",
+      protocol_version: 1,
+      wasm_file: "sorane_xml_bg.wasm",
+      wasm_sha384: manifestFiles["sorane_xml_bg.wasm"].integrity,
       csp: strictCspPolicy,
       revocation_proxy: revocationProxy || null,
       tsa_proxy: tsaProxy || null,
@@ -311,9 +352,58 @@ async function runCli(argv) {
       webmcp: webMcp,
       files: manifestFiles,
     }, null, 2)}\n`;
-    await writeFile(join(outDir, "manifest.json"), manifest);
-    checksumLines.push(`${sha256Hex(manifest)}  manifest.json`);
+    const manifestBytes = Buffer.from(manifest, "utf8");
+    await writeFile(join(outDir, "manifest.json"), manifestBytes);
+    checksumLines.push(`${sha256Hex(manifestBytes)}  manifest.json`);
     await writeFile(join(outDir, "SHA256SUMS.txt"), `${checksumLines.join("\n")}\n`);
+
+    if (signers.length > 0) {
+      const VIEWER_SIGNATURE_SCHEMA = "sorane-viewer-signature/1";
+      const VIEWER_MANIFEST_SCHEMA = "sorane-viewer-manifest/1";
+      const SAFE_KEY_ID_RE = /^[A-Za-z0-9._:@/-]{1,128}$/;
+      const manifestSha384 = sriSha384(manifestBytes);
+      const payload = Buffer.concat([
+        Buffer.from(`${VIEWER_SIGNATURE_SCHEMA}\n${manifestSha384}\n`, "utf8"),
+        manifestBytes,
+      ]);
+      const signatures = [];
+      for (const { keyPath, keyId, alg } of signers) {
+        if (!SAFE_KEY_ID_RE.test(keyId)) {
+          throw new Error(`Invalid signer keyId: ${keyId}`);
+        }
+        const pem = await readFile(resolve(keyPath), "utf8");
+        const privKey = createPrivateKey(pem);
+        const keyType = privKey.asymmetricKeyType;
+        const detected =
+          keyType === "ed25519" ? "Ed25519"
+          : keyType === "ml-dsa-65" ? "ML-DSA-65"
+          : keyType === "ml-dsa-87" ? "ML-DSA-87"
+          : null;
+        if (!detected) {
+          throw new Error(`Unsupported signing key type: ${String(keyType)} (expected ed25519, ml-dsa-65, or ml-dsa-87)`);
+        }
+        if (alg && alg !== detected) {
+          throw new Error(`Declared --sign-alg ${alg} does not match private key type ${detected}`);
+        }
+        const pubKey = createPublicKey(privKey);
+        const spkiDer = pubKey.export({ type: "spki", format: "der" });
+        const sigBytes = cryptoSign(null, payload, privKey);
+        signatures.push({
+          alg: detected,
+          key_id: keyId,
+          public_key_spki_b64: Buffer.from(spkiDer).toString("base64"),
+          signature_b64: Buffer.from(sigBytes).toString("base64"),
+        });
+      }
+      const envelope = {
+        schema: VIEWER_SIGNATURE_SCHEMA,
+        manifest_schema: VIEWER_MANIFEST_SCHEMA,
+        manifest_sha384: manifestSha384,
+        signed_at: new Date().toISOString(),
+        signatures,
+      };
+      await writeFile(join(outDir, "manifest.json.sig.json"), `${JSON.stringify(envelope, null, 2)}\n`, "utf8");
+    }
     console.log(outDir);
   } else {
     const embed = new Map([

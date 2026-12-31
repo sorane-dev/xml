@@ -1,20 +1,29 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
 version: 2
 updates:
-  - package-ecosystem: "cargo"
-    directory: "/"
-    schedule:
-      interval: "weekly"
+  - package-ecosystem: cargo
+    directory: /
     cooldown:
       default-days: 7
-  - package-ecosystem: "npm"
-    directory: "/"
     schedule:
-      interval: "weekly"
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+
+  - package-ecosystem: npm
+    directory: /
     cooldown:
       default-days: 7
-  - package-ecosystem: "github-actions"
-    directory: "/"
     schedule:
-      interval: "weekly"
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+
+  - package-ecosystem: github-actions
+    directory: /
     cooldown:
       default-days: 7
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3

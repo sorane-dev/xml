@@ -7,7 +7,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bergshamra_c14n::{C14nMode, C14nSink, canonicalize_doc_to};
 use bergshamra_xml::{NodeKind, NodeSet, XmlDocument};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha384};
 
 use crate::error::FilingError;
 use crate::xml_util::{escape_xml, parse_xml_bounded};
@@ -17,13 +17,86 @@ const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 const C14N_ALG: &str = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
 const ENVELOPED_TRANSFORM: &str = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
 const RSA_SHA256_ALG: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
+const RSA_SHA384_ALG: &str = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha384";
+const ECDSA_SHA256_ALG: &str = "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256";
+const ECDSA_SHA384_ALG: &str = "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384";
+const ML_DSA_65_ALG: &str = "urn:ietf:params:xml:ns:dsig-pqc:ml-dsa-65";
+const ML_DSA_87_ALG: &str = "urn:ietf:params:xml:ns:dsig-pqc:ml-dsa-87";
 const SHA256_ALG: &str = "http://www.w3.org/2001/04/xmlenc#sha256";
+const SHA384_ALG: &str = "http://www.w3.org/2001/04/xmlenc#sha384";
 const MAX_C14N_BYTES: usize = 32 * 1024 * 1024;
+
+/// Maximum accepted raw XML input size for XML-DSig canonicalization/signing (16 MiB).
+pub const MAX_XMLDSIG_INPUT_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum accepted canonicalized XML output size (32 MiB) to bound C14N expansion DoS.
+pub const MAX_XMLDSIG_C14N_BYTES: usize = 32 * 1024 * 1024;
+
+/// Algorithm-agile XML-DSig signature profile (`SORANE-SEC-GL` Appendix B).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum XmlSignatureProfile {
+    RsaSha256,
+    RsaSha384,
+    EcdsaSha256,
+    EcdsaSha384,
+    MlDsa65,
+    MlDsa87,
+}
+
+impl XmlSignatureProfile {
+    pub const fn signature_method_uri(self) -> &'static str {
+        match self {
+            Self::RsaSha256 => RSA_SHA256_ALG,
+            Self::RsaSha384 => RSA_SHA384_ALG,
+            Self::EcdsaSha256 => ECDSA_SHA256_ALG,
+            Self::EcdsaSha384 => ECDSA_SHA384_ALG,
+            Self::MlDsa65 => ML_DSA_65_ALG,
+            Self::MlDsa87 => ML_DSA_87_ALG,
+        }
+    }
+
+    pub const fn digest_method_uri(self) -> &'static str {
+        if self.uses_sha384() {
+            SHA384_ALG
+        } else {
+            SHA256_ALG
+        }
+    }
+
+    pub const fn uses_sha384(self) -> bool {
+        matches!(
+            self,
+            Self::RsaSha384 | Self::EcdsaSha384 | Self::MlDsa65 | Self::MlDsa87
+        )
+    }
+
+    pub const fn is_pqc(self) -> bool {
+        matches!(self, Self::MlDsa65 | Self::MlDsa87)
+    }
+
+    /// Target migration sunset date for quantum-vulnerable classical profiles.
+    pub const fn sunset_date(self) -> Option<&'static str> {
+        if self.is_pqc() {
+            None
+        } else {
+            Some("2035-12-31")
+        }
+    }
+}
 
 /// Abstract XML-DSig signer (implemented by JPKI card, PKCS#11, or software keys).
 pub trait XmlSigner {
     /// Sign the canonicalized `<SignedInfo>` bytes using RSA PKCS#1 v1.5 with SHA-256.
     fn sign_rsa_sha256(&self, signed_info_c14n: &[u8]) -> Result<Vec<u8>, FilingError>;
+
+    /// Algorithm-agility profile for this signer (defaults to legacy `RsaSha256`).
+    fn signature_profile(&self) -> XmlSignatureProfile {
+        XmlSignatureProfile::RsaSha256
+    }
+
+    /// Sign canonicalized `<SignedInfo>` bytes according to [`Self::signature_profile`].
+    fn sign_signed_info(&self, signed_info_c14n: &[u8]) -> Result<Vec<u8>, FilingError> {
+        self.sign_rsa_sha256(signed_info_c14n)
+    }
 
     /// DER-encoded X.509 signing certificate.
     fn certificate_der(&self) -> &[u8];
@@ -82,6 +155,12 @@ fn canonicalize_inclusive_with_limit(
     target_id: Option<&str>,
     max_c14n_bytes: usize,
 ) -> Result<Vec<u8>, FilingError> {
+    if xml.len() > MAX_XMLDSIG_INPUT_BYTES {
+        return Err(FilingError::LimitExceeded(format!(
+            "XML input size {} exceeds MAX_XMLDSIG_INPUT_BYTES ({MAX_XMLDSIG_INPUT_BYTES})",
+            xml.len()
+        )));
+    }
     parse_xml_bounded(xml, "XML for canonicalization")?;
     let parsed = XmlDocument::parse(xml.to_owned())
         .map_err(|e| FilingError::Xml(format!("failed to parse XML for canonicalization: {e}")))?;
@@ -153,6 +232,23 @@ pub fn sign_xml_sha256_with_target(
     signer: &dyn XmlSigner,
     signature_id: Option<&str>,
 ) -> Result<Vec<u8>, FilingError> {
+    sign_xml_with_profile(xml, target_id, signer, signature_id)
+}
+
+/// Sign an XML document using the algorithm-agile [`XmlSignatureProfile`] reported by `signer`.
+pub fn sign_xml_with_profile(
+    xml: &[u8],
+    target_id: Option<&str>,
+    signer: &dyn XmlSigner,
+    signature_id: Option<&str>,
+) -> Result<Vec<u8>, FilingError> {
+    if xml.len() > MAX_XMLDSIG_INPUT_BYTES {
+        return Err(FilingError::Xml(format!(
+            "XML input size {} exceeds MAX_XMLDSIG_INPUT_BYTES ({MAX_XMLDSIG_INPUT_BYTES})",
+            xml.len()
+        )));
+    }
+    let profile = signer.signature_profile();
     let xml_str = std::str::from_utf8(xml.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml))
         .map_err(|e| FilingError::Xml(format!("XML is not valid UTF-8: {e}")))?;
 
@@ -175,8 +271,13 @@ pub fn sign_xml_sha256_with_target(
     };
 
     let target_c14n = canonicalize_inclusive(xml_str, target_id)?;
-    let digest = Sha256::digest(&target_c14n);
-    let digest_b64 = BASE64.encode(digest);
+    let digest_b64 = if profile.uses_sha384() {
+        BASE64.encode(Sha384::digest(&target_c14n))
+    } else {
+        BASE64.encode(Sha256::digest(&target_c14n))
+    };
+    let sig_alg_uri = profile.signature_method_uri();
+    let dig_alg_uri = profile.digest_method_uri();
 
     let signed_info_xml = format!(
         concat!(
@@ -192,15 +293,15 @@ pub fn sign_xml_sha256_with_target(
         ),
         ds = DS_NS,
         c14n = C14N_ALG,
-        sig_alg = RSA_SHA256_ALG,
+        sig_alg = sig_alg_uri,
         ref_uri = escape_xml(&ref_uri),
         transforms = transforms_xml,
-        dig_alg = SHA256_ALG,
+        dig_alg = dig_alg_uri,
         digest = digest_b64,
     );
 
     let signed_info_c14n = canonicalize_inclusive(&signed_info_xml, None)?;
-    let sig_bytes = signer.sign_rsa_sha256(&signed_info_c14n)?;
+    let sig_bytes = signer.sign_signed_info(&signed_info_c14n)?;
     let sig_b64 = BASE64.encode(sig_bytes);
     let cert_b64 = BASE64.encode(signer.certificate_der());
 
@@ -217,10 +318,10 @@ pub fn sign_xml_sha256_with_target(
             "</SignedInfo>"
         ),
         c14n = C14N_ALG,
-        sig_alg = RSA_SHA256_ALG,
+        sig_alg = sig_alg_uri,
         ref_uri = escape_xml(&ref_uri),
         transforms = transforms_xml,
-        dig_alg = SHA256_ALG,
+        dig_alg = dig_alg_uri,
         digest = digest_b64,
     );
 
@@ -387,5 +488,53 @@ mod tests {
         let reports_sc = verify_xml_signatures(&signed_sc).expect("verify self-closing");
         assert_eq!(reports_sc.len(), 1);
         assert!(reports_sc[0].integrity_matches(), "{reports_sc:?}");
+    }
+
+    struct ProfileMockSigner {
+        profile: XmlSignatureProfile,
+    }
+
+    impl XmlSigner for ProfileMockSigner {
+        fn sign_rsa_sha256(&self, _signed_info_c14n: &[u8]) -> Result<Vec<u8>, FilingError> {
+            Err(FilingError::Signing("use sign_signed_info".into()))
+        }
+
+        fn signature_profile(&self) -> XmlSignatureProfile {
+            self.profile
+        }
+
+        fn sign_signed_info(&self, _signed_info_c14n: &[u8]) -> Result<Vec<u8>, FilingError> {
+            Ok(vec![0xab; 64])
+        }
+
+        fn certificate_der(&self) -> &[u8] {
+            TEST_CERT_DER
+        }
+    }
+
+    #[test]
+    fn profile_abstraction_emits_sha384_and_rejects_oversized_xml() {
+        let xml = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><Doc><Val>ok</Val></Doc>";
+        for profile in [
+            XmlSignatureProfile::EcdsaSha384,
+            XmlSignatureProfile::MlDsa87,
+        ] {
+            let signer = ProfileMockSigner { profile };
+            let out = sign_xml_with_profile(xml, None, &signer, Some("P1")).expect("profile sign");
+            let text = String::from_utf8(out).expect("utf8");
+            assert!(text.contains(profile.signature_method_uri()));
+            assert!(text.contains(SHA384_ALG));
+        }
+        assert_eq!(XmlSignatureProfile::MlDsa87.sunset_date(), None);
+        assert_eq!(
+            XmlSignatureProfile::RsaSha256.sunset_date(),
+            Some("2035-12-31")
+        );
+
+        let oversized = vec![b'a'; MAX_XMLDSIG_INPUT_BYTES + 1];
+        let signer = ProfileMockSigner {
+            profile: XmlSignatureProfile::MlDsa87,
+        };
+        assert!(sign_xml_with_profile(&oversized, None, &signer, None).is_err());
     }
 }

@@ -1,0 +1,71 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "metadata": {
+    "component": {
+      "type": "library",
+      "name": "sorane-xml",
+      "version": "1.3.0",
+      "description": "Clean-room XML/XSLT/XML-DSig/XAdES and Japanese public-sector e-filing stack (sorane-xml + sorane-gov)."
+    }
+  },
+  "components": [
+    {
+      "bom-ref": "xml-crypto-sha256-384",
+      "type": "cryptographic-asset",
+      "name": "SHA-384",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": { "primitive": "hash", "parameterSetIdentifier": "SHA-384", "cryptoFunctions": ["digest"], "nistQuantumSecurityLevel": 4 }
+      },
+      "evidence": {
+        "occurrences": [
+          { "location": "crates/sorane-gov/src/client.rs" },
+          { "location": "crates/sorane-gov/src/etax/forms.rs" },
+          { "location": "crates/sorane-gov/src/etax/xtx.rs" },
+          { "location": "crates/sorane-gov/src/package.rs" },
+          { "location": "crates/sorane-gov/src/preflight.rs" },
+          { "location": "crates/sorane-gov/src/xmldsig_sign.rs" },
+          { "location": "crates/sorane-xml/src/registry.rs" },
+          { "location": "crates/sorane-xml/src/signature/xml.rs" },
+          { "location": "crates/sorane-xml/src/signature/xml/xades.rs" },
+          { "location": "crates/sorane-xml/wasm/emit-manifest.mjs" },
+          { "location": "crates/sorane-xml/wasm/viewer/assemble.mjs" }
+        ]
+      }
+    },
+    {
+      "bom-ref": "xml-crypto-rsa-xmldsig",
+      "type": "cryptographic-asset",
+      "name": "RS256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": { "primitive": "signature", "parameterSetIdentifier": "RS256", "cryptoFunctions": ["sign", "verify"], "nistQuantumSecurityLevel": 0 }
+      },
+      "properties": [{ "name": "ca:target-migration-date", "value": "2035-12-31" }],
+      "evidence": {
+        "occurrences": [
+          { "location": "crates/sorane-gov/src/xmldsig_sign.rs" },
+          { "location": "crates/sorane-xml/src/signature/xml.rs" },
+          { "location": "crates/sorane-xml/src/signature/xml/xades.rs" }
+        ]
+      }
+    },
+    {
+      "bom-ref": "xml-crypto-mldsa87-profile",
+      "type": "cryptographic-asset",
+      "name": "ML-DSA-87",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": { "primitive": "signature", "parameterSetIdentifier": "ML-DSA-87", "cryptoFunctions": ["sign", "verify"], "nistQuantumSecurityLevel": 5 }
+      },
+      "evidence": {
+        "occurrences": [
+          { "location": "crates/sorane-gov/src/xmldsig_sign.rs" },
+          { "location": "crates/sorane-xml/wasm/viewer/assemble.mjs" }
+        ]
+      }
+    }
+  ]
+}

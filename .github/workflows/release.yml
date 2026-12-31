@@ -165,7 +165,7 @@ jobs:
           path: ${{ runner.temp }}/artifacts/sorane-*
 
   build-wasm:
-    name: Build @sorane/xml Wasm package, viewer, and SBOM
+    name: Build @sorane/xml Wasm package and SBOM
     needs: verify
     runs-on: ubuntu-latest
     env:
@@ -216,9 +216,27 @@ jobs:
             ${{ runner.temp }}/wasm-pack/sorane-xml-viewer-strict-*.tar.gz
             ${{ runner.temp }}/wasm-pack/sorane-xml-*.cdx.json
 
+  slsa-l3-provenance:
+    name: Isolated SLSA L3 provenance observer
+    needs: [build-wasm]
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    uses: slsa-framework/actions/.github/workflows/attest_actions.yml@319b4deaa17afa912337a6f797b78fbe611eaf0a # v0.2.3
+    with:
+      watch-jobs: Build @sorane/xml Wasm package and SBOM
+      collect-artifacts: true
+      expand-artifacts: true
+      artifacts-filter: wasm-package
+      build-from-source: false
+      version: v0.1.2
+      verify: true
+      artifact-name: slsa-l3-attestations
+
   release:
     name: Publish GitHub Release assets
-    needs: [verify, build-binaries, build-wasm]
+    needs: [verify, build-binaries, build-wasm, slsa-l3-provenance]
     if: >-
       needs.verify.outputs.tag != '' &&
       github.repository == 'sorane-dev/xml' &&
@@ -226,6 +244,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -235,10 +255,13 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Generate checksums and upload release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+      - name: Download isolated SLSA L3 attestations
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: slsa-l3-attestations
+          path: slsa-dist
+      - name: Generate unified SHA-256 and SHA-384 checksums
+        id: sums
         run: |
           cd dist
           shopt -s nullglob
@@ -251,14 +274,42 @@ jobs:
             exit 1
           fi
           sha256sum "${files[@]}" > SHA256SUMS.txt
+          sha384sum "${files[@]}" > SHA384SUMS.txt
+          sbom_file=$(find . -maxdepth 1 -name 'sorane-xml-*.cdx.json' -printf '%f\n' | head -n 1)
+          echo "sbom_file=${sbom_file}" >> "$GITHUB_OUTPUT"
+      - name: Attest SLSA build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/SHA256SUMS.txt
+            dist/SHA384SUMS.txt
+      - name: Attest CycloneDX SBOM
+        if: steps.sums.outputs.sbom_file != ''
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-path: dist/SHA384SUMS.txt
+          sbom-path: dist/${{ steps.sums.outputs.sbom_file }}
+      - name: Upload release assets and SLSA L3 attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          cp -a slsa-dist/* dist/ 2>/dev/null || true
+          cd dist
+          shopt -s nullglob
+          files=(sorane-xml-* *.intoto.json*)
+          if [[ -f viewer.html ]]; then
+            files+=(viewer.html)
+          fi
+          files+=(SHA256SUMS.txt SHA384SUMS.txt)
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}" SHA256SUMS.txt
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}"
           else
             prerelease_args=()
             if [[ "$RELEASE_TAG" == *-* ]]; then
               prerelease_args+=(--prerelease)
             fi
-            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${prerelease_args[@]}" "${files[@]}" SHA256SUMS.txt
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${prerelease_args[@]}" "${files[@]}"
           fi
 
   publish-npm:

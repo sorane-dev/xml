@@ -1,34 +1,58 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Supply-chain & license policy for xml (cargo-deny v2, SEC-SC-04 / SEC-GOV-03 / ADR-0001).
+
 [graph]
-all-features = true
+all-features = false
+no-default-features = false
 
 [advisories]
 version = 2
+yanked = "deny"
+# Any temporary ignore MUST include `(expires: YYYY-MM-DD)` <= 90 days from review in `reason`.
+ignore = []
 
 [licenses]
 version = 2
+confidence-threshold = 0.8
+# Default-deny allowlist: AGPL-3.0-only, GPL-*, and LGPL-* are denied unless satisfied via a permitted OR branch.
 allow = [
-    "MIT",
-    "Apache-2.0",
-    "BSD-2-Clause",
-    "BSD-3-Clause",
-    "ISC",
-    "Unicode-3.0",
-    "Zlib",
-    "0BSD",
-    "Unlicense",
-]
-exceptions = [
-    # Transitive CSS parser crates pulled only under optional `sorane-mark` feature.
-    { allow = ["MPL-2.0"], crate = "cssparser" },
-    { allow = ["MPL-2.0"], crate = "cssparser-macros" },
-    { allow = ["MPL-2.0"], crate = "dtoa-short" },
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Unicode-3.0",
+  "Zlib",
+  "CDLA-Permissive-2.0",
+  "0BSD",
+  "Unlicense",
+  "CC0-1.0",
+  "BSL-1.0",
+  "MPL-2.0",
 ]
 
 [bans]
-multiple-versions = "allow"
+multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
+highlight = "all"
+deny = [
+  { crate = "ibis-office-app", reason = "ADR-0001: AGPL-3.0-only downstream crate must never flow into Layer 0-2" },
+  { crate = "ibis-office-shell", reason = "ADR-0001: AGPL-3.0-only downstream crate must never flow into Layer 0-2" },
+  { crate = "ibis-formats", reason = "ADR-0001: AGPL-3.0-only downstream crate must never flow into Layer 0-2" },
+  { crate = "ibis-ooxml", reason = "ADR-0001: AGPL-3.0-only downstream crate must never flow into Layer 0-2" },
+  { crate = "ibis-pdf", reason = "ADR-0001: AGPL-3.0-only downstream crate must never flow into Layer 0-2" },
+  { crate = "sorane-pki", reason = "ADR-0001: AGPL-3.0-only downstream crate must never flow into Layer 0-2" },
+  { crate = "sorane-egov-filing", reason = "ADR-0001: AGPL-3.0-only downstream crate must never flow into Layer 0-2" },
+  { crate = "sorane-egov-law", reason = "ADR-0001: AGPL-3.0-only downstream crate must never flow into Layer 0-2" },
+  { crate = "sorane-etax", reason = "ADR-0001: AGPL-3.0-only downstream crate must never flow into Layer 0-2" },
+]
+skip = []
+skip-tree = []
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

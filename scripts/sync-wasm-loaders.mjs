@@ -96,17 +96,79 @@ export async function verifyBytesSha384(input, expectedSri, label = "WebAssembly
   return actual;
 }
 
+const BUILTIN_WASM_INTEGRITY = /* @WASM_INTEGRITY_MAP@ */ null;
+const manifestCache = new Map();
+
+async function readManifestIntegrity(manifestUrl, key) {
+  const url = typeof manifestUrl === "string" ? new URL(manifestUrl, import.meta.url) : manifestUrl;
+  let pending = manifestCache.get(url.href);
+  if (!pending) {
+    pending = (async () => {
+      if (url.protocol === "file:" && typeof process !== "undefined" && process.versions?.node) {
+        const { readFile } = await import("node:fs/promises");
+        return JSON.parse(await readFile(url, "utf8"));
+      }
+      const res = await fetch(url, { credentials: "same-origin", redirect: "error" });
+      if (!res.ok) {
+        throw new Error(\`Failed to fetch ${t.pkgName} manifest (\${res.status}): \${url.href}\`);
+      }
+      return res.json();
+    })();
+    manifestCache.set(url.href, pending);
+    pending.catch(() => {
+      if (manifestCache.get(url.href) === pending) manifestCache.delete(url.href);
+    });
+  }
+  const manifest = await pending;
+  const entry = manifest?.files?.[key];
+  const sri = typeof entry?.integrity === "string"
+    ? entry.integrity
+    : typeof entry?.sha384 === "string"
+      ? entry.sha384
+      : null;
+  if (!sri || !SHA384_SRI_RE.test(sri)) {
+    throw new Error(\`Missing or invalid SHA-384 integrity entry for "\${key}" in \${url.href}\`);
+  }
+  return sri;
+}
+
+async function resolveExpectedIntegrity(options, variant) {
+  if (options.wasmIntegrity !== undefined && options.wasmIntegrity !== null) {
+    if (typeof options.wasmIntegrity !== "string" || !SHA384_SRI_RE.test(options.wasmIntegrity)) {
+      throw new Error(\`Invalid SHA-384 SRI digest for ${t.pkgName}: \${String(options.wasmIntegrity)}\`);
+    }
+    return options.wasmIntegrity;
+  }
+  if (options.allowUnverified === true) {
+    return null;
+  }
+  if (options.wasmBytes !== undefined || options.wasmUrl !== undefined) {
+    throw new Error(
+      "Missing required SHA-384 wasmIntegrity for custom ${t.pkgName} Wasm input; pass options.wasmIntegrity or explicitly set allowUnverified: true",
+    );
+  }
+  const key = \`\${variant}/${t.wasmStem}_bg.wasm\`;
+  const builtin = BUILTIN_WASM_INTEGRITY && typeof BUILTIN_WASM_INTEGRITY === "object"
+    ? BUILTIN_WASM_INTEGRITY[key]
+    : undefined;
+  if (typeof builtin === "string" && SHA384_SRI_RE.test(builtin)) {
+    return builtin;
+  }
+  const manifestTarget = options.manifestUrl ?? new URL("./manifest.json", import.meta.url);
+  return readManifestIntegrity(manifestTarget, key);
+}
+
 /**
  * Initialize and cache the \`${t.pkgName}\` WebAssembly module.
  * Works in both browsers (\`fetch\`) and Node.js (\`file://\`).
- * Supports pre-compiled \`wasmModule\` (\`WebAssembly.Module\`) and fail-closed \`wasmIntegrity\` (\`sha384-...\`).
+ * Fails closed without a verified SHA-384 SRI digest unless \`wasmModule\` or \`allowUnverified: true\` is passed.
  */
 export async function ${t.initFn}(options = {}) {
   const variant = resolveVariant(options.variant);
   const hasEphemeralInput = Boolean(options.wasmBytes || options.wasmModule);
   const customKey =
-    options.moduleUrl || options.wasmUrl || options.wasmIntegrity || hasEphemeralInput
-      ? \`\${variant}:\${String(options.moduleUrl ?? "")}:\${String(options.wasmUrl ?? "")}:\${String(options.wasmIntegrity ?? "")}:\${hasEphemeralInput ? "direct" : ""}\`
+    options.moduleUrl || options.wasmUrl || options.wasmIntegrity || options.manifestUrl || options.allowUnverified || hasEphemeralInput
+      ? \`\${variant}:\${String(options.moduleUrl ?? "")}:\${String(options.wasmUrl ?? "")}:\${String(options.wasmIntegrity ?? "")}:\${String(options.manifestUrl ?? "")}:\${Boolean(options.allowUnverified)}:\${hasEphemeralInput ? "direct" : ""}\`
       : variant;
 
   const existing = loaded.get(customKey);
@@ -119,30 +181,32 @@ export async function ${t.initFn}(options = {}) {
     if (options.wasmModule) {
       await mod.default({ module_or_path: options.wasmModule });
     } else if (options.wasmBytes) {
+      const expectedSri = await resolveExpectedIntegrity(options, variant);
       const bytes = toBytes(options.wasmBytes);
-      if (options.wasmIntegrity) {
-        await verifyBytesSha384(bytes, options.wasmIntegrity, "${t.pkgName} Wasm bytes");
+      if (expectedSri) {
+        await verifyBytesSha384(bytes, expectedSri, "${t.pkgName} Wasm bytes");
         const compiled = await WebAssembly.compile(bytes);
         await mod.default({ module_or_path: compiled });
       } else {
         await mod.default({ module_or_path: bytes });
       }
     } else {
+      const expectedSri = await resolveExpectedIntegrity(options, variant);
       const wasmTarget = options.wasmUrl ?? new URL(\`./\${variant}/${t.wasmStem}_bg.wasm\`, import.meta.url);
       const url = typeof wasmTarget === "string" ? new URL(wasmTarget, import.meta.url) : wasmTarget;
       if (url.protocol === "file:" && typeof process !== "undefined" && process.versions?.node) {
         const { readFile } = await import("node:fs/promises");
         const bytes = await readFile(url);
-        if (options.wasmIntegrity) {
-          await verifyBytesSha384(bytes, options.wasmIntegrity, url.href);
+        if (expectedSri) {
+          await verifyBytesSha384(bytes, expectedSri, url.href);
           const compiled = await WebAssembly.compile(bytes);
           await mod.default({ module_or_path: compiled });
         } else {
           await mod.default({ module_or_path: bytes });
         }
-      } else if (options.wasmIntegrity) {
+      } else if (expectedSri) {
         const res = await fetch(url, {
-          integrity: options.wasmIntegrity,
+          integrity: expectedSri,
           credentials: "same-origin",
           redirect: "error",
         });
@@ -150,7 +214,7 @@ export async function ${t.initFn}(options = {}) {
           throw new Error(\`Failed to fetch ${t.pkgName} Wasm (\${res.status}): \${url.href}\`);
         }
         const bytes = new Uint8Array(await res.arrayBuffer());
-        await verifyBytesSha384(bytes, options.wasmIntegrity, url.href);
+        await verifyBytesSha384(bytes, expectedSri, url.href);
         const compiled = await WebAssembly.compile(bytes);
         await mod.default({ module_or_path: compiled });
       } else {
@@ -607,6 +671,8 @@ export interface ${t.initOptionsType} {
   wasmBytes?: Uint8Array | ArrayBuffer | WebAssembly.Module;
   wasmModule?: WebAssembly.Module;
   wasmIntegrity?: string;
+  manifestUrl?: string | URL;
+  allowUnverified?: boolean;
 }
 
 export function computeBytesSha384Sri(input: ${t.inputType}): Promise<string>;

@@ -250,7 +250,71 @@ try {
     assert.ok(compiledModuleArg instanceof WebAssembly.Module, "worker must pass compiled WebAssembly.Module");
   }
 
-  console.log("Viewer assembly self-test passed (offline, strict CSP, integrity, integration defaults, deployment).");
+  // 8. --strict-csp --sign-key emits sorane-viewer-signature/1 compatible with Ed25519 + ML-DSA-87.
+  {
+    const { createPublicKey, generateKeyPairSync, verify: cryptoVerify } = await import("node:crypto");
+    const signedDir = join(workDir, "viewer-signed");
+    const ed = generateKeyPairSync("ed25519");
+    const ml = generateKeyPairSync("ml-dsa-87");
+    const edKeyPath = join(workDir, "ed25519.pem");
+    const mlKeyPath = join(workDir, "mldsa87.pem");
+    await writeFile(edKeyPath, ed.privateKey.export({ type: "pkcs8", format: "pem" }));
+    await writeFile(mlKeyPath, ml.privateKey.export({ type: "pkcs8", format: "pem" }));
+
+    assert.throws(() => {
+      execFileSync(
+        process.execPath,
+        [assembleScript, "--sign-key", edKeyPath, scratch, join(workDir, "offline-signed.html")],
+        { stdio: "pipe" },
+      );
+    });
+
+    execFileSync(
+      process.execPath,
+      [
+        assembleScript, "--strict-csp",
+        "--sign-key", edKeyPath, "--sign-key-id", "xml-ed-1",
+        "--sign-key", mlKeyPath, "--sign-key-id", "xml-ml-1",
+        scratch, signedDir,
+      ],
+      { stdio: "pipe" },
+    );
+
+    const signedManifestBytes = await readFile(join(signedDir, "manifest.json"));
+    const signedManifest = JSON.parse(signedManifestBytes.toString("utf8"));
+    assert.equal(signedManifest.schema, "sorane-viewer-manifest/1");
+    assert.equal(signedManifest.wasm_file, "sorane_xml_bg.wasm");
+    const sigBytesRaw = await readFile(join(signedDir, "manifest.json.sig.json"), "utf8");
+    const sigEnv = JSON.parse(sigBytesRaw);
+    assert.equal(sigEnv.schema, "sorane-viewer-signature/1");
+    assert.equal(sigEnv.manifest_schema, "sorane-viewer-manifest/1");
+    const manifestSri = `sha384-${createHash("sha384").update(signedManifestBytes).digest("base64")}`;
+    assert.equal(sigEnv.manifest_sha384, manifestSri);
+    assert.equal(sigEnv.signatures.length, 2);
+    const payload = Buffer.concat([
+      Buffer.from(`sorane-viewer-signature/1\n${manifestSri}\n`, "utf8"),
+      signedManifestBytes,
+    ]);
+    for (const entry of sigEnv.signatures) {
+      const pub = createPublicKey({
+        key: Buffer.from(entry.public_key_spki_b64, "base64"),
+        format: "der",
+        type: "spki",
+      });
+      assert.equal(cryptoVerify(null, payload, pub, Buffer.from(entry.signature_b64, "base64")), true);
+      const tampered = Buffer.concat([payload, Buffer.from("x")]);
+      assert.equal(cryptoVerify(null, tampered, pub, Buffer.from(entry.signature_b64, "base64")), false);
+    }
+
+    // SHA256SUMS.txt still covers the 9 core files (manifest.json.sig.json stays detached)
+    const signedSums = (await readFile(join(signedDir, "SHA256SUMS.txt"), "utf8")).trim().split("\n");
+    assert.equal(signedSums.length, 9);
+    const signedPin = createHash("sha256").update(await readFile(join(signedDir, "SHA256SUMS.txt"))).digest("hex");
+    assert.ok(readBundle(signedDir, signedPin).has("manifest.json.sig.json"));
+    assert.ok(headers("https://docs.example").includes("includeSubDomains; preload"));
+  }
+
+  console.log("Viewer assembly self-test passed (offline, strict CSP, integrity, integration defaults, deployment, signatures).");
 } finally {
   await rm(workDir, { recursive: true, force: true });
 }

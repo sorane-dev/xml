@@ -1014,6 +1014,17 @@ function showMetadata(result) {
     row(table, "表示できる文書", fmt.format(documents.length));
     if (attachments.length) row(table, "添付ファイル", fmt.format(attachments.length));
   }
+  if (result.kind === "ooxml" && result.preview?.ooxml_info) {
+    const oi = result.preview.ooxml_info;
+    row(table, "OOXML 種別", oi.label || oi.kind);
+    row(table, "OPC パート数", `${fmt.format(oi.part_count ?? 0)} 件（メディア ${fmt.format(oi.media_count ?? 0)} 件）`);
+    if (oi.unrendered_count) {
+      row(table, "未描画オブジェクト", `${fmt.format(oi.unrendered_count)} 件（原本確認要）`);
+    }
+    if (result.preview.ooxml_envelope?.output?.sha256) {
+      row(table, "出力 SHA-256 (Mode A)", element("code", result.preview.ooxml_envelope.output.sha256));
+    }
+  }
   const combinedHtml = documents.map((d) => d.html || "").join("\n");
   const cov = combinedHtml ? extractDocumentFontCoverage(combinedHtml, { isHtml: true }) : null;
   if (cov?.ivs_analysis?.total_occurrences) {
@@ -1259,7 +1270,7 @@ async function verificationInput(file, time) {
   const tsaPresetAnchors = activeTsaPresets.flatMap((preset) => preset.anchors ?? []);
   const tsaPresetIntermediates = activeTsaPresets.flatMap((preset) => preset.intermediates ?? []);
   const headBytes = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
-  const kind = kindOf(headBytes);
+  const kind = kindOf(headBytes, file.name);
   const headText = kind === "xml" ? new TextDecoder("utf-8").decode(headBytes) : "";
   const isPlateauGml = kind === "xml" && (
     /\.gml$/i.test(file.name || "")
@@ -1274,6 +1285,7 @@ async function verificationInput(file, time) {
   const input = {
     bytes,
     kind,
+    fileName: file.name || "",
     time,
     requireRevocation,
     usesPublicTrust,
@@ -1416,7 +1428,13 @@ function renderDisarmResult(disarm) {
 
 async function disarmCurrentDocument(profile = $("disarm-profile")?.value || "gov_document") {
   if (!currentFile) throw new Error("文書が開かれていません。");
-  const kind = currentKind || kindOf(new Uint8Array(await currentFile.slice(0, 1024).arrayBuffer()));
+  const kind = currentKind || kindOf(new Uint8Array(await currentFile.slice(0, 1024).arrayBuffer()), currentFile.name);
+  if (kind === "ooxml") {
+    const message = "OOXML 添付ファイルは Strict-CSP HTML/SVG 再構築レンダリング（exportRender）で無害化出力します。";
+    const container = $("disarm-result");
+    if (container) container.replaceChildren(element("p", message, "message"));
+    throw new Error(message);
+  }
   if ($("disarm-profile")) $("disarm-profile").value = profile;
 
   stopDisarmWorker();
@@ -1976,6 +1994,33 @@ async function buildHandoffBundle(options = {}) {
   };
 }
 
+async function exportCurrentRender(options = {}) {
+  if (!currentFile || !lastResult) {
+    throw new Error("文書が読み込まれていません。");
+  }
+  const format = options.format || "strict-csp-html";
+  if (currentKind === "ooxml" && format === "strict-csp-html" && lastResult.preview?.ooxml_envelope && documents[0]?.html) {
+    const encoded = new TextEncoder().encode(documents[0].html);
+    return {
+      envelope: lastResult.preview.ooxml_envelope,
+      payload: encoded.buffer,
+    };
+  }
+  const bytes = new Uint8Array(await currentFile.arrayBuffer());
+  const data = await runAuxWorkerTask(
+    { mode: "export_render", bytes, kind: currentKind, format },
+    [bytes.buffer],
+  );
+  if (data.renderExportError) {
+    throw new Error(data.renderExportError);
+  }
+  const outBytes = data.bytes instanceof Uint8Array ? data.bytes : new Uint8Array();
+  return {
+    envelope: data.envelope,
+    payload: outBytes.buffer,
+  };
+}
+
 const embedBridge = setupEmbedBridge({
   isStrictCspMode,
   onLoadFile: (file) => openFile(file),
@@ -1990,6 +2035,7 @@ const embedBridge = setupEmbedBridge({
   },
   onDisarm: (profile) => disarmCurrentDocument(profile),
   onExportHandoff: (options) => buildHandoffBundle(options),
+  onExportRender: (options) => exportCurrentRender(options),
   onSetRedaction: (enabled) => {
     if ($("redact-pii-preview")) $("redact-pii-preview").checked = Boolean(enabled);
     if (documents.length) showSelectedPreview();

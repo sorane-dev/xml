@@ -231,6 +231,7 @@ fn all_eight_schemas_exist_and_have_canonical_metadata() {
         "font-bundle-manifest.schema.json",
         "gov-document.schema.json",
         "ltv-evidence-bundle.schema.json",
+        "render-envelope.schema.json",
         "semantic-diff.schema.json",
         "verification-report.schema.json",
         "xml-view.schema.json",
@@ -562,5 +563,35 @@ fn verification_report_schema_matches_real_xml_signature_output() {
         &serde_json::to_value(&results).unwrap(),
         &schema,
         "non-empty XmlSignatureVerification list",
+    );
+}
+
+#[cfg(feature = "ooxml")]
+#[test]
+fn render_envelope_schema_matches_real_ooxml_output() {
+    use sorane_xml::{
+        OoxmlKind, RenderOutputFormat, RenderTrustState, audit_ooxml, build_render_envelope,
+        canonical_options_sha256,
+    };
+
+    let schema = load_schema("render-envelope.schema.json");
+    let raw = b"not-a-zip-synthetic-input";
+    let audit = audit_ooxml(raw);
+    let opts_sha = canonical_options_sha256(&sorane_xml::OoxmlRenderOptions::default()).unwrap();
+    let envelope = build_render_envelope(
+        raw,
+        OoxmlKind::Docx,
+        opts_sha,
+        RenderOutputFormat::StrictCspHtml,
+        b"<article></article>",
+        true,
+        RenderTrustState::ServerVerified,
+        &audit,
+        Vec::new(),
+    );
+    assert_conforms(
+        &serde_json::to_value(&envelope).unwrap(),
+        &schema,
+        "RenderEnvelope",
     );
 }

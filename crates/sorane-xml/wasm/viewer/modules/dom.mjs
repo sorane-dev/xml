@@ -4,7 +4,7 @@ export const $ = (id) => document.getElementById(id);
 export const fmt = new Intl.NumberFormat("ja-JP");
 export const when = new Intl.DateTimeFormat("ja-JP", { dateStyle: "medium", timeStyle: "long" });
 
-export const types = { xml: "XML", zip: "ZIP", pdf: "PDF" };
+export const types = { xml: "XML", zip: "ZIP", pdf: "PDF", ooxml: "OOXML" };
 export const checks = {
   match: ["一致", "ok"],
   mismatch: ["不一致", "bad"],

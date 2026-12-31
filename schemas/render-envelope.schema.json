@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sorane.dev/schemas/render-envelope.schema.json",
+  "title": "Sorane RenderEnvelope (ADR-003 Lane C Browser-to-Server Render Contract)",
+  "description": "Cryptographic envelope binding a rendered presentation output (Strict-CSP HTML, Strict-CSP SVG, IR JSON, thumbnail, or PDF/A) to its Lane A original attachment bytes, renderer options fingerprint, security summary, unrendered object notices, and trust state.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "input_sha256",
+    "input_kind",
+    "renderer",
+    "output",
+    "trust_state",
+    "audit_summary",
+    "unrendered_objects"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "1.0"
+    },
+    "input_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "input_kind": {
+      "type": "string",
+      "minLength": 1
+    },
+    "renderer": {
+      "type": "object",
+      "required": ["engine", "version", "options_sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "engine": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "options_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "required": ["format", "sha256", "byte_len", "deterministic"],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "type": "string",
+          "enum": [
+            "strict-csp-html",
+            "strict-csp-svg",
+            "ir-json",
+            "thumbnail-png",
+            "thumbnail-webp",
+            "pdf-a"
+          ]
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "byte_len": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deterministic": {
+          "type": "boolean"
+        }
+      }
+    },
+    "trust_state": {
+      "type": "string",
+      "enum": [
+        "client_supplied",
+        "server_verified",
+        "verification_mismatch",
+        "staff_cached",
+        "applicant_signed_render"
+      ]
+    },
+    "audit_summary": {
+      "type": "object",
+      "required": [
+        "safe",
+        "finding_count",
+        "has_macros",
+        "has_external_active_refs",
+        "has_dde",
+        "has_ole_or_activex",
+        "has_track_changes",
+        "has_comments",
+        "has_hidden_content"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "safe": { "type": "boolean" },
+        "finding_count": { "type": "integer", "minimum": 0 },
+        "has_macros": { "type": "boolean" },
+        "has_external_active_refs": { "type": "boolean" },
+        "has_dde": { "type": "boolean" },
+        "has_ole_or_activex": { "type": "boolean" },
+        "has_track_changes": { "type": "boolean" },
+        "has_comments": { "type": "boolean" },
+        "has_hidden_content": { "type": "boolean" }
+      }
+    },
+    "unrendered_objects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["part", "kind", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "part": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string", "minLength": 1 },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

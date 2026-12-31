@@ -55,6 +55,7 @@ pub fn run_cli(bin_name: &str) -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("verify") => run_verify(&args[1..], bin_name),
         Some("audit") => run_audit(&args[1..], bin_name),
+        Some("verify-render") => run_verify_render(&args[1..], bin_name),
         _ => run(&args, bin_name).map(|()| ExitCode::SUCCESS),
     };
     match result {
@@ -74,6 +75,7 @@ fn run(args: &[String], bin_name: &str) -> Result<(), String> {
     match cmd {
         "inspect" => run_inspect(&args[1..]),
         "render" => run_render(&args[1..]),
+        "render-ooxml" => run_render_ooxml(&args[1..]),
         "diff" => run_diff(&args[1..]),
         "font-coverage" => run_font_coverage(&args[1..]),
         "redact" => run_redact(&args[1..]),
@@ -94,13 +96,15 @@ fn run(args: &[String], bin_name: &str) -> Result<(), String> {
 fn print_usage(bin_name: &str) {
     eprintln!(
         "Usage:\n\
-         \x20 {bin_name} inspect <file.xml|file.zip|file.pdf> [--json|--html|--print-html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
-         \x20 {bin_name} audit <file.xml|file.xsl|file.svg|file.zip|file.pdf> [--json]\n\
+         \x20 {bin_name} inspect <file.xml|file.zip|file.pdf|file.docx|file.xlsx|file.pptx> [--json|--html|--print-html|--svg] [--view <view.json>]... [--views-dir <dir>]\n\
+         \x20 {bin_name} audit <file.xml|file.xsl|file.svg|file.zip|file.pdf|file.docx|file.xlsx|file.pptx> [--json]\n\
          \x20 {bin_name} verify <file|dir>... [--format json|sarif|summary|etsi-xml] [--ltv-bundle <bundle.json>] [--trust-anchor <cert>]... [--intermediate <cert>]... [--at <RFC3339|unix-seconds>] [--crl <file>]... [--ocsp <file>]... [--require-revocation]\n\
          \x20     [--lotl <lotl.xml>] [--tsl <tsl.xml>]... [--lotl-anchor <cert>]... [--allow-expired-tsl]\n\
          \x20     [--lote <lote.jws>]... [--lote-anchor <cert>]...\n\
          \x20     [--tsa-trust-anchor <cert>]... [--tsa-intermediate <cert>]... [--tsa-crl <file>]... [--tsa-ocsp <file>]...\n\
          \x20 {bin_name} render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
+         \x20 {bin_name} render-ooxml <file.docx|file.xlsx|file.pptx> [--format html|svg] [--out <file>] [--envelope-out <envelope.json>] [--show-track-changes] [--include-hidden]\n\
+         \x20 {bin_name} verify-render <original.docx|xlsx|pptx> <envelope.json> <rendered.html|svg> [--show-track-changes] [--include-hidden] [--json]\n\
          \x20 {bin_name} diff <before.xml> <after.xml> [--json|--html]\n\
          \x20 {bin_name} font-coverage <file.xml> [--json]\n\
          \x20 {bin_name} redact <file.xml> [--mode mask|pseudonymize] [--json]\n\
@@ -165,6 +169,27 @@ fn run_audit(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     }
     let path = input.ok_or("missing input file path")?;
     let bytes = read_document_input(path)?;
+    if crate::is_ooxml_bytes(&bytes) || is_ooxml_extension(path) {
+        let mut opts = crate::OoxmlAuditOptions::default();
+        opts.filename = Path::new(path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_owned);
+        let report = crate::audit_ooxml_with_options(&bytes, &opts);
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+            );
+        } else {
+            print!("{}", format_ooxml_audit_markdown(&report));
+        }
+        return Ok(if report.safe {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
     let report = if is_zip_bytes(&bytes) {
         crate::audit_zip_security(&bytes)
     } else if crate::is_pdf_bytes(&bytes) {
@@ -1711,7 +1736,9 @@ fn read_document_input(path: &str) -> Result<Vec<u8>, String> {
     let head = reader
         .fill_buf()
         .map_err(|err| format!("failed to read '{path}': {err}"))?;
-    let limit = if is_signature_zip(head) {
+    let limit = if is_signature_zip(head)
+        || head.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])
+    {
         MAX_TOTAL_BYTES
     } else if is_signature_pdf(head) {
         MAX_PDF_SIGNATURE_INPUT_BYTES
@@ -1895,7 +1922,9 @@ fn run_inspect(args: &[String]) -> Result<(), String> {
     }
     let path = input.ok_or("missing input file path")?;
     let bytes = read_document_input(path)?;
-    let doc = if view_files.is_empty() && views_dirs.is_empty() {
+    let doc = if crate::is_ooxml_bytes(&bytes) {
+        crate::inspect_ooxml_document(&bytes).map_err(|e| e.to_string())?
+    } else if view_files.is_empty() && views_dirs.is_empty() {
         FormatRegistry::default_builtin()
             .inspect(&bytes)
             .map_err(|e| e.to_string())?
@@ -2139,6 +2168,225 @@ fn run_ltv_request(args: &[String]) -> Result<(), String> {
         serde_json::to_string_pretty(&req).map_err(|e| e.to_string())?
     );
     Ok(())
+}
+
+fn is_ooxml_extension(path: &str) -> bool {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "docx"
+            | "docm"
+            | "dotx"
+            | "dotm"
+            | "xlsx"
+            | "xlsm"
+            | "xltx"
+            | "xltm"
+            | "pptx"
+            | "pptm"
+            | "potx"
+            | "potm"
+            | "ppsx"
+            | "ppsm"
+    )
+}
+
+fn format_ooxml_audit_markdown(report: &crate::OoxmlAuditReport) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let _ = writeln!(out, "# OOXML セキュリティ監査レポート\n");
+    let _ = writeln!(
+        out,
+        "- 判定: {}",
+        if report.safe {
+            "安全 (高リスク検出なし)"
+        } else {
+            "要遮断 / 要確認 (高リスクまたは暗号化検出)"
+        }
+    );
+    if let Some(kind) = report.kind {
+        let _ = writeln!(out, "- 種別: {} (`{}`)", kind.label(), kind.as_str());
+    }
+    let _ = writeln!(out, "- SHA-256: `{}`", report.input_sha256);
+    let _ = writeln!(out, "- 検出件数: {} 件\n", report.findings.len());
+    if !report.findings.is_empty() {
+        out.push_str("| 重要度 | コード | 箇所 | 内容 |\n| --- | --- | --- | --- |\n");
+        for f in &report.findings {
+            let loc = f.location.as_deref().unwrap_or("-");
+            let _ = writeln!(
+                out,
+                "| `{}` | `{}` | `{}` | {} |",
+                f.severity.as_str(),
+                f.code.as_str(),
+                loc,
+                f.message.replace('|', "\\|")
+            );
+        }
+    }
+    out
+}
+
+fn run_render_ooxml(args: &[String]) -> Result<(), String> {
+    let mut input: Option<&str> = None;
+    let mut format = "html";
+    let mut out_path: Option<&str> = None;
+    let mut envelope_out: Option<&str> = None;
+    let mut show_track_changes = false;
+    let mut include_hidden = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--format" => {
+                i += 1;
+                let v = args.get(i).ok_or("--format requires html or svg")?.as_str();
+                if !matches!(v, "html" | "svg") {
+                    return Err(format!("unsupported --format '{v}' (expected html or svg)"));
+                }
+                format = v;
+            }
+            "--out" => {
+                i += 1;
+                out_path = Some(args.get(i).ok_or("--out requires a file path")?.as_str());
+            }
+            "--envelope-out" => {
+                i += 1;
+                envelope_out = Some(
+                    args.get(i)
+                        .ok_or("--envelope-out requires a JSON file path")?
+                        .as_str(),
+                );
+            }
+            "--show-track-changes" => show_track_changes = true,
+            "--include-hidden" => include_hidden = true,
+            flag if flag.starts_with('-') => return Err(format!("unknown flag '{flag}'")),
+            path => {
+                if input.is_some() {
+                    return Err("expected a single OOXML input file path".into());
+                }
+                input = Some(path);
+            }
+        }
+        i += 1;
+    }
+
+    let path = input.ok_or("render-ooxml requires an input file path")?;
+    let bytes = read_document_input(path)?;
+
+    let (rendered_text, envelope) = if format == "svg" {
+        let mut opts = crate::PptxSvgOptions::default();
+        opts.include_hidden_slides = include_hidden;
+        let deck =
+            crate::render_pptx_slides_svg_with_options(&bytes, &opts).map_err(|e| e.to_string())?;
+        (deck.combined_svg, deck.envelope)
+    } else {
+        let mut opts = crate::OoxmlRenderOptions::default();
+        opts.show_track_changes = show_track_changes;
+        opts.include_hidden_sheets = include_hidden;
+        let rendered =
+            crate::render_ooxml_html_with_options(&bytes, &opts).map_err(|e| e.to_string())?;
+        (rendered.document_html, rendered.envelope)
+    };
+
+    if let Some(out) = out_path {
+        fs::write(out, rendered_text.as_bytes())
+            .map_err(|e| format!("failed to write '{out}': {e}"))?;
+    } else {
+        print!("{rendered_text}");
+    }
+
+    if let Some(env_path) = envelope_out {
+        let env_json = serde_json::to_string_pretty(&envelope).map_err(|e| e.to_string())?;
+        fs::write(env_path, env_json.as_bytes())
+            .map_err(|e| format!("failed to write '{env_path}': {e}"))?;
+    }
+
+    Ok(())
+}
+
+fn run_verify_render(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
+    let mut positional: Vec<&str> = Vec::new();
+    let mut show_track_changes = false;
+    let mut include_hidden = false;
+    let mut json = false;
+
+    for arg in args {
+        match arg.as_str() {
+            "--show-track-changes" => show_track_changes = true,
+            "--include-hidden" => include_hidden = true,
+            "--json" => json = true,
+            "-h" | "--help" | "help" => {
+                print_usage(bin_name);
+                return Ok(ExitCode::SUCCESS);
+            }
+            flag if flag.starts_with('-') => return Err(format!("unknown flag '{flag}'")),
+            p => positional.push(p),
+        }
+    }
+
+    if positional.len() != 3 {
+        return Err(
+            "verify-render requires <original.docx|xlsx|pptx> <envelope.json> <rendered.html|svg>"
+                .into(),
+        );
+    }
+    let orig_bytes = read_document_input(positional[0])?;
+    let env_text = read_limited_utf8(positional[1], DEFAULT_MAX_XML_BYTES)?;
+    let envelope: crate::RenderEnvelope = serde_json::from_str(&env_text)
+        .map_err(|e| format!("invalid RenderEnvelope JSON '{}': {e}", positional[1]))?;
+    let rendered_bytes = read_limited(open_input(positional[2])?, positional[2], MAX_TOTAL_BYTES)?;
+
+    let verification = match envelope.output.format {
+        crate::RenderOutputFormat::StrictCspSvg => {
+            let mut opts = crate::PptxSvgOptions::default();
+            opts.include_hidden_slides = include_hidden;
+            crate::verify_pptx_svg_envelope(&orig_bytes, &envelope, &rendered_bytes, &opts)
+                .map_err(|e| e.to_string())?
+        }
+        crate::RenderOutputFormat::StrictCspHtml => {
+            let mut opts = crate::OoxmlRenderOptions::default();
+            opts.show_track_changes = show_track_changes;
+            opts.include_hidden_sheets = include_hidden;
+            crate::verify_ooxml_html_envelope(&orig_bytes, &envelope, &rendered_bytes, &opts)
+                .map_err(|e| e.to_string())?
+        }
+        other => {
+            return Err(format!(
+                "verify-render supports deterministic strict-csp-html and strict-csp-svg envelopes, got '{}'",
+                other.as_str()
+            ));
+        }
+    };
+
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&verification).map_err(|e| e.to_string())?
+        );
+    } else {
+        println!(
+            "trust_state={} input_sha256_matches={} output_sha256_matches={} recomputed_output_matches={}",
+            verification.resulting_trust_state.as_str(),
+            verification.input_sha256_matches,
+            verification.output_sha256_matches,
+            verification.recomputed_output_matches,
+        );
+        for d in &verification.diagnostics {
+            eprintln!("  diagnostic: {d}");
+        }
+    }
+
+    Ok(
+        if verification.resulting_trust_state == crate::RenderTrustState::ServerVerified {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        },
+    )
 }
 
 #[cfg(test)]

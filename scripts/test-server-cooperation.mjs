@@ -613,4 +613,35 @@ function sha256Hex(buf) {
   assert.equal((await modeCOk.json()).trust_state, "applicant_signed_render");
 }
 
-console.log("All browser-server cooperation, font provider, Embeddable SDK, and two-lane ingestion tests passed.");
+// 8. Viewer OOXML file-type detection (modules/trust.mjs)
+{
+  const { kindOf, FILE_SIZE_LIMITS } = await import(
+    "../crates/sorane-xml/wasm/viewer/modules/trust.mjs"
+  );
+  assert.ok(FILE_SIZE_LIMITS.ooxml >= 64 * 1024 * 1024);
+
+  const zipHead = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00]);
+  assert.equal(kindOf(zipHead, "attachment.docx"), "ooxml");
+  assert.equal(kindOf(zipHead, "sheet.XLSX"), "ooxml");
+  assert.equal(kindOf(zipHead, "deck.pptx"), "ooxml");
+  assert.equal(kindOf(zipHead, "macro.docm"), "ooxml");
+  assert.equal(kindOf(zipHead, "archive.zip"), "zip");
+
+  // Extensionless ZIP whose header mentions [Content_Types].xml is detected as OOXML.
+  const sniffBytes = new Uint8Array([
+    0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00,
+    ...new TextEncoder().encode("[Content_Types].xml"),
+  ]);
+  assert.equal(kindOf(sniffBytes, "upload.bin"), "ooxml");
+
+  // CFB encrypted OOXML magic header
+  const cfbBytes = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0x00]);
+  assert.equal(kindOf(cfbBytes, "secret.docx"), "ooxml");
+  assert.equal(kindOf(cfbBytes, "unknown.bin"), "ooxml");
+
+  // PDF and XML remain unaffected
+  assert.equal(kindOf(new TextEncoder().encode("%PDF-1.7\n"), "doc.pdf"), "pdf");
+  assert.equal(kindOf(new TextEncoder().encode("<?xml version=\"1.0\"?><Doc/>"), "doc.xml"), "xml");
+}
+
+console.log("All browser-server cooperation, font provider, Embeddable SDK, two-lane ingestion, and OOXML viewer detection tests passed.");

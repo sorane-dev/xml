@@ -130,6 +130,7 @@ async function main() {
     "font-bundle-manifest.schema.json",
     "gov-document.schema.json",
     "ltv-evidence-bundle.schema.json",
+    "render-envelope.schema.json",
     "semantic-diff.schema.json",
     "verification-report.schema.json",
     "xml-view.schema.json",
@@ -192,6 +193,42 @@ async function main() {
     intermediates_base64: [],
   };
   assert.deepEqual(validateAgainstSchema(ltvBundle, schemas["ltv-evidence-bundle.schema.json"]), []);
+
+  // 4. Validate ADR-003 RenderEnvelope contract
+  const renderEnvelope = {
+    schema_version: "1.0",
+    input_sha256: "a".repeat(64),
+    input_kind: "ooxml-docx",
+    renderer: {
+      engine: "sorane-ooxml",
+      version: "0.1.0",
+      options_sha256: "b".repeat(64),
+    },
+    output: {
+      format: "strict-csp-html",
+      sha256: "c".repeat(64),
+      byte_len: 1024,
+      deterministic: true,
+    },
+    trust_state: "server_verified",
+    audit_summary: {
+      safe: true,
+      finding_count: 0,
+      has_macros: false,
+      has_external_active_refs: false,
+      has_dde: false,
+      has_ole_or_activex: false,
+      has_track_changes: false,
+      has_comments: false,
+      has_hidden_content: false,
+    },
+    unrendered_objects: [
+      { part: "word/media/image1.emf", kind: "emf", reason: "legacy metafile" },
+    ],
+  };
+  assert.deepEqual(validateAgainstSchema(renderEnvelope, schemas["render-envelope.schema.json"]), []);
+  const badEnvelope = { ...renderEnvelope, trust_state: "trusted_without_check" };
+  assert.ok(validateAgainstSchema(badEnvelope, schemas["render-envelope.schema.json"]).length > 0);
 
   console.log(`All ${expectedSchemas.length} JSON Schemas validated cleanly.`);
 }

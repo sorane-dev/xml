@@ -854,7 +854,12 @@ pub(super) fn render_docx_inline_children(
     }
 }
 
-pub(super) fn emit_docx_field(instr: &str, display_html: &str, ctx: &mut DocxContext<'_>, out: &mut String) {
+pub(super) fn emit_docx_field(
+    instr: &str,
+    display_html: &str,
+    ctx: &mut DocxContext<'_>,
+    out: &mut String,
+) {
     let trimmed = instr.trim();
     let mut tokens = trimmed.split_whitespace();
     let keyword = tokens.next().unwrap_or("FIELD").to_ascii_uppercase();
@@ -953,7 +958,11 @@ pub(super) fn emit_docx_field(instr: &str, display_html: &str, ctx: &mut DocxCon
     }
 }
 
-pub(super) fn render_docx_ruby(ruby: roxmltree::Node<'_, '_>, ctx: &mut DocxContext<'_>, out: &mut String) {
+pub(super) fn render_docx_ruby(
+    ruby: roxmltree::Node<'_, '_>,
+    ctx: &mut DocxContext<'_>,
+    out: &mut String,
+) {
     let mut base_html = String::new();
     let mut rt_html = String::new();
     for child in ruby.children().filter(|n| n.is_element()) {
@@ -976,7 +985,11 @@ pub(super) fn render_docx_ruby(ruby: roxmltree::Node<'_, '_>, ctx: &mut DocxCont
     }
 }
 
-pub(super) fn render_docx_run(run: roxmltree::Node<'_, '_>, ctx: &mut DocxContext<'_>, out: &mut String) {
+pub(super) fn render_docx_run(
+    run: roxmltree::Node<'_, '_>,
+    ctx: &mut DocxContext<'_>,
+    out: &mut String,
+) {
     let mut bold = false;
     let mut italic = false;
     let mut underline = false;
@@ -1276,7 +1289,11 @@ pub(super) fn inspect_docx_tc_pr_classes(tc_pr: roxmltree::Node<'_, '_>) -> Vec<
     classes
 }
 
-pub(super) fn render_docx_table(tbl: roxmltree::Node<'_, '_>, ctx: &mut DocxContext<'_>, out: &mut String) {
+pub(super) fn render_docx_table(
+    tbl: roxmltree::Node<'_, '_>,
+    ctx: &mut DocxContext<'_>,
+    out: &mut String,
+) {
     let mut grid: Vec<Vec<DocxCellData>> = Vec::new();
     let mut vmerge_anchors: BTreeMap<usize, (usize, usize)> = BTreeMap::new(); // logical_col -> (row_idx, cell_idx)
 
@@ -1438,7 +1455,10 @@ pub(super) fn parse_docx_heading_styles(
     map
 }
 
-pub(super) fn resolve_heading_level(style_id: &str, styles_map: &BTreeMap<String, u8>) -> Option<u8> {
+pub(super) fn resolve_heading_level(
+    style_id: &str,
+    styles_map: &BTreeMap<String, u8>,
+) -> Option<u8> {
     if let Some(&lvl) = styles_map.get(style_id) {
         return Some(lvl);
     }
@@ -1520,4 +1540,3 @@ pub(super) fn parse_docx_numbering(
     }
     result
 }
-

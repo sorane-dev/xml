@@ -1096,4 +1096,3 @@ pub(super) fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let y = y + i64::from(m <= 2);
     (y, m as u32, d as u32)
 }
-

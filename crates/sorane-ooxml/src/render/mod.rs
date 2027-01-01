@@ -14,7 +14,6 @@
 //!   Excel formulas/truncated ranges) emit explicit reviewer notices in both the HTML and
 //!   [`RenderEnvelope::unrendered_objects`].
 
-
 mod docx;
 mod xlsx;
 
@@ -452,7 +451,6 @@ pub fn verify_ooxml_html_envelope(
     Ok(res)
 }
 
-
 use docx::*;
 use xlsx::*;
 
@@ -503,7 +501,9 @@ pub(super) fn extract_core_title(
         .map(str::to_owned)
 }
 
-pub(super) fn collect_package_unrendered_notices(pkg: &OpcPackage<'_>) -> Vec<UnrenderedObjectNotice> {
+pub(super) fn collect_package_unrendered_notices(
+    pkg: &OpcPackage<'_>,
+) -> Vec<UnrenderedObjectNotice> {
     let mut out = Vec::new();
     for path in pkg.part_paths_sorted() {
         let low = path.to_ascii_lowercase();

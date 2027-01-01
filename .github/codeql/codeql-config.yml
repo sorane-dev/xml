@@ -1,0 +1,5 @@
+name: "sorane-xml CodeQL config"
+paths-ignore:
+  - "**/tests/**"
+  - "**/examples/**"
+  - "fuzz/**"

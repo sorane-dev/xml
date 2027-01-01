@@ -253,7 +253,7 @@ if (compact) {
   ]);
   const ooxmlAudit = JSON.parse(await auditOoxmlJson(sampleDocx, { variant, filename: "sample.docx" }));
   assert.equal(ooxmlAudit.safe, true);
-  assert.equal(ooxmlAudit.kind, "ooxml-docx");
+  assert.equal(ooxmlAudit.kind, "docx");
   const ooxmlInspected = JSON.parse(await inspectOoxmlJson(sampleDocx, { variant }));
   assert.ok(ooxmlInspected.extracted_text.includes("Wasm OOXML 検証"));
   const ooxmlHtml = JSON.parse(await renderOoxmlHtmlJson(sampleDocx, { variant }));

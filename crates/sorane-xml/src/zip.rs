@@ -580,9 +580,7 @@ fn lfh_data_span(
     Ok((data_start, data_end))
 }
 
-pub(crate) fn crc32_ieee(data: &[u8]) -> u32 {
-    crate::xml_util::crc32_ieee(data)
-}
+pub(crate) use crate::xml_util::crc32_ieee;
 
 fn find_eocd(data: &[u8]) -> Option<usize> {
     if data.len() < 22 {

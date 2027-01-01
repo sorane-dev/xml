@@ -742,3 +742,180 @@ fn pdf_a3_embeds_ooxml_source_html_and_envelope_for_archival_preview_and_mode_a_
     assert!(verified.output_sha256_matches);
     assert!(verified.recomputed_output_matches);
 }
+
+#[cfg(all(feature = "cli", feature = "pdf"))]
+#[test]
+fn cli_ooxml_typeset_pdfa3_embed_and_verify_roundtrip() {
+    use std::process::Command;
+
+    let bin = env!("CARGO_BIN_EXE_sorane-xml");
+    let dir = std::env::temp_dir().join(format!(
+        "sorane_xml_cli_pdfa3_ooxml_test_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+
+    let ct = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+    let root_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+    let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+  <w:body>
+    <w:p><w:r><w:t>縦書き・数式付きPDF/A-3検証テスト</w:t></w:r></w:p>
+    <w:p><m:oMath><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath></w:p>
+    <w:sectPr><w:textDirection w:val="tbRl"/></w:sectPr>
+  </w:body>
+</w:document>"#
+        .as_bytes();
+    let docx_bytes = build_stored_zip(&[
+        ("[Content_Types].xml", ct),
+        ("_rels/.rels", root_rels),
+        ("word/document.xml", doc_xml),
+    ]);
+
+    let mut base_pdf_bytes = Vec::new();
+    base_pdf_bytes.extend_from_slice(b"%PDF-1.4\n");
+    let mut offsets = vec![0usize];
+    let objs: &[&[u8]] = &[
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>\nendobj\n",
+        b"4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n",
+    ];
+    for obj in objs {
+        offsets.push(base_pdf_bytes.len());
+        base_pdf_bytes.extend_from_slice(obj);
+    }
+    let xref_pos = base_pdf_bytes.len();
+    base_pdf_bytes
+        .extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for off in &offsets[1..] {
+        base_pdf_bytes.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    base_pdf_bytes.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
+            objs.len() + 1
+        )
+        .as_bytes(),
+    );
+
+    let docx_path = dir.join("application.docx");
+    let base_pdf_path = dir.join("base.pdf");
+    let html_path = dir.join("rendered.html");
+    let css_path = dir.join("print.css");
+    let env_path = dir.join("envelope.json");
+    let archive_pdf_path = dir.join("archive.pdf");
+
+    std::fs::write(&docx_path, &docx_bytes).expect("write docx");
+    std::fs::write(&base_pdf_path, &base_pdf_bytes).expect("write base pdf");
+
+    // 1. render-ooxml --preset typeset-pdfa --css-out --envelope-out
+    let render_out = Command::new(bin)
+        .args([
+            "render-ooxml",
+            docx_path.to_str().expect("utf8"),
+            "--preset",
+            "typeset-pdfa",
+            "--out",
+            html_path.to_str().expect("utf8"),
+            "--css-out",
+            css_path.to_str().expect("utf8"),
+            "--envelope-out",
+            env_path.to_str().expect("utf8"),
+        ])
+        .output()
+        .expect("run render-ooxml");
+    assert!(
+        render_out.status.success(),
+        "render-ooxml failed: {}",
+        String::from_utf8_lossy(&render_out.stderr)
+    );
+    assert!(
+        std::fs::read_to_string(&css_path)
+            .expect("read css")
+            .contains("@page ooxml-vertical")
+    );
+
+    // 2. verify-render --preset typeset-pdfa succeeds; default preset fails due to option drift
+    let verify_ok = Command::new(bin)
+        .args([
+            "verify-render",
+            docx_path.to_str().expect("utf8"),
+            env_path.to_str().expect("utf8"),
+            html_path.to_str().expect("utf8"),
+            "--preset",
+            "typeset-pdfa",
+            "--json",
+        ])
+        .output()
+        .expect("run verify-render");
+    assert!(
+        verify_ok.status.success(),
+        "verify-render failed: {}",
+        String::from_utf8_lossy(&verify_ok.stderr)
+    );
+    let verify_drift = Command::new(bin)
+        .args([
+            "verify-render",
+            docx_path.to_str().expect("utf8"),
+            env_path.to_str().expect("utf8"),
+            html_path.to_str().expect("utf8"),
+        ])
+        .output()
+        .expect("run verify-render drift");
+    assert!(
+        !verify_drift.status.success(),
+        "verify-render without --preset typeset-pdfa must reject option drift"
+    );
+
+    // 3. embed-ooxml-pdfa3 + verify-ooxml-pdfa3 roundtrip
+    let embed_out = Command::new(bin)
+        .args([
+            "embed-ooxml-pdfa3",
+            base_pdf_path.to_str().expect("utf8"),
+            docx_path.to_str().expect("utf8"),
+            "--preset",
+            "typeset-pdfa",
+            "--out",
+            archive_pdf_path.to_str().expect("utf8"),
+        ])
+        .output()
+        .expect("run embed-ooxml-pdfa3");
+    assert!(
+        embed_out.status.success(),
+        "embed-ooxml-pdfa3 failed: {}",
+        String::from_utf8_lossy(&embed_out.stderr)
+    );
+
+    let pdfa_verify = Command::new(bin)
+        .args([
+            "verify-ooxml-pdfa3",
+            archive_pdf_path.to_str().expect("utf8"),
+            "application.docx",
+            "--preset",
+            "typeset-pdfa",
+            "--json",
+        ])
+        .output()
+        .expect("run verify-ooxml-pdfa3");
+    assert!(
+        pdfa_verify.status.success(),
+        "verify-ooxml-pdfa3 failed: {}",
+        String::from_utf8_lossy(&pdfa_verify.stderr)
+    );
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&pdfa_verify.stdout).expect("verify-ooxml-pdfa3 json");
+    assert_eq!(parsed["resulting_trust_state"], "server_verified");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

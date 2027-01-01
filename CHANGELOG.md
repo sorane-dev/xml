@@ -1,6 +1,26 @@
 # Changelog
 
-All notable changes to `sorane-xml`, `@sorane/xml`, and the public document viewer are documented here.
+All notable changes to `sorane-xml`, `sorane-ooxml`, `sorane-gov`, `@sorane/xml`, and the public document viewer are documented here.
+
+## 1.4.0 (2027-01-01)
+
+- **Clean-Room OOXML Attachment Stack (`sorane-ooxml 0.2.0`, default `ooxml` feature in `sorane-xml`, `@sorane/xml` `full` Wasm) (#55–#58, #60, #62, #64)**:
+  - Introduced the standalone `#![forbid(unsafe_code)]`, Sans-IO `sorane-ooxml` crate (`0.1.0` → `0.2.0`, published to crates.io) for `.docx`, `.xlsx`, and `.pptx` electronic filing attachments, and enabled `ooxml` in `sorane-xml`'s `default` features.
+  - **Security Audit & Bounded OPC Inspector**: Detects VBA macros, active external relationships / remote templates, DDE/DDEAUTO fields, embedded OLE/ActiveX, XXE/DTD/XInclude, Zip Slip, shadowed duplicate entries, ZIP bombs, encrypted CFB containers, track changes, comments, hidden sheets/rows/columns/slides, legacy EMF/WMF/VML metafiles, and extension mismatches; hardened by a deterministic adversarial fuzz suite (`ooxml_adversarial_fuzz.rs`).
+  - **Deterministic Strict-CSP Rendering & Japanese Official Document Fidelity**:
+    - **DOCX**: Headings, lists, merged tables, track changes, footnotes, endnotes, comments disclosure, OMML math (Strict-CSP HTML5 or W3C 2D MathML), DrawingML bar/line/pie charts, safe embedded images, plus Japanese official-document layout: vertical writing (`w:textDirection` → `writing-mode: vertical-rl`, section & cell level), multi-section landscape/portrait `@page` switching, ruby (`<w:ruby>` → `<ruby>` and ruby-aware text inspection), tate-chu-yoko (`w:eastAsianLayout` → `text-combine-upright: all`), distribute alignment (`w:jc="distribute"`), quantized first-line/hanging/left indents, explicit page breaks, cell shading/vAlign/borderless styles, and safe/unresolved Word field handling (`MERGEFIELD`, `DATE`, `PAGE`, `HYPERLINK`, with active DDE/LINK fields blocked).
+    - **XLSX**: JPY/USD/grouped number formats, Japanese Wareki dates, bold/italic/shaded/aligned styles, `@page ooxml-landscape`, sheet drawings/charts/safe images, and cell comments disclosure.
+    - **PPTX**: Deterministic Strict-CSP SVG 1.1 slides with theme colors, tables, OMML, DrawingML charts, safe images, hidden slide disclosure, and speaker notes.
+  - **`RenderEnvelope` (ADR-003 Mode A) & `sorane-typeset` → PDF/A-3 Archival Pipeline**:
+    - Added official Draft 2020-12 JSON Schema `schemas/render-envelope.schema.json` (`https://sorane.dev/schemas/render-envelope.schema.json`), `OoxmlRenderOptions::for_typeset_pdfa()` (enabling W3C 2D MathML + `@page` portrait/landscape/vertical-rl rules for `sorane-typeset`), and PDF/A-3 hybrid archival helpers (`embed_ooxml_archive_in_pdf_a3`, `verify_ooxml_archive_in_pdf_a3`).
+    - Extended `sorane-xml` CLI with `render-ooxml` (`--format html|svg|ir-json`, `--preset default|typeset-pdfa`, `--css-out`, `--envelope-out`), `verify-render`, `embed-ooxml-pdfa3`, and `verify-ooxml-pdfa3`, plus real CLI Mode A server adapters (`createSoraneCliRenderRecomputer`, `createSoraneCliRenderVerifier`) in `examples/two-lane-ingestion/server.mjs`.
+    - Extended `@sorane/xml` (`full` variant + `loader.mjs` / `loader.d.mts`) with `auditOoxmlJson`, `inspectOoxmlJson`, `renderOoxmlHtmlJson`, `renderPptxSlidesSvgJson`, and `renderOoxmlIrJson`, and upgraded `viewer.html` / `viewer-strict` with OOXML drop preview, ZIP-embedded OOXML preview, `RenderEnvelope` export, same-origin Lane C submit, and `sorane:export-render` Embed SDK support.
+- **`SORANE-SEC-GL` Hardening (Wave 0–4.4) & `sorane-gov 0.2.0` (#49, #61, #63)**:
+  - Added build-time `manifest.json` generation (`crates/sorane-xml/wasm/emit-manifest.mjs`) and **fail-closed SHA-384 SRI integrity verification** in `@sorane/xml` `loader.mjs` (pass `wasmIntegrity`, a verified `manifest.json`, pre-compiled `wasmModule`, or explicit `allowUnverified: true`).
+  - Added `docs/security/cbom.cdx.json`, `.github/workflows/sorane-security.yml`, Security CI Triad (`CODE-CI-02`), Dependabot cooldown, and release cache hardening.
+  - Hardened `sorane-gov` (`0.2.0`, ready for Trusted Publishing via `sorane-gov-v0.2.0`) with `XmlSignatureProfile`, `sign_xml_with_profile`, `MAX_XMLDSIG_INPUT_BYTES` / `MAX_XMLDSIG_C14N_BYTES` caps, and strengthened e-Gov v2 client validation.
+- **Dependencies (#59)**:
+  - Upgraded `sha3` to `0.12` and migrated `Shake128`/`Shake256` to `shake 0.1`.
 
 ## 1.3.1 (2026-12-31)
 

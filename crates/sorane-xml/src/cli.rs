@@ -56,6 +56,7 @@ pub fn run_cli(bin_name: &str) -> ExitCode {
         Some("verify") => run_verify(&args[1..], bin_name),
         Some("audit") => run_audit(&args[1..], bin_name),
         Some("verify-render") => run_verify_render(&args[1..], bin_name),
+        Some("verify-ooxml-pdfa3") => run_verify_ooxml_pdfa3(&args[1..], bin_name),
         _ => run(&args, bin_name).map(|()| ExitCode::SUCCESS),
     };
     match result {
@@ -76,6 +77,7 @@ fn run(args: &[String], bin_name: &str) -> Result<(), String> {
         "inspect" => run_inspect(&args[1..]),
         "render" => run_render(&args[1..]),
         "render-ooxml" => run_render_ooxml(&args[1..]),
+        "embed-ooxml-pdfa3" => run_embed_ooxml_pdfa3(&args[1..]),
         "diff" => run_diff(&args[1..]),
         "font-coverage" => run_font_coverage(&args[1..]),
         "redact" => run_redact(&args[1..]),
@@ -103,8 +105,10 @@ fn print_usage(bin_name: &str) {
          \x20     [--lote <lote.jws>]... [--lote-anchor <cert>]...\n\
          \x20     [--tsa-trust-anchor <cert>]... [--tsa-intermediate <cert>]... [--tsa-crl <file>]... [--tsa-ocsp <file>]...\n\
          \x20 {bin_name} render <file.zip|file.xml> [--xsl <file.xsl>] [--out-dir <dir>] [--view <view.json>]... [--views-dir <dir>]\n\
-         \x20 {bin_name} render-ooxml <file.docx|file.xlsx|file.pptx> [--format html|svg|ir-json] [--out <file>] [--envelope-out <envelope.json>] [--show-track-changes] [--include-hidden]\n\
-         \x20 {bin_name} verify-render <original.docx|xlsx|pptx> <envelope.json> <rendered.html|svg|json> [--show-track-changes] [--include-hidden] [--json]\n\
+         \x20 {bin_name} render-ooxml <file.docx|file.xlsx|file.pptx> [--format html|svg|ir-json] [--preset default|typeset-pdfa] [--out <file>] [--css-out <file.css>] [--envelope-out <envelope.json>] [--show-track-changes] [--include-hidden]\n\
+         \x20 {bin_name} verify-render <original.docx|xlsx|pptx> <envelope.json> <rendered.html|svg|json> [--preset default|typeset-pdfa] [--show-track-changes] [--include-hidden] [--json]\n\
+         \x20 {bin_name} embed-ooxml-pdfa3 <base.pdf> <original.docx|xlsx|pptx> --out <archive.pdf> [--source-name <name>] [--envelope-out <envelope.json>] [--preset default|typeset-pdfa] [--show-track-changes] [--include-hidden]\n\
+         \x20 {bin_name} verify-ooxml-pdfa3 <archive.pdf> <source-filename> [--preset default|typeset-pdfa] [--show-track-changes] [--include-hidden] [--json]\n\
          \x20 {bin_name} diff <before.xml> <after.xml> [--json|--html]\n\
          \x20 {bin_name} font-coverage <file.xml> [--json]\n\
          \x20 {bin_name} redact <file.xml> [--mode mask|pseudonymize] [--json]\n\
@@ -2230,10 +2234,31 @@ fn format_ooxml_audit_markdown(report: &crate::OoxmlAuditReport) -> String {
     out
 }
 
+fn build_ooxml_render_options(
+    preset: &str,
+    show_track_changes: bool,
+    include_hidden: bool,
+) -> Result<crate::OoxmlRenderOptions, String> {
+    let mut opts = match preset {
+        "default" => crate::OoxmlRenderOptions::default(),
+        "typeset-pdfa" => crate::OoxmlRenderOptions::for_typeset_pdfa(),
+        other => {
+            return Err(format!(
+                "unsupported --preset '{other}' (expected default or typeset-pdfa)"
+            ));
+        }
+    };
+    opts.show_track_changes = show_track_changes;
+    opts.include_hidden_sheets = include_hidden;
+    Ok(opts)
+}
+
 fn run_render_ooxml(args: &[String]) -> Result<(), String> {
     let mut input: Option<&str> = None;
     let mut format = "html";
+    let mut preset = "default";
     let mut out_path: Option<&str> = None;
+    let mut css_out: Option<&str> = None;
     let mut envelope_out: Option<&str> = None;
     let mut show_track_changes = false;
     let mut include_hidden = false;
@@ -2254,9 +2279,24 @@ fn run_render_ooxml(args: &[String]) -> Result<(), String> {
                 }
                 format = v;
             }
+            "--preset" => {
+                i += 1;
+                preset = args
+                    .get(i)
+                    .ok_or("--preset requires default or typeset-pdfa")?
+                    .as_str();
+            }
             "--out" => {
                 i += 1;
                 out_path = Some(args.get(i).ok_or("--out requires a file path")?.as_str());
+            }
+            "--css-out" => {
+                i += 1;
+                css_out = Some(
+                    args.get(i)
+                        .ok_or("--css-out requires a CSS file path")?
+                        .as_str(),
+                );
             }
             "--envelope-out" => {
                 i += 1;
@@ -2282,22 +2322,24 @@ fn run_render_ooxml(args: &[String]) -> Result<(), String> {
     let path = input.ok_or("render-ooxml requires an input file path")?;
     let bytes = read_document_input(path)?;
 
-    let (rendered_text, envelope) = if format == "svg" {
+    let (rendered_text, stylesheet_opt, envelope) = if format == "svg" {
         let mut opts = crate::PptxSvgOptions::default();
         opts.include_hidden_slides = include_hidden;
         let deck =
             crate::render_pptx_slides_svg_with_options(&bytes, &opts).map_err(|e| e.to_string())?;
-        (deck.combined_svg, deck.envelope)
+        (deck.combined_svg, None, deck.envelope)
     } else if format == "ir-json" {
         let rendered = crate::render_ooxml_ir_json(&bytes).map_err(|e| e.to_string())?;
-        (rendered.ir_json, rendered.envelope)
+        (rendered.ir_json, None, rendered.envelope)
     } else {
-        let mut opts = crate::OoxmlRenderOptions::default();
-        opts.show_track_changes = show_track_changes;
-        opts.include_hidden_sheets = include_hidden;
+        let opts = build_ooxml_render_options(preset, show_track_changes, include_hidden)?;
         let rendered =
             crate::render_ooxml_html_with_options(&bytes, &opts).map_err(|e| e.to_string())?;
-        (rendered.document_html, rendered.envelope)
+        (
+            rendered.document_html,
+            Some(rendered.stylesheet),
+            rendered.envelope,
+        )
     };
 
     if let Some(out) = out_path {
@@ -2305,6 +2347,12 @@ fn run_render_ooxml(args: &[String]) -> Result<(), String> {
             .map_err(|e| format!("failed to write '{out}': {e}"))?;
     } else {
         print!("{rendered_text}");
+    }
+
+    if let Some(css_path) = css_out {
+        let css = stylesheet_opt.unwrap_or_else(|| crate::OOXML_PRINT_CSS.to_owned());
+        fs::write(css_path, css.as_bytes())
+            .map_err(|e| format!("failed to write '{css_path}': {e}"))?;
     }
 
     if let Some(env_path) = envelope_out {
@@ -2318,12 +2366,21 @@ fn run_render_ooxml(args: &[String]) -> Result<(), String> {
 
 fn run_verify_render(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
     let mut positional: Vec<&str> = Vec::new();
+    let mut preset = "default";
     let mut show_track_changes = false;
     let mut include_hidden = false;
     let mut json = false;
 
-    for arg in args {
-        match arg.as_str() {
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--preset" => {
+                i += 1;
+                preset = args
+                    .get(i)
+                    .ok_or("--preset requires default or typeset-pdfa")?
+                    .as_str();
+            }
             "--show-track-changes" => show_track_changes = true,
             "--include-hidden" => include_hidden = true,
             "--json" => json = true,
@@ -2334,6 +2391,7 @@ fn run_verify_render(args: &[String], bin_name: &str) -> Result<ExitCode, String
             flag if flag.starts_with('-') => return Err(format!("unknown flag '{flag}'")),
             p => positional.push(p),
         }
+        i += 1;
     }
 
     if positional.len() != 3 {
@@ -2356,9 +2414,7 @@ fn run_verify_render(args: &[String], bin_name: &str) -> Result<ExitCode, String
                 .map_err(|e| e.to_string())?
         }
         crate::RenderOutputFormat::StrictCspHtml => {
-            let mut opts = crate::OoxmlRenderOptions::default();
-            opts.show_track_changes = show_track_changes;
-            opts.include_hidden_sheets = include_hidden;
+            let opts = build_ooxml_render_options(preset, show_track_changes, include_hidden)?;
             crate::verify_ooxml_html_envelope(&orig_bytes, &envelope, &rendered_bytes, &opts)
                 .map_err(|e| e.to_string())?
         }
@@ -2375,10 +2431,146 @@ fn run_verify_render(args: &[String], bin_name: &str) -> Result<ExitCode, String
         }
     };
 
+    print_render_verification(&verification, json)
+}
+
+fn run_embed_ooxml_pdfa3(args: &[String]) -> Result<(), String> {
+    let mut positional: Vec<&str> = Vec::new();
+    let mut out_path: Option<&str> = None;
+    let mut source_name: Option<&str> = None;
+    let mut envelope_out: Option<&str> = None;
+    let mut preset = "default";
+    let mut show_track_changes = false;
+    let mut include_hidden = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" => {
+                i += 1;
+                out_path = Some(
+                    args.get(i)
+                        .ok_or("--out requires an output PDF path")?
+                        .as_str(),
+                );
+            }
+            "--source-name" => {
+                i += 1;
+                source_name = Some(
+                    args.get(i)
+                        .ok_or("--source-name requires an embedded filename")?
+                        .as_str(),
+                );
+            }
+            "--envelope-out" => {
+                i += 1;
+                envelope_out = Some(
+                    args.get(i)
+                        .ok_or("--envelope-out requires a JSON file path")?
+                        .as_str(),
+                );
+            }
+            "--preset" => {
+                i += 1;
+                preset = args
+                    .get(i)
+                    .ok_or("--preset requires default or typeset-pdfa")?
+                    .as_str();
+            }
+            "--show-track-changes" => show_track_changes = true,
+            "--include-hidden" => include_hidden = true,
+            flag if flag.starts_with('-') => return Err(format!("unknown flag '{flag}'")),
+            p => positional.push(p),
+        }
+        i += 1;
+    }
+
+    if positional.len() != 2 {
+        return Err(
+            "embed-ooxml-pdfa3 requires <base.pdf> <original.docx|xlsx|pptx> --out <archive.pdf>"
+                .into(),
+        );
+    }
+    let out = out_path.ok_or("embed-ooxml-pdfa3 requires --out <archive.pdf>")?;
+    let base_pdf = read_document_input(positional[0])?;
+    let ooxml_bytes = read_document_input(positional[1])?;
+    let embedded_name = source_name
+        .map(str::to_owned)
+        .or_else(|| {
+            Path::new(positional[1])
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(str::to_owned)
+        })
+        .unwrap_or_else(|| "attachment.docx".to_owned());
+
+    let opts = build_ooxml_render_options(preset, show_track_changes, include_hidden)?;
+    let (archived_pdf, rendered) =
+        crate::embed_ooxml_archive_in_pdf_a3(&base_pdf, &embedded_name, &ooxml_bytes, &opts)
+            .map_err(|e| e.to_string())?;
+
+    fs::write(out, &archived_pdf).map_err(|e| format!("failed to write '{out}': {e}"))?;
+
+    if let Some(env_path) = envelope_out {
+        let env_json =
+            serde_json::to_string_pretty(&rendered.envelope).map_err(|e| e.to_string())?;
+        fs::write(env_path, env_json.as_bytes())
+            .map_err(|e| format!("failed to write '{env_path}': {e}"))?;
+    }
+
+    Ok(())
+}
+
+fn run_verify_ooxml_pdfa3(args: &[String], bin_name: &str) -> Result<ExitCode, String> {
+    let mut positional: Vec<&str> = Vec::new();
+    let mut preset = "default";
+    let mut show_track_changes = false;
+    let mut include_hidden = false;
+    let mut json = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--preset" => {
+                i += 1;
+                preset = args
+                    .get(i)
+                    .ok_or("--preset requires default or typeset-pdfa")?
+                    .as_str();
+            }
+            "--show-track-changes" => show_track_changes = true,
+            "--include-hidden" => include_hidden = true,
+            "--json" => json = true,
+            "-h" | "--help" | "help" => {
+                print_usage(bin_name);
+                return Ok(ExitCode::SUCCESS);
+            }
+            flag if flag.starts_with('-') => return Err(format!("unknown flag '{flag}'")),
+            p => positional.push(p),
+        }
+        i += 1;
+    }
+
+    if positional.len() != 2 {
+        return Err("verify-ooxml-pdfa3 requires <archive.pdf> <source-filename>".into());
+    }
+    let pdf_bytes = read_document_input(positional[0])?;
+    let source_filename = positional[1];
+    let opts = build_ooxml_render_options(preset, show_track_changes, include_hidden)?;
+    let verification = crate::verify_ooxml_archive_in_pdf_a3(&pdf_bytes, source_filename, &opts)
+        .map_err(|e| e.to_string())?;
+
+    print_render_verification(&verification, json)
+}
+
+fn print_render_verification(
+    verification: &crate::RenderVerificationResult,
+    json: bool,
+) -> Result<ExitCode, String> {
     if json {
         println!(
             "{}",
-            serde_json::to_string_pretty(&verification).map_err(|e| e.to_string())?
+            serde_json::to_string_pretty(verification).map_err(|e| e.to_string())?
         );
     } else {
         println!(

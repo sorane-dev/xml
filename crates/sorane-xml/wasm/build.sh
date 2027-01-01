@@ -21,7 +21,7 @@ build_variant() {
   fi
 }
 
-build_variant full --features wasm,pdf-signature-verification
+build_variant full --features wasm,pdf-signature-verification,ooxml
 build_variant compact --no-default-features --features wasm
 "$repo/crates/sorane-xml/wasm/viewer/build.sh" "$scratch/viewer.html" "$target"
 
@@ -39,7 +39,7 @@ cat > "$scratch/package.json" <<EOF
 {
   "name": "@sorane/xml",
   "version": "${version:-0.1.0}",
-  "description": "Clean-room XML security auditor, format reader (ISO 20022, UBL, e-Gov, e-Tax, MynaPortal, MOJ, JMA), pure-Rust XSLT 1.0 renderer, XMLDSig/PAdES verifier, and offline public-document viewer compiled to WebAssembly",
+  "description": "Clean-room XML & OOXML security auditor, format reader (ISO 20022, UBL, e-Gov, e-Tax, MynaPortal, MOJ, JMA, DOCX/XLSX/PPTX), pure-Rust XSLT 1.0 renderer, XMLDSig/PAdES verifier, and offline public-document viewer compiled to WebAssembly",
   "homepage": "https://sorane.dev",
   "repository": {
     "type": "git",
@@ -47,6 +47,10 @@ cat > "$scratch/package.json" <<EOF
   },
   "keywords": [
     "xml",
+    "ooxml",
+    "docx",
+    "xlsx",
+    "pptx",
     "xslt",
     "xxe",
     "security",

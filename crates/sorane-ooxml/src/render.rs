@@ -37,8 +37,13 @@ use crate::{
 /// Default static CSS Paged Media stylesheet for Strict-CSP preview and `sorane-typeset` PDF/A export.
 pub const OOXML_PRINT_CSS: &str = r#"@page { size: A4; margin: 16mm; }
 @page ooxml-landscape { size: A4 landscape; margin: 12mm; }
+@page ooxml-vertical { size: A4; margin: 16mm; }
 body { font-family: "Bunsen Mincho", "BIZ UDPGothic", "Hiragino Sans", "Yu Gothic UI", "Noto Sans CJK JP", system-ui, sans-serif; font-size: 9.5pt; line-height: 1.55; color: #0f172a; margin: 0; background: #ffffff; }
 .ooxml-doc { max-width: 100%; }
+.ooxml-section-landscape { page: ooxml-landscape; }
+.ooxml-vertical-rl { page: ooxml-vertical; writing-mode: vertical-rl; text-orientation: mixed; line-height: 1.75; }
+.ooxml-cell-vertical-rl { writing-mode: vertical-rl; text-orientation: mixed; }
+.ooxml-cell-vertical-lr { writing-mode: vertical-lr; text-orientation: mixed; }
 .ooxml-banner { border: 1pt solid #94a3b8; background: #f8fafc; padding: 6pt 10pt; margin: 0 0 10pt 0; font-size: 8.5pt; }
 .ooxml-banner-warn { border-color: #d97706; background: #fffbeb; color: #78350f; }
 .ooxml-header, .ooxml-footer { font-size: 8.5pt; color: #475569; border-bottom: 0.5pt solid #cbd5e1; padding: 4pt 0; margin: 6pt 0; }
@@ -52,12 +57,30 @@ body { font-family: "Bunsen Mincho", "BIZ UDPGothic", "Hiragino Sans", "Yu Gothi
 .ooxml-align-center { text-align: center; }
 .ooxml-align-right { text-align: right; }
 .ooxml-align-justify { text-align: justify; }
+.ooxml-align-distribute { text-align: justify; text-align-last: justify; text-justify: inter-character; }
+.ooxml-indent-1 { text-indent: 1em; }
+.ooxml-indent-2 { text-indent: 2em; }
+.ooxml-hanging-1 { padding-left: 1em; text-indent: -1em; }
+.ooxml-hanging-2 { padding-left: 2em; text-indent: -2em; }
+.ooxml-pad-1 { padding-left: 1em; }
+.ooxml-pad-2 { padding-left: 2em; }
+.ooxml-pad-3 { padding-left: 3em; }
+.ooxml-pad-4 { padding-left: 4em; }
+.ooxml-page-break { display: block; page-break-before: always; break-before: page; height: 0; margin: 0; border: none; }
+.ooxml-ruby { ruby-position: over; ruby-align: center; }
+.ooxml-ruby rt { font-size: 0.55em; }
+.ooxml-tcy { text-combine-upright: all; }
+.ooxml-field { display: inline-block; padding: 0 3pt; border-bottom: 0.75pt dotted #475569; background: #f8fafc; }
+.ooxml-field-unresolved { border-color: #d97706; background: #fffbeb; color: #78350f; font-size: 8.5pt; }
 .ooxml-doc ul, .ooxml-doc ol { margin: 4pt 0 6pt 0; padding-left: 18pt; }
 .ooxml-doc table { border-collapse: collapse; width: 100%; margin: 6pt 0 10pt 0; font-size: 8.5pt; table-layout: auto; }
 .ooxml-doc thead { display: table-header-group; }
 .ooxml-doc tr { page-break-inside: avoid; break-inside: avoid; }
 .ooxml-doc th, .ooxml-doc td { border: 0.5pt solid #94a3b8; padding: 3pt 5pt; text-align: left; vertical-align: top; word-break: break-word; }
 .ooxml-doc th { background: #e2e8f0; font-weight: bold; }
+.ooxml-valign-middle { vertical-align: middle; }
+.ooxml-valign-bottom { vertical-align: bottom; }
+.ooxml-cell-noborder { border: none; }
 .ooxml-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ooxml-cell-bold { font-weight: bold; }
 .ooxml-cell-italic { font-style: italic; }
@@ -105,6 +128,9 @@ pub struct OoxmlRenderOptions {
     pub include_hidden_sheets: bool,
     /// Embed magic-byte-verified safe web images (PNG/JPEG/GIF/WebP) as `data:` URIs.
     pub embed_safe_images: bool,
+    /// Emit W3C MathML (`<math>`) instead of CSS HTML5 spans for OMML equations (ideal for `sorane-typeset` 2D math).
+    #[serde(default)]
+    pub prefer_mathml: bool,
     /// Maximum single embedded image byte size (default 2 MiB).
     pub max_embedded_image_bytes: usize,
     /// Maximum cumulative embedded image byte size across the document (default 8 MiB).
@@ -128,6 +154,7 @@ impl Default for OoxmlRenderOptions {
             show_track_changes: false,
             include_hidden_sheets: false,
             embed_safe_images: true,
+            prefer_mathml: false,
             max_embedded_image_bytes: 2 * 1024 * 1024,
             max_total_embedded_image_bytes: 8 * 1024 * 1024,
             max_blocks: 10_000,
@@ -135,6 +162,17 @@ impl Default for OoxmlRenderOptions {
             max_cols_per_sheet: 64,
             max_cells_total: 50_000,
             max_output_bytes: 16 * 1024 * 1024,
+        }
+    }
+}
+
+impl OoxmlRenderOptions {
+    /// Preset tuned for deterministic `sorane-typeset` CSS Paged Media → PDF/A-2b / PDF/A-3 export:
+    /// enables W3C 2D MathML for OMML equations alongside `@page` portrait/landscape/vertical-rl rules.
+    pub fn for_typeset_pdfa() -> Self {
+        Self {
+            prefer_mathml: true,
+            ..Self::default()
         }
     }
 }
@@ -528,7 +566,7 @@ fn render_docx_body(
         .children()
         .find(|n| n.is_element() && n.tag_name().name() == "body")
     {
-        render_docx_block_children(body, &mut ctx, out, options.max_blocks);
+        render_docx_body_sections(body, &mut ctx, out, options.max_blocks);
     }
 
     // Optional footnotes.
@@ -710,16 +748,137 @@ fn render_docx_body(
     Ok(())
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct DocxSectionStyle {
+    vertical_rl: bool,
+    landscape: bool,
+}
+
+fn parse_docx_sect_pr(sect_pr: roxmltree::Node<'_, '_>) -> DocxSectionStyle {
+    let mut style = DocxSectionStyle::default();
+    for child in sect_pr.children().filter(|n| n.is_element()) {
+        match child.tag_name().name() {
+            "textDirection" => {
+                if let Some(val) = word_attr(child, "val")
+                    && matches!(val, "tbRl" | "tbRlV")
+                {
+                    style.vertical_rl = true;
+                }
+            }
+            "pgSz" => {
+                if let Some(orient) = word_attr(child, "orient")
+                    && orient.eq_ignore_ascii_case("landscape")
+                {
+                    style.landscape = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    style
+}
+
+fn paragraph_sect_pr<'a, 'input>(
+    p: roxmltree::Node<'a, 'input>,
+) -> Option<roxmltree::Node<'a, 'input>> {
+    p.children()
+        .find(|n| n.is_element() && n.tag_name().name() == "pPr")
+        .and_then(|ppr| {
+            ppr.children()
+                .find(|n| n.is_element() && n.tag_name().name() == "sectPr")
+        })
+}
+
+fn render_docx_body_sections(
+    body: roxmltree::Node<'_, '_>,
+    ctx: &mut DocxContext<'_>,
+    out: &mut String,
+    max_blocks: usize,
+) {
+    let mut sections: Vec<(Vec<roxmltree::Node<'_, '_>>, DocxSectionStyle)> = Vec::new();
+    let mut current: Vec<roxmltree::Node<'_, '_>> = Vec::new();
+    let mut final_style = DocxSectionStyle::default();
+
+    for child in body.children().filter(|n| n.is_element()) {
+        if child.tag_name().name() == "sectPr" {
+            final_style = parse_docx_sect_pr(child);
+            continue;
+        }
+        let para_sect = if child.tag_name().name() == "p" {
+            paragraph_sect_pr(child).map(parse_docx_sect_pr)
+        } else {
+            None
+        };
+        current.push(child);
+        if let Some(st) = para_sect {
+            sections.push((std::mem::take(&mut current), st));
+        }
+    }
+    if !current.is_empty() || sections.is_empty() {
+        sections.push((current, final_style));
+    }
+
+    let needs_wrapper = sections.len() > 1
+        || sections
+            .first()
+            .is_some_and(|(_, st)| st.vertical_rl || st.landscape);
+    let mut remaining_blocks = max_blocks;
+
+    for (idx, (nodes, style)) in sections.into_iter().enumerate() {
+        if remaining_blocks == 0 || out.len() >= ctx.options.max_output_bytes {
+            break;
+        }
+        if needs_wrapper {
+            let mut classes: Vec<&'static str> = vec!["ooxml-section"];
+            if idx > 0 {
+                classes.push("ooxml-sheet-break");
+            }
+            if style.vertical_rl {
+                classes.push("ooxml-vertical-rl");
+            }
+            if style.landscape {
+                classes.push("ooxml-section-landscape");
+            }
+            if style.vertical_rl {
+                let _ = writeln!(
+                    out,
+                    "<section class=\"{}\" data-writing-mode=\"vertical-rl\">",
+                    classes.join(" ")
+                );
+            } else {
+                let _ = writeln!(out, "<section class=\"{}\">", classes.join(" "));
+            }
+            let rendered = render_docx_block_nodes(&nodes, ctx, out, remaining_blocks);
+            remaining_blocks = remaining_blocks.saturating_sub(rendered);
+            out.push_str("</section>\n");
+        } else {
+            let rendered = render_docx_block_nodes(&nodes, ctx, out, remaining_blocks);
+            remaining_blocks = remaining_blocks.saturating_sub(rendered);
+        }
+    }
+}
+
 fn render_docx_block_children(
     container: roxmltree::Node<'_, '_>,
     ctx: &mut DocxContext<'_>,
     out: &mut String,
     max_blocks: usize,
 ) {
+    let nodes: Vec<roxmltree::Node<'_, '_>> =
+        container.children().filter(|n| n.is_element()).collect();
+    let _ = render_docx_block_nodes(&nodes, ctx, out, max_blocks);
+}
+
+fn render_docx_block_nodes(
+    nodes: &[roxmltree::Node<'_, '_>],
+    ctx: &mut DocxContext<'_>,
+    out: &mut String,
+    max_blocks: usize,
+) -> usize {
     let mut blocks_rendered = 0usize;
     let mut open_list: Option<(String, bool)> = None; // (numId, ordered)
 
-    for child in container.children().filter(|n| n.is_element()) {
+    for &child in nodes {
         if blocks_rendered >= max_blocks {
             close_open_list(&mut open_list, out);
             ctx.diagnostics
@@ -735,8 +894,12 @@ fn render_docx_block_children(
         match child.tag_name().name() {
             "p" => {
                 blocks_rendered += 1;
-                let (style_id, align_class, list_info) = inspect_docx_ppr(child, ctx);
-                if let Some((num_id, ordered)) = list_info {
+                let ppr = inspect_docx_ppr(child, ctx);
+                if ppr.page_break_before {
+                    close_open_list(&mut open_list, out);
+                    out.push_str("<div class=\"ooxml-page-break\" role=\"separator\"></div>\n");
+                }
+                if let Some((num_id, ordered)) = ppr.list_info {
                     let same_list = open_list.as_ref().is_some_and(|(id, _)| id == &num_id);
                     if !same_list {
                         close_open_list(&mut open_list, out);
@@ -746,8 +909,12 @@ fn render_docx_block_children(
                     let mut inner = String::new();
                     render_docx_inline_children(child, ctx, &mut inner);
                     if !inner.is_empty() {
-                        if let Some(cls) = align_class {
-                            let _ = writeln!(out, "<li class=\"{cls}\">{inner}</li>");
+                        if !ppr.classes.is_empty() {
+                            let _ = writeln!(
+                                out,
+                                "<li class=\"{}\">{inner}</li>",
+                                ppr.classes.join(" ")
+                            );
                         } else {
                             let _ = writeln!(out, "<li>{inner}</li>");
                         }
@@ -759,7 +926,8 @@ fn render_docx_block_children(
                     if inner.is_empty() {
                         continue;
                     }
-                    let heading = style_id
+                    let heading = ppr
+                        .style_id
                         .as_deref()
                         .and_then(|s| resolve_heading_level(s, &ctx.heading_levels));
                     let tag = match heading {
@@ -771,8 +939,12 @@ fn render_docx_block_children(
                         Some(6) => "h6",
                         _ => "p",
                     };
-                    if let Some(cls) = align_class {
-                        let _ = writeln!(out, "<{tag} class=\"{cls}\">{inner}</{tag}>");
+                    if !ppr.classes.is_empty() {
+                        let _ = writeln!(
+                            out,
+                            "<{tag} class=\"{}\">{inner}</{tag}>",
+                            ppr.classes.join(" ")
+                        );
                     } else {
                         let _ = writeln!(out, "<{tag}>{inner}</{tag}>");
                     }
@@ -800,7 +972,11 @@ fn render_docx_block_children(
             "oMathPara" | "oMath" => {
                 close_open_list(&mut open_list, out);
                 blocks_rendered += 1;
-                let html = crate::omml::render_omml_html(child, true);
+                let html = if ctx.options.prefer_mathml {
+                    crate::omml::render_omml_mathml(child, true)
+                } else {
+                    crate::omml::render_omml_html(child, true)
+                };
                 if !html.is_empty() {
                     out.push_str(&html);
                     out.push('\n');
@@ -811,6 +987,7 @@ fn render_docx_block_children(
     }
 
     close_open_list(&mut open_list, out);
+    blocks_rendered
 }
 
 fn close_open_list(open_list: &mut Option<(String, bool)>, out: &mut String) {
@@ -819,32 +996,119 @@ fn close_open_list(open_list: &mut Option<(String, bool)>, out: &mut String) {
     }
 }
 
-fn inspect_docx_ppr(
-    p: roxmltree::Node<'_, '_>,
-    ctx: &DocxContext<'_>,
-) -> (Option<String>, Option<&'static str>, Option<(String, bool)>) {
+struct DocxPprInfo {
+    style_id: Option<String>,
+    classes: Vec<&'static str>,
+    list_info: Option<(String, bool)>,
+    page_break_before: bool,
+}
+
+fn inspect_docx_ppr(p: roxmltree::Node<'_, '_>, ctx: &DocxContext<'_>) -> DocxPprInfo {
     let Some(ppr) = p
         .children()
         .find(|n| n.is_element() && n.tag_name().name() == "pPr")
     else {
-        return (None, None, None);
+        return DocxPprInfo {
+            style_id: None,
+            classes: Vec::new(),
+            list_info: None,
+            page_break_before: false,
+        };
     };
     let style_id = ppr
         .children()
         .find(|n| n.is_element() && n.tag_name().name() == "pStyle")
         .and_then(|st| word_attr(st, "val"))
         .map(str::to_owned);
-    let align_class = ppr
+
+    let mut classes: Vec<&'static str> = Vec::new();
+    if let Some(align) = ppr
         .children()
         .find(|n| n.is_element() && n.tag_name().name() == "jc")
         .and_then(|jc| word_attr(jc, "val"))
         .and_then(|v| match v {
             "center" => Some("ooxml-align-center"),
             "right" | "end" => Some("ooxml-align-right"),
-            "both" | "distribute" => Some("ooxml-align-justify"),
+            "both" => Some("ooxml-align-justify"),
+            "distribute" | "thaiDistribute" => Some("ooxml-align-distribute"),
             "left" | "start" => Some("ooxml-align-left"),
             _ => None,
-        });
+        })
+    {
+        classes.push(align);
+    }
+
+    if let Some(ind) = ppr
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "ind")
+    {
+        let first_chars = word_attr(ind, "firstLineChars")
+            .and_then(|v| v.parse::<i32>().ok())
+            .filter(|&v| v > 0);
+        let first_twips = word_attr(ind, "firstLine")
+            .and_then(|v| v.parse::<i32>().ok())
+            .filter(|&v| v > 0);
+        let hang_chars = word_attr(ind, "hangingChars")
+            .and_then(|v| v.parse::<i32>().ok())
+            .filter(|&v| v > 0);
+        let hang_twips = word_attr(ind, "hanging")
+            .and_then(|v| v.parse::<i32>().ok())
+            .filter(|&v| v > 0);
+        let left_chars = word_attr(ind, "leftChars")
+            .or_else(|| word_attr(ind, "startChars"))
+            .and_then(|v| v.parse::<i32>().ok())
+            .filter(|&v| v > 0);
+        let left_twips = word_attr(ind, "left")
+            .or_else(|| word_attr(ind, "start"))
+            .and_then(|v| v.parse::<i32>().ok())
+            .filter(|&v| v > 0);
+
+        if let Some(hc) = hang_chars {
+            classes.push(if hc >= 150 {
+                "ooxml-hanging-2"
+            } else {
+                "ooxml-hanging-1"
+            });
+        } else if let Some(ht) = hang_twips {
+            classes.push(if ht >= 300 {
+                "ooxml-hanging-2"
+            } else {
+                "ooxml-hanging-1"
+            });
+        } else if let Some(fc) = first_chars {
+            classes.push(if fc >= 150 {
+                "ooxml-indent-2"
+            } else {
+                "ooxml-indent-1"
+            });
+        } else if let Some(ft) = first_twips {
+            classes.push(if ft >= 300 {
+                "ooxml-indent-2"
+            } else {
+                "ooxml-indent-1"
+            });
+        }
+
+        let pad_em = left_chars
+            .map(|c| (c + 50) / 100)
+            .or_else(|| left_twips.map(|t| (t + 100) / 200))
+            .unwrap_or(0);
+        if hang_chars.is_none() && hang_twips.is_none() {
+            match pad_em {
+                1 => classes.push("ooxml-pad-1"),
+                2 => classes.push("ooxml-pad-2"),
+                3 => classes.push("ooxml-pad-3"),
+                n if n >= 4 => classes.push("ooxml-pad-4"),
+                _ => {}
+            }
+        }
+    }
+
+    let page_break_before = ppr
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "pageBreakBefore")
+        .is_some_and(|pb| !matches!(word_attr(pb, "val"), Some("0" | "false")));
+
     let list_info = ppr
         .children()
         .find(|n| n.is_element() && n.tag_name().name() == "numPr")
@@ -859,7 +1123,18 @@ fn inspect_docx_ppr(
             let ordered = ctx.list_ordered.get(num_id).copied().unwrap_or(false);
             (num_id.to_owned(), ordered)
         });
-    (style_id, align_class, list_info)
+    DocxPprInfo {
+        style_id,
+        classes,
+        list_info,
+        page_break_before,
+    }
+}
+
+enum ComplexFieldState {
+    None,
+    CollectingInstr(String),
+    CollectingResult { instr: String, display_html: String },
 }
 
 fn render_docx_inline_children(
@@ -867,9 +1142,77 @@ fn render_docx_inline_children(
     ctx: &mut DocxContext<'_>,
     out: &mut String,
 ) {
+    let mut field_state = ComplexFieldState::None;
+
     for child in node.children().filter(|n| n.is_element()) {
         match child.tag_name().name() {
-            "r" => render_docx_run(child, ctx, out),
+            "r" => {
+                // Check for complex field boundaries (<w:fldChar>) or instruction text (<w:instrText>).
+                let fld_char = child
+                    .children()
+                    .find(|n| n.is_element() && n.tag_name().name() == "fldChar")
+                    .and_then(|fc| word_attr(fc, "fldCharType"));
+                match fld_char {
+                    Some("begin") => {
+                        field_state = ComplexFieldState::CollectingInstr(String::new());
+                        continue;
+                    }
+                    Some("separate") => {
+                        if let ComplexFieldState::CollectingInstr(instr) =
+                            std::mem::replace(&mut field_state, ComplexFieldState::None)
+                        {
+                            field_state = ComplexFieldState::CollectingResult {
+                                instr,
+                                display_html: String::new(),
+                            };
+                        }
+                        continue;
+                    }
+                    Some("end") => {
+                        match std::mem::replace(&mut field_state, ComplexFieldState::None) {
+                            ComplexFieldState::CollectingInstr(instr) => {
+                                emit_docx_field(&instr, "", ctx, out);
+                            }
+                            ComplexFieldState::CollectingResult {
+                                instr,
+                                display_html,
+                            } => {
+                                emit_docx_field(&instr, &display_html, ctx, out);
+                            }
+                            ComplexFieldState::None => {}
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
+
+                match &mut field_state {
+                    ComplexFieldState::CollectingInstr(instr) => {
+                        for it in child
+                            .children()
+                            .filter(|n| n.is_element() && n.tag_name().name() == "instrText")
+                        {
+                            if let Some(t) = it.text()
+                                && instr.len() < 4096
+                            {
+                                instr.push_str(t);
+                            }
+                        }
+                    }
+                    ComplexFieldState::CollectingResult { display_html, .. } => {
+                        render_docx_run(child, ctx, display_html);
+                    }
+                    ComplexFieldState::None => {
+                        render_docx_run(child, ctx, out);
+                    }
+                }
+            }
+            "fldSimple" => {
+                let instr = word_attr(child, "instr").unwrap_or("");
+                let mut inner = String::new();
+                render_docx_inline_children(child, ctx, &mut inner);
+                emit_docx_field(instr, &inner, ctx, out);
+            }
             "hyperlink" => {
                 let mut inner = String::new();
                 render_docx_inline_children(child, ctx, &mut inner);
@@ -884,14 +1227,18 @@ fn render_docx_inline_children(
                     .and_then(|id| ctx.rels.get(id))
                     .filter(|(target, is_ext, _)| *is_ext && is_safe_href(target))
                     .map(|(target, _, _)| target.as_str());
+                let target_buf = match &mut field_state {
+                    ComplexFieldState::CollectingResult { display_html, .. } => display_html,
+                    _ => out,
+                };
                 if let Some(url) = href {
                     let _ = write!(
-                        out,
+                        target_buf,
                         "<a href=\"{}\" rel=\"noopener noreferrer\">{inner}</a>",
                         escape_html(url)
                     );
                 } else {
-                    out.push_str(&inner);
+                    target_buf.push_str(&inner);
                 }
             }
             "ins" => {
@@ -930,13 +1277,148 @@ fn render_docx_inline_children(
             }
             "oMath" | "oMathPara" => {
                 let is_display = child.tag_name().name() == "oMathPara";
-                let html = crate::omml::render_omml_html(child, is_display);
+                let html = if ctx.options.prefer_mathml {
+                    crate::omml::render_omml_mathml(child, is_display)
+                } else {
+                    crate::omml::render_omml_html(child, is_display)
+                };
                 if !html.is_empty() {
                     out.push_str(&html);
                 }
             }
             _ => {}
         }
+    }
+
+    // Flush any unclosed complex field safely without dropping text.
+    if let ComplexFieldState::CollectingResult {
+        instr,
+        display_html,
+    } = field_state
+    {
+        emit_docx_field(&instr, &display_html, ctx, out);
+    }
+}
+
+fn emit_docx_field(instr: &str, display_html: &str, ctx: &mut DocxContext<'_>, out: &mut String) {
+    let trimmed = instr.trim();
+    let mut tokens = trimmed.split_whitespace();
+    let keyword = tokens.next().unwrap_or("FIELD").to_ascii_uppercase();
+
+    if matches!(
+        keyword.as_str(),
+        "DDE" | "DDEAUTO" | "INCLUDETEXT" | "INCLUDEPICTURE" | "LINK" | "IMPORT"
+    ) {
+        let _ = write!(
+            out,
+            "<span class=\"ooxml-unrendered\">[遮断フィールド ({}): 原本確認要]</span>",
+            escape_html(&keyword)
+        );
+        ctx.unrendered.push(UnrenderedObjectNotice {
+            part: "word/document.xml".into(),
+            kind: "blocked_field".into(),
+            reason: format!(
+                "active/external Word field '{keyword}' is never executed in Strict-CSP mode"
+            ),
+        });
+        return;
+    }
+
+    let display_trimmed = display_html.trim();
+
+    if keyword == "HYPERLINK" {
+        let raw_url = tokens
+            .next()
+            .unwrap_or("")
+            .trim_matches('"')
+            .trim_matches('\'');
+        if is_safe_href(raw_url) && !display_trimmed.is_empty() {
+            let _ = write!(
+                out,
+                "<a href=\"{}\" rel=\"noopener noreferrer\">{display_trimmed}</a>",
+                escape_html(raw_url)
+            );
+            return;
+        }
+        if !display_trimmed.is_empty() {
+            out.push_str(display_trimmed);
+            return;
+        }
+    }
+
+    if keyword == "MERGEFIELD" {
+        let field_name = tokens
+            .next()
+            .unwrap_or("項目")
+            .trim_matches('"')
+            .trim_matches('\'');
+        let looks_placeholder = display_trimmed.is_empty()
+            || (display_trimmed.starts_with('«') && display_trimmed.ends_with('»'));
+        if !looks_placeholder {
+            let _ = write!(
+                out,
+                "<span class=\"ooxml-field\" data-field-type=\"MERGEFIELD\">{display_trimmed}</span>"
+            );
+        } else {
+            let _ = write!(
+                out,
+                "<span class=\"ooxml-field ooxml-field-unresolved\" data-field-type=\"MERGEFIELD\">[差込項目: {}]</span>",
+                escape_html(field_name)
+            );
+            ctx.unrendered.push(UnrenderedObjectNotice {
+                part: "word/document.xml".into(),
+                kind: "merge_field".into(),
+                reason: format!(
+                    "unresolved Word MERGEFIELD '{field_name}' has no cached value; inspect original"
+                ),
+            });
+        }
+        return;
+    }
+
+    if !display_trimmed.is_empty() {
+        let _ = write!(
+            out,
+            "<span class=\"ooxml-field\" data-field-type=\"{}\">{display_trimmed}</span>",
+            escape_html(&keyword)
+        );
+    } else if !trimmed.is_empty() {
+        let _ = write!(
+            out,
+            "<span class=\"ooxml-field ooxml-field-unresolved\" data-field-type=\"{}\">[未評価フィールド: {}]</span>",
+            escape_html(&keyword),
+            escape_html(&keyword)
+        );
+        ctx.unrendered.push(UnrenderedObjectNotice {
+            part: "word/document.xml".into(),
+            kind: "uncached_field".into(),
+            reason: format!(
+                "Word field '{keyword}' has no cached display value and is not dynamically evaluated"
+            ),
+        });
+    }
+}
+
+fn render_docx_ruby(ruby: roxmltree::Node<'_, '_>, ctx: &mut DocxContext<'_>, out: &mut String) {
+    let mut base_html = String::new();
+    let mut rt_html = String::new();
+    for child in ruby.children().filter(|n| n.is_element()) {
+        match child.tag_name().name() {
+            "rubyBase" => render_docx_inline_children(child, ctx, &mut base_html),
+            "rt" => render_docx_inline_children(child, ctx, &mut rt_html),
+            _ => {}
+        }
+    }
+    if base_html.is_empty() && rt_html.is_empty() {
+        return;
+    }
+    if rt_html.is_empty() {
+        out.push_str(&base_html);
+    } else {
+        let _ = write!(
+            out,
+            "<ruby class=\"ooxml-ruby\"><rb>{base_html}</rb><rp>(</rp><rt>{rt_html}</rt><rp>)</rp></ruby>"
+        );
     }
 }
 
@@ -945,6 +1427,7 @@ fn render_docx_run(run: roxmltree::Node<'_, '_>, ctx: &mut DocxContext<'_>, out:
     let mut italic = false;
     let mut underline = false;
     let mut strike = false;
+    let mut tcy = false;
     let mut vert_align: Option<&str> = None;
 
     if let Some(rpr) = run
@@ -959,6 +1442,13 @@ fn render_docx_run(run: roxmltree::Node<'_, '_>, ctx: &mut DocxContext<'_>, out:
                 "u" if !disabled => underline = true,
                 "strike" | "dstrike" if !disabled => strike = true,
                 "vertAlign" => vert_align = word_attr(prop, "val"),
+                "eastAsianLayout" => {
+                    let combine = matches!(word_attr(prop, "combine"), Some("1" | "true"));
+                    let vert = matches!(word_attr(prop, "vert"), Some("1" | "true"));
+                    if combine || vert {
+                        tcy = true;
+                    }
+                }
                 _ => {}
             }
         }
@@ -973,7 +1463,15 @@ fn render_docx_run(run: roxmltree::Node<'_, '_>, ctx: &mut DocxContext<'_>, out:
                 }
             }
             "tab" => content.push_str("&#9;"),
-            "br" | "cr" => content.push_str("<br>"),
+            "br" => {
+                if word_attr(child, "type") == Some("page") {
+                    content.push_str("<span class=\"ooxml-page-break\" role=\"separator\"></span>");
+                } else {
+                    content.push_str("<br>");
+                }
+            }
+            "cr" => content.push_str("<br>"),
+            "ruby" => render_docx_ruby(child, ctx, &mut content),
             "footnoteReference" => {
                 if let Some(id) = word_attr(child, "id") {
                     let _ = write!(out, "<sup>[{}]</sup>", escape_html(id));
@@ -1005,6 +1503,9 @@ fn render_docx_run(run: roxmltree::Node<'_, '_>, ctx: &mut DocxContext<'_>, out:
     }
 
     let mut wrapped = content;
+    if tcy {
+        wrapped = format!("<span class=\"ooxml-tcy\">{wrapped}</span>");
+    }
     if strike {
         wrapped = format!("<s>{wrapped}</s>");
     }
@@ -1169,6 +1670,56 @@ struct DocxCellData {
     rowspan: usize,
     is_header: bool,
     covered: bool,
+    classes: Vec<&'static str>,
+}
+
+fn inspect_docx_tc_pr_classes(tc_pr: roxmltree::Node<'_, '_>) -> Vec<&'static str> {
+    let mut classes: Vec<&'static str> = Vec::new();
+    for child in tc_pr.children().filter(|n| n.is_element()) {
+        match child.tag_name().name() {
+            "textDirection" => match word_attr(child, "val") {
+                Some("tbRl" | "tbRlV") => classes.push("ooxml-cell-vertical-rl"),
+                Some("btLr") => classes.push("ooxml-cell-vertical-lr"),
+                _ => {}
+            },
+            "shd" => {
+                if let Some(fill) = word_attr(child, "fill") {
+                    let norm = fill.trim();
+                    if !norm.is_empty()
+                        && !norm.eq_ignore_ascii_case("auto")
+                        && !norm.eq_ignore_ascii_case("ffffff")
+                    {
+                        classes.push("ooxml-cell-shaded");
+                    }
+                }
+            }
+            "vAlign" => match word_attr(child, "val") {
+                Some("center") => classes.push("ooxml-valign-middle"),
+                Some("bottom") => classes.push("ooxml-valign-bottom"),
+                _ => {}
+            },
+            "tcBorders" => {
+                let mut sides_checked = 0u8;
+                let mut all_none = true;
+                for side in child.children().filter(|n| n.is_element()) {
+                    if matches!(
+                        side.tag_name().name(),
+                        "top" | "bottom" | "left" | "right" | "start" | "end"
+                    ) {
+                        sides_checked += 1;
+                        if !matches!(word_attr(side, "val"), Some("none" | "nil")) {
+                            all_none = false;
+                        }
+                    }
+                }
+                if sides_checked >= 4 && all_none {
+                    classes.push("ooxml-cell-noborder");
+                }
+            }
+            _ => {}
+        }
+    }
+    classes
 }
 
 fn render_docx_table(tbl: roxmltree::Node<'_, '_>, ctx: &mut DocxContext<'_>, out: &mut String) {
@@ -1213,6 +1764,7 @@ fn render_docx_table(tbl: roxmltree::Node<'_, '_>, ctx: &mut DocxContext<'_>, ou
                         .find(|n| n.is_element() && n.tag_name().name() == "vMerge")
                 })
                 .map(|vm| word_attr(vm, "val").unwrap_or("continue"));
+            let cell_classes = tc_pr.map(inspect_docx_tc_pr_classes).unwrap_or_default();
 
             let mut cell_html = String::new();
             render_docx_block_children(tc, ctx, &mut cell_html, 128);
@@ -1247,6 +1799,7 @@ fn render_docx_table(tbl: roxmltree::Node<'_, '_>, ctx: &mut DocxContext<'_>, ou
                 rowspan: 1,
                 is_header: is_header_row,
                 covered,
+                classes: cell_classes,
             });
             logical_col += colspan;
         }
@@ -1266,6 +1819,9 @@ fn render_docx_table(tbl: roxmltree::Node<'_, '_>, ctx: &mut DocxContext<'_>, ou
             }
             let tag = if cell.is_header { "th" } else { "td" };
             let _ = write!(out, "<{tag}");
+            if !cell.classes.is_empty() {
+                let _ = write!(out, " class=\"{}\"", cell.classes.join(" "));
+            }
             if cell.colspan > 1 {
                 let _ = write!(out, " colspan=\"{}\"", cell.colspan);
             }

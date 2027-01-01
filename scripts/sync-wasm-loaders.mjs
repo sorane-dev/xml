@@ -653,6 +653,67 @@ export async function verifyPdfSignaturesJson(input, options = {}) {
     requireRevocation,
   );
 }
+
+/**
+ * Statically audit raw OOXML (.docx / .xlsx / .pptx) bytes for macros, active external links,
+ * DDE, OLE/ActiveX, XXE, Zip Slip, encrypted containers, and review disclosures.
+ * Requires the full variant.
+ */
+export async function auditOoxmlJson(input, options = {}) {
+  const mod = await ${t.initFn}(options);
+  if (typeof mod.audit_ooxml_json !== "function") {
+    throw new Error('auditOoxmlJson requires the ${t.pkgName} "full" variant');
+  }
+  return mod.audit_ooxml_json(toBytes(input), options.filename ?? undefined);
+}
+
+/**
+ * Inspect an OOXML attachment's OPC metadata, structure, media assets, and unrendered objects as JSON.
+ * Requires the full variant.
+ */
+export async function inspectOoxmlJson(input, options = {}) {
+  const mod = await ${t.initFn}(options);
+  if (typeof mod.inspect_ooxml_json !== "function") {
+    throw new Error('inspectOoxmlJson requires the ${t.pkgName} "full" variant');
+  }
+  return mod.inspect_ooxml_json(toBytes(input));
+}
+
+/**
+ * Render an OOXML attachment (DOCX / XLSX / PPTX) into deterministic Strict-CSP HTML5 + CSS Paged Media
+ * together with its Mode A RenderEnvelope as JSON. Requires the full variant.
+ */
+export async function renderOoxmlHtmlJson(input, options = {}) {
+  const mod = await ${t.initFn}(options);
+  if (typeof mod.render_ooxml_html_json !== "function") {
+    throw new Error('renderOoxmlHtmlJson requires the ${t.pkgName} "full" variant');
+  }
+  return mod.render_ooxml_html_json(toBytes(input));
+}
+
+/**
+ * Render a PPTX attachment into deterministic Strict-CSP SVGs together with its Mode A RenderEnvelope as JSON.
+ * Requires the full variant.
+ */
+export async function renderPptxSlidesSvgJson(input, options = {}) {
+  const mod = await ${t.initFn}(options);
+  if (typeof mod.render_pptx_slides_svg_json !== "function") {
+    throw new Error('renderPptxSlidesSvgJson requires the ${t.pkgName} "full" variant');
+  }
+  return mod.render_pptx_slides_svg_json(toBytes(input));
+}
+
+/**
+ * Render an OOXML attachment into deterministic Lane C IR JSON together with its Mode A RenderEnvelope as JSON.
+ * Requires the full variant.
+ */
+export async function renderOoxmlIrJson(input, options = {}) {
+  const mod = await ${t.initFn}(options);
+  if (typeof mod.render_ooxml_ir_json !== "function") {
+    throw new Error('renderOoxmlIrJson requires the ${t.pkgName} "full" variant');
+  }
+  return mod.render_ooxml_ir_json(toBytes(input));
+}
 `;
 }
 
@@ -975,6 +1036,35 @@ export function renderPdfPageSvg(
 export function verifyPdfSignaturesJson(
   input: ${t.derType},
   options?: VerifyXmlSignaturesOptions,
+): Promise<string>;
+
+export interface AuditOoxmlOptions extends ${t.initOptionsType} {
+  filename?: string;
+}
+
+export function auditOoxmlJson(
+  input: ${t.derType},
+  options?: AuditOoxmlOptions,
+): Promise<string>;
+
+export function inspectOoxmlJson(
+  input: ${t.derType},
+  options?: ${t.initOptionsType},
+): Promise<string>;
+
+export function renderOoxmlHtmlJson(
+  input: ${t.derType},
+  options?: ${t.initOptionsType},
+): Promise<string>;
+
+export function renderPptxSlidesSvgJson(
+  input: ${t.derType},
+  options?: ${t.initOptionsType},
+): Promise<string>;
+
+export function renderOoxmlIrJson(
+  input: ${t.derType},
+  options?: ${t.initOptionsType},
 ): Promise<string>;
 `;
 }

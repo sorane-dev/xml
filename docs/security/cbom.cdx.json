@@ -6,8 +6,8 @@
     "component": {
       "type": "library",
       "name": "sorane-xml",
-      "version": "1.3.0",
-      "description": "Clean-room XML/XSLT/XML-DSig/XAdES and Japanese public-sector e-filing stack (sorane-xml + sorane-gov)."
+      "version": "1.4.0",
+      "description": "Clean-room XML/OOXML/XSLT/XML-DSig/XAdES and Japanese public-sector e-filing stack (sorane-xml + sorane-ooxml + sorane-gov)."
     }
   },
   "components": [

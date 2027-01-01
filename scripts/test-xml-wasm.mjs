@@ -74,6 +74,10 @@ const {
   redactDocumentJson,
   diffXmlJson,
   buildLtvUpgradeRequestJson,
+  auditOoxmlJson,
+  inspectOoxmlJson,
+  renderOoxmlHtmlJson,
+  renderOoxmlIrJson,
 } = await import(pathToFileURL(loaderPath).href);
 
 const formats = JSON.parse(await listFormatsJson({ variant }));
@@ -169,6 +173,7 @@ if (nativeBinary) {
 if (compact) {
   await assert.rejects(() => verifyXmlSignaturesJson(safeXml, { variant }));
   await assert.rejects(() => renderXmlWithXslJson(orderXml, "<x/>", { variant }));
+  await assert.rejects(() => auditOoxmlJson(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), { variant }));
 } else {
   const sigXml = readFileSync(
     new URL("../crates/sorane-xml/tests/signature-fixtures/exclusive-id-fragment.xml", import.meta.url),
@@ -182,6 +187,80 @@ if (compact) {
 </xsl:stylesheet>`;
   const rendered = JSON.parse(await renderXmlWithXslJson(orderXml, xsl, { variant }));
   assert.ok(rendered.html.includes("12500"));
+
+  // Verify OOXML Wasm APIs in the full variant.
+  const crc32 = (buf) => {
+    let crc = 0xffffffff;
+    for (const b of buf) {
+      crc ^= b;
+      for (let k = 0; k < 8; k += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const makeZip = (entries) => {
+    const locals = [];
+    const centrals = [];
+    let offset = 0;
+    for (const [name, text] of entries) {
+      const nb = Buffer.from(name, "utf8");
+      const db = Buffer.from(text, "utf8");
+      const crc = crc32(db);
+      const lh = Buffer.alloc(30);
+      lh.writeUInt32LE(0x04034b50, 0);
+      lh.writeUInt16LE(20, 4);
+      lh.writeUInt16LE(0x0800, 6);
+      lh.writeUInt32LE(crc, 14);
+      lh.writeUInt32LE(db.length, 18);
+      lh.writeUInt32LE(db.length, 22);
+      lh.writeUInt16LE(nb.length, 26);
+      locals.push(lh, nb, db);
+
+      const ch = Buffer.alloc(46);
+      ch.writeUInt32LE(0x02014b50, 0);
+      ch.writeUInt16LE(20, 4);
+      ch.writeUInt16LE(20, 6);
+      ch.writeUInt16LE(0x0800, 8);
+      ch.writeUInt32LE(crc, 16);
+      ch.writeUInt32LE(db.length, 20);
+      ch.writeUInt32LE(db.length, 24);
+      ch.writeUInt16LE(nb.length, 28);
+      ch.writeUInt32LE(offset, 42);
+      centrals.push(ch, nb);
+      offset += lh.length + nb.length + db.length;
+    }
+    const cd = Buffer.concat(centrals);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(entries.length, 8);
+    eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(cd.length, 12);
+    eocd.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, cd, eocd]);
+  };
+  const sampleDocx = makeZip([
+    [
+      "[Content_Types].xml",
+      '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    ],
+    [
+      "_rels/.rels",
+      '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+    ],
+    [
+      "word/document.xml",
+      '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Wasm OOXML 検証</w:t></w:r></w:p></w:body></w:document>',
+    ],
+  ]);
+  const ooxmlAudit = JSON.parse(await auditOoxmlJson(sampleDocx, { variant, filename: "sample.docx" }));
+  assert.equal(ooxmlAudit.safe, true);
+  assert.equal(ooxmlAudit.kind, "ooxml-docx");
+  const ooxmlInspected = JSON.parse(await inspectOoxmlJson(sampleDocx, { variant }));
+  assert.ok(ooxmlInspected.extracted_text.includes("Wasm OOXML 検証"));
+  const ooxmlHtml = JSON.parse(await renderOoxmlHtmlJson(sampleDocx, { variant }));
+  assert.ok(ooxmlHtml.document_html.includes("Wasm OOXML 検証"));
+  assert.equal(ooxmlHtml.envelope.output.format, "strict-csp-html");
+  const ooxmlIr = JSON.parse(await renderOoxmlIrJson(sampleDocx, { variant }));
+  assert.equal(ooxmlIr.envelope.output.format, "ir-json");
 
   const embedSdk = await import(pathToFileURL(resolve(buildDir, "embed-sdk.mjs")).href);
   assert.equal(embedSdk.EMBED_PROTOCOL_VERSION, 1);

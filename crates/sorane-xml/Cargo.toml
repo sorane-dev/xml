@@ -84,8 +84,8 @@ time = { version = "0.3", features = ["parsing"], optional = true }
 x509-cert = { version = "0.3.2", default-features = false, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-js-sys = { version = "=0.3.108", optional = true }
-wasm-bindgen = { version = "=0.2.131", optional = true }
+js-sys = { version = "=0.3.109", optional = true }
+wasm-bindgen = { version = "=0.2.132", optional = true }
 
 [dev-dependencies]
 lopdf = { version = "0.48", default-features = false }

@@ -310,6 +310,31 @@ let doc = render_with_extensions(markdown, &RenderOptions::default(), &mut ext)?
 
 `GovDocument::to_printable_html()` wraps `to_html()` (including domain `preview_svg` figures such as MOJ cadastral boundary maps, GSI/KSJ maps, PLATEAU building footprint maps, J-LandXML plan views, borehole columnar logs, and KML/GPX maps) with `DEFAULT_PRINT_CSS` (`@page { size: A4; margin: 18mm; }`). Output from either `to_printable_html()` or `render_official_package()` passes directly into `sorane-typeset` (see [Pure Rust CSS Paged Media Typesetting (`sorane-dev/typeset`)](https://github.com/sorane-dev/typeset)) to generate deterministic, browser-free PDFs.
 
+### Deterministic OOXML-to-PDF/A-3 Archival Pipeline with `sorane-typeset`
+
+Electronic filing attachments (`.docx`, `.xlsx`, `.pptx`) can follow a four-step browser-free print & long-term archival pipeline combining `sorane-ooxml`, `sorane-typeset`, and `sorane-pdf`:
+
+```sh
+# 1. Render OOXML to deterministic Strict-CSP HTML5 + CSS Paged Media (@page portrait/landscape/vertical-rl + W3C MathML)
+sorane-xml render-ooxml attachment.docx \
+  --preset typeset-pdfa \
+  --out target/attachment.html \
+  --css-out target/attachment.css \
+  --envelope-out target/attachment-envelope.json
+
+# 2. Typeset the deterministic HTML5 into a visual PDF via sorane-typeset (pinned font bundle)
+sorane-typeset --auto-fonts --page-size A4 -o target/attachment-base.pdf target/attachment.html
+
+# 3. Embed Lane A original OOXML (/Source), Lane C HTML5 (/Alternative), and Mode A RenderEnvelope (/Supplement) into PDF/A-3
+sorane-xml embed-ooxml-pdfa3 target/attachment-base.pdf attachment.docx \
+  --preset typeset-pdfa \
+  --out target/attachment-archive.pdf
+
+# 4. Re-verify the archived PDF/A-3 offline via Mode A deterministic recomputation
+sorane-xml verify-ooxml-pdfa3 target/attachment-archive.pdf attachment.docx \
+  --preset typeset-pdfa --json
+```
+
 ## Structured Geospatial & Typed Business IRs
 
 Beyond `GovDocument` summaries, `sorane-xml` expose typed IR parsers with explicit bounded [`XmlParseOptions`] controls:

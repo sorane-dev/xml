@@ -621,3 +621,64 @@ export async function verifyPdfSignaturesJson(input, options = {}) {
     requireRevocation,
   );
 }
+
+/**
+ * Statically audit raw OOXML (.docx / .xlsx / .pptx) bytes for macros, active external links,
+ * DDE, OLE/ActiveX, XXE, Zip Slip, encrypted containers, and review disclosures.
+ * Requires the full variant.
+ */
+export async function auditOoxmlJson(input, options = {}) {
+  const mod = await initXml(options);
+  if (typeof mod.audit_ooxml_json !== "function") {
+    throw new Error('auditOoxmlJson requires the @sorane/xml "full" variant');
+  }
+  return mod.audit_ooxml_json(toBytes(input), options.filename ?? undefined);
+}
+
+/**
+ * Inspect an OOXML attachment's OPC metadata, structure, media assets, and unrendered objects as JSON.
+ * Requires the full variant.
+ */
+export async function inspectOoxmlJson(input, options = {}) {
+  const mod = await initXml(options);
+  if (typeof mod.inspect_ooxml_json !== "function") {
+    throw new Error('inspectOoxmlJson requires the @sorane/xml "full" variant');
+  }
+  return mod.inspect_ooxml_json(toBytes(input));
+}
+
+/**
+ * Render an OOXML attachment (DOCX / XLSX / PPTX) into deterministic Strict-CSP HTML5 + CSS Paged Media
+ * together with its Mode A RenderEnvelope as JSON. Requires the full variant.
+ */
+export async function renderOoxmlHtmlJson(input, options = {}) {
+  const mod = await initXml(options);
+  if (typeof mod.render_ooxml_html_json !== "function") {
+    throw new Error('renderOoxmlHtmlJson requires the @sorane/xml "full" variant');
+  }
+  return mod.render_ooxml_html_json(toBytes(input));
+}
+
+/**
+ * Render a PPTX attachment into deterministic Strict-CSP SVGs together with its Mode A RenderEnvelope as JSON.
+ * Requires the full variant.
+ */
+export async function renderPptxSlidesSvgJson(input, options = {}) {
+  const mod = await initXml(options);
+  if (typeof mod.render_pptx_slides_svg_json !== "function") {
+    throw new Error('renderPptxSlidesSvgJson requires the @sorane/xml "full" variant');
+  }
+  return mod.render_pptx_slides_svg_json(toBytes(input));
+}
+
+/**
+ * Render an OOXML attachment into deterministic Lane C IR JSON together with its Mode A RenderEnvelope as JSON.
+ * Requires the full variant.
+ */
+export async function renderOoxmlIrJson(input, options = {}) {
+  const mod = await initXml(options);
+  if (typeof mod.render_ooxml_ir_json !== "function") {
+    throw new Error('renderOoxmlIrJson requires the @sorane/xml "full" variant');
+  }
+  return mod.render_ooxml_ir_json(toBytes(input));
+}

@@ -528,19 +528,46 @@ fn extract_docx(
 
 fn collect_word_paragraph_text(p: roxmltree::Node<'_, '_>) -> String {
     let mut out = String::new();
-    for node in p.descendants().filter(|n| n.is_element()) {
-        match node.tag_name().name() {
+    collect_word_inline_text(p, &mut out, 0);
+    collapse_line_ws(&out)
+}
+
+fn collect_word_inline_text(node: roxmltree::Node<'_, '_>, out: &mut String, depth: usize) {
+    if depth > 64 {
+        return;
+    }
+    for child in node.children().filter(|n| n.is_element()) {
+        match child.tag_name().name() {
+            "pPr" | "rPr" | "del" | "instrText" | "delInstrText" | "fldData" => {}
             "t" => {
-                if let Some(t) = node.text() {
+                if let Some(t) = child.text() {
                     out.push_str(t);
                 }
             }
             "tab" => out.push('\t'),
             "br" | "cr" => out.push('\n'),
-            _ => {}
+            "ruby" => {
+                let mut base = String::new();
+                let mut rt = String::new();
+                for rc in child.children().filter(|n| n.is_element()) {
+                    match rc.tag_name().name() {
+                        "rubyBase" => collect_word_inline_text(rc, &mut base, depth + 1),
+                        "rt" => collect_word_inline_text(rc, &mut rt, depth + 1),
+                        _ => {}
+                    }
+                }
+                let base_t = base.trim();
+                let rt_t = rt.trim();
+                out.push_str(base_t);
+                if !rt_t.is_empty() {
+                    out.push('（');
+                    out.push_str(rt_t);
+                    out.push('）');
+                }
+            }
+            _ => collect_word_inline_text(child, out, depth + 1),
         }
     }
-    collapse_line_ws(&out)
 }
 
 #[allow(clippy::too_many_arguments)]

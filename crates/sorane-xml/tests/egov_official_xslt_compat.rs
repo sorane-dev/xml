@@ -281,10 +281,12 @@ fn egov_cover_nested_zip_and_include_traversal_protection() {
 
 #[cfg(feature = "signature-verification")]
 mod ltv_and_size_limit_tests {
+    #[cfg(feature = "pdf-signature-verification")]
+    use sorane_xml::signature::SignatureCheck;
     use sorane_xml::{
         GovXmlError,
         signature::{
-            SignatureCheck, SignatureValidation, SignerTrust,
+            SignatureValidation, SignerTrust,
             pki::{
                 CertificateValidationOptions, CertificateValidator, RevocationStatus,
                 TimestampValidator,

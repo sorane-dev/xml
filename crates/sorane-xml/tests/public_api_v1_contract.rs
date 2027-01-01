@@ -146,3 +146,29 @@ fn core_reports_roundtrip_via_serde_json() {
         serde_json::from_str(&serde_json::to_string(&ltv_req).unwrap()).unwrap();
     assert_eq!(ltv_rt.document_sha256, ltv_req.document_sha256);
 }
+
+#[cfg(feature = "ooxml")]
+#[test]
+fn ooxml_default_feature_contract_types_are_send_and_sync() {
+    use sorane_xml::{
+        OoxmlAuditOptions, OoxmlAuditReport, OoxmlInspectOptions, OoxmlInspection, OoxmlKind,
+        OoxmlRenderOptions, PptxSvgOptions, RenderEnvelope, RenderTrustState,
+        RenderVerificationResult, RenderedOoxml, RenderedPptx,
+    };
+
+    assert_send_sync::<OoxmlAuditOptions>();
+    assert_send_sync::<OoxmlAuditReport>();
+    assert_send_sync::<OoxmlInspectOptions>();
+    assert_send_sync::<OoxmlInspection>();
+    assert_send_sync::<OoxmlRenderOptions>();
+    assert_send_sync::<RenderedOoxml>();
+    assert_send_sync::<PptxSvgOptions>();
+    assert_send_sync::<RenderedPptx>();
+    assert_send_sync::<RenderEnvelope>();
+    assert_send_sync::<RenderVerificationResult>();
+    assert_send_sync::<RenderTrustState>();
+    assert_send_sync::<OoxmlKind>();
+
+    let preset = OoxmlRenderOptions::for_typeset_pdfa();
+    assert!(preset.prefer_mathml);
+}

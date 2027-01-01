@@ -317,3 +317,32 @@ export function verifyPdfSignaturesJson(
   input: XmlDerInput,
   options?: VerifyXmlSignaturesOptions,
 ): Promise<string>;
+
+export interface AuditOoxmlOptions extends InitXmlOptions {
+  filename?: string;
+}
+
+export function auditOoxmlJson(
+  input: XmlDerInput,
+  options?: AuditOoxmlOptions,
+): Promise<string>;
+
+export function inspectOoxmlJson(
+  input: XmlDerInput,
+  options?: InitXmlOptions,
+): Promise<string>;
+
+export function renderOoxmlHtmlJson(
+  input: XmlDerInput,
+  options?: InitXmlOptions,
+): Promise<string>;
+
+export function renderPptxSlidesSvgJson(
+  input: XmlDerInput,
+  options?: InitXmlOptions,
+): Promise<string>;
+
+export function renderOoxmlIrJson(
+  input: XmlDerInput,
+  options?: InitXmlOptions,
+): Promise<string>;

@@ -15,11 +15,16 @@ function decodeStyleAttrEntities(css) {
 function extractInlineStylesForStrictCsp(html) {
   const rules = [];
   let seq = 0;
-  let cleaned = String(html).replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_match, css) => {
-    const trimmed = String(css ?? "").trim();
-    if (trimmed) rules.push(trimmed);
-    return "";
-  });
+  let cleaned = String(html);
+  let prev;
+  do {
+    prev = cleaned;
+    cleaned = cleaned.replace(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi, (_match, css) => {
+      const trimmed = String(css ?? "").trim();
+      if (trimmed) rules.push(trimmed);
+      return "";
+    });
+  } while (cleaned !== prev);
 
   cleaned = cleaned.replace(/<([a-zA-Z][\w:-]*)(\s[^<>]*?)?(\/?)>/g, (full, tag, attrs = "", selfClose = "") => {
     if (!attrs) return full;

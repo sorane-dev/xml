@@ -32,25 +32,36 @@ function isCjkExtensionOrCompat(cp) {
 
 function stripHtmlToVisibleText(html) {
   if (!html) return "";
-  return String(html)
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&#x([0-9a-fA-F]{1,6});/g, (_, hex) => {
-      const cp = Number.parseInt(hex, 16);
-      return Number.isFinite(cp) && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-    })
-    .replace(/&#([0-9]{1,7});/g, (_, dec) => {
-      const cp = Number.parseInt(dec, 10);
-      return Number.isFinite(cp) && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
-    })
-    .replaceAll("&amp;", "&")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&nbsp;", " ");
+  const namedEntities = {
+    amp: "&",
+    lt: "<",
+    gt: ">",
+    quot: '"',
+    apos: "'",
+    nbsp: " ",
+  };
+  let cleaned = String(html);
+  let prev;
+  do {
+    prev = cleaned;
+    cleaned = cleaned
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, " ")
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, " ")
+      .replace(/<!--[\s\S]*?-->/g, " ")
+      .replace(/<[^>]+>/g, " ");
+  } while (cleaned !== prev);
+  return cleaned.replace(
+    /&(#x[0-9a-fA-F]{1,6}|#[0-9]{1,7}|amp|lt|gt|quot|apos|nbsp);/g,
+    (match, entity) => {
+      if (entity[0] === "#") {
+        const cp = entity[1] === "x"
+          ? Number.parseInt(entity.slice(2), 16)
+          : Number.parseInt(entity.slice(1), 10);
+        return Number.isFinite(cp) && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      }
+      return namedEntities[entity] ?? match;
+    },
+  );
 }
 
 /**

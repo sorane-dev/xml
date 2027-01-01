@@ -128,8 +128,15 @@ export function activeTsaTrustPresets(publicTrust) {
 export function appendPresetCertItem(anchor, suffix = "") {
   const item = element("li", `${anchor.label}${suffix}`);
   for (const [label, url] of [["証明書", anchor.source], ["公表フィンガープリント", anchor.fingerprint_source]]) {
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      continue;
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") continue;
     const link = element("a", label);
-    link.href = url;
+    link.href = parsed.href;
     link.rel = "noopener noreferrer";
     link.target = "_blank";
     item.append(link);

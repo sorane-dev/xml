@@ -2,6 +2,11 @@
 
 All notable changes to `sorane-xml`, `sorane-ooxml`, `sorane-gov`, `@sorane/xml`, and the public document viewer are documented here.
 
+## 1.4.1 (2027-01-01)
+
+- **Release & SBOM Attestation Fix**:
+  - Added deterministic RFC 4122 `serialNumber` (`urn:uuid:...`) to CycloneDX 1.6 SBOMs emitted by `scripts/generate-sbom.mjs` so `actions/attest-sbom` (`actions/attest`) verifies and attests release SBOMs cleanly, enabling complete `v1.4.1` GitHub Release assets (`viewer.html`, `viewer-strict`, CLI binaries, SLSA L3 provenance) and `@sorane/xml 1.4.1` npm publication.
+
 ## 1.4.0 (2027-01-01)
 
 - **Clean-Room OOXML Attachment Stack (`sorane-ooxml 0.2.0`, default `ooxml` feature in `sorane-xml`, `@sorane/xml` `full` Wasm) (#55–#58, #60, #62, #64)**:

@@ -14,6 +14,11 @@ const sbomScript = join(repoRoot, "scripts/generate-sbom.mjs");
 function assertGraphConsistent(sbom) {
   assert.equal(sbom.bomFormat, "CycloneDX");
   assert.equal(sbom.specVersion, "1.6");
+  assert.match(
+    sbom.serialNumber,
+    /^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    "CycloneDX SBOM must include a valid RFC 4122 serialNumber URN for actions/attest",
+  );
   const knownRefs = new Set([
     sbom.metadata.component["bom-ref"],
     ...sbom.components.map((c) => c["bom-ref"]),

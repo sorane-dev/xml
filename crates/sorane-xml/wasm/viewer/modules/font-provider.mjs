@@ -30,6 +30,48 @@ function isCjkExtensionOrCompat(cp) {
     || (cp >= 0x2f800 && cp <= 0x2fa1f);
 }
 
+function stripTagBlocks(input, tagName) {
+  const openToken = `<${tagName}`;
+  const closeToken = `</${tagName}`;
+  const lower = input.toLowerCase();
+  let out = "";
+  let pos = 0;
+  while (pos < input.length) {
+    const start = lower.indexOf(openToken, pos);
+    if (start === -1) {
+      out += input.slice(pos);
+      break;
+    }
+    const afterOpen = lower[start + openToken.length];
+    if (afterOpen && !/[\s/>]/.test(afterOpen)) {
+      out += input.slice(pos, start + openToken.length);
+      pos = start + openToken.length;
+      continue;
+    }
+    const openEnd = input.indexOf(">", start + openToken.length);
+    if (openEnd === -1) {
+      out += input.slice(pos, start);
+      break;
+    }
+    out += input.slice(pos, start) + " ";
+    let search = openEnd + 1;
+    let closeEnd = -1;
+    while (search < input.length) {
+      const closeStart = lower.indexOf(closeToken, search);
+      if (closeStart === -1) break;
+      const afterClose = lower[closeStart + closeToken.length];
+      if (!afterClose || /[\s/>]/.test(afterClose)) {
+        const gt = input.indexOf(">", closeStart + closeToken.length);
+        closeEnd = gt === -1 ? input.length : gt + 1;
+        break;
+      }
+      search = closeStart + closeToken.length;
+    }
+    pos = closeEnd === -1 ? input.length : closeEnd;
+  }
+  return out;
+}
+
 function stripHtmlToVisibleText(html) {
   if (!html) return "";
   const namedEntities = {
@@ -44,9 +86,7 @@ function stripHtmlToVisibleText(html) {
   let prev;
   do {
     prev = cleaned;
-    cleaned = cleaned
-      .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, " ")
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, " ")
+    cleaned = stripTagBlocks(stripTagBlocks(cleaned, "style"), "script")
       .replace(/<!--[\s\S]*?-->/g, " ")
       .replace(/<[^>]+>/g, " ");
   } while (cleaned !== prev);

@@ -19,7 +19,7 @@ function extractInlineStylesForStrictCsp(html) {
   let prev;
   do {
     prev = cleaned;
-    cleaned = cleaned.replace(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi, (_match, css) => {
+    cleaned = cleaned.replace(/<style\b[^>]*>([\s\S]*?)<\/style\b[^>]*>/gi, (_match, css) => {
       const trimmed = String(css ?? "").trim();
       if (trimmed) rules.push(trimmed);
       return "";

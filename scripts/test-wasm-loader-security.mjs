@@ -118,7 +118,30 @@ try {
   const tamperedLoader = await import(pathToFileURL(join(tamperedDir, "loader.mjs")).href);
   await assert.rejects(() => tamperedLoader.initXml({ variant: "full" }), /SHA-384 integrity mismatch/);
 
-  // Manifest fallback
+  // Tampered JS glue fails closed before dynamic import (#73)
+  const tamperedGlueDir = join(work, "tampered-glue");
+  mkdirSync(join(tamperedGlueDir, "full"), { recursive: true });
+  copyFileSync(join(bundleDir, "loader.mjs"), join(tamperedGlueDir, "loader.mjs"));
+  writeFileSync(
+    join(tamperedGlueDir, "full/sorane_xml.js"),
+    "globalThis.__tamperedGlueRan = true; export default async function init() {}\n",
+  );
+  writeFileSync(join(tamperedGlueDir, "full/sorane_xml_bg.wasm"), MIN_WASM);
+  const tamperedGlueLoader = await import(pathToFileURL(join(tamperedGlueDir, "loader.mjs")).href);
+  globalThis.__tamperedGlueRan = false;
+  await assert.rejects(() => tamperedGlueLoader.initXml({ variant: "full" }), /SHA-384 integrity mismatch/);
+  assert.equal(globalThis.__tamperedGlueRan, false, "tampered sorane_xml.js must never be executed");
+
+  // Custom moduleUrl without moduleIntegrity fails closed (#73)
+  await assert.rejects(
+    () => stampedLoader.initXml({
+      variant: "full",
+      moduleUrl: pathToFileURL(join(stampedOnly, "full/sorane_xml.js")),
+    }),
+    /Missing required SHA-384 moduleIntegrity/,
+  );
+
+  // Manifest fallback (verifies both JS glue and Wasm from manifest.json)
   const manifestFallback = join(work, "manifest-fallback");
   mkdirSync(join(manifestFallback, "full"), { recursive: true });
   copyFileSync(srcLoader, join(manifestFallback, "loader.mjs"));

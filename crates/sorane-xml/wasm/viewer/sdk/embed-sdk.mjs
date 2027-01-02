@@ -102,15 +102,26 @@ export function createEmbeddedViewer(
 
   function verifyAttestation(payload, expectedInputSha384) {
     const att = payload?.viewer_attestation;
-    if (!att || typeof att !== "object") return null;
-    if (pinnedWasmSha384 && att.wasm_sha384 && att.wasm_sha384 !== pinnedWasmSha384) {
-      return `Viewer attestation WASM SHA-384 mismatch (expected ${pinnedWasmSha384}, got ${att.wasm_sha384})`;
+    const requireAttestation = activeProtocol >= EMBED_PROTOCOL_V2 || Boolean(pinnedWasmSha384);
+    if (!att || typeof att !== "object") {
+      if (requireAttestation) {
+        return "Missing required viewer_attestation in embedded viewer response";
+      }
+      return null;
     }
-    if (expectedInputSha384 && att.input_sha384 && att.input_sha384 !== expectedInputSha384) {
-      return `Viewer attestation input Blob SHA-384 mismatch (expected ${expectedInputSha384}, got ${att.input_sha384})`;
+    if (pinnedWasmSha384 && (!att.wasm_sha384 || att.wasm_sha384 !== pinnedWasmSha384)) {
+      return `Viewer attestation WASM SHA-384 mismatch (expected ${pinnedWasmSha384}, got ${String(att.wasm_sha384 ?? "missing")})`;
     }
-    if (sessionNonce && att.session_nonce && att.session_nonce !== sessionNonce) {
-      return "Viewer attestation session nonce mismatch";
+    if (expectedInputSha384) {
+      if (!att.input_sha384 && requireAttestation) {
+        return `Missing required viewer attestation input_sha384 (expected ${expectedInputSha384})`;
+      }
+      if (att.input_sha384 && att.input_sha384 !== expectedInputSha384) {
+        return `Viewer attestation input Blob SHA-384 mismatch (expected ${expectedInputSha384}, got ${att.input_sha384})`;
+      }
+    }
+    if (sessionNonce && (!att.session_nonce || att.session_nonce !== sessionNonce)) {
+      return "Viewer attestation session nonce mismatch or missing";
     }
     return null;
   }
@@ -127,7 +138,9 @@ export function createEmbeddedViewer(
         entry.reject(new Error(msg.error || "Embedded viewer error"));
       } else {
         const payload = msg.payload ?? msg;
-        const attErr = verifyAttestation(payload, entry.expectedInputSha384);
+        const attErr = msg.type === EMBED_MESSAGES.CONNECTED
+          ? null
+          : verifyAttestation(payload, entry.expectedInputSha384);
         if (attErr) {
           entry.reject(new Error(attErr));
           return;
@@ -247,8 +260,8 @@ export function createEmbeddedViewer(
         if (res.sessionNonce !== nonce) {
           throw new Error("Embedded viewer connectChannel sessionNonce mismatch");
         }
-        if (expected && res.wasm_sha384 && res.wasm_sha384 !== expected) {
-          throw new Error(`Embedded viewer WASM SHA-384 mismatch (expected ${expected}, got ${res.wasm_sha384})`);
+        if (expected && (!res.wasm_sha384 || res.wasm_sha384 !== expected)) {
+          throw new Error(`Embedded viewer WASM SHA-384 mismatch (expected ${expected}, got ${String(res.wasm_sha384 ?? "missing")})`);
         }
         if (activePort) {
           activePort.onmessage = null;

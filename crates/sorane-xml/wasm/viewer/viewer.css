@@ -1099,3 +1099,27 @@ select:hover {
   font-size: 12px;
   color: #334155;
 }
+.wysiwys-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 14px;
+  background: var(--color-primitive-yellow-50);
+  border-bottom: 1px solid var(--color-primitive-yellow-700);
+  color: var(--color-primitive-yellow-1100);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.wysiwys-banner-text {
+  flex: 1 1 280px;
+}
+.wysiwys-banner .button {
+  flex: 0 0 auto;
+  font-size: 12.5px;
+  padding: 4px 10px;
+}
+@media print {
+  .wysiwys-banner { display: none !important; }
+}

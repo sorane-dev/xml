@@ -102,6 +102,7 @@ function main() {
   const { bundleDir, signers } = parseArgs(process.argv.slice(2));
   const files = {};
   const wasmMap = {};
+  const builtinIntegrityMap = {};
   const checksumLines = [];
 
   for (const rel of CANDIDATE_FILES.slice().sort()) {
@@ -111,6 +112,7 @@ function main() {
     const sha256 = sha256Hex(bytes);
     const integrity = sha384Sri(bytes);
     files[rel] = { bytes: bytes.byteLength, sha256, integrity };
+    builtinIntegrityMap[rel] = integrity;
     if (rel.endsWith(".wasm")) {
       wasmMap[rel] = integrity;
     }
@@ -148,7 +150,7 @@ function main() {
     }
     const stamped = loaderSrc.replace(
       PLACEHOLDER,
-      `const BUILTIN_WASM_INTEGRITY = Object.freeze(${JSON.stringify(wasmMap)});`,
+      `const BUILTIN_WASM_INTEGRITY = Object.freeze(${JSON.stringify(builtinIntegrityMap)});`,
     );
     writeFileSync(loaderPath, stamped, "utf8");
   }

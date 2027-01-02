@@ -272,12 +272,15 @@ async function runCli(argv) {
     await mkdir(outDir, { recursive: true });
     // The hosted worker has its own response policy and runs the Wasm engine.
     const strictCspPolicy = "default-src 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; style-src 'self' blob:; font-src data:; img-src data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
+    const strictWorker = `${glue}\n${worker}`;
     const cssSri = sriSha384(css);
     const uiSri = sriSha384(ui);
+    const workerSri = sriSha384(strictWorker);
     const dataAttrs = [
       'data-viewer-mode="strict-csp"',
       `data-public-trust-integrity="${sriSha384(trustRaw)}"`,
       `data-wasm-integrity="${sriSha384(wasm)}"`,
+      `data-worker-integrity="${workerSri}"`,
       revocationProxy ? `data-revocation-proxy="${revocationProxy}"` : "",
       tsaProxy ? `data-tsa-proxy="${tsaProxy}"` : "",
       fontBundle ? `data-font-bundle="${fontBundle}"` : "",
@@ -314,7 +317,7 @@ async function runCli(argv) {
       ["index.html", Buffer.from(indexHtml, "utf8")],
       ["viewer.css", Buffer.from(css, "utf8")],
       ["viewer.mjs", Buffer.from(ui, "utf8")],
-      ["worker.js", Buffer.from(worker, "utf8")],
+      ["worker.js", Buffer.from(strictWorker, "utf8")],
       ["sorane_xml.js", Buffer.from(glue, "utf8")],
       ["sorane_xml_bg.wasm", wasm],
       ["public-trust.json", Buffer.from(trustRaw, "utf8")],

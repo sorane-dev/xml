@@ -247,6 +247,38 @@ export function buildDisarmCard(report) {
   return view.result;
 }
 
+export function asicCmsSignature(report) {
+  const view = card(`${report.name} · CAdES/CMS 署名`);
+  checkRow(view.table, "署名と対象データ", report.check);
+  if (report.target_entry) row(view.table, "署名対象ファイル", report.target_entry);
+  if (report.cades_level) row(view.table, "CAdESプロファイル", report.cades_level);
+  signerRows(view, report);
+  if (report.timestamp) timestampRow(view, report.timestamp);
+  return view.result;
+}
+
+export function asicTimestampCard(report) {
+  const view = card(`${report.name} · RFC 3161 タイムスタンプ`);
+  if (report.target_entry) row(view.table, "対象ファイル", report.target_entry);
+  if (report.evidence) timestampRow(view, report.evidence);
+  return view.result;
+}
+
+export function asicManifestCard(manifest) {
+  const view = card(`${manifest.name} · ASiCManifest`);
+  row(
+    view.table,
+    "署名による保護",
+    pill(manifest.covered_by_signature ? ["署名で保護済み", "ok"] : ["署名保護を確認できず", "unknown"]),
+  );
+  listDetails(view.result, "マニフェスト参照とダイジェスト", manifest.entries ?? [], (li, entry) => {
+    const label = entry.resolved_entry || entry.uri || "参照先不明";
+    li.append(pill(checks[entry.digest.status]), element("span", label));
+    if (entry.digest.reason) li.append(element("div", entry.digest.reason, "message"));
+  }, true);
+  return view.result;
+}
+
 function escapeReportHtml(value) {
   return String(value ?? "")
     .replaceAll("&", "&amp;")
@@ -262,6 +294,8 @@ const reportStatusLabels = {
   "": "署名なし／未検証",
 };
 
+const PRINTABLE_REPORT_CSS = '@page{size:A4 portrait;margin:14mm;}body{font:400 11pt/1.55 "Noto Sans JP","Hiragino Sans","BIZ UDPGothic","Yu Gothic",sans-serif;color:#1a1a1a;margin:0;}h1{font-size:15pt;margin:0 0 10px;padding-bottom:6px;border-bottom:2px solid #0017c1;}h3{font-size:11.5pt;margin:14px 0 6px;padding-bottom:4px;border-bottom:1px solid #ccc;}table.meta{width:100%;border-collapse:collapse;margin:0 0 14px;font-size:10pt;}table.meta th,table.meta td{border:1px solid #ccc;padding:5px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere;}table.meta th{width:24%;background:#f2f2f2;font-weight:700;}code{font-family:ui-monospace,Consolas,monospace;font-size:9pt;overflow-wrap:anywhere;}.result-card{border:1px solid #ccc;border-radius:6px;padding:10px 12px;margin:10px 0;break-inside:avoid;}.result-rows{display:grid;gap:4px;margin:0;}.result-row{display:grid;grid-template-columns:12em 1fr;gap:8px;}.result-row dt{font-weight:700;color:#4d4d4d;}.result-row dd{margin:0;}.pill{display:inline-block;padding:1px 6px;border:1px solid #999;border-radius:3px;font-size:9pt;font-weight:700;margin-right:6px;}.pill[data-state="ok"]{background:#e6f5ec;border-color:#259d63;color:#115a36;}.pill[data-state="bad"]{background:#fdeeee;border-color:#ec0000;color:#a90000;}.pill[data-state="unknown"]{background:#fbf5e0;border-color:#b78f00;color:#6e5600;}.message{color:#555;font-size:9.5pt;}.alert{border:1px solid #ec0000;border-left:4px solid #ec0000;padding:6px 10px;background:#fdeeee;color:#a90000;font-weight:700;}details{margin-top:6px;}summary{font-weight:700;}footer{margin-top:18px;padding-top:6px;border-top:1px solid #ddd;font-size:8.5pt;color:#666;}';
+
 export function buildPrintableReportHtml({
   fileName,
   formatLabel,
@@ -270,6 +304,7 @@ export function buildPrintableReportHtml({
   status,
   verifiedAt,
   reportInnerHtml,
+  createStyleUrl = null,
 }) {
   const statusText = reportStatusLabels[status ?? ""] ?? reportStatusLabels[""];
   const metaRows = [
@@ -283,5 +318,8 @@ export function buildPrintableReportHtml({
   const metaHtml = metaRows
     .map(([k, v]) => `<tr><th>${escapeReportHtml(k)}</th><td>${k === "SHA-256" || k === "総合判定" ? v : escapeReportHtml(v)}</td></tr>`)
     .join("");
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>電子署名検証レポート - ${escapeReportHtml(fileName)}</title><style>@page{size:A4 portrait;margin:14mm;}body{font:400 11pt/1.55 "Noto Sans JP","Hiragino Sans","BIZ UDPGothic","Yu Gothic",sans-serif;color:#1a1a1a;margin:0;}h1{font-size:15pt;margin:0 0 10px;padding-bottom:6px;border-bottom:2px solid #0017c1;}h3{font-size:11.5pt;margin:14px 0 6px;padding-bottom:4px;border-bottom:1px solid #ccc;}table.meta{width:100%;border-collapse:collapse;margin:0 0 14px;font-size:10pt;}table.meta th,table.meta td{border:1px solid #ccc;padding:5px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere;}table.meta th{width:24%;background:#f2f2f2;font-weight:700;}code{font-family:ui-monospace,Consolas,monospace;font-size:9pt;overflow-wrap:anywhere;}.result-card{border:1px solid #ccc;border-radius:6px;padding:10px 12px;margin:10px 0;break-inside:avoid;}.result-rows{display:grid;gap:4px;margin:0;}.result-row{display:grid;grid-template-columns:12em 1fr;gap:8px;}.result-row dt{font-weight:700;color:#4d4d4d;}.result-row dd{margin:0;}.pill{display:inline-block;padding:1px 6px;border:1px solid #999;border-radius:3px;font-size:9pt;font-weight:700;margin-right:6px;}.pill[data-state="ok"]{background:#e6f5ec;border-color:#259d63;color:#115a36;}.pill[data-state="bad"]{background:#fdeeee;border-color:#ec0000;color:#a90000;}.pill[data-state="unknown"]{background:#fbf5e0;border-color:#b78f00;color:#6e5600;}.message{color:#555;font-size:9.5pt;}.alert{border:1px solid #ec0000;border-left:4px solid #ec0000;padding:6px 10px;background:#fdeeee;color:#a90000;font-weight:700;}details{margin-top:6px;}summary{font-weight:700;}footer{margin-top:18px;padding-top:6px;border-top:1px solid #ddd;font-size:8.5pt;color:#666;}</style></head><body><h1>電子署名検証レポート</h1><table class="meta">${metaHtml}</table><section>${reportInnerHtml}</section><footer>公文書ビューア（sorane-xml）によりローカルブラウザ内で生成</footer></body></html>`;
+  const styleHead = typeof createStyleUrl === "function"
+    ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src blob:; base-uri 'none'; form-action 'none'"><link rel="stylesheet" href="${escapeReportHtml(createStyleUrl(PRINTABLE_REPORT_CSS))}">`
+    : `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>${PRINTABLE_REPORT_CSS}</style>`;
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8">${styleHead}<title>電子署名検証レポート - ${escapeReportHtml(fileName)}</title></head><body><h1>電子署名検証レポート</h1><table class="meta">${metaHtml}</table><section>${reportInnerHtml}</section><footer>公文書ビューア（sorane-xml）によりローカルブラウザ内で生成</footer></body></html>`;
 }

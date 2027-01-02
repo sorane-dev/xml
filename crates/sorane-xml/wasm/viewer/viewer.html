@@ -132,6 +132,10 @@
         <button id="pdf-next-page" type="button" class="button">次のページ</button>
         <span id="pdf-page-status" class="pdf-page-status" aria-live="polite"></span>
       </div>
+      <div id="wysiwys-banner" class="wysiwys-banner" role="status" aria-live="polite" hidden>
+        <span id="wysiwys-banner-text" class="wysiwys-banner-text"></span>
+        <button id="wysiwys-toggle-view" type="button" class="button" hidden>構造化ビューで照合</button>
+      </div>
       <iframe id="preview-frame" title="文書の内容" sandbox="allow-same-origin allow-modals" referrerpolicy="no-referrer" hidden></iframe>
       <iframe id="pdf-frame" title="PDFの内容" referrerpolicy="no-referrer" hidden></iframe>
       <div id="preview-message" class="stage-message"></div>

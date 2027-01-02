@@ -347,6 +347,121 @@ function sha256Hex(buf) {
   });
   await assert.rejects(() => badWasmController.connectChannel(), /WASM SHA-384 mismatch/);
   badWasmController.destroy();
+
+  // Fail-closed: connectChannel rejects null/missing wasm_sha384 when expectedWasmSha384 is pinned (#72).
+  let nullWasmPort = null;
+  const nullWasmIframe = {
+    contentWindow: {
+      postMessage: (msg, _origin, transfer = []) => {
+        if (msg.type === EMBED_MESSAGES.CONNECT) {
+          nullWasmPort = transfer[0];
+          nullWasmPort.postMessage({
+            protocol: 2,
+            type: EMBED_MESSAGES.CONNECTED,
+            requestId: msg.requestId,
+            payload: { protocol: 2, mode: "strict-csp", sessionNonce: msg.payload.sessionNonce, wasm_sha384: null },
+          });
+        }
+      },
+    },
+  };
+  const nullWasmController = createEmbeddedViewer(nullWasmIframe, {
+    targetOrigin: "https://viewer.example.go.jp",
+    expectedWasmSha384: expectedWasmSri,
+    eventTarget: mockWindow,
+  });
+  await assert.rejects(() => nullWasmController.connectChannel(), /WASM SHA-384 mismatch/);
+  nullWasmController.destroy();
+  nullWasmPort?.close?.();
+
+  // Fail-closed: Protocol v2 LOADED response omitting viewer_attestation or input_sha384 must be rejected (#72).
+  let omitAttPort = null;
+  const omitAttIframe = {
+    contentWindow: {
+      postMessage: (msg, _origin, transfer = []) => {
+        if (msg.type === EMBED_MESSAGES.CONNECT) {
+          omitAttPort = transfer[0];
+          const nonce = msg.payload.sessionNonce;
+          omitAttPort.onmessage = (ev) => {
+            if (ev.data.type === EMBED_MESSAGES.LOAD) {
+              omitAttPort.postMessage({
+                protocol: 2,
+                type: EMBED_MESSAGES.LOADED,
+                requestId: ev.data.requestId,
+                payload: { file: "doc.xml", kind: "xml" },
+              });
+            }
+          };
+          omitAttPort.postMessage({
+            protocol: 2,
+            type: EMBED_MESSAGES.CONNECTED,
+            requestId: msg.requestId,
+            payload: { protocol: 2, mode: "strict-csp", sessionNonce: nonce, wasm_sha384: expectedWasmSri },
+          });
+        }
+      },
+    },
+  };
+  const omitAttController = createEmbeddedViewer(omitAttIframe, {
+    targetOrigin: "https://viewer.example.go.jp",
+    expectedWasmSha384: expectedWasmSri,
+    eventTarget: mockWindow,
+  });
+  await omitAttController.connectChannel();
+  await assert.rejects(
+    () => omitAttController.loadBytes(new TextEncoder().encode("<Doc/>"), "doc.xml"),
+    /Missing required viewer_attestation/,
+  );
+  omitAttController.destroy();
+  omitAttPort?.close?.();
+
+  // Fail-closed: font-provider rejects missing chunk.sha384, invalid unicode_range, and invalid proxy base64 (#72).
+  const missingShaProvider = createFontProvider({
+    fontBundleUrl: "/fonts/manifest.json",
+    baseHref: "https://sorane.dev/viewer/",
+    fetcher: async (url) => {
+      if (url.endsWith("manifest.json")) {
+        return new Response(JSON.stringify({
+          family: "Bunsen Mincho",
+          chunks: [{ id: "no-sri", url: "/fonts/chunk.woff2", unicode_range: "U+0030-0039" }],
+        }));
+      }
+      return new Response(new Uint8Array([0x77, 0x4f, 0x46, 0x32]));
+    },
+  });
+  await assert.rejects(() => missingShaProvider.resolveCssForHtml("<p>123</p>"), /requires a valid sha384 SRI hash/);
+
+  const chunkBytesForCssTest = new Uint8Array([0x77, 0x4f, 0x46, 0x32]);
+  const badRangeProvider = createFontProvider({
+    fontBundleUrl: "/fonts/manifest.json",
+    baseHref: "https://sorane.dev/viewer/",
+    fetcher: async (url) => {
+      if (url.endsWith("manifest.json")) {
+        return new Response(JSON.stringify({
+          family: 'Bunsen"; } body { background: url(https://evil.invalid) }',
+          chunks: [{
+            id: "bad-range",
+            url: "/fonts/chunk.woff2",
+            sha384: sri384(chunkBytesForCssTest),
+            unicode_range: "U+0030-0039; } body { color: red }",
+            bases: ["0031"],
+          }],
+        }));
+      }
+      return new Response(chunkBytesForCssTest);
+    },
+  });
+  await assert.rejects(() => badRangeProvider.resolveCssForHtml("<p>1</p>"), /Invalid CSS unicode-range/);
+
+  const badBase64Provider = createFontProvider({
+    fontProxyUrl: "/api/font-subset",
+    baseHref: "https://sorane.dev/viewer/",
+    fetcher: async () => new Response(
+      JSON.stringify({ woff2_base64: 'AAA"); } body { background: url(https://evil.invalid); }' }),
+      { headers: { "Content-Type": "application/json" } },
+    ),
+  });
+  await assert.rejects(() => badBase64Provider.resolveCssForHtml("<p>1</p>"), /Invalid base64 font payload/);
 }
 
 // 5. Zero-Trust Two-Lane Ingestion Server

@@ -50,7 +50,7 @@ export function readBundle(source, expected) {
   assert.equal(manifest.csp, pagePolicy);
   const page = files.get("index.html").toString();
   assert.ok(page.includes(`<meta http-equiv="Content-Security-Policy" content="${pagePolicy}">`));
-  for (const name of ["viewer.css", "viewer.mjs", "public-trust.json", "sorane_xml_bg.wasm"]) {
+  for (const name of ["viewer.css", "viewer.mjs", "public-trust.json", "sorane_xml_bg.wasm", "worker.js"]) {
     const sri = "sha384-" + createHash("sha384").update(files.get(name)).digest("base64");
     assert.equal(manifest.files[name].integrity, sri);
     assert.ok(page.includes(`integrity="${sri}"`), "Missing integrity for " + name);
@@ -65,9 +65,9 @@ export function policies(origin) {
   const base = origin + "/viewer/";
   // Restrict same-origin resources to the deployed files, even on a shared host.
   const page = `default-src 'none'; script-src ${base}viewer.mjs; worker-src ${base}worker.js; ` +
-    `connect-src ${base}public-trust.json; style-src ${base}viewer.css blob:; font-src data:; ` +
+    `connect-src ${base}public-trust.json ${base}worker.js; style-src ${base}viewer.css blob:; font-src data:; ` +
     "img-src data:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-  const worker = `default-src 'none'; script-src ${base}sorane_xml.js 'wasm-unsafe-eval'; ` +
+  const worker = `default-src 'none'; script-src 'wasm-unsafe-eval'; ` +
     `connect-src ${base}sorane_xml_bg.wasm; worker-src 'none'; base-uri 'none'`;
   return { page, worker };
 }

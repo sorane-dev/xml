@@ -127,7 +127,7 @@ try {
   const publicPage = await readFile(join(defaults, "index.html"), "utf8");
   assert.match(
     publicPage,
-    /<html lang="ja" data-viewer-mode="strict-csp" data-public-trust-integrity="sha384-[^"]+" data-wasm-integrity="sha384-[^"]+">/,
+    /<html lang="ja" data-viewer-mode="strict-csp" data-public-trust-integrity="sha384-[^"]+" data-wasm-integrity="sha384-[^"]+" data-worker-integrity="sha384-[^"]+">/,
   );
   assert.doesNotMatch(publicPage, /WebMCP 連携版|設定されたサービス/);
 
@@ -143,10 +143,10 @@ try {
   assert.equal(rules, headers(origin));
   const [, pageRule, workerRule] = rules.split("\n\n");
   assert.ok(pageRule.includes(`script-src ${origin}/viewer/viewer.mjs;`));
-  assert.ok(pageRule.includes(`connect-src ${origin}/viewer/public-trust.json;`));
+  assert.ok(pageRule.includes(`connect-src ${origin}/viewer/public-trust.json ${origin}/viewer/worker.js;`));
   assert.match(pageRule, /frame-ancestors 'none'/);
   assert.doesNotMatch(pageRule, /unsafe-/);
-  assert.match(workerRule, /'wasm-unsafe-eval'/);
+  assert.match(workerRule, /script-src 'wasm-unsafe-eval';/);
   assert.ok(workerRule.includes(`connect-src ${origin}/viewer/sorane_xml_bg.wasm;`));
   assert.throws(() => headers("http://docs.example"));
   assert.throws(() => headers(origin + "/path"));
@@ -193,14 +193,17 @@ try {
   }
   assert.equal(fallback.fetch(new Request(origin + "/viewer/missing")).status, 404);
 
-  // 7. Strict-CSP worker.js verifies sorane_xml_bg.wasm SHA-384 before WebAssembly.compile (fail-closed).
+  // 7. Strict-CSP worker.js inlines sorane_xml.js glue (no importScripts) and verifies sorane_xml_bg.wasm SHA-384 before WebAssembly.compile (fail-closed).
   {
     const { runInNewContext } = await import("node:vm");
-    const workerSrc = await readFile(join(strictDir, "worker.js"), "utf8");
+    const bundledWorkerSrc = await readFile(join(strictDir, "worker.js"), "utf8");
+    const rawWorkerSrc = await readFile(join(repoRoot, "crates/sorane-xml/wasm/viewer/worker.js"), "utf8");
+    assert.ok(bundledWorkerSrc.includes("function wasm_bindgen()"), "strict worker.js must inline sorane_xml.js glue");
     const validWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
     const validSri = `sha384-${createHash("sha384").update(validWasm).digest("base64")}`;
     let servedBytes = validWasm;
     let compiledModuleArg = null;
+    let importScriptsCalled = false;
     const posted = [];
     const sandbox = {
       self: {
@@ -214,7 +217,7 @@ try {
         assert.equal(init.mode, "same-origin");
         return new Response(servedBytes, { status: 200 });
       },
-      importScripts: () => {},
+      importScripts: () => { importScriptsCalled = true; },
       wasm_bindgen: async ({ module_or_path }) => {
         compiledModuleArg = module_or_path;
       },
@@ -227,7 +230,7 @@ try {
     };
     sandbox.wasm_bindgen.preview_local_document_json = () => JSON.stringify({ title: "ok" });
     sandbox.wasm_bindgen.verify_local_document_json = () => JSON.stringify([]);
-    runInNewContext(workerSrc, sandbox);
+    runInNewContext(rawWorkerSrc, sandbox);
 
     // Missing wasmIntegrity must fail closed.
     await sandbox.self.onmessage({ data: { mode: "preview_pdf", bytes: new Uint8Array([1]) } });
@@ -248,6 +251,18 @@ try {
     });
     assert.equal(posted.at(-1).fatalError, undefined);
     assert.ok(compiledModuleArg instanceof WebAssembly.Module, "worker must pass compiled WebAssembly.Module");
+
+    // Bundled strict worker must never call importScripts because sorane_xml.js glue is inlined.
+    const bundledPosted = [];
+    const bundledSandbox = {
+      self: { crypto: globalThis.crypto, postMessage: (m) => bundledPosted.push(m) },
+      fetch: async () => new Response(validWasm, { status: 200 }),
+      importScripts: () => { importScriptsCalled = true; throw new Error("importScripts must not be called"); },
+      WebAssembly, Uint8Array, TextDecoder, Response, atob, btoa,
+    };
+    runInNewContext(bundledWorkerSrc, bundledSandbox);
+    await bundledSandbox.self.onmessage({ data: { mode: "preview_pdf", bytes: new Uint8Array([1]), wasmIntegrity: validSri } });
+    assert.equal(importScriptsCalled, false, "strict bundled worker must never invoke importScripts");
   }
 
   // 8. --strict-csp --sign-key emits sorane-viewer-signature/1 compatible with Ed25519 + ML-DSA-87.

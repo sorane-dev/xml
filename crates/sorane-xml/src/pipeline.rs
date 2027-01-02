@@ -796,8 +796,9 @@ pub fn preview_local_document_json_string(bytes: &[u8], kind: &str) -> Result<St
                 .into_iter()
                 .map(|document| {
                     let structured = !document.rendered_via_xslt;
+                    let summary_html = document.summary.printable_html(false);
                     let html = if structured {
-                        document.summary.printable_html(false)
+                        summary_html.clone()
                     } else {
                         document.sanitized_html.html
                     };
@@ -809,6 +810,9 @@ pub fn preview_local_document_json_string(bytes: &[u8], kind: &str) -> Result<St
                         "doc_kind": document.doc_kind.as_str(),
                         "html": html,
                         "structured": structured,
+                        "rendered_via_xslt": document.rendered_via_xslt,
+                        "stylesheet_used": document.stylesheet_used,
+                        "structured_html": if document.rendered_via_xslt { Some(summary_html) } else { None },
                         "markdown": markdown,
                         "summary": summary,
                     })

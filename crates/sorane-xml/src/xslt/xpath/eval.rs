@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 use roxmltree::Node;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 use super::functions::eval_func;
 use super::{
@@ -503,8 +500,7 @@ pub(super) fn matches_test(
 
 pub(super) fn sort_dedup(nodes: &mut Vec<XNode<'_, '_>>) {
     nodes.sort_by_key(|n| n.doc_order_key());
-    let mut seen = BTreeSet::new();
-    nodes.retain(|n| seen.insert(n.doc_order_key()));
+    nodes.dedup_by_key(|n| n.doc_order_key());
 }
 
 fn eval_binary<'a, 'i, 'e>(
@@ -570,11 +566,15 @@ fn compare_values<'a, 'i, 'e>(
 ) -> Result<bool, GovXmlError> {
     match (l, r) {
         (XVal::NodeSet(a), XVal::NodeSet(b)) => {
+            if a.is_empty() || b.is_empty() {
+                return Ok(false);
+            }
+            let b_strings: Vec<String> = b.iter().map(XNode::string_value).collect();
             for x in a {
                 let xs = x.string_value();
-                for y in b {
+                for ys in &b_strings {
                     ctx.tick()?;
-                    if cmp_strings(op, &xs, &y.string_value()) {
+                    if cmp_strings(op, &xs, ys) {
                         return Ok(true);
                     }
                 }
@@ -613,9 +613,9 @@ fn compare_values<'a, 'i, 'e>(
             }
             XVal::NodeSet(_) => unreachable!(),
         },
-        (other, XVal::NodeSet(b)) => {
+        (_, XVal::NodeSet(_)) => {
             let flipped = flip_op(op);
-            compare_values(flipped, &XVal::NodeSet(b.clone()), other, ctx)
+            compare_values(flipped, r, l, ctx)
         }
         (XVal::Bool(_), _) | (_, XVal::Bool(_)) if matches!(op, BinOp::Eq | BinOp::Neq) => {
             Ok(cmp_bools(op, l.to_xpath_bool(), r.to_xpath_bool()))

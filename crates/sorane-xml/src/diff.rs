@@ -12,7 +12,7 @@ use crate::{
     error::GovXmlError,
     formats::inspect_with_options,
     ir::DocKind,
-    xml_util::{PreparedXml, XmlParseOptions, canonical_element_path, escape_html},
+    xml_util::{PreparedXml, XmlParseOptions, escape_html},
 };
 
 /// Change classification for a semantic XML diff entry.
@@ -175,28 +175,54 @@ fn extract_canonical_leaves(
     xml_bytes: &[u8],
     options: XmlParseOptions,
 ) -> Result<BTreeMap<String, String>, GovXmlError> {
+    use std::fmt::Write as _;
+
     let prepared = PreparedXml::from_bytes_with_options(xml_bytes, options)?;
     let parsed = prepared.parse_with_options(xml_bytes, options)?;
     let mut leaves = BTreeMap::new();
-    for node in parsed.doc.descendants().filter(|n| n.is_element()) {
-        if node.tag_name().name() == "Signature" {
-            continue;
-        }
-        // Skip nodes inside ds:Signature
-        if node
-            .ancestors()
-            .any(|a| a.is_element() && a.tag_name().name() == "Signature")
-        {
-            continue;
-        }
-        let has_elem_child = node.children().any(|c| c.is_element());
-        if !has_elem_child {
-            let text = node.text().map(str::trim).unwrap_or("");
-            if !text.is_empty() {
-                leaves.insert(canonical_element_path(node), text.to_owned());
+    let mut path_buf = String::new();
+
+    fn walk<'a>(
+        parent: roxmltree::Node<'a, '_>,
+        path_buf: &mut String,
+        leaves: &mut BTreeMap<String, String>,
+    ) {
+        let mut sibling_counts: BTreeMap<(Option<&'a str>, &'a str), usize> = BTreeMap::new();
+        for node in parent.children().filter(roxmltree::Node::is_element) {
+            let tag = node.tag_name();
+            let ns = tag.namespace().filter(|u| !u.is_empty());
+            let local = tag.name();
+            let pos = {
+                let count = sibling_counts.entry((ns, local)).or_insert(0);
+                *count += 1;
+                *count
+            };
+            if local == "Signature" {
+                continue;
             }
+            let prev_len = path_buf.len();
+            path_buf.push('/');
+            if let Some(uri) = ns {
+                path_buf.push('{');
+                path_buf.push_str(uri);
+                path_buf.push('}');
+            }
+            let _ = write!(path_buf, "{local}[{pos}]");
+
+            let has_elem_child = node.children().any(|c| c.is_element());
+            if has_elem_child {
+                walk(node, path_buf, leaves);
+            } else {
+                let text = node.text().map(str::trim).unwrap_or("");
+                if !text.is_empty() {
+                    leaves.insert(path_buf.clone(), text.to_owned());
+                }
+            }
+            path_buf.truncate(prev_len);
         }
     }
+
+    walk(parsed.doc.root(), &mut path_buf, &mut leaves);
     Ok(leaves)
 }
 

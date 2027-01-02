@@ -295,7 +295,7 @@ pub fn inspect_ooxml_with_options(
     let mut table_count = 0usize;
     let mut sheets = Vec::new();
     let mut slides = Vec::new();
-    let mut extracted_text = String::new();
+    let mut extracted_text = BoundedText::new(options.max_extracted_chars);
 
     match kind {
         OoxmlKind::Docx => {
@@ -368,7 +368,7 @@ pub fn inspect_ooxml_with_options(
         sheets,
         slides,
         unrendered_objects,
-        extracted_text,
+        extracted_text: extracted_text.into_string(),
         diagnostics,
     })
 }
@@ -450,7 +450,7 @@ fn extract_docx(
     remaining_budget: &mut usize,
     paragraphs: &mut Vec<OoxmlParagraph>,
     table_count: &mut usize,
-    extracted_text: &mut String,
+    extracted_text: &mut BoundedText,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), OoxmlError> {
     let text = read_safe_xml_text(pkg, doc_path, remaining_budget)?;
@@ -478,7 +478,7 @@ fn extract_docx(
                     .map(|a| a.value().to_owned());
                 let p_text = collect_word_paragraph_text(node);
                 if !p_text.is_empty() {
-                    append_bounded_line(extracted_text, &p_text, options.max_extracted_chars);
+                    extracted_text.push_line(&p_text);
                     paragraphs.push(OoxmlParagraph {
                         style_id,
                         text: p_text,
@@ -543,7 +543,7 @@ fn extract_xlsx(
     remaining_budget: &mut usize,
     sheets: &mut Vec<OoxmlSheetSummary>,
     unrendered_objects: &mut Vec<UnrenderedObjectNotice>,
-    extracted_text: &mut String,
+    extracted_text: &mut BoundedText,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), OoxmlError> {
     let wb_text = read_safe_xml_text(pkg, wb_path, remaining_budget)?;
@@ -700,7 +700,7 @@ fn scan_xlsx_sheet(
     options: &OoxmlInspectOptions,
     total_cells_seen: &mut usize,
     summary: &mut OoxmlSheetSummary,
-    extracted_text: &mut String,
+    extracted_text: &mut BoundedText,
 ) {
     for col in doc
         .descendants()
@@ -810,8 +810,14 @@ fn scan_xlsx_sheet(
         }
 
         if !row_cells.is_empty() {
-            let line: String = row_cells.values().cloned().collect::<Vec<_>>().join("\t");
-            append_bounded_line(extracted_text, &line, options.max_extracted_chars);
+            let mut line = String::new();
+            for (idx, val) in row_cells.values().enumerate() {
+                if idx > 0 {
+                    line.push('\t');
+                }
+                line.push_str(val);
+            }
+            extracted_text.push_line(&line);
 
             if summary.sample_rows.len() < options.max_preview_rows_per_sheet {
                 let max_c = row_cells.keys().copied().max().unwrap_or(0).min(32);
@@ -838,7 +844,7 @@ fn extract_pptx(
     options: &OoxmlInspectOptions,
     remaining_budget: &mut usize,
     slides: &mut Vec<OoxmlSlideSummary>,
-    extracted_text: &mut String,
+    extracted_text: &mut BoundedText,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), OoxmlError> {
     let pres_text = read_safe_xml_text(pkg, pres_path, remaining_budget)?;
@@ -893,7 +899,7 @@ fn extract_pptx(
         let title = text_blocks.first().cloned();
 
         for block in &text_blocks {
-            append_bounded_line(extracted_text, block, options.max_extracted_chars);
+            extracted_text.push_line(block);
         }
 
         // Resolve optional companion speaker notes slide.
@@ -913,7 +919,7 @@ fn extract_pptx(
                     None
                 } else {
                     let joined = blocks.join("\n");
-                    append_bounded_line(extracted_text, &joined, options.max_extracted_chars);
+                    extracted_text.push_line(&joined);
                     Some(joined)
                 }
             });
@@ -978,24 +984,45 @@ pub(crate) fn parse_a1_ref(r: &str) -> Option<(usize, usize)> {
 }
 
 fn collapse_line_ws(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(s.len());
+    for word in s.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out
 }
 
-fn append_bounded_line(dst: &mut String, line: &str, max_chars: usize) {
-    if line.is_empty() {
-        return;
+struct BoundedText {
+    buf: String,
+    remaining_chars: usize,
+}
+
+impl BoundedText {
+    fn new(max_chars: usize) -> Self {
+        Self {
+            buf: String::new(),
+            remaining_chars: max_chars,
+        }
     }
-    let current = dst.chars().count();
-    if current >= max_chars {
-        return;
+
+    fn push_line(&mut self, line: &str) {
+        if line.is_empty() || self.remaining_chars == 0 {
+            return;
+        }
+        if !self.buf.is_empty() && self.remaining_chars > 1 {
+            self.buf.push('\n');
+            self.remaining_chars -= 1;
+        }
+        for ch in line.chars().take(self.remaining_chars) {
+            self.buf.push(ch);
+            self.remaining_chars -= 1;
+        }
     }
-    let remaining = max_chars - current;
-    if !dst.is_empty() && remaining > 1 {
-        dst.push('\n');
-    }
-    let take_budget = max_chars.saturating_sub(dst.chars().count());
-    for ch in line.chars().take(take_budget) {
-        dst.push(ch);
+
+    fn into_string(self) -> String {
+        self.buf
     }
 }
 

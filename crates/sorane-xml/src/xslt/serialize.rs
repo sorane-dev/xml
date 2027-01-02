@@ -449,13 +449,16 @@ fn escape_xml_text(s: &str) -> String {
 
 /// Concatenate the plain-text content of a result-tree node list (skipping comments and PIs).
 pub(crate) fn nodes_plain_text(nodes: &[OutNode]) -> String {
-    let mut out = String::new();
-    for node in nodes {
-        match node {
-            OutNode::Text { text, .. } => out.push_str(text),
-            OutNode::Element { children, .. } => out.push_str(&nodes_plain_text(children)),
-            OutNode::Comment(_) | OutNode::ProcessingInstruction { .. } => {}
+    fn push_plain_text(nodes: &[OutNode], out: &mut String) {
+        for node in nodes {
+            match node {
+                OutNode::Text { text, .. } => out.push_str(text),
+                OutNode::Element { children, .. } => push_plain_text(children, out),
+                OutNode::Comment(_) | OutNode::ProcessingInstruction { .. } => {}
+            }
         }
     }
+    let mut out = String::new();
+    push_plain_text(nodes, &mut out);
     out
 }

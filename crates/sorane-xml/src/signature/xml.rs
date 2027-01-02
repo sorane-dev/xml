@@ -672,7 +672,7 @@ fn verify_signature(
 
             result.timestamps = xades::timestamps(doc, signature, effective_tsa);
             let key_match = match certificates.matching.as_slice() {
-                [der] => Some(hex::encode(Sha256::digest(der))),
+                [der] => Some(sorane_trust::sha256_hex(der)),
                 _ => None,
             };
             result.xades_signer_certificate = xades::bind_signer(
@@ -703,7 +703,7 @@ fn verify_signature(
             };
             signer_der = unique_signer.cloned();
             result.matching_certificate_sha256 =
-                unique_signer.map(|der| hex::encode(Sha256::digest(der)));
+                unique_signer.map(|der| sorane_trust::sha256_hex(der));
             if let Some(validator) = effective_signer {
                 let interval = (result.integrity_matches()
                     && result.xades_signer_certificate == Some(SignatureCheck::Match))

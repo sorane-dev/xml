@@ -7,10 +7,10 @@ use roxmltree::Node;
 
 use crate::{
     error::GovXmlError,
-    ir::{DocKind, GovDocument, KeyValue, TableSection},
+    ir::{DocKind, GovDocument, TableSection},
     xml_util::{
-        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, child_text, collect_leaf_fields, collect_text,
-        first_descendant_text, looks_like_xml, sniff_head,
+        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, child_text, collect_leaf_fields,
+        first_descendant_text, looks_like_xml, push_kv, sniff_head,
     },
 };
 
@@ -296,7 +296,6 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
 
     let fields = collect_leaf_fields(root, DEFAULT_MAX_FIELDS, false);
     // Keep collect_text referenced cleanly if unused elsewhere
-    let _ = collect_text;
 
     Ok(GovDocument {
         kind: DocKind::CdiscDefineXml,
@@ -320,18 +319,6 @@ fn attr_by_local(node: Node<'_, '_>, local: &str) -> Option<String> {
         .find(|a| a.name() == local)
         .map(|a| a.value().trim().to_owned())
         .filter(|s| !s.is_empty())
-}
-
-fn push_kv(meta: &mut Vec<KeyValue>, label: &str, value: Option<String>) {
-    if let Some(v) = value {
-        let trimmed = v.trim();
-        if !trimmed.is_empty() {
-            meta.push(KeyValue {
-                label: label.into(),
-                value: trimmed.to_owned(),
-            });
-        }
-    }
 }
 
 #[cfg(test)]

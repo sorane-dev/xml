@@ -84,7 +84,7 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
     let stylesheet_href = parsed.stylesheet_href.map(str::to_owned);
     let signatures = parsed.signatures();
 
-    let head = sniff_head(parsed.bytes, 4096);
+    let head = parsed.head;
     let is_poa = POA_MARKERS.iter().any(|m| head.contains(m))
         || (head.contains("委任状") && head.contains("委任者"));
 

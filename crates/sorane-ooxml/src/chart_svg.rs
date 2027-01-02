@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
+use std::fmt::Write as _;
 
 use crate::{
     error::OoxmlError,
@@ -318,18 +319,20 @@ pub fn render_chart_svg_group(chart: &ChartData, x: f64, y: f64, w: f64, h: f64)
     let h = h.max(120.0);
     let mut svg = String::new();
     svg.push_str("<g class=\"ooxml-chart\">");
-    svg.push_str(&format!(
+    let _ = write!(
+        svg,
         "<rect x=\"{x:.1}\" y=\"{y:.1}\" width=\"{w:.1}\" height=\"{h:.1}\" rx=\"4\" fill=\"#ffffff\" stroke=\"#cbd5e1\" stroke-width=\"1\"/>"
-    ));
+    );
 
     let mut top_y = y + 14.0;
     if let Some(title) = &chart.title {
         let tx = x + w / 2.0;
         let ty = y + 22.0;
-        svg.push_str(&format!(
+        let _ = write!(
+            svg,
             "<text x=\"{tx:.1}\" y=\"{ty:.1}\" text-anchor=\"middle\" font-size=\"13\" font-weight=\"700\" fill=\"#0f172a\" font-family=\"sans-serif\">{}</text>",
             escape_html(title)
-        ));
+        );
         top_y = y + 34.0;
     }
 
@@ -378,15 +381,17 @@ pub fn render_chart_svg_group(chart: &ChartData, x: f64, y: f64, w: f64, h: f64)
     for (i, (label, color)) in legend_items.into_iter().enumerate() {
         let lx = x + 12.0 + (i as f64) * item_step;
         let ly = legend_y - 8.0;
-        svg.push_str(&format!(
+        let _ = write!(
+            svg,
             "<rect x=\"{lx:.1}\" y=\"{ly:.1}\" width=\"8\" height=\"8\" fill=\"{color}\"/>"
-        ));
+        );
         let tx = lx + 11.0;
         let short_label = truncate_label(label, 14);
-        svg.push_str(&format!(
+        let _ = write!(
+            svg,
             "<text x=\"{tx:.1}\" y=\"{legend_y:.1}\" font-size=\"9\" fill=\"#334155\" font-family=\"sans-serif\">{}</text>",
             escape_html(&short_label)
-        ));
+        );
     }
 
     svg.push_str("</g>");
@@ -475,24 +480,28 @@ fn draw_grid_and_y_axis(
         let gy = plot_y + plot_h * (1.0 - frac);
         let val = min_v + (max_v - min_v) * frac;
         let x2 = plot_x + plot_w;
-        svg.push_str(&format!(
+        let _ = write!(
+            svg,
             "<line x1=\"{plot_x:.1}\" y1=\"{gy:.1}\" x2=\"{x2:.1}\" y2=\"{gy:.1}\" stroke=\"#e2e8f0\" stroke-width=\"1\"/>"
-        ));
+        );
         let lx = plot_x - 5.0;
         let ly = gy + 3.0;
-        svg.push_str(&format!(
+        let _ = write!(
+            svg,
             "<text x=\"{lx:.1}\" y=\"{ly:.1}\" text-anchor=\"end\" font-size=\"9\" fill=\"#64748b\" font-family=\"sans-serif\">{}</text>",
             escape_html(&format_chart_number(val))
-        ));
+        );
     }
     let y2 = plot_y + plot_h;
     let x2 = plot_x + plot_w;
-    svg.push_str(&format!(
+    let _ = write!(
+        svg,
         "<line x1=\"{plot_x:.1}\" y1=\"{plot_y:.1}\" x2=\"{plot_x:.1}\" y2=\"{y2:.1}\" stroke=\"#94a3b8\" stroke-width=\"1\"/>"
-    ));
-    svg.push_str(&format!(
+    );
+    let _ = write!(
+        svg,
         "<line x1=\"{plot_x:.1}\" y1=\"{y2:.1}\" x2=\"{x2:.1}\" y2=\"{y2:.1}\" stroke=\"#94a3b8\" stroke-width=\"1\"/>"
-    ));
+    );
 }
 
 fn render_column_chart_svg(
@@ -521,17 +530,19 @@ fn render_column_chart_svg(
             let by = vy.min(zero_y);
             let bh = (vy - zero_y).abs().max(1.0);
             let color = CHART_PALETTE[si % CHART_PALETTE.len()];
-            svg.push_str(&format!(
+            let _ = write!(
+                svg,
                 "<rect x=\"{bx:.1}\" y=\"{by:.1}\" width=\"{:.1}\" height=\"{bh:.1}\" fill=\"{color}\"/>",
                 (bar_w - 1.0).max(2.0)
-            ));
+            );
         }
         let cx = plot_x + ((ci as f64) + 0.5) * group_w;
         let cy = plot_y + plot_h + 13.0;
-        svg.push_str(&format!(
+        let _ = write!(
+            svg,
             "<text x=\"{cx:.1}\" y=\"{cy:.1}\" text-anchor=\"middle\" font-size=\"9\" fill=\"#334155\" font-family=\"sans-serif\">{}</text>",
             escape_html(&truncate_label(cat, 10))
-        ));
+        );
     }
 }
 
@@ -546,12 +557,14 @@ fn render_bar_chart_svg(
     let (min_v, max_v) = value_bounds(chart);
     let y2 = plot_y + plot_h;
     let x2 = plot_x + plot_w;
-    svg.push_str(&format!(
+    let _ = write!(
+        svg,
         "<line x1=\"{plot_x:.1}\" y1=\"{plot_y:.1}\" x2=\"{plot_x:.1}\" y2=\"{y2:.1}\" stroke=\"#94a3b8\" stroke-width=\"1\"/>"
-    ));
-    svg.push_str(&format!(
+    );
+    let _ = write!(
+        svg,
         "<line x1=\"{plot_x:.1}\" y1=\"{y2:.1}\" x2=\"{x2:.1}\" y2=\"{y2:.1}\" stroke=\"#94a3b8\" stroke-width=\"1\"/>"
-    ));
+    );
 
     let cat_count = chart.categories.len().max(1);
     let ser_count = chart.series.len().max(1);
@@ -568,17 +581,19 @@ fn render_bar_chart_svg(
             let bw = (vx - zero_x).abs().max(1.0);
             let by = gy + (si as f64) * bar_h;
             let color = CHART_PALETTE[si % CHART_PALETTE.len()];
-            svg.push_str(&format!(
+            let _ = write!(
+                svg,
                 "<rect x=\"{bx:.1}\" y=\"{by:.1}\" width=\"{bw:.1}\" height=\"{:.1}\" fill=\"{color}\"/>",
                 (bar_h - 1.0).max(2.0)
-            ));
+            );
         }
         let lx = plot_x - 5.0;
         let ly = plot_y + ((ci as f64) + 0.5) * group_h + 3.0;
-        svg.push_str(&format!(
+        let _ = write!(
+            svg,
             "<text x=\"{lx:.1}\" y=\"{ly:.1}\" text-anchor=\"end\" font-size=\"9\" fill=\"#334155\" font-family=\"sans-serif\">{}</text>",
             escape_html(&truncate_label(cat, 8))
-        ));
+        );
     }
 }
 
@@ -607,10 +622,11 @@ fn render_line_chart_svg(
             plot_x + plot_w / 2.0
         };
         let cy = plot_y + plot_h + 13.0;
-        svg.push_str(&format!(
+        let _ = write!(
+            svg,
             "<text x=\"{cx:.1}\" y=\"{cy:.1}\" text-anchor=\"middle\" font-size=\"9\" fill=\"#334155\" font-family=\"sans-serif\">{}</text>",
             escape_html(&truncate_label(cat, 10))
-        ));
+        );
     }
 
     for (si, ser) in chart.series.iter().enumerate() {
@@ -627,18 +643,20 @@ fn render_line_chart_svg(
             if !pts.is_empty() {
                 pts.push(' ');
             }
-            pts.push_str(&format!("{px:.1},{py:.1}"));
+            let _ = write!(pts, "{px:.1},{py:.1}");
             coords.push((px, py));
         }
         if coords.len() >= 2 {
-            svg.push_str(&format!(
+            let _ = write!(
+                svg,
                 "<polyline points=\"{pts}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"2\"/>"
-            ));
+            );
         }
         for (px, py) in coords {
-            svg.push_str(&format!(
+            let _ = write!(
+                svg,
                 "<circle cx=\"{px:.1}\" cy=\"{py:.1}\" r=\"3\" fill=\"{color}\"/>"
-            ));
+            );
         }
     }
 }
@@ -672,9 +690,10 @@ fn render_pie_chart_svg(
 
     if positive.len() == 1 {
         let color = CHART_PALETTE[positive[0].0 % CHART_PALETTE.len()];
-        svg.push_str(&format!(
+        let _ = write!(
+            svg,
             "<circle cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{r:.1}\" fill=\"{color}\" stroke=\"#ffffff\" stroke-width=\"1\"/>"
-        ));
+        );
         return;
     }
 
@@ -688,9 +707,10 @@ fn render_pie_chart_svg(
         let y2 = cy + r * next.sin();
         let large_arc = if sweep > PI { 1 } else { 0 };
         let color = CHART_PALETTE[idx % CHART_PALETTE.len()];
-        svg.push_str(&format!(
+        let _ = write!(
+            svg,
             "<path d=\"M {cx:.1} {cy:.1} L {x1:.1} {y1:.1} A {r:.1} {r:.1} 0 {large_arc} 1 {x2:.1} {y2:.1} Z\" fill=\"{color}\" stroke=\"#ffffff\" stroke-width=\"1\"/>"
-        ));
+        );
         angle = next;
     }
 }

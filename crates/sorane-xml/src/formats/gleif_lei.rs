@@ -12,7 +12,7 @@ use crate::{
     ir::{DocKind, GovDocument, KeyValue, TableSection},
     xml_util::{
         DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, collect_leaf_fields, first_descendant_text,
-        looks_like_xml, sniff_head,
+        looks_like_xml, push_kv, sniff_head,
     },
 };
 
@@ -218,18 +218,6 @@ fn inspect_rr_cdf(root: Node<'_, '_>) -> (String, Vec<KeyValue>, Vec<TableSectio
         });
     }
     (title, metadata, sections)
-}
-
-fn push_kv(meta: &mut Vec<KeyValue>, label: &str, value: Option<String>) {
-    if let Some(v) = value {
-        let trimmed = v.trim();
-        if !trimmed.is_empty() {
-            meta.push(KeyValue {
-                label: label.into(),
-                value: trimmed.to_owned(),
-            });
-        }
-    }
 }
 
 #[cfg(test)]

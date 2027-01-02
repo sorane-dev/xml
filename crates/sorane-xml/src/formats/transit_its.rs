@@ -12,7 +12,7 @@ use crate::{
     ir::{DocKind, GovDocument, KeyValue, TableSection},
     xml_util::{
         DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, collect_leaf_fields, first_descendant_text,
-        looks_like_xml, sniff_head, truncate_chars,
+        looks_like_xml, push_kv, sniff_head, truncate_chars,
     },
 };
 
@@ -57,11 +57,11 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
     let namespace = root.tag_name().namespace().map(str::to_owned);
     let stylesheet_href = parsed.stylesheet_href.map(str::to_owned);
     let signatures = parsed.signatures();
-    let head = sniff_head(parsed.bytes, 4096);
+    let head = parsed.head;
 
-    let (title, metadata, sections) = if is_datex2_head(&head) {
+    let (title, metadata, sections) = if is_datex2_head(head) {
         inspect_datex2(root)
-    } else if is_netex_head(&head) {
+    } else if is_netex_head(head) {
         inspect_netex(root)
     } else {
         inspect_siri(root)
@@ -287,18 +287,6 @@ fn inspect_siri(root: Node<'_, '_>) -> (String, Vec<KeyValue>, Vec<TableSection>
         });
     }
     (title, metadata, sections)
-}
-
-fn push_kv(meta: &mut Vec<KeyValue>, label: &str, value: Option<String>) {
-    if let Some(v) = value {
-        let trimmed = v.trim();
-        if !trimmed.is_empty() {
-            meta.push(KeyValue {
-                label: label.into(),
-                value: trimmed.to_owned(),
-            });
-        }
-    }
 }
 
 #[cfg(test)]

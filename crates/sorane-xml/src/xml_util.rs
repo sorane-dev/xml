@@ -1082,14 +1082,15 @@ pub(crate) fn first_descendant_text(node: Node<'_, '_>, names: &[&str]) -> Optio
 /// Collect and trim all descendant text inside an element.
 pub(crate) fn collect_text(node: Node<'_, '_>) -> String {
     let mut out = String::new();
+    let mut pending_space = false;
     for d in node.descendants() {
         if d.is_text()
             && let Some(t) = d.text()
         {
-            out.push_str(t);
+            push_collapsed_ws(&mut out, &mut pending_space, t);
         }
     }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    out
 }
 
 /// Format a short algorithm label from a URI (e.g., `...#rsa-sha256` -> `rsa-sha256`).
@@ -1611,21 +1612,69 @@ pub(crate) fn push_kv(out: &mut Vec<crate::ir::KeyValue>, label: &str, value: Op
     }
 }
 
+fn push_collapsed_ws(out: &mut String, pending_space: &mut bool, s: &str) {
+    let mut chars = s.char_indices().peekable();
+    while let Some((start, ch)) = chars.next() {
+        if ch.is_whitespace() {
+            if !out.is_empty() {
+                *pending_space = true;
+            }
+            while chars.peek().is_some_and(|(_, c)| c.is_whitespace()) {
+                chars.next();
+            }
+        } else {
+            let mut end = start + ch.len_utf8();
+            while let Some(&(next_idx, next_ch)) = chars.peek() {
+                if next_ch.is_whitespace() {
+                    break;
+                }
+                end = next_idx + next_ch.len_utf8();
+                chars.next();
+            }
+            if *pending_space {
+                out.push(' ');
+                *pending_space = false;
+            }
+            out.push_str(&s[start..end]);
+        }
+    }
+}
+
 /// Collapse runs of Unicode whitespace into single ASCII spaces.
 pub(crate) fn collapse_ws(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut out = String::with_capacity(s.len());
+    let mut pending_space = false;
+    push_collapsed_ws(&mut out, &mut pending_space, s);
+    out
 }
+
+#[cfg(feature = "zip")]
+const CRC32_IEEE_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0u32;
+    while i < 256 {
+        let mut crc = i;
+        let mut bit = 0;
+        while bit < 8 {
+            if (crc & 1) != 0 {
+                crc = (crc >> 1) ^ 0xEDB8_8320;
+            } else {
+                crc >>= 1;
+            }
+            bit += 1;
+        }
+        table[i as usize] = crc;
+        i += 1;
+    }
+    table
+};
 
 /// Compute IEEE 802.3 CRC-32 over a prefix followed by a payload slice.
 #[cfg(feature = "zip")]
 pub(crate) fn crc32_ieee_chunks(prefix: &[u8], data: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
     for &b in prefix.iter().chain(data.iter()) {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
+        crc = (crc >> 8) ^ CRC32_IEEE_TABLE[((crc ^ u32::from(b)) & 0xFF) as usize];
     }
     !crc
 }

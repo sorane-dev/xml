@@ -287,6 +287,10 @@ export async function verifyXmlSignaturesJson(input, options = {}) {
   if (options.trust === undefined) {
     return mod.verify_xml_signatures_json(bytes);
   }
+  return mod.verify_xml_signatures_with_trust_json(bytes, ...parseTrustOptions(options.trust));
+}
+
+function parseTrustOptions(trust) {
   const {
     trustAnchors,
     intermediates = [],
@@ -294,19 +298,18 @@ export async function verifyXmlSignaturesJson(input, options = {}) {
     ocspResponses = [],
     verificationTimeUnixSeconds = Math.floor(Date.now() / 1000),
     requireRevocation = false,
-  } = options.trust;
+  } = trust;
   if (!Number.isSafeInteger(verificationTimeUnixSeconds) || verificationTimeUnixSeconds <= 0) {
     throw new TypeError("verificationTimeUnixSeconds must be a positive safe integer");
   }
-  return mod.verify_xml_signatures_with_trust_json(
-    bytes,
+  return [
     toDerArray(trustAnchors),
     toDerArray(intermediates),
     toDerArray(crls),
     toDerArray(ocspResponses),
     BigInt(verificationTimeUnixSeconds),
     requireRevocation,
-  );
+  ];
 }
 
 function toDerArray(input) {
@@ -632,26 +635,7 @@ export async function verifyPdfSignaturesJson(input, options = {}) {
   if (options.trust === undefined) {
     return mod.verify_pdf_signatures_json(bytes);
   }
-  const {
-    trustAnchors,
-    intermediates = [],
-    crls = [],
-    ocspResponses = [],
-    verificationTimeUnixSeconds = Math.floor(Date.now() / 1000),
-    requireRevocation = false,
-  } = options.trust;
-  if (!Number.isSafeInteger(verificationTimeUnixSeconds) || verificationTimeUnixSeconds <= 0) {
-    throw new TypeError("verificationTimeUnixSeconds must be a positive safe integer");
-  }
-  return mod.verify_pdf_signatures_with_trust_json(
-    bytes,
-    toDerArray(trustAnchors),
-    toDerArray(intermediates),
-    toDerArray(crls),
-    toDerArray(ocspResponses),
-    BigInt(verificationTimeUnixSeconds),
-    requireRevocation,
-  );
+  return mod.verify_pdf_signatures_with_trust_json(bytes, ...parseTrustOptions(options.trust));
 }
 
 /**
@@ -729,7 +713,7 @@ export interface ${t.initOptionsType} {
   variant?: ${t.variantType};
   moduleUrl?: string | URL;
   wasmUrl?: string | URL;
-  wasmBytes?: Uint8Array | ArrayBuffer | WebAssembly.Module;
+  wasmBytes?: Uint8Array | ArrayBuffer | ArrayBufferView;
   wasmModule?: WebAssembly.Module;
   wasmIntegrity?: string;
   manifestUrl?: string | URL;

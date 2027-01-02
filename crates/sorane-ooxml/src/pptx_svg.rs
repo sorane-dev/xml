@@ -26,10 +26,13 @@ use crate::{
     },
     error::OoxmlError,
     opc::{
-        OoxmlKind, OpcLimits, OpcPackage, decode_xml_strict, parse_roxml_bounded,
-        rels_path_for_part, scan_xml_lexical_risks, sniff_media_mime,
+        OoxmlKind, OpcLimits, OpcPackage, parse_roxml_bounded, read_safe_xml_text,
+        rels_path_for_part, sniff_media_mime,
     },
-    render::{encode_base64, escape_html},
+    render::{
+        collect_package_unrendered_notices, dedup_unrendered, encode_base64, escape_html,
+        extract_core_title,
+    },
 };
 
 const TARGET_SLIDE_WIDTH: f64 = 960.0;
@@ -164,12 +167,7 @@ pub fn render_pptx_slides_svg_with_options(
         .unwrap_or_else(|| kind.label().to_owned());
     let theme_colors = load_theme_colors(&pkg, &options.limits, &mut remaining_budget);
 
-    let pres_xml = read_safe_xml(
-        &pkg,
-        &pres_path,
-        options.limits.max_xml_nodes,
-        &mut remaining_budget,
-    )?;
+    let pres_xml = read_safe_xml_text(&pkg, &pres_path, &mut remaining_budget)?;
     let pres_doc = parse_roxml_bounded(&pres_xml, options.limits.max_xml_nodes)?;
     let pres_rels = pkg
         .parse_rels(&rels_path_for_part(&pres_path), &mut remaining_budget)
@@ -218,7 +216,7 @@ pub fn render_pptx_slides_svg_with_options(
         }
     }
 
-    let mut unrendered_objects = collect_pptx_package_unrendered(&pkg);
+    let mut unrendered_objects = collect_package_unrendered_notices(&pkg);
     let mut rendered_charts: BTreeSet<String> = BTreeSet::new();
     let mut diagnostics = Vec::new();
     let mut slides = Vec::new();
@@ -237,19 +235,20 @@ pub fn render_pptx_slides_svg_with_options(
             diagnostics.push(format!("missing PPTX slide part '{spath}'"));
             continue;
         }
-        let slide_xml = match read_safe_xml(
-            &pkg,
-            &spath,
-            options.limits.max_xml_nodes,
-            &mut remaining_budget,
-        ) {
+        let slide_xml = match read_safe_xml_text(&pkg, &spath, &mut remaining_budget) {
             Ok(xml) => xml,
             Err(err) => {
                 diagnostics.push(format!("failed to parse slide '{spath}': {err}"));
                 continue;
             }
         };
-        let slide_doc = parse_roxml_bounded(&slide_xml, options.limits.max_xml_nodes)?;
+        let slide_doc = match parse_roxml_bounded(&slide_xml, options.limits.max_xml_nodes) {
+            Ok(doc) => doc,
+            Err(err) => {
+                diagnostics.push(format!("failed to parse slide '{spath}': {err}"));
+                continue;
+            }
+        };
         let hidden = matches!(
             slide_doc.root_element().attribute("show"),
             Some("0" | "false")
@@ -281,13 +280,7 @@ pub fn render_pptx_slides_svg_with_options(
         }
 
         let notes_text = notes_path.and_then(|np| {
-            let nxml = read_safe_xml(
-                &pkg,
-                &np,
-                options.limits.max_xml_nodes,
-                &mut remaining_budget,
-            )
-            .ok()?;
+            let nxml = read_safe_xml_text(&pkg, &np, &mut remaining_budget).ok()?;
             let ndoc = parse_roxml_bounded(&nxml, options.limits.max_xml_nodes).ok()?;
             let lines = collect_all_drawingml_lines(&ndoc);
             if lines.is_empty() {
@@ -1140,12 +1133,7 @@ fn load_theme_colors(
     if !pkg.has_part("ppt/theme/theme1.xml") {
         return map;
     }
-    let Ok(xml) = read_safe_xml(
-        pkg,
-        "ppt/theme/theme1.xml",
-        limits.max_xml_nodes,
-        remaining_budget,
-    ) else {
+    let Ok(xml) = read_safe_xml_text(pkg, "ppt/theme/theme1.xml", remaining_budget) else {
         return map;
     };
     let Ok(doc) = parse_roxml_bounded(&xml, limits.max_xml_nodes) else {
@@ -1293,91 +1281,4 @@ fn collect_all_drawingml_lines(doc: &roxmltree::Document<'_>) -> Vec<String> {
         }
     }
     lines
-}
-
-fn read_safe_xml(
-    pkg: &OpcPackage<'_>,
-    path: &str,
-    max_nodes: usize,
-    remaining_budget: &mut usize,
-) -> Result<String, OoxmlError> {
-    let bytes = pkg.read_part_with_budget(path, remaining_budget)?;
-    let text = decode_xml_strict(&bytes)?;
-    let risks = scan_xml_lexical_risks(&text);
-    if let Some(first) = risks.first() {
-        return Err(OoxmlError::XmlParse(format!(
-            "rejected unsafe XML part '{path}': {}",
-            first.detail
-        )));
-    }
-    let _ = parse_roxml_bounded(&text, max_nodes)?;
-    Ok(text)
-}
-
-fn extract_core_title(
-    pkg: &OpcPackage<'_>,
-    limits: &OpcLimits,
-    remaining_budget: &mut usize,
-) -> Option<String> {
-    if !pkg.has_part("docProps/core.xml") {
-        return None;
-    }
-    let xml = read_safe_xml(
-        pkg,
-        "docProps/core.xml",
-        limits.max_xml_nodes,
-        remaining_budget,
-    )
-    .ok()?;
-    let doc = parse_roxml_bounded(&xml, limits.max_xml_nodes).ok()?;
-    doc.descendants()
-        .find(|n| n.is_element() && n.tag_name().name() == "title")
-        .and_then(|n| n.text())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-}
-
-fn collect_pptx_package_unrendered(pkg: &OpcPackage<'_>) -> Vec<UnrenderedObjectNotice> {
-    let mut out = Vec::new();
-    for path in pkg.part_paths_sorted() {
-        let low = path.to_ascii_lowercase();
-        if low.ends_with(".emf") {
-            out.push(UnrenderedObjectNotice {
-                part: path,
-                kind: "emf".into(),
-                reason: "legacy EMF metafile cannot be rendered directly in Strict-CSP SVG".into(),
-            });
-        } else if low.ends_with(".wmf") {
-            out.push(UnrenderedObjectNotice {
-                part: path,
-                kind: "wmf".into(),
-                reason: "legacy WMF metafile cannot be rendered directly in Strict-CSP SVG".into(),
-            });
-        } else if low.contains("/embeddings/") || low.starts_with("embeddings/") {
-            out.push(UnrenderedObjectNotice {
-                part: path,
-                kind: "ole".into(),
-                reason: "embedded OLE object requires original file inspection".into(),
-            });
-        } else if low.contains("/charts/") && low.ends_with(".xml") {
-            out.push(UnrenderedObjectNotice {
-                part: path,
-                kind: "chart".into(),
-                reason: "DrawingML chart requires original file inspection".into(),
-            });
-        } else if low.contains("/diagrams/") && low.ends_with(".xml") {
-            out.push(UnrenderedObjectNotice {
-                part: path,
-                kind: "smartart".into(),
-                reason: "SmartArt diagram requires original file inspection".into(),
-            });
-        }
-    }
-    out
-}
-
-fn dedup_unrendered(items: &mut Vec<UnrenderedObjectNotice>) {
-    let mut seen = BTreeSet::new();
-    items.retain(|item| seen.insert((item.part.clone(), item.kind.clone())));
 }

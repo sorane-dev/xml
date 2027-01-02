@@ -32,13 +32,13 @@ required-features = ["experimental-pqc", "pdf-signature-verification"]
 default = ["xslt", "zip", "pdf", "ooxml", "jp-gov", "jp-trust-anchors"]
 jp-gov = []
 jp-trust-anchors = ["sorane-trust/jp-trust-anchors"]
-xslt = ["dep:base64"]
+xslt = []
 zip = ["dep:miniz_oxide"]
 pdf = ["dep:sorane-pdf"]
 ooxml = ["dep:sorane-ooxml"]
 sorane-mark = ["dep:sorane-mark"]
 cli = ["xslt", "zip", "pdf", "ooxml", "jp-gov", "jp-trust-anchors", "pdf-signature-verification", "dep:pem-rfc7468", "dep:time"]
-wasm-api = ["dep:wasm-bindgen"]
+wasm-api = ["dep:wasm-bindgen", "dep:js-sys"]
 wasm = ["wasm-api"]
 local-viewer = ["wasm", "xslt", "zip", "pdf", "ooxml", "jp-gov", "jp-trust-anchors", "pdf-signature-verification", "experimental-pqc"]
 pdf-signature-verification = ["pdf", "signature-verification", "sorane-pdf/pades"]
@@ -51,7 +51,6 @@ signature-verification = [
     "dep:certval",
     "dep:der",
     "dep:hex",
-    "dep:js-sys",
     "dep:percent-encoding",
     "dep:rsa",
     "dep:sha2",

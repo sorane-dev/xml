@@ -4,8 +4,6 @@
 
 use std::collections::BTreeSet;
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-
 use crate::{xml_util::escape_html, xslt::normalize_rel_path};
 
 /// Default strict Content-Security-Policy injected when [`SandboxOptions::inject_csp_meta`] is enabled.
@@ -454,7 +452,7 @@ fn is_safe_html_doctype(decl: &str) -> bool {
 /// Wrap [`SanitizedHtml`] inside an isolated `<iframe sandbox="allow-same-origin allow-modals">`
 /// using a base64 `data:text/html;charset=utf-8` URL (preserving Quirks Mode without `srcdoc`).
 pub fn build_sandboxed_iframe_tag(sanitized: &SanitizedHtml, title: &str) -> String {
-    let b64 = STANDARD.encode(sanitized.html.as_bytes());
+    let b64 = sorane_trust::base64_encode(sanitized.html.as_bytes());
     format!(
         r#"<iframe class="sorane-gov-form-frame" sandbox="allow-same-origin allow-modals" title="{}" data-quirks-mode="{}" src="data:text/html;charset=utf-8;base64,{}" style="width:100%;min-height:480px;border:1px solid #cbd5e1;background:#fff;"></iframe>"#,
         escape_html(title),

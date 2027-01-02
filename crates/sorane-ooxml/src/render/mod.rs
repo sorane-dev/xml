@@ -32,8 +32,8 @@ use crate::{
     error::OoxmlError,
     inspect::parse_a1_ref,
     opc::{
-        OoxmlKind, OpcLimits, OpcPackage, decode_xml_strict, parse_roxml_bounded,
-        rels_path_for_part, scan_xml_lexical_risks, sniff_media_mime,
+        OoxmlKind, OpcLimits, OpcPackage, parse_roxml_bounded, read_safe_xml_text,
+        rels_path_for_part, sniff_media_mime,
     },
 };
 
@@ -458,26 +458,7 @@ use xlsx::*;
 // Shared utilities
 // ---------------------------------------------------------------------------
 
-pub(super) fn read_safe_xml(
-    pkg: &OpcPackage<'_>,
-    path: &str,
-    max_nodes: usize,
-    remaining_budget: &mut usize,
-) -> Result<String, OoxmlError> {
-    let bytes = pkg.read_part_with_budget(path, remaining_budget)?;
-    let text = decode_xml_strict(&bytes)?;
-    let risks = scan_xml_lexical_risks(&text);
-    if let Some(first) = risks.first() {
-        return Err(OoxmlError::XmlParse(format!(
-            "rejected unsafe XML part '{path}': {}",
-            first.detail
-        )));
-    }
-    let _ = parse_roxml_bounded(&text, max_nodes)?;
-    Ok(text)
-}
-
-pub(super) fn extract_core_title(
+pub(crate) fn extract_core_title(
     pkg: &OpcPackage<'_>,
     limits: &OpcLimits,
     remaining_budget: &mut usize,
@@ -485,13 +466,7 @@ pub(super) fn extract_core_title(
     if !pkg.has_part("docProps/core.xml") {
         return None;
     }
-    let xml = read_safe_xml(
-        pkg,
-        "docProps/core.xml",
-        limits.max_xml_nodes,
-        remaining_budget,
-    )
-    .ok()?;
+    let xml = read_safe_xml_text(pkg, "docProps/core.xml", remaining_budget).ok()?;
     let doc = parse_roxml_bounded(&xml, limits.max_xml_nodes).ok()?;
     doc.descendants()
         .find(|n| n.is_element() && n.tag_name().name() == "title")
@@ -501,7 +476,7 @@ pub(super) fn extract_core_title(
         .map(str::to_owned)
 }
 
-pub(super) fn collect_package_unrendered_notices(
+pub(crate) fn collect_package_unrendered_notices(
     pkg: &OpcPackage<'_>,
 ) -> Vec<UnrenderedObjectNotice> {
     let mut out = Vec::new();
@@ -511,15 +486,17 @@ pub(super) fn collect_package_unrendered_notices(
             out.push(UnrenderedObjectNotice {
                 part: path,
                 kind: "emf".into(),
-                reason: "legacy EMF vector metafile cannot be rendered directly in Strict-CSP HTML"
-                    .into(),
+                reason:
+                    "legacy EMF vector metafile cannot be rendered directly in Strict-CSP HTML/SVG"
+                        .into(),
             });
         } else if low.ends_with(".wmf") {
             out.push(UnrenderedObjectNotice {
                 part: path,
                 kind: "wmf".into(),
-                reason: "legacy WMF vector metafile cannot be rendered directly in Strict-CSP HTML"
-                    .into(),
+                reason:
+                    "legacy WMF vector metafile cannot be rendered directly in Strict-CSP HTML/SVG"
+                        .into(),
             });
         } else if low.contains("/embeddings/") || low.starts_with("embeddings/") {
             out.push(UnrenderedObjectNotice {
@@ -537,7 +514,7 @@ pub(super) fn collect_package_unrendered_notices(
             out.push(UnrenderedObjectNotice {
                 part: path,
                 kind: "chart".into(),
-                reason: "DrawingML chart is not rendered in Phase 2 HTML output".into(),
+                reason: "DrawingML chart requires original file inspection".into(),
             });
         } else if low.contains("/diagrams/") && low.ends_with(".xml") {
             out.push(UnrenderedObjectNotice {
@@ -556,7 +533,7 @@ pub(super) fn collect_package_unrendered_notices(
     out
 }
 
-pub(super) fn dedup_unrendered(items: &mut Vec<UnrenderedObjectNotice>) {
+pub(crate) fn dedup_unrendered(items: &mut Vec<UnrenderedObjectNotice>) {
     let mut seen = BTreeSet::new();
     items.retain(|item| seen.insert((item.part.clone(), item.kind.clone())));
 }

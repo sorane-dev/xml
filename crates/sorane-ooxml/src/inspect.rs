@@ -11,8 +11,8 @@ use crate::{
     envelope::UnrenderedObjectNotice,
     error::OoxmlError,
     opc::{
-        OoxmlKind, OpcLimits, OpcPackage, decode_xml_strict, parse_roxml_bounded,
-        rels_path_for_part, scan_xml_lexical_risks, sha256_hex, sniff_media_mime,
+        OoxmlKind, OpcLimits, OpcPackage, parse_roxml_bounded, read_safe_xml_text,
+        rels_path_for_part, sha256_hex, sniff_media_mime,
     },
 };
 
@@ -373,26 +373,6 @@ pub fn inspect_ooxml_with_options(
     })
 }
 
-fn read_safe_xml_part(
-    pkg: &OpcPackage<'_>,
-    path: &str,
-    max_nodes: usize,
-    remaining_budget: &mut usize,
-) -> Result<String, OoxmlError> {
-    let bytes = pkg.read_part_with_budget(path, remaining_budget)?;
-    let text = decode_xml_strict(&bytes)?;
-    let risks = scan_xml_lexical_risks(&text);
-    if let Some(first) = risks.first() {
-        return Err(OoxmlError::XmlParse(format!(
-            "rejected unsafe XML part '{path}': {}",
-            first.detail
-        )));
-    }
-    // Validate bounded parsing before returning text to caller.
-    let _ = parse_roxml_bounded(&text, max_nodes)?;
-    Ok(text)
-}
-
 fn parse_core_properties(
     pkg: &OpcPackage<'_>,
     limits: &OpcLimits,
@@ -402,12 +382,7 @@ fn parse_core_properties(
     if !pkg.has_part("docProps/core.xml") {
         return props;
     }
-    let Ok(text) = read_safe_xml_part(
-        pkg,
-        "docProps/core.xml",
-        limits.max_xml_nodes,
-        remaining_budget,
-    ) else {
+    let Ok(text) = read_safe_xml_text(pkg, "docProps/core.xml", remaining_budget) else {
         return props;
     };
     let Ok(doc) = parse_roxml_bounded(&text, limits.max_xml_nodes) else {
@@ -446,12 +421,7 @@ fn parse_app_properties(
     if !pkg.has_part("docProps/app.xml") {
         return props;
     }
-    let Ok(text) = read_safe_xml_part(
-        pkg,
-        "docProps/app.xml",
-        limits.max_xml_nodes,
-        remaining_budget,
-    ) else {
+    let Ok(text) = read_safe_xml_text(pkg, "docProps/app.xml", remaining_budget) else {
         return props;
     };
     let Ok(doc) = parse_roxml_bounded(&text, limits.max_xml_nodes) else {
@@ -483,12 +453,7 @@ fn extract_docx(
     extracted_text: &mut String,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), OoxmlError> {
-    let text = read_safe_xml_part(
-        pkg,
-        doc_path,
-        options.limits.max_xml_nodes,
-        remaining_budget,
-    )?;
+    let text = read_safe_xml_text(pkg, doc_path, remaining_budget)?;
     let doc = parse_roxml_bounded(&text, options.limits.max_xml_nodes)?;
 
     for node in doc.descendants().filter(|n| n.is_element()) {
@@ -581,7 +546,7 @@ fn extract_xlsx(
     extracted_text: &mut String,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), OoxmlError> {
-    let wb_text = read_safe_xml_part(pkg, wb_path, options.limits.max_xml_nodes, remaining_budget)?;
+    let wb_text = read_safe_xml_text(pkg, wb_path, remaining_budget)?;
     let wb_doc = parse_roxml_bounded(&wb_text, options.limits.max_xml_nodes)?;
     let wb_rels = pkg
         .parse_rels(&rels_path_for_part(wb_path), remaining_budget)
@@ -638,32 +603,39 @@ fn extract_xlsx(
         if let Some(ref spath) = resolved_path
             && pkg.has_part(spath)
         {
-            match read_safe_xml_part(pkg, spath, options.limits.max_xml_nodes, remaining_budget) {
+            match read_safe_xml_text(pkg, spath, remaining_budget) {
                 Ok(sheet_xml) => {
-                    let sheet_doc = parse_roxml_bounded(&sheet_xml, options.limits.max_xml_nodes)?;
-                    scan_xlsx_sheet(
-                        &sheet_doc,
-                        &shared_strings,
-                        options,
-                        &mut total_cells_seen,
-                        &mut summary,
-                        extracted_text,
-                    );
-                    if summary.uncached_formula_count > 0 {
-                        unrendered_objects.push(UnrenderedObjectNotice {
-                            part: spath.clone(),
-                            kind: "uncached_formula".into(),
-                            reason: format!(
-                                "{} formula cell(s) in sheet '{}' lack cached values; formula recalculation is not performed",
-                                summary.uncached_formula_count, summary.name
-                            ),
-                        });
-                    }
-                    if summary.truncated {
-                        diagnostics.push(format!(
-                            "Excel worksheet '{}' truncated by bounded row/column/cell limits",
-                            summary.name
-                        ));
+                    match parse_roxml_bounded(&sheet_xml, options.limits.max_xml_nodes) {
+                        Ok(sheet_doc) => {
+                            scan_xlsx_sheet(
+                                &sheet_doc,
+                                &shared_strings,
+                                options,
+                                &mut total_cells_seen,
+                                &mut summary,
+                                extracted_text,
+                            );
+                            if summary.uncached_formula_count > 0 {
+                                unrendered_objects.push(UnrenderedObjectNotice {
+                                part: spath.clone(),
+                                kind: "uncached_formula".into(),
+                                reason: format!(
+                                    "{} formula cell(s) in sheet '{}' lack cached values; formula recalculation is not performed",
+                                    summary.uncached_formula_count, summary.name
+                                ),
+                            });
+                            }
+                            if summary.truncated {
+                                diagnostics.push(format!(
+                                "Excel worksheet '{}' truncated by bounded row/column/cell limits",
+                                summary.name
+                            ));
+                            }
+                        }
+                        Err(err) => {
+                            diagnostics
+                                .push(format!("failed to inspect worksheet '{spath}': {err}"));
+                        }
                     }
                 }
                 Err(err) => {
@@ -687,16 +659,12 @@ fn load_xlsx_shared_strings(
     if !pkg.has_part("xl/sharedStrings.xml") {
         return Vec::new();
     }
-    let Ok(text) = read_safe_xml_part(
-        pkg,
-        "xl/sharedStrings.xml",
-        options.limits.max_xml_nodes,
-        remaining_budget,
-    ) else {
+    let Ok(text) = read_safe_xml_text(pkg, "xl/sharedStrings.xml", remaining_budget) else {
         diagnostics.push("failed to parse xl/sharedStrings.xml".into());
         return Vec::new();
     };
     let Ok(doc) = parse_roxml_bounded(&text, options.limits.max_xml_nodes) else {
+        diagnostics.push("failed to parse xl/sharedStrings.xml".into());
         return Vec::new();
     };
 
@@ -873,12 +841,7 @@ fn extract_pptx(
     extracted_text: &mut String,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), OoxmlError> {
-    let pres_text = read_safe_xml_part(
-        pkg,
-        pres_path,
-        options.limits.max_xml_nodes,
-        remaining_budget,
-    )?;
+    let pres_text = read_safe_xml_text(pkg, pres_path, remaining_budget)?;
     let pres_doc = parse_roxml_bounded(&pres_text, options.limits.max_xml_nodes)?;
     let pres_rels = pkg
         .parse_rels(&rels_path_for_part(pres_path), remaining_budget)
@@ -914,13 +877,14 @@ fn extract_pptx(
             diagnostics.push(format!("missing PPTX slide part '{spath}'"));
             continue;
         }
-        let Ok(slide_xml) =
-            read_safe_xml_part(pkg, &spath, options.limits.max_xml_nodes, remaining_budget)
-        else {
+        let Ok(slide_xml) = read_safe_xml_text(pkg, &spath, remaining_budget) else {
             diagnostics.push(format!("failed to parse PPTX slide '{spath}'"));
             continue;
         };
-        let slide_doc = parse_roxml_bounded(&slide_xml, options.limits.max_xml_nodes)?;
+        let Ok(slide_doc) = parse_roxml_bounded(&slide_xml, options.limits.max_xml_nodes) else {
+            diagnostics.push(format!("failed to parse PPTX slide '{spath}'"));
+            continue;
+        };
         let hidden = matches!(
             slide_doc.root_element().attribute("show"),
             Some("0" | "false")
@@ -942,13 +906,7 @@ fn extract_pptx(
                     .and_then(|r| r.resolved_target)
             })
             .and_then(|notes_path| {
-                let xml = read_safe_xml_part(
-                    pkg,
-                    &notes_path,
-                    options.limits.max_xml_nodes,
-                    remaining_budget,
-                )
-                .ok()?;
+                let xml = read_safe_xml_text(pkg, &notes_path, remaining_budget).ok()?;
                 let ndoc = parse_roxml_bounded(&xml, options.limits.max_xml_nodes).ok()?;
                 let blocks = collect_drawingml_text_blocks(&ndoc);
                 if blocks.is_empty() {

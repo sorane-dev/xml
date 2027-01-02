@@ -265,12 +265,10 @@ fn layout_form_with_swapped_resolver_is_not_cached_stale() {
     let md = "```gov-xml layout=form xsl=form.xsl\n<Doc/>\n```\n";
     let mut cache = MemoryFenceCache::new();
     let decode_iframe = |html: &str| -> String {
-        use base64::Engine as _;
         let marker = "src=\"data:text/html;charset=utf-8;base64,";
         let start = html.find(marker).expect("iframe data url") + marker.len();
         let end = start + html[start..].find('"').expect("closing quote");
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(&html[start..end])
+        let bytes = sorane_trust::decode_standard_base64(&html[start..end])
             .expect("valid base64 iframe payload");
         String::from_utf8(bytes).expect("utf-8 iframe payload")
     };

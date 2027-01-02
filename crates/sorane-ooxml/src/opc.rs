@@ -789,6 +789,26 @@ pub(crate) fn parse_roxml_bounded(
         .map_err(|e| OoxmlError::XmlParse(e.to_string()))
 }
 
+/// Read, strictly decode, and lexically vet an OPC XML part without parsing the DOM twice.
+///
+/// Callers must pass the returned XML text to [`parse_roxml_bounded`].
+pub(crate) fn read_safe_xml_text(
+    pkg: &OpcPackage<'_>,
+    path: &str,
+    remaining_budget: &mut usize,
+) -> Result<String, OoxmlError> {
+    let bytes = pkg.read_part_with_budget(path, remaining_budget)?;
+    let text = decode_xml_strict(&bytes)?;
+    let risks = scan_xml_lexical_risks(&text);
+    if let Some(first) = risks.first() {
+        return Err(OoxmlError::XmlParse(format!(
+            "rejected unsafe XML part '{path}': {}",
+            first.detail
+        )));
+    }
+    Ok(text)
+}
+
 /// Sniff media asset MIME type from magic bytes and return `(mime, is_safe_web_image)`.
 pub fn sniff_media_mime(bytes: &[u8]) -> (&'static str, bool) {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
@@ -1003,18 +1023,31 @@ fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Standard IEEE 802.3 CRC32 (matches ZIP Central Directory CRC-32).
-pub(crate) fn crc32_ieee(bytes: &[u8]) -> u32 {
-    let mut crc: u32 = 0xFFFF_FFFF;
-    for &b in bytes {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
+const CRC32_IEEE_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0u32;
+    while i < 256 {
+        let mut crc = i;
+        let mut bit = 0;
+        while bit < 8 {
             if (crc & 1) != 0 {
                 crc = (crc >> 1) ^ 0xEDB8_8320;
             } else {
                 crc >>= 1;
             }
+            bit += 1;
         }
+        table[i as usize] = crc;
+        i += 1;
+    }
+    table
+};
+
+/// Standard IEEE 802.3 CRC32 (matches ZIP Central Directory CRC-32).
+pub(crate) fn crc32_ieee(bytes: &[u8]) -> u32 {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &b in bytes {
+        crc = (crc >> 8) ^ CRC32_IEEE_TABLE[((crc ^ u32::from(b)) & 0xFF) as usize];
     }
     !crc
 }

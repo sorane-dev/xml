@@ -186,15 +186,31 @@ impl ZipWriter {
     }
 }
 
+const CRC32_IEEE_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0u32;
+    while i < 256 {
+        let mut crc = i;
+        let mut bit = 0;
+        while bit < 8 {
+            if (crc & 1) != 0 {
+                crc = (crc >> 1) ^ 0xedb8_8320;
+            } else {
+                crc >>= 1;
+            }
+            bit += 1;
+        }
+        table[i as usize] = crc;
+        i += 1;
+    }
+    table
+};
+
 /// Compute standard IEEE 802.3 CRC-32 checksum.
 pub(crate) fn crc32_ieee(data: &[u8]) -> u32 {
     let mut crc = !0u32;
     for &byte in data {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xedb8_8320u32 & mask);
-        }
+        crc = (crc >> 8) ^ CRC32_IEEE_TABLE[((crc ^ u32::from(byte)) & 0xff) as usize];
     }
     !crc
 }

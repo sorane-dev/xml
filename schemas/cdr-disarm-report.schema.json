@@ -75,6 +75,8 @@
             "x_include_directive",
             "external_schema_location",
             "external_stylesheet_pi",
+            "external_xml_base",
+            "external_xlink_reference",
             "xslt_external_document",
             "xslt_script_extension",
             "duplicate_id_attribute",

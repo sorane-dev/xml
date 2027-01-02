@@ -30,18 +30,49 @@ enum Utf16Endian {
     Be,
 }
 
+pub(crate) fn is_utf32_bom(data: &[u8]) -> bool {
+    data.starts_with(&[0xFF, 0xFE, 0x00, 0x00]) || data.starts_with(&[0x00, 0x00, 0xFE, 0xFF])
+}
+
+pub(crate) fn has_utf7_prefix(data: &[u8]) -> bool {
+    data.starts_with(b"+/v8")
+        || data.starts_with(b"+/v9")
+        || data.starts_with(b"+/v+")
+        || data.starts_with(b"+/v/")
+        || data.get(..data.len().min(64)).is_some_and(|head| {
+            let trimmed = head.trim_ascii_start();
+            trimmed.starts_with(b"+ADw")
+                || trimmed.starts_with(b"+ADx")
+                || trimmed.starts_with(b"+ADy")
+                || trimmed.starts_with(b"+ADz")
+        })
+}
+
 fn detect_utf16(data: &[u8]) -> Option<(Utf16Endian, &[u8])> {
+    if is_utf32_bom(data) {
+        return None;
+    }
     if let Some(rest) = data.strip_prefix(&[0xFF, 0xFE]) {
         return Some((Utf16Endian::Le, rest));
     }
     if let Some(rest) = data.strip_prefix(&[0xFE, 0xFF]) {
         return Some((Utf16Endian::Be, rest));
     }
-    if data.starts_with(&[0x3C, 0x00, 0x3F, 0x00]) {
-        return Some((Utf16Endian::Le, data));
-    }
-    if data.starts_with(&[0x00, 0x3C, 0x00, 0x3F]) {
-        return Some((Utf16Endian::Be, data));
+    if data.len() >= 4 {
+        if data[0] == b'<'
+            && data[1] == 0
+            && (data[2].is_ascii_alphabetic() || matches!(data[2], b'?' | b'!'))
+            && data[3] == 0
+        {
+            return Some((Utf16Endian::Le, data));
+        }
+        if data[0] == 0
+            && data[1] == b'<'
+            && data[2] == 0
+            && (data[3].is_ascii_alphabetic() || matches!(data[3], b'?' | b'!'))
+        {
+            return Some((Utf16Endian::Be, data));
+        }
     }
     None
 }
@@ -118,24 +149,18 @@ pub fn decode_xml_bytes(data: &[u8]) -> String {
 /// Strictly decode raw XML bytes without lossy character replacement or encoding-confusion fallbacks.
 ///
 /// Rejects conflicting BOM and `<?xml ... encoding="..."?>` declarations, malformed byte sequences,
-/// and unsafe encodings such as UTF-7.
+/// and unsafe encodings such as UTF-7 or UTF-32.
 pub fn decode_xml_bytes_strict(data: &[u8]) -> Result<String, GovXmlError> {
     use encoding_rs::UTF_8;
 
-    if data.starts_with(b"+/v8")
-        || data.starts_with(b"+/v9")
-        || data.starts_with(b"+/v+")
-        || data.starts_with(b"+/v/")
-        || data.get(..data.len().min(64)).is_some_and(|head| {
-            let trimmed = head.trim_ascii_start();
-            trimmed.starts_with(b"+ADw")
-                || trimmed.starts_with(b"+ADx")
-                || trimmed.starts_with(b"+ADy")
-                || trimmed.starts_with(b"+ADz")
-        })
-    {
+    if has_utf7_prefix(data) {
         return Err(GovXmlError::Encoding(
             "unsafe UTF-7 XML encoding rejected".into(),
+        ));
+    }
+    if is_utf32_bom(data) {
+        return Err(GovXmlError::Encoding(
+            "unsupported UTF-32 XML encoding rejected".into(),
         ));
     }
 
@@ -846,10 +871,12 @@ pub fn extract_stylesheet_href(xml: &str) -> Option<String> {
                 };
                 if !is_alternate
                     && is_xsl
-                    && let Some(href) = parse_pseudo_attr(after, "href")
-                    && is_safe_relative_stylesheet_href(&href)
+                    && let Some(raw_href) = parse_pseudo_attr(after, "href")
                 {
-                    return Some(href);
+                    let decoded_href = decode_xml_char_refs(&raw_href);
+                    if is_safe_relative_stylesheet_href(&decoded_href) {
+                        return Some(decoded_href);
+                    }
                 }
             }
             i += 2 + end_rel + 2;
@@ -861,7 +888,91 @@ pub fn extract_stylesheet_href(xml: &str) -> Option<String> {
     None
 }
 
+/// Decode XML 1.0 predefined entities (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`) and numeric
+/// character references (`&#x...;`, `&#...;`) in linear time with a bounded entity scan.
+pub(crate) fn decode_xml_char_refs(input: &str) -> String {
+    if !input.contains('&') {
+        return input.to_owned();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        if let Some(semi) = after.as_bytes().iter().take(12).position(|&b| b == b';') {
+            let ent = &after[..semi];
+            let decoded = match ent {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                _ if ent.starts_with("#x") || ent.starts_with("#X") => {
+                    u32::from_str_radix(&ent[2..], 16)
+                        .ok()
+                        .and_then(char::from_u32)
+                }
+                _ if ent.starts_with('#') => ent[1..].parse::<u32>().ok().and_then(char::from_u32),
+                _ => None,
+            };
+            if let Some(ch) = decoded {
+                out.push(ch);
+                rest = &after[semi + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Decode percent-encoded ASCII bytes (`%00`..`%7F`) for URI security inspection while preserving
+/// non-ASCII percent-encoded UTF-8 sequences (such as Japanese filenames).
+pub(crate) fn decode_percent_ascii_for_check(input: &str) -> String {
+    if !input.contains('%') {
+        return input.to_owned();
+    }
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            let val = (hi << 4) | lo;
+            if val <= 0x7F {
+                out.push(char::from(val));
+                i += 3;
+                continue;
+            }
+        }
+        let Some(ch) = input[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 fn is_safe_relative_stylesheet_href(href: &str) -> bool {
+    let pct_decoded = decode_percent_ascii_for_check(href);
+    is_safe_relative_href_single(href) && is_safe_relative_href_single(&pct_decoded)
+}
+
+fn is_safe_relative_href_single(href: &str) -> bool {
     let trimmed = href.trim();
     if trimmed.is_empty()
         || href.chars().any(|c| c.is_control())

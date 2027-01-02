@@ -39,15 +39,20 @@ pub(super) fn lexical_scan(xml: &str, findings: &mut Vec<SecurityFinding>) {
         if starts_with_ignore_ascii_case(&bytes[i..], b"<?xml-stylesheet") {
             let end = find_bytes(bytes, i + 2, b"?>").map_or(bytes.len(), |p| p + 2);
             let pi = &xml[i..end];
-            if let Some(href) = extract_attr_value(pi, "href")
-                && is_external_or_traversal_uri(&href)
-            {
-                findings.push(finding(
-                    SecurityFindingCode::ExternalStylesheetPi,
-                    format!("xml-stylesheet PI references external or traversal URI '{href}'"),
-                    Some(format!("line {line}")),
-                    Some(truncated_snippet(pi, 160)),
-                ));
+            if let Some(raw_href) = extract_attr_value(pi, "href") {
+                let decoded_href = crate::xml_util::decode_xml_char_refs(&raw_href);
+                if decoded_href.chars().any(char::is_control)
+                    || is_external_or_traversal_uri(&decoded_href)
+                {
+                    findings.push(finding(
+                        SecurityFindingCode::ExternalStylesheetPi,
+                        format!(
+                            "xml-stylesheet PI references external or traversal URI '{decoded_href}'"
+                        ),
+                        Some(format!("line {line}")),
+                        Some(truncated_snippet(pi, 160)),
+                    ));
+                }
             }
             line += bytes[i..end].iter().filter(|&&b| b == b'\n').count();
             i = end;

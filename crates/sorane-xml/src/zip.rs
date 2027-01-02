@@ -16,6 +16,11 @@ pub const MAX_ZIP_ENTRIES: usize = 256;
 pub const MAX_ENTRY_BYTES: usize = 16 * 1024 * 1024;
 /// Maximum cumulative uncompressed bytes allowed across an archive (64 MiB).
 pub const MAX_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+/// Maximum allowed uncompressed-to-compressed ratio for deflated ZIP entries (`100:1`).
+pub const MAX_COMPRESSION_RATIO: usize = 100;
+/// Minimum uncompressed size (64 KiB) before enforcing [`MAX_COMPRESSION_RATIO`],
+/// avoiding false positives on tiny repetitive XML/XSD entries.
+const COMPRESSION_RATIO_MIN_UNCOMPRESSED_BYTES: usize = 64 * 1024;
 
 const EOCD_SIG: [u8; 4] = [0x50, 0x4B, 0x05, 0x06];
 const CD_SIG: [u8; 4] = [0x50, 0x4B, 0x01, 0x02];
@@ -150,6 +155,21 @@ impl<'a> ZipArchive<'a> {
                         "ZIP entry '{name}' declares {uncompressed_size} bytes (limit {MAX_ENTRY_BYTES})"
                     )));
                 }
+                if method == 0 && compressed_size != uncompressed_size {
+                    return Err(GovXmlError::Zip(format!(
+                        "stored ZIP entry '{name}' has mismatched compressed ({compressed_size}) and uncompressed ({uncompressed_size}) sizes"
+                    )));
+                }
+                if method != 0
+                    && uncompressed_size >= COMPRESSION_RATIO_MIN_UNCOMPRESSED_BYTES
+                    && (compressed_size == 0
+                        || uncompressed_size
+                            > compressed_size.saturating_mul(MAX_COMPRESSION_RATIO))
+                {
+                    return Err(GovXmlError::SizeLimit(format!(
+                        "ZIP entry '{name}' compression ratio exceeds limit ({MAX_COMPRESSION_RATIO}:1; compressed={compressed_size}, uncompressed={uncompressed_size})"
+                    )));
+                }
                 total_uncompressed = total_uncompressed
                     .checked_add(uncompressed_size)
                     .ok_or_else(|| GovXmlError::SizeLimit("ZIP total size overflow".into()))?;
@@ -279,6 +299,15 @@ impl<'a> ZipArchive<'a> {
                 "ZIP entry '{name}' decompressed size ({}) does not match declared size ({})",
                 bytes.len(),
                 entry.uncompressed_size
+            )));
+        }
+        if entry.method != 0
+            && bytes.len() >= COMPRESSION_RATIO_MIN_UNCOMPRESSED_BYTES
+            && (entry.compressed_size == 0
+                || bytes.len() > entry.compressed_size.saturating_mul(MAX_COMPRESSION_RATIO))
+        {
+            return Err(GovXmlError::SizeLimit(format!(
+                "ZIP entry '{name}' compression ratio exceeds limit ({MAX_COMPRESSION_RATIO}:1)"
             )));
         }
         if crc32_ieee(&bytes) != entry.crc32 {
@@ -845,6 +874,81 @@ mod tests {
         assert!(
             archive.expand_nested_zips(1).is_err(),
             "expand_nested_zips must reject duplicate paths"
+        );
+    }
+
+    #[test]
+    fn rejects_high_compression_ratio_zip_bomb_below_entry_byte_limit() {
+        // 2 MiB of zeros (well below 16 MiB MAX_ENTRY_BYTES) compresses to ~2 KiB (> 100:1 ratio).
+        let raw = vec![0u8; 2 * 1024 * 1024];
+        let deflated = miniz_oxide::deflate::compress_to_vec(&raw, 6);
+        assert!(
+            raw.len() > deflated.len() * MAX_COMPRESSION_RATIO,
+            "test fixture should exceed MAX_COMPRESSION_RATIO"
+        );
+        let name = b"ratio-bomb.xml";
+        let crc = crc32(&raw);
+        let comp_len = deflated.len() as u32;
+        let uncomp_len = raw.len() as u32;
+        let name_len = name.len() as u16;
+
+        let mut out = Vec::new();
+        out.extend_from_slice(&LFH_SIG);
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&UTF8_FLAG.to_le_bytes());
+        out.extend_from_slice(&8u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&comp_len.to_le_bytes());
+        out.extend_from_slice(&uncomp_len.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(name);
+        out.extend_from_slice(&deflated);
+
+        let cd_offset = out.len() as u32;
+        let mut cd = Vec::new();
+        cd.extend_from_slice(&CD_SIG);
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&20u16.to_le_bytes());
+        cd.extend_from_slice(&UTF8_FLAG.to_le_bytes());
+        cd.extend_from_slice(&8u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&crc.to_le_bytes());
+        cd.extend_from_slice(&comp_len.to_le_bytes());
+        cd.extend_from_slice(&uncomp_len.to_le_bytes());
+        cd.extend_from_slice(&name_len.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u16.to_le_bytes());
+        cd.extend_from_slice(&0u32.to_le_bytes());
+        cd.extend_from_slice(&0u32.to_le_bytes());
+        cd.extend_from_slice(name);
+        let cd_size = cd.len() as u32;
+        out.extend_from_slice(&cd);
+
+        out.extend_from_slice(&EOCD_SIG);
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+
+        let err = ZipArchive::open(&out).expect_err("high-ratio ZIP bomb must fail");
+        assert!(matches!(err, GovXmlError::SizeLimit(_)), "err={err:?}");
+
+        let audit = crate::audit_zip_security(&out);
+        assert!(!audit.safe);
+        assert!(
+            audit
+                .findings
+                .iter()
+                .any(|f| f.code == crate::SecurityFindingCode::ZipBombRisk)
         );
     }
 }

@@ -150,6 +150,51 @@ fn canonicalize_inclusive(xml: &str, target_id: Option<&str>) -> Result<Vec<u8>,
     canonicalize_inclusive_with_limit(xml, target_id, MAX_C14N_BYTES)
 }
 
+fn reject_unsafe_xml_for_signing(doc: &roxmltree::Document<'_>) -> Result<(), FilingError> {
+    const XINCLUDE_2001: &str = "http://www.w3.org/2001/XInclude";
+    const XINCLUDE_2003: &str = "http://www.w3.org/2003/XInclude";
+
+    for node in doc.descendants() {
+        if !node.is_element() {
+            continue;
+        }
+        if let Some(ns) = node.tag_name().namespace()
+            && (ns.eq_ignore_ascii_case(XINCLUDE_2001) || ns.eq_ignore_ascii_case(XINCLUDE_2003))
+        {
+            return Err(FilingError::Xml(
+                "XInclude element is not permitted in XML-DSig input".into(),
+            ));
+        }
+        for attr in node.attributes() {
+            if attr.name() == "base" && attr.namespace() == Some(XML_NS) {
+                let norm: String = attr
+                    .value()
+                    .trim()
+                    .chars()
+                    .filter(|c| !c.is_ascii_control() && !c.is_ascii_whitespace())
+                    .collect::<String>()
+                    .to_ascii_lowercase();
+                if norm.contains("://")
+                    || norm.starts_with("//")
+                    || norm.starts_with("\\\\")
+                    || norm.contains("../")
+                    || norm.contains("..\\")
+                    || norm.starts_with("javascript:")
+                    || norm.starts_with("file:")
+                    || norm.starts_with("data:")
+                    || norm.starts_with("vbscript:")
+                {
+                    return Err(FilingError::Xml(
+                        "external or traversal xml:base attribute is not permitted in XML-DSig input"
+                            .into(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn canonicalize_inclusive_with_limit(
     xml: &str,
     target_id: Option<&str>,
@@ -161,7 +206,8 @@ fn canonicalize_inclusive_with_limit(
             xml.len()
         )));
     }
-    parse_xml_bounded(xml, "XML for canonicalization")?;
+    let prevalidated = parse_xml_bounded(xml, "XML for canonicalization")?;
+    reject_unsafe_xml_for_signing(&prevalidated)?;
     let parsed = XmlDocument::parse(xml.to_owned())
         .map_err(|e| FilingError::Xml(format!("failed to parse XML for canonicalization: {e}")))?;
     let doc = parsed
@@ -252,9 +298,11 @@ pub fn sign_xml_with_profile(
     let xml_str = std::str::from_utf8(xml.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml))
         .map_err(|e| FilingError::Xml(format!("XML is not valid UTF-8: {e}")))?;
 
-    // Pre-validate XML with DTDs disabled and bounded size, node count, and depth before
-    // invoking bergshamra_xml, and locate the exact root element byte range.
+    // Pre-validate XML with DTDs disabled, XInclude/external xml:base rejected, and bounded
+    // size, node count, and depth before invoking bergshamra_xml, and locate the exact root
+    // element byte range.
     let prevalidated = parse_xml_bounded(xml_str, "XML to sign")?;
+    reject_unsafe_xml_for_signing(&prevalidated)?;
     let root_range = prevalidated.root_element().range();
 
     let (ref_uri, transforms_xml) = match target_id {
@@ -460,6 +508,16 @@ mod tests {
             canonicalize_inclusive_with_limit(&big, None, 64),
             Err(FilingError::LimitExceeded(_))
         ));
+
+        // XInclude 2001/2003 and external xml:base rejected before signing and C14N.
+        let xinc_2001 = br#"<?xml version="1.0"?><Root xmlns:xi="http://www.w3.org/2001/XInclude"><xi:include href="file:///etc/passwd"/></Root>"#;
+        assert!(sign_enveloped_xml_sha256(xinc_2001, &signer, None).is_err());
+
+        let xinc_2003 = br#"<?xml version="1.0"?><Root xmlns:inc="http://www.w3.org/2003/XInclude"><inc:include href="http://169.254.169.254/"/></Root>"#;
+        assert!(sign_enveloped_xml_sha256(xinc_2003, &signer, None).is_err());
+
+        let ext_base = br#"<?xml version="1.0"?><Root xml:base="http://evil.invalid/dir/"><Body>1</Body></Root>"#;
+        assert!(sign_enveloped_xml_sha256(ext_base, &signer, None).is_err());
     }
 
     #[test]

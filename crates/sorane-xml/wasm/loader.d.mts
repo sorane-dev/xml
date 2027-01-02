@@ -8,6 +8,7 @@ export type XmlInput = Uint8Array | ArrayBuffer | ArrayBufferView | string;
 export interface InitXmlOptions {
   variant?: XmlVariant;
   moduleUrl?: string | URL;
+  moduleIntegrity?: string;
   wasmUrl?: string | URL;
   wasmBytes?: Uint8Array | ArrayBuffer | ArrayBufferView;
   wasmModule?: WebAssembly.Module;

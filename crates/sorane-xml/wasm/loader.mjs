@@ -126,17 +126,65 @@ async function resolveExpectedIntegrity(options, variant) {
   return readManifestIntegrity(manifestTarget, key);
 }
 
+async function resolveExpectedModuleIntegrity(options, variant) {
+  if (options.moduleIntegrity !== undefined && options.moduleIntegrity !== null) {
+    if (typeof options.moduleIntegrity !== "string" || !SHA384_SRI_RE.test(options.moduleIntegrity)) {
+      throw new Error(`Invalid SHA-384 SRI digest for @sorane/xml JS glue: ${String(options.moduleIntegrity)}`);
+    }
+    return options.moduleIntegrity;
+  }
+  if (options.allowUnverified === true) {
+    return null;
+  }
+  if (options.moduleUrl !== undefined) {
+    throw new Error(
+      "Missing required SHA-384 moduleIntegrity for custom @sorane/xml moduleUrl; pass options.moduleIntegrity or explicitly set allowUnverified: true",
+    );
+  }
+  const key = `${variant}/sorane_xml.js`;
+  const builtin = BUILTIN_WASM_INTEGRITY && typeof BUILTIN_WASM_INTEGRITY === "object"
+    ? BUILTIN_WASM_INTEGRITY[key]
+    : undefined;
+  if (typeof builtin === "string" && SHA384_SRI_RE.test(builtin)) {
+    return builtin;
+  }
+  const manifestTarget = options.manifestUrl ?? new URL("./manifest.json", import.meta.url);
+  return readManifestIntegrity(manifestTarget, key);
+}
+
+async function verifyModuleTargetIntegrity(moduleTarget, expectedSri) {
+  if (!expectedSri) return;
+  const url = typeof moduleTarget === "string" ? new URL(moduleTarget, import.meta.url) : moduleTarget;
+  if (url.protocol === "file:" && typeof process !== "undefined" && process.versions?.node) {
+    const { readFile } = await import("node:fs/promises");
+    const bytes = await readFile(url);
+    await verifyBytesSha384(bytes, expectedSri, url.href);
+    return;
+  }
+  const res = await fetch(url, {
+    integrity: expectedSri,
+    credentials: "same-origin",
+    redirect: "error",
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch @sorane/xml JS glue (${res.status}): ${url.href}`);
+  }
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  await verifyBytesSha384(bytes, expectedSri, url.href);
+}
+
 /**
  * Initialize and cache the `@sorane/xml` WebAssembly module.
  * Works in both browsers (`fetch`) and Node.js (`file://`).
- * Fails closed without a verified SHA-384 SRI digest unless `wasmModule` or `allowUnverified: true` is passed.
+ * Fails closed without verified SHA-384 SRI digests for both the JS glue and Wasm binary
+ * unless `allowUnverified: true` is passed.
  */
 export async function initXml(options = {}) {
   const variant = resolveVariant(options.variant);
   const hasEphemeralInput = Boolean(options.wasmBytes || options.wasmModule);
   const customKey =
-    options.moduleUrl || options.wasmUrl || options.wasmIntegrity || options.manifestUrl || options.allowUnverified || hasEphemeralInput
-      ? `${variant}:${String(options.moduleUrl ?? "")}:${String(options.wasmUrl ?? "")}:${String(options.wasmIntegrity ?? "")}:${String(options.manifestUrl ?? "")}:${Boolean(options.allowUnverified)}:${hasEphemeralInput ? "direct" : ""}`
+    options.moduleUrl || options.moduleIntegrity || options.wasmUrl || options.wasmIntegrity || options.manifestUrl || options.allowUnverified || hasEphemeralInput
+      ? `${variant}:${String(options.moduleUrl ?? "")}:${String(options.moduleIntegrity ?? "")}:${String(options.wasmUrl ?? "")}:${String(options.wasmIntegrity ?? "")}:${String(options.manifestUrl ?? "")}:${Boolean(options.allowUnverified)}:${hasEphemeralInput ? "direct" : ""}`
       : variant;
 
   const existing = loaded.get(customKey);
@@ -144,19 +192,18 @@ export async function initXml(options = {}) {
 
   const ready = (async () => {
     const moduleTarget = options.moduleUrl ?? new URL(`./${variant}/sorane_xml.js`, import.meta.url);
-    const mod = await import(typeof moduleTarget === "string" ? moduleTarget : moduleTarget.href);
+    let wasmInitArg;
 
     if (options.wasmModule) {
-      await mod.default({ module_or_path: options.wasmModule });
+      wasmInitArg = options.wasmModule;
     } else if (options.wasmBytes) {
       const expectedSri = await resolveExpectedIntegrity(options, variant);
       const bytes = toBytes(options.wasmBytes);
       if (expectedSri) {
         await verifyBytesSha384(bytes, expectedSri, "@sorane/xml Wasm bytes");
-        const compiled = await WebAssembly.compile(bytes);
-        await mod.default({ module_or_path: compiled });
+        wasmInitArg = await WebAssembly.compile(bytes);
       } else {
-        await mod.default({ module_or_path: bytes });
+        wasmInitArg = bytes;
       }
     } else {
       const expectedSri = await resolveExpectedIntegrity(options, variant);
@@ -167,10 +214,9 @@ export async function initXml(options = {}) {
         const bytes = await readFile(url);
         if (expectedSri) {
           await verifyBytesSha384(bytes, expectedSri, url.href);
-          const compiled = await WebAssembly.compile(bytes);
-          await mod.default({ module_or_path: compiled });
+          wasmInitArg = await WebAssembly.compile(bytes);
         } else {
-          await mod.default({ module_or_path: bytes });
+          wasmInitArg = bytes;
         }
       } else if (expectedSri) {
         const res = await fetch(url, {
@@ -183,12 +229,16 @@ export async function initXml(options = {}) {
         }
         const bytes = new Uint8Array(await res.arrayBuffer());
         await verifyBytesSha384(bytes, expectedSri, url.href);
-        const compiled = await WebAssembly.compile(bytes);
-        await mod.default({ module_or_path: compiled });
+        wasmInitArg = await WebAssembly.compile(bytes);
       } else {
-        await mod.default({ module_or_path: url });
+        wasmInitArg = url;
       }
     }
+
+    const expectedModuleSri = await resolveExpectedModuleIntegrity(options, variant);
+    await verifyModuleTargetIntegrity(moduleTarget, expectedModuleSri);
+    const mod = await import(typeof moduleTarget === "string" ? moduleTarget : moduleTarget.href);
+    await mod.default({ module_or_path: wasmInitArg });
     return mod;
   })();
 

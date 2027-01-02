@@ -108,12 +108,12 @@ export function setupEmbedBridge({
           const expectedWasm = typeof msg.payload?.expected_wasm_sha384 === "string"
             ? msg.payload.expected_wasm_sha384.trim()
             : "";
-          if (expectedWasm && wasmSha384 && expectedWasm !== wasmSha384) {
+          if (expectedWasm && (!wasmSha384 || expectedWasm !== wasmSha384)) {
             postToHost(
               "sorane:error",
               null,
               reqId,
-              `WASM SHA-384 mismatch (expected ${expectedWasm}, viewer has ${wasmSha384})`,
+              `WASM SHA-384 mismatch (expected ${expectedWasm}, viewer has ${wasmSha384 || "none"})`,
               true,
             );
             return;
@@ -158,12 +158,12 @@ export function setupEmbedBridge({
           const expectedWasm = typeof msg.payload?.expected_wasm_sha384 === "string"
             ? msg.payload.expected_wasm_sha384.trim()
             : "";
-          if (expectedWasm && wasmSha384 && expectedWasm !== wasmSha384) {
+          if (expectedWasm && (!wasmSha384 || expectedWasm !== wasmSha384)) {
             postToHost(
               "sorane:error",
               null,
               reqId,
-              `WASM SHA-384 mismatch (expected ${expectedWasm}, viewer has ${wasmSha384})`,
+              `WASM SHA-384 mismatch (expected ${expectedWasm}, viewer has ${wasmSha384 || "none"})`,
             );
             return;
           }
@@ -172,12 +172,12 @@ export function setupEmbedBridge({
           const expectedInputSha384 = typeof msg.payload?.input_sha384 === "string"
             ? msg.payload.input_sha384.trim()
             : "";
-          if (expectedInputSha384 && actualInputSha384 && expectedInputSha384 !== actualInputSha384) {
+          if (expectedInputSha384 && (!actualInputSha384 || expectedInputSha384 !== actualInputSha384)) {
             postToHost(
               "sorane:error",
               null,
               reqId,
-              `Input Blob SHA-384 mismatch (expected ${expectedInputSha384}, got ${actualInputSha384})`,
+              `Input Blob SHA-384 mismatch (expected ${expectedInputSha384}, got ${actualInputSha384 || "unavailable"})`,
             );
             return;
           }

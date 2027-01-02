@@ -263,10 +263,38 @@ function uint8ToBase64(bytes) {
   return btoa(binary);
 }
 
+const FONT_SHA384_SRI_RE = /^sha384-[A-Za-z0-9+/]{64}$/;
+const FONT_UNICODE_RANGE_RE = /^U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?(?:\s*,\s*U\+[0-9A-Fa-f?]{1,6}(?:-[0-9A-Fa-f]{1,6})?)*$/;
+const FONT_BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
+function sanitizeFontFamilyName(family) {
+  const cleaned = String(family || "Bunsen Mincho")
+    .replace(/["'\\;{}\r\n<>]/g, "")
+    .trim();
+  return cleaned || "Bunsen Mincho";
+}
+
+function validateFontUnicodeRange(raw) {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return "";
+  if (!FONT_UNICODE_RANGE_RE.test(trimmed)) {
+    throw new Error(`Invalid CSS unicode-range in font manifest: ${trimmed}`);
+  }
+  return trimmed;
+}
+
+function validateFontBase64(raw) {
+  const compact = String(raw ?? "").replace(/\s+/g, "");
+  const maxBase64Len = Math.ceil((MAX_FONT_BYTES * 4) / 3) + 4;
+  if (!compact || compact.length > maxBase64Len || !FONT_BASE64_RE.test(compact)) {
+    throw new Error("Invalid base64 font payload from font subset proxy");
+  }
+  return compact;
+}
+
 async function verifySha384Integrity(bytes, expectedIntegrity, subtle = globalThis.crypto?.subtle) {
-  if (!expectedIntegrity) return true;
-  if (!expectedIntegrity.startsWith("sha384-")) {
-    throw new Error(`Unsupported font integrity algorithm: ${expectedIntegrity}`);
+  if (typeof expectedIntegrity !== "string" || !FONT_SHA384_SRI_RE.test(expectedIntegrity)) {
+    throw new Error(`Font chunk manifest entry requires a valid sha384 SRI hash (got ${String(expectedIntegrity ?? "missing")})`);
   }
   if (!subtle) {
     throw new Error("Web Crypto SubtleCrypto is required to verify font chunk integrity.");
@@ -293,7 +321,7 @@ function assertSameOrigin(rawUrl, baseHref) {
  * (eliminating mixed-glyph mismatches between body text and IVS/MJ+ characters).
  */
 export function buildUnifiedDocumentFontCss(family, fontFaceRules = []) {
-  const safeFamily = String(family || "Bunsen Mincho").replaceAll('"', "");
+  const safeFamily = sanitizeFontFamilyName(family);
   const faces = fontFaceRules.join("\n");
   return `${faces}
 body, table, th, td, div, p, span, li, dt, dd, a, caption, h1, h2, h3, h4, h5, h6 {
@@ -370,15 +398,18 @@ export function createFontProvider({
     async resolveCssForHtml(html) {
       const coverage = extractDocumentFontCoverage(html, { isHtml: true });
 
+      const safeFamily = sanitizeFontFamilyName(family);
+
       // 1. User-dropped local font or explicitly embedded font (works 100% offline)
       if (localFont) {
         const { mime, cssFormat } = formatMime(localFont.format);
-        const face = `@font-face { font-family: "${family}"; src: url("data:${mime};base64,${localFont.base64}") format("${cssFormat}"); font-display: swap; }`;
+        const safeBase64 = validateFontBase64(localFont.base64);
+        const face = `@font-face { font-family: "${safeFamily}"; src: url("data:${mime};base64,${safeBase64}") format("${cssFormat}"); font-display: swap; }`;
         return {
           mode: localFont.source,
           coverage,
           chunksLoaded: 1,
-          css: buildUnifiedDocumentFontCss(family, [face]),
+          css: buildUnifiedDocumentFontCss(safeFamily, [face]),
         };
       }
 
@@ -393,7 +424,7 @@ export function createFontProvider({
             credentials: "same-origin",
             headers: { "Content-Type": "application/json", Accept: "font/woff2, application/json" },
             body: JSON.stringify({
-              family,
+              family: safeFamily,
               scope: "full_document",
               codepoints: coverage.unique_codepoints_hex,
               sequences: coverage.unique_variation_sequences,
@@ -406,7 +437,7 @@ export function createFontProvider({
             if (typeof payload.woff2_base64 !== "string" || !payload.woff2_base64) {
               throw new Error("Font subset proxy returned empty woff2_base64");
             }
-            base64 = payload.woff2_base64;
+            base64 = validateFontBase64(payload.woff2_base64);
           } else {
             const bytes = new Uint8Array(await response.arrayBuffer());
             if (!bytes.length || bytes.length > MAX_FONT_BYTES) {
@@ -416,19 +447,19 @@ export function createFontProvider({
           }
           subsetCache.set(cacheKey, base64);
         }
-        const face = `@font-face { font-family: "${family}"; src: url("data:font/woff2;base64,${base64}") format("woff2"); font-display: swap; }`;
+        const face = `@font-face { font-family: "${safeFamily}"; src: url("data:font/woff2;base64,${base64}") format("woff2"); font-display: swap; }`;
         return {
           mode: "dynamic-subset-proxy",
           coverage,
           chunksLoaded: 1,
-          css: buildUnifiedDocumentFontCss(family, [face]),
+          css: buildUnifiedDocumentFontCss(safeFamily, [face]),
         };
       }
 
       // 3. Static base-grouped WOFF2 chunk bundle (`--font-bundle`)
       if (fontBundleUrl && fetcher && coverage.unique_codepoints_hex.length > 0) {
         const manifest = await loadManifest();
-        const targetFamily = manifest?.family || family;
+        const targetFamily = sanitizeFontFamilyName(manifest?.family || safeFamily);
         const needed = selectChunksForCoverage(manifest, coverage);
         const faceRules = [];
         for (const chunk of needed) {
@@ -445,7 +476,8 @@ export function createFontProvider({
             b64 = uint8ToBase64(bytes);
             chunkCache.set(chunkHref, b64);
           }
-          const rangeDecl = chunk.unicode_range ? ` unicode-range: ${chunk.unicode_range};` : "";
+          const validatedRange = chunk.unicode_range ? validateFontUnicodeRange(chunk.unicode_range) : "";
+          const rangeDecl = validatedRange ? ` unicode-range: ${validatedRange};` : "";
           faceRules.push(
             `@font-face { font-family: "${targetFamily}"; src: url("data:font/woff2;base64,${b64}") format("woff2"); font-display: swap;${rangeDecl} }`,
           );
@@ -463,7 +495,7 @@ export function createFontProvider({
         mode: "system-local",
         coverage,
         chunksLoaded: 0,
-        css: buildUnifiedDocumentFontCss(family, []),
+        css: buildUnifiedDocumentFontCss(safeFamily, []),
       };
     },
   };

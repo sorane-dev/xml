@@ -71,12 +71,39 @@ export function xmlSignatureStatus(signature) {
 
 export function pdfSignatureStatus(signature) {
   let status = checkStatus(signature.check);
+  if (signature.post_signature_update === "content_modified") {
+    status = worseStatus(status, "bad");
+  } else if (signature.post_signature_update === "unknown") {
+    status = worseStatus(status, "warn");
+  }
   if (signature.coverage !== "current_revision") status = worseStatus(status, "warn");
   if (signature.document_timestamp) {
     status = worseStatus(status, signature.timestamp ? timestampStatus(signature.timestamp, true) : "warn");
   } else {
     status = worseStatus(status, signerStatus(signature));
     if (signature.timestamp) status = worseStatus(status, timestampStatus(signature.timestamp, false));
+  }
+  return status;
+}
+
+export function asicCmsSignatureStatus(cmsSource) {
+  let status = checkStatus(cmsSource.check);
+  status = worseStatus(status, signerStatus(cmsSource));
+  if (cmsSource.timestamp) {
+    status = worseStatus(status, timestampStatus(cmsSource.timestamp, false));
+  }
+  return status;
+}
+
+export function asicTimestampStatus(tsSource) {
+  return tsSource.evidence ? timestampStatus(tsSource.evidence, true) : "warn";
+}
+
+export function asicManifestStatus(manifest) {
+  const entries = manifest?.entries ?? [];
+  let status = entries.length && manifest.covered_by_signature ? "ok" : "warn";
+  for (const entry of entries) {
+    status = worseStatus(status, checkStatus(entry.digest));
   }
   return status;
 }
@@ -98,14 +125,26 @@ export function verificationStatus(result) {
     const xmlSigs = (result.report?.sources ?? []).flatMap((source) => source.signatures ?? []);
     const pdfSources = result.report?.pdf_sources ?? [];
     const pdfSigs = pdfSources.flatMap((source) => source.signatures ?? []);
+    const cmsSources = result.report?.cms_sources ?? [];
+    const tsSources = result.report?.timestamp_sources ?? [];
+    const manifests = result.report?.manifests ?? [];
     const hasPdfError = pdfSources.some((source) => Boolean(source.error));
-    if (xmlSigs.length || pdfSigs.length || hasPdfError) {
+    if (xmlSigs.length || pdfSigs.length || cmsSources.length || tsSources.length || manifests.length || hasPdfError) {
       status = hasPdfError ? "bad" : "ok";
       for (const signature of xmlSigs) {
         status = worseStatus(status, xmlSignatureStatus(signature));
       }
       for (const signature of pdfSigs) {
         status = worseStatus(status, pdfSignatureStatus(signature));
+      }
+      for (const cms of cmsSources) {
+        status = worseStatus(status, asicCmsSignatureStatus(cms));
+      }
+      for (const ts of tsSources) {
+        status = worseStatus(status, asicTimestampStatus(ts));
+      }
+      for (const manifest of manifests) {
+        status = worseStatus(status, asicManifestStatus(manifest));
       }
     }
   } else {
@@ -122,4 +161,97 @@ export function verificationStatus(result) {
     status = worseStatus(status, securityAuditStatus(audit));
   }
   return status;
+}
+
+export function evaluatePresentationCoverage({
+  kind,
+  report,
+  selectedDoc = null,
+  selectedAttachment = null,
+  showStructuredView = false,
+} = {}) {
+  const codes = [];
+  const messages = [];
+  let canToggleStructured = false;
+
+  if (!report) {
+    return { level: "", codes, messages, canToggleStructured };
+  }
+
+  if (kind === "xml") {
+    const sigs = Array.isArray(report) ? report : [];
+    if (sigs.length > 0) {
+      const coversWholeOrBody = sigs.some((sig) =>
+        sig.covers_issued_body === true
+        || (sig.references ?? []).some(
+          (ref) => ref.digest?.status === "match" && ref.target?.kind === "document",
+        ),
+      );
+      if (!coversWholeOrBody) {
+        codes.push("partial_xml_signature");
+        messages.push(
+          "このXMLの電子署名は文書全体ではなく一部要素のみを対象としています。署名対象外の要素が混在していないか、詳細パネルの「参照先とダイジェスト」を確認してください。",
+        );
+      }
+      if (selectedDoc?.rendered_via_xslt) {
+        canToggleStructured = Boolean(selectedDoc.structured_html);
+        if (!showStructuredView) {
+          codes.push("unsigned_external_xsl");
+          messages.push(
+            `表示中の書式は署名対象外のスタイルシート（${selectedDoc.stylesheet_used || "XSL"}）で描画されています。原本内容と相違がないか構造化ビューでも確認できます。`,
+          );
+        }
+      }
+    }
+  } else if (kind === "zip") {
+    const covered = new Set(report.covered_entries ?? []);
+    const signedXmlSources = new Set(
+      (report.sources ?? [])
+        .filter((src) => (src.signatures ?? []).some((sig) => sig.signature_value?.status === "match"))
+        .map((src) => src.name),
+    );
+    const signedPdfSources = new Set(
+      (report.pdf_sources ?? [])
+        .filter((src) => (src.signatures ?? []).some((sig) => sig.check?.status === "match"))
+        .map((src) => src.name),
+    );
+    const hasAnySignature = (report.sources ?? []).some((src) => (src.signatures ?? []).length > 0)
+      || (report.cms_sources ?? []).length > 0
+      || (report.timestamp_sources ?? []).length > 0
+      || (report.pdf_sources ?? []).some((src) => (src.signatures ?? []).length > 0);
+
+    if (hasAnySignature) {
+      if (selectedAttachment?.path) {
+        if (!covered.has(selectedAttachment.path) && !signedPdfSources.has(selectedAttachment.path)) {
+          codes.push("uncovered_zip_entry");
+          messages.push(
+            `現在表示中の添付ファイル「${selectedAttachment.path}」は電子署名の対象範囲外（未署名）です。`,
+          );
+        }
+      } else if (selectedDoc?.path) {
+        if (!covered.has(selectedDoc.path) && !signedXmlSources.has(selectedDoc.path)) {
+          codes.push("uncovered_zip_entry");
+          messages.push(
+            `現在表示中の文書「${selectedDoc.path}」は電子署名の対象範囲外（未署名）です。`,
+          );
+        }
+        if (selectedDoc.rendered_via_xslt && selectedDoc.stylesheet_used && !covered.has(selectedDoc.stylesheet_used)) {
+          canToggleStructured = Boolean(selectedDoc.structured_html);
+          if (!showStructuredView) {
+            codes.push("unsigned_xslt_stylesheet");
+            messages.push(
+              `このプレビューは未署名のXSLTスタイルシート（${selectedDoc.stylesheet_used}）で描画されています。表示偽装を避けるため、必要に応じてXML由来の構造化ビューと照合してください。`,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    level: codes.length ? "warn" : "",
+    codes,
+    messages,
+    canToggleStructured,
+  };
 }

@@ -14,13 +14,16 @@ import {
 } from "./modules/dom.mjs";
 import { applyPrintFit, buildPreviewSrcdoc } from "./modules/print-fit.mjs";
 import {
+  asicCmsSignature,
+  asicManifestCard,
+  asicTimestampCard,
   buildDisarmCard,
   buildPrintableReportHtml,
   pdfSignature,
   securityAuditCard,
   xmlSignature,
 } from "./modules/report.mjs";
-import { detailsStates, verificationStatus } from "./modules/status.mjs";
+import { detailsStates, evaluatePresentationCoverage, verificationStatus } from "./modules/status.mjs";
 import {
   FILE_SIZE_LIMITS,
   PLATEAU_GML_LIMIT,
@@ -310,8 +313,8 @@ function showReport(result) {
   }
   const report = result.report;
   if (result.kind === "zip") {
-    const signatures = report.sources.flatMap(({ name, issued_document, signatures }) =>
-      signatures.map((signature, index) => xmlSignature(signature,
+    const signatures = (report.sources ?? []).flatMap(({ name, issued_document, signatures }) =>
+      (signatures ?? []).map((signature, index) => xmlSignature(signature,
         `${name} · ${issued_document ? "鑑XMLの署名" : "署名"} ${index + 1}`)));
     const pdfCards = (report.pdf_sources ?? []).flatMap(({ name, signatures: pdfSigs = [], error }) => {
       const cards = pdfSigs.map((signature) => pdfSignature(signature, name));
@@ -324,15 +327,18 @@ function showReport(result) {
       }
       return cards;
     });
+    const cmsCards = (report.cms_sources ?? []).map((cms) => asicCmsSignature(cms));
+    const tsCards = (report.timestamp_sources ?? []).map((ts) => asicTimestampCard(ts));
+    const manifestCards = (report.manifests ?? []).map((manifest) => asicManifestCard(manifest));
     const scope = card("ZIP内のファイル");
     scope.table.remove();
-    listDetails(scope.result, "署名との照合が一致したファイル", report.covered_entries,
+    listDetails(scope.result, "署名との照合が一致したファイル", report.covered_entries ?? [],
       (li, file) => { li.textContent = file; }, true);
-    listDetails(scope.result, "一致を確認していないファイル", report.uncovered_entries,
+    listDetails(scope.result, "一致を確認していないファイル", report.uncovered_entries ?? [],
       (li, file) => { li.textContent = file; });
-    body.append(scope.result, ...signatures, ...pdfCards);
-    if (!signatures.length && !pdfCards.length) {
-      body.append(element("p", "申請の構成情報XML・公文書の鑑XML・添付PDFに検証対象の署名が見つかりませんでした。", "message"));
+    body.append(scope.result, ...signatures, ...cmsCards, ...tsCards, ...manifestCards, ...pdfCards);
+    if (!signatures.length && !pdfCards.length && !cmsCards.length && !tsCards.length && !manifestCards.length) {
+      body.append(element("p", "申請の構成情報XML・公文書の鑑XML・ASiC署名・添付PDFに検証対象の署名が見つかりませんでした。", "message"));
     }
   } else {
     if (!report.length) body.append(element("p", "検証対象の署名が見つかりませんでした。", "message"));
@@ -505,7 +511,12 @@ async function renderPdfPageViaWorker(pageNumber, sourceBytes = null) {
     : new Uint8Array(await currentFile.arrayBuffer());
   if (pdfPageGeneration !== revision) return null;
   if (!pdfPageWorker) {
-    const spawned = createEngineWorker();
+    const spawned = await createEngineWorker();
+    if (pdfPageGeneration !== revision) {
+      spawned.worker.terminate();
+      if (spawned.url) URL.revokeObjectURL(spawned.url);
+      return null;
+    }
     pdfPageWorker = spawned.worker;
     pdfPageWorkerUrl = spawned.url;
   }
@@ -539,7 +550,12 @@ async function previewPdfBytesViaWorker(sourceBytes) {
   clearTimeout(pdfPageTimeoutId);
   const bytes = new Uint8Array(sourceBytes);
   if (!pdfPageWorker) {
-    const spawned = createEngineWorker();
+    const spawned = await createEngineWorker();
+    if (pdfPageGeneration !== revision) {
+      spawned.worker.terminate();
+      if (spawned.url) URL.revokeObjectURL(spawned.url);
+      return null;
+    }
     pdfPageWorker = spawned.worker;
     pdfPageWorkerUrl = spawned.url;
   }
@@ -686,8 +702,13 @@ async function extractZipEntry(entryPath, source = "zip") {
   const revision = extractGeneration;
   const bytes = new Uint8Array(await currentFile.arrayBuffer());
   if (extractGeneration !== revision) return null;
+  const spawned = await createEngineWorker();
+  if (extractGeneration !== revision) {
+    spawned.worker.terminate();
+    if (spawned.url) URL.revokeObjectURL(spawned.url);
+    return null;
+  }
   return new Promise((resolve, reject) => {
-    const spawned = createEngineWorker();
     extractWorker = spawned.worker;
     extractWorkerUrl = spawned.url;
     extractTimeoutId = setTimeout(() => {
@@ -873,6 +894,37 @@ async function renderPreparedPreview(selected, renderToken) {
   renderDocumentPreview(preparedSelected, overrideXsltFonts, unifiedFontCss);
 }
 
+let preferStructuredPreview = false;
+
+function updateWysiwysBanner(selectedDoc, selectedAttachment) {
+  const banner = $("wysiwys-banner");
+  const textEl = $("wysiwys-banner-text");
+  const toggleBtn = $("wysiwys-toggle-view");
+  if (!banner || !textEl) return;
+  const cov = evaluatePresentationCoverage({
+    kind: lastResult?.kind ?? currentKind,
+    report: lastResult?.report,
+    selectedDoc,
+    selectedAttachment,
+    showStructuredView: preferStructuredPreview,
+  });
+  const showBanner = cov.messages.length > 0 || (preferStructuredPreview && cov.canToggleStructured);
+  banner.hidden = !showBanner;
+  if (!showBanner) {
+    textEl.textContent = "";
+    if (toggleBtn) toggleBtn.hidden = true;
+    return;
+  }
+  const messageText = cov.messages.length > 0
+    ? cov.messages.join(" ")
+    : "XML原本から直接生成した構造化ビューを表示しています。";
+  textEl.textContent = messageText;
+  if (toggleBtn) {
+    toggleBtn.hidden = !cov.canToggleStructured;
+    toggleBtn.textContent = preferStructuredPreview ? "XSLT プレビューに戻る" : "構造化ビューで照合";
+  }
+}
+
 async function showSelectedPreview() {
   closeExternalLink();
   const renderToken = ++previewRenderSeq;
@@ -882,7 +934,9 @@ async function showSelectedPreview() {
     plateauSceneSeq++;
     plateauSourceBytes = null;
     plateau3dController.clear();
-    void showAttachmentPreview(attachments[Number(selectVal.slice(4))], selectVal, renderToken);
+    const attachment = attachments[Number(selectVal.slice(4))];
+    updateWysiwysBanner(null, attachment);
+    void showAttachmentPreview(attachment, selectVal, renderToken);
     return;
   }
   stopExtractWorker();
@@ -897,9 +951,13 @@ async function showSelectedPreview() {
   $("preview-message").replaceChildren();
   const selected = documents[Number(selectVal)];
   updatePdfPagerControls(false);
+  updateWysiwysBanner(selected, null);
   if (!selected?.html) return;
   void loadPlateau3dForSelected(selected);
-  await renderPreparedPreview(selected, renderToken);
+  const viewTarget = preferStructuredPreview && selected.structured_html
+    ? { ...selected, html: selected.structured_html, structured: true }
+    : selected;
+  await renderPreparedPreview(viewTarget, renderToken);
 }
 
 function renderDocumentPreview(selected, overrideXsltFonts = false, unifiedFontCss = "") {
@@ -1239,6 +1297,7 @@ function clearPreview() {
   currentKind = undefined;
   currentSha256 = undefined;
   hasPreview = false;
+  preferStructuredPreview = false;
   $("preview-frame").removeAttribute("srcdoc");
   const mdLink = $("download-markdown");
   if (mdLink) {
@@ -1247,7 +1306,7 @@ function clearPreview() {
   }
   const runDisarmBtn = $("run-disarm");
   if (runDisarmBtn) runDisarmBtn.disabled = true;
-  for (const key of ["pdf-frame", "preview-picker", "preview-frame", "print-document", "download-original-pdf", "document-information", "cdr-ai-tools", "ooxml-render-tools", "diff-tools"]) {
+  for (const key of ["wysiwys-banner", "pdf-frame", "preview-picker", "preview-frame", "print-document", "download-original-pdf", "document-information", "cdr-ai-tools", "ooxml-render-tools", "diff-tools"]) {
     const node = $(key);
     if (node) node.hidden = true;
   }
@@ -1268,12 +1327,60 @@ function setDetails(open) {
   $("toggle-details").setAttribute("aria-expanded", String(open));
 }
 
+const STRICT_SHA384_SRI_RE = /^sha384-[A-Za-z0-9+/]{64}$/;
 const pinnedWasmIntegrity = isStrictCspMode
   ? (document.documentElement?.dataset?.wasmIntegrity || "")
   : "";
+const pinnedWorkerIntegrity = isStrictCspMode
+  ? (document.documentElement?.dataset?.workerIntegrity || "")
+  : "";
 
-function createEngineWorker() {
+async function verifyStrictAssetSha384(bytes, expectedSri, label) {
+  if (typeof expectedSri !== "string" || !STRICT_SHA384_SRI_RE.test(expectedSri)) {
+    throw new Error(`Missing or invalid SHA-384 integrity pin for ${label}`);
+  }
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error(`SubtleCrypto is required to verify ${label}`);
+  }
+  const digest = new Uint8Array(await subtle.digest("SHA-384", bytes));
+  const actual = `sha384-${bytesToBase64(digest)}`;
+  if (actual !== expectedSri) {
+    throw new Error(`${label} SHA-384 mismatch (expected ${expectedSri}, got ${actual})`);
+  }
+  return actual;
+}
+
+let strictWorkerVerifiedPromise = null;
+async function ensureStrictWorkerVerified() {
+  if (!isStrictCspMode) return;
+  if (!strictWorkerVerifiedPromise) {
+    strictWorkerVerifiedPromise = (async () => {
+      if (!STRICT_SHA384_SRI_RE.test(pinnedWorkerIntegrity) || !("integrity" in Request.prototype)) {
+        throw new Error("Missing worker integrity metadata or unsupported browser");
+      }
+      const response = await fetch("./worker.js", {
+        integrity: pinnedWorkerIntegrity,
+        mode: "same-origin",
+        credentials: "same-origin",
+        redirect: "error",
+      });
+      if (!response.ok) {
+        throw new Error(`Failed to verify worker.js (HTTP ${response.status})`);
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      await verifyStrictAssetSha384(bytes, pinnedWorkerIntegrity, "worker.js");
+    })().catch((err) => {
+      strictWorkerVerifiedPromise = null;
+      throw err;
+    });
+  }
+  return strictWorkerVerifiedPromise;
+}
+
+async function createEngineWorker() {
   if (isStrictCspMode) {
+    await ensureStrictWorkerVerified();
     const w = new Worker("./worker.js");
     const rawPost = w.postMessage.bind(w);
     w.postMessage = (message, transfer) =>
@@ -1407,7 +1514,12 @@ async function verify() {
     const input = await verificationInput(currentFile, time);
     if (generation !== revision) return;
     currentKind = input.kind;
-    const spawned = createEngineWorker();
+    const spawned = await createEngineWorker();
+    if (generation !== revision) {
+      spawned.worker.terminate();
+      if (spawned.url) URL.revokeObjectURL(spawned.url);
+      return;
+    }
     worker = spawned.worker;
     workerUrl = spawned.url;
     workerTimeoutId = setTimeout(() => {
@@ -1507,8 +1619,14 @@ async function disarmCurrentDocument(profile = $("disarm-profile")?.value || "go
   const bytes = new Uint8Array(await currentFile.arrayBuffer());
   if (disarmGeneration !== revision) throw new Error("無害化処理がキャンセルされました。");
 
+  const spawned = await createEngineWorker();
+  if (disarmGeneration !== revision) {
+    spawned.worker.terminate();
+    if (spawned.url) URL.revokeObjectURL(spawned.url);
+    throw new Error("無害化処理がキャンセルされました。");
+  }
+
   return new Promise((resolve, reject) => {
-    const spawned = createEngineWorker();
     disarmWorker = spawned.worker;
     disarmWorkerUrl = spawned.url;
     disarmTimeoutId = setTimeout(() => {
@@ -1542,9 +1660,9 @@ async function disarmCurrentDocument(profile = $("disarm-profile")?.value || "go
   });
 }
 
-function runAuxWorkerTask(message, transfer = []) {
+async function runAuxWorkerTask(message, transfer = []) {
+  const spawned = await createEngineWorker();
   return new Promise((resolve, reject) => {
-    const spawned = createEngineWorker();
     const cleanup = () => {
       clearTimeout(timer);
       spawned.worker.terminate();
@@ -1593,8 +1711,13 @@ async function tryResolveCatalogStylesheet(docEntry) {
       [xmlBytes.buffer, artifactBytes.buffer],
     );
     if (currentFile !== fileAtStart || res.renderError || !res.rendered?.html) return;
+    if (!docEntry.structured_html && docEntry.structured) {
+      docEntry.structured_html = docEntry.html;
+    }
     docEntry.html = res.rendered.html;
     docEntry.structured = Boolean(res.rendered.structured);
+    docEntry.rendered_via_xslt = !docEntry.structured;
+    docEntry.stylesheet_used = artifact.label || artifact.id;
     showSelectedPreview();
     const metaTable = $("metadata");
     if (metaTable) row(metaTable, "XSLカタログ補完", artifact.label);
@@ -1679,14 +1802,16 @@ const onPresetChange = () => {
 async function loadTrustPresets() {
   if (!inlineTrustText) {
     const integrity = document.documentElement?.dataset?.publicTrustIntegrity;
-    if (!isStrictCspMode || !/^sha384-[A-Za-z0-9+/]{64}$/.test(integrity) || !("integrity" in Request.prototype)) {
+    if (!isStrictCspMode || !STRICT_SHA384_SRI_RE.test(integrity) || !("integrity" in Request.prototype)) {
       throw new Error("Missing integrity metadata or unsupported browser");
     }
     const response = await fetch("./public-trust.json", {
       integrity, mode: "same-origin", credentials: "same-origin", redirect: "error",
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    publicTrust = await response.json();
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    await verifyStrictAssetSha384(bytes, integrity, "public-trust.json");
+    publicTrust = JSON.parse(new TextDecoder("utf-8").decode(bytes));
   }
   renderTrustPresets(publicTrust, onPresetChange);
 }
@@ -1743,7 +1868,14 @@ $("cancel").addEventListener("click", () => {
   stopWorker();
   setStatus("処理を中止しました。");
 });
-$("preview-select").addEventListener("change", showSelectedPreview);
+$("preview-select").addEventListener("change", () => {
+  preferStructuredPreview = false;
+  showSelectedPreview();
+});
+$("wysiwys-toggle-view")?.addEventListener("click", () => {
+  preferStructuredPreview = !preferStructuredPreview;
+  showSelectedPreview();
+});
 $("override-xslt-fonts").addEventListener("change", () => { if (documents.length) showSelectedPreview(); });
 $("preview-zoom").addEventListener("change", () => { if (documents.length || attachments.length) showSelectedPreview(); });
 $("print-layout")?.addEventListener("change", () => {
@@ -1862,19 +1994,29 @@ $("print-report")?.addEventListener("click", () => {
   for (const detail of clone.querySelectorAll?.("details") ?? []) {
     detail.setAttribute("open", "");
   }
+  let reportStyleUrl;
   const html = buildPrintableReportHtml({
     fileName: currentFile.name,
     formatLabel: types[lastResult.kind] ?? lastResult.kind ?? "",
     fileSize: currentFile.size,
     sha256: currentSha256,
     status: verificationStatus(lastResult),
-    verifiedAt: when(Math.floor(Date.now() / 1000)),
+    verifiedAt: when.format(new Date()),
     reportInnerHtml: clone.innerHTML ?? reportEl.innerHTML ?? "",
+    createStyleUrl: isStrictCspMode
+      ? (css) => {
+        reportStyleUrl = URL.createObjectURL(new Blob([css], { type: "text/css;charset=utf-8" }));
+        return reportStyleUrl;
+      }
+      : null,
   });
   const printFrame = document.createElement("iframe");
   printFrame.setAttribute("sandbox", "allow-same-origin allow-modals");
   printFrame.className = "print-report-frame";
-  const cleanup = () => printFrame.remove();
+  const cleanup = () => {
+    printFrame.remove();
+    if (reportStyleUrl) URL.revokeObjectURL(reportStyleUrl);
+  };
   printFrame.addEventListener("load", () => {
     try {
       printFrame.contentWindow?.focus();

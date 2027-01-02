@@ -49,6 +49,7 @@ node scripts/generate-sbom.mjs --package sorane-xml --features local-viewer --ta
 - [ADR-002: ETSI トラストリスト（TSL / LOTL）における `sorane-trust` と `sorane-xml` の責務境界](docs/adr-002-trust-list-boundary.md)
 - [ADR-003: 電子申請添付ファイル向け OOXML 処理基盤（`sorane-ooxml`）およびブラウザ→サーバー・レンダリング連携設計](docs/adr-003-ooxml-attachment-handling.md)
 - [アーキテクチャ・セキュリティ設計書（Pure Rust / Wasm 構成と Xalan-J 等との安全性比較）](docs/architecture-and-security-design.md)
+- [Security, Browser-Parsed Content Authenticity, and Implementation Authenticity Analysis (English)](docs/security-and-authenticity-analysis.md)
 - [e-Gov・行政ポータル向け公文書ビューア導入ガイド（Adoption Readiness）](docs/egov-adoption-readiness.md)
 - [改善ロードマップ & ブラウザ×サーバー連携アーキテクチャ設計（v0.14–v1.0）](docs/roadmap-v0.14-v1.0.md)
 - [v1.0 Stability & SemVer Policy](docs/v1-stability-policy.md)

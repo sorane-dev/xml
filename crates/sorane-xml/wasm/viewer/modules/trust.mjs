@@ -208,7 +208,10 @@ export function setupRevocationProxy({ isStrictCspMode, getCurrentFile, getLastR
     if (!getCurrentFile()) return;
     const lastResult = getLastResult();
     const signatures = lastResult?.kind === "zip"
-      ? (lastResult.report?.sources ?? []).flatMap((s) => s.signatures ?? [])
+      ? [
+          ...(lastResult.report?.sources ?? []).flatMap((s) => s.signatures ?? []),
+          ...(lastResult.report?.cms_sources ?? []),
+        ]
       : (Array.isArray(lastResult?.report) ? lastResult.report : []);
     const certHashes = Array.from(new Set(
       signatures.flatMap((sig) => (sig.embedded_certificates ?? []).map((c) => c.sha256)).filter(Boolean),

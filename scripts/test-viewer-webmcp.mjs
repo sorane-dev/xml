@@ -10,7 +10,10 @@ import { Script, createContext } from "node:vm";
 import { bundleViewerScript } from "../crates/sorane-xml/wasm/viewer/assemble.mjs";
 import { buildPreviewSrcdoc } from "../crates/sorane-xml/wasm/viewer/modules/print-fit.mjs";
 import { buildPrintableReportHtml } from "../crates/sorane-xml/wasm/viewer/modules/report.mjs";
-import { verificationStatus as directVerificationStatus } from "../crates/sorane-xml/wasm/viewer/modules/status.mjs";
+import {
+  evaluatePresentationCoverage,
+  verificationStatus as directVerificationStatus,
+} from "../crates/sorane-xml/wasm/viewer/modules/status.mjs";
 import { kindOf as directKindOf } from "../crates/sorane-xml/wasm/viewer/modules/trust.mjs";
 import {
   buildStoredZip,
@@ -835,7 +838,156 @@ function testViewerPureModules() {
     "bad",
   );
 
-  // Printable verification report HTML generation & escaping
+  // PDF Shadow Attack (content_modified) must elevate to red ("bad"), while ltv_only remains "warn".
+  assert.equal(
+    directVerificationStatus({
+      kind: "pdf",
+      report: [
+        {
+          check: { status: "match" },
+          coverage: "earlier_revision",
+          post_signature_update: "content_modified",
+          signer_trust: "path_validated",
+        },
+      ],
+      securityAudit: { safe: true, findings: [] },
+    }),
+    "bad",
+  );
+  assert.equal(
+    directVerificationStatus({
+      kind: "pdf",
+      report: [
+        {
+          check: { status: "match" },
+          coverage: "earlier_revision",
+          post_signature_update: "ltv_only",
+          signer_trust: "path_validated",
+        },
+      ],
+      securityAudit: { safe: true, findings: [] },
+    }),
+    "warn",
+  );
+
+  // ETSI ASiC-E / ASiC-S ZIP reports (cms_sources, timestamp_sources, manifests) must be evaluated.
+  assert.equal(
+    directVerificationStatus({
+      kind: "zip",
+      report: {
+        container_kind: "asic_e",
+        sources: [],
+        cms_sources: [
+          {
+            name: "META-INF/signature001.p7s",
+            target_entry: "META-INF/ASiCManifest.xml",
+            check: { status: "match" },
+            signer_trust: "path_validated",
+          },
+        ],
+        manifests: [
+          {
+            name: "META-INF/ASiCManifest.xml",
+            covered_by_signature: true,
+            entries: [{ uri: "document.xml", digest: { status: "match" } }],
+          },
+        ],
+        covered_entries: ["document.xml"],
+        uncovered_entries: ["mimetype"],
+      },
+      securityAudit: { safe: true, findings: [] },
+    }),
+    "ok",
+  );
+  assert.equal(
+    directVerificationStatus({
+      kind: "zip",
+      report: {
+        container_kind: "asic_e",
+        sources: [],
+        cms_sources: [
+          {
+            name: "META-INF/signature001.p7s",
+            target_entry: "META-INF/ASiCManifest.xml",
+            check: { status: "match" },
+            signer_trust: "path_validated",
+          },
+        ],
+        manifests: [
+          {
+            name: "META-INF/ASiCManifest.xml",
+            covered_by_signature: true,
+            entries: [{ uri: "document.xml", digest: { status: "mismatch" } }],
+          },
+        ],
+        covered_entries: [],
+        uncovered_entries: ["document.xml"],
+      },
+      securityAudit: { safe: true, findings: [] },
+    }),
+    "bad",
+  );
+
+  // WYSIWYS presentation coverage warnings (#74)
+  {
+    const partialXmlCov = evaluatePresentationCoverage({
+      kind: "xml",
+      report: [
+        {
+          signature_value: { status: "match" },
+          covers_issued_body: false,
+          references: [{ target: { kind: "element", id: "part1" }, digest: { status: "match" } }],
+        },
+      ],
+      selectedDoc: { path: "doc.xml", rendered_via_xslt: false },
+    });
+    assert.equal(partialXmlCov.level, "warn");
+    assert.ok(partialXmlCov.codes.includes("partial_xml_signature"));
+
+    const fullXmlCov = evaluatePresentationCoverage({
+      kind: "xml",
+      report: [
+        {
+          signature_value: { status: "match" },
+          references: [{ target: { kind: "document" }, digest: { status: "match" } }],
+        },
+      ],
+      selectedDoc: { path: "doc.xml", rendered_via_xslt: false },
+    });
+    assert.equal(fullXmlCov.level, "");
+
+    const unsignedXslCov = evaluatePresentationCoverage({
+      kind: "zip",
+      report: {
+        sources: [{ name: "kousei.xml", signatures: [{ signature_value: { status: "match" } }] }],
+        covered_entries: ["doc.xml"],
+        uncovered_entries: ["style.xsl", "extra.pdf"],
+      },
+      selectedDoc: {
+        path: "doc.xml",
+        rendered_via_xslt: true,
+        stylesheet_used: "style.xsl",
+        structured_html: "<article>structured</article>",
+      },
+    });
+    assert.equal(unsignedXslCov.level, "warn");
+    assert.ok(unsignedXslCov.codes.includes("unsigned_xslt_stylesheet"));
+    assert.equal(unsignedXslCov.canToggleStructured, true);
+
+    const uncoveredAttCov = evaluatePresentationCoverage({
+      kind: "zip",
+      report: {
+        sources: [{ name: "kousei.xml", signatures: [{ signature_value: { status: "match" } }] }],
+        covered_entries: ["doc.xml"],
+        uncovered_entries: ["extra.pdf"],
+      },
+      selectedAttachment: { path: "extra.pdf" },
+    });
+    assert.equal(uncoveredAttCov.level, "warn");
+    assert.ok(uncoveredAttCov.codes.includes("uncovered_zip_entry"));
+  }
+
+  // Printable verification report HTML generation & escaping (offline + Strict-CSP Blob CSS)
   const printHtml = buildPrintableReportHtml({
     fileName: "notice<script>.pdf",
     formatLabel: "PDF文書",
@@ -850,6 +1002,25 @@ function testViewerPureModules() {
   assert.ok(printHtml.includes("notice&lt;script&gt;.pdf"));
   assert.ok(!printHtml.includes("notice<script>.pdf"));
   assert.ok(printHtml.includes("検証成功"));
+
+  let capturedStrictPrintCss = "";
+  const strictPrintHtml = buildPrintableReportHtml({
+    fileName: "strict-report.xml",
+    formatLabel: "XML",
+    fileSize: 1024,
+    sha256: "0123456789abcdef",
+    status: "ok",
+    verifiedAt: "2027-01-02 10:00:00",
+    reportInnerHtml: "<section>OK</section>",
+    createStyleUrl: (css) => {
+      capturedStrictPrintCss = css;
+      return "blob:https://sorane.dev/strict-print-report";
+    },
+  });
+  assert.ok(!strictPrintHtml.includes("unsafe-inline"), "strict printable report must not use unsafe-inline");
+  assert.ok(!strictPrintHtml.includes("<style>"), "strict printable report must not inline <style>");
+  assert.ok(strictPrintHtml.includes('href="blob:https://sorane.dev/strict-print-report"'));
+  assert.ok(capturedStrictPrintCss.includes("size:A4 portrait;"));
 
   // Shared PII detection, visual masking, and deterministic pseudonymization
   const validMyNumber = makeValidMyNumber("12345678901");

@@ -233,10 +233,11 @@ pub(super) fn eval_func<'a, 'i, 'e>(
                 .ok_or_else(|| GovXmlError::Xslt("sum() requires 1 argument".into()))?;
             match eval_expr(expr, ctx)? {
                 XVal::NodeSet(ns) => {
-                    let total = ns
-                        .iter()
-                        .map(|n| parse_xpath_number(&n.string_value()))
-                        .sum::<f64>();
+                    let mut total = 0.0f64;
+                    for n in &ns {
+                        ctx.tick()?;
+                        total += parse_xpath_number(&n.string_value());
+                    }
                     Ok(XVal::Number(total))
                 }
                 _ => Err(GovXmlError::Xslt(
@@ -315,16 +316,27 @@ pub(super) fn eval_func<'a, 'i, 'e>(
             let mut matched = Vec::new();
             match val {
                 XVal::NodeSet(ns) => {
+                    let mut seen_keys = BTreeSet::new();
                     for n in ns {
+                        ctx.tick()?;
                         if let Some(items) = ctx.keys.get(&(key_name.clone(), n.string_value())) {
-                            matched.extend(items.iter().cloned());
+                            for item in items {
+                                ctx.tick()?;
+                                if seen_keys.insert(item.doc_order_key()) {
+                                    matched.push(item.clone());
+                                }
+                            }
                         }
                     }
-                    sort_dedup(&mut matched);
+                    matched.sort_by_key(|n| n.doc_order_key());
                 }
                 other => {
+                    ctx.tick()?;
                     if let Some(items) = ctx.keys.get(&(key_name, other.to_xpath_string())) {
-                        matched.extend(items.iter().cloned());
+                        for item in items {
+                            ctx.tick()?;
+                            matched.push(item.clone());
+                        }
                     }
                 }
             }
@@ -339,13 +351,16 @@ pub(super) fn eval_func<'a, 'i, 'e>(
             match val {
                 XVal::NodeSet(ns) => {
                     for n in ns {
+                        ctx.tick()?;
                         for tok in n.string_value().split_whitespace() {
+                            ctx.tick()?;
                             wanted.insert(tok.to_owned());
                         }
                     }
                 }
                 other => {
                     for tok in other.to_xpath_string().split_whitespace() {
+                        ctx.tick()?;
                         wanted.insert(tok.to_owned());
                     }
                 }
@@ -355,6 +370,7 @@ pub(super) fn eval_func<'a, 'i, 'e>(
                 match ctx.node.root_node() {
                     XNode::Node(root) => {
                         for n in root.descendants().filter(Node::is_element) {
+                            ctx.tick()?;
                             let hit = n.attribute("id").is_some_and(|v| wanted.contains(v.trim()))
                                 || n.attribute((roxmltree::NS_XML_URI, "id"))
                                     .is_some_and(|v| wanted.contains(v.trim()));
@@ -365,6 +381,7 @@ pub(super) fn eval_func<'a, 'i, 'e>(
                     }
                     XNode::Owned { doc, .. } => {
                         for (idx, node) in doc.nodes.iter().enumerate() {
+                            ctx.tick()?;
                             if matches!(node.kind, OwnedNodeKind::Element { .. }) {
                                 let hit = doc
                                     .lookup_attr(idx, "id", None)

@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 
 use crate::{
     error::OoxmlError,
-    opc::{OpcLimits, decode_xml_strict, parse_roxml_bounded},
+    opc::{OpcLimits, decode_xml_strict, parse_roxml_bounded_with_depth, scan_xml_lexical_risks},
     render::escape_html,
 };
 
@@ -92,7 +92,14 @@ pub fn parse_drawingml_chart(
     limits: &OpcLimits,
 ) -> Result<Option<ChartData>, OoxmlError> {
     let xml = decode_xml_strict(xml_bytes)?;
-    let doc = parse_roxml_bounded(&xml, limits.max_xml_nodes)?;
+    let risks = scan_xml_lexical_risks(&xml);
+    if !risks.is_empty() {
+        return Err(OoxmlError::XmlParse(format!(
+            "DrawingML chart rejected due to XML lexical security risk: {}",
+            risks[0].detail
+        )));
+    }
+    let doc = parse_roxml_bounded_with_depth(&xml, limits.max_xml_nodes, limits.max_xml_depth)?;
 
     let Some(chart_node) = doc
         .descendants()
@@ -300,6 +307,7 @@ fn extract_indexed_numbers(ser: roxmltree::Node<'_, '_>, container: &str) -> Vec
             .and_then(|n| n.text())
             .and_then(|s| s.trim().parse::<f64>().ok())
             .filter(|v| v.is_finite())
+            .map(|v| v.clamp(-1e15, 1e15))
             .unwrap_or(0.0);
         map.insert(idx, val);
     }

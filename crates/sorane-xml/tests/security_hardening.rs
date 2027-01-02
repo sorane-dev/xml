@@ -1374,3 +1374,406 @@ fn xmldsig_c14n_precheck_rejects_namespace_amplification_bomb_rapidly() {
     normal.push_str("</Root>");
     assert!(verify_xml_signatures(normal.as_bytes()).is_ok());
 }
+
+#[cfg(feature = "xslt")]
+#[test]
+fn sandbox_handles_non_ascii_bang_tags_multiline_css_and_inline_braces() {
+    // Non-ASCII bytes after `<!` must not panic on UTF-8 char boundaries.
+    let non_ascii = "<!あいうえお><p>safe</p>";
+    let out = sanitize_form_html(non_ascii, &SandboxOptions::default()).html;
+    assert!(out.contains("<p>safe</p>"));
+
+    // Multiline `image-set(\n"https://..."\n)` must be dropped while a valid sibling CSS rule survives.
+    let css_html = r#"<style>
+.good { color: #123456; }
+.evil { background-image: image-set(
+  "https://evil.example/leak.png" 1x
+); }
+</style><p class="good">ok</p>"#;
+    let css_out = sanitize_form_html(css_html, &SandboxOptions::default()).html;
+    assert!(
+        css_out.contains(".good"),
+        "valid sibling rule must survive: {css_out}"
+    );
+    assert!(
+        !css_out.contains("evil.example") && !css_out.contains("image-set"),
+        "multiline external image-set must be stripped: {css_out}"
+    );
+
+    // Inline `style` must strip `{` / `}` and `@import` to block selector breakout.
+    let brace_html =
+        r#"<p style="color:red}body{background:url(https://evil.example);@import 'x';">text</p>"#;
+    let brace_out = sanitize_form_html(brace_html, &SandboxOptions::default()).html;
+    assert!(
+        !brace_out.contains("body{")
+            && !brace_out.contains("@import")
+            && !brace_out.contains("evil.example"),
+        "inline style breakout must be neutralized: {brace_out}"
+    );
+}
+
+#[test]
+fn audit_and_encoding_catch_pi_comment_smuggling_quoted_href_and_padded_bom_mismatch() {
+    // General PI `<?x <!-- ?>` must not open a comment that hides a following `<!DOCTYPE>`.
+    let pi_smuggle = br#"<?x <!-- ?><!DOCTYPE foo [<!ENTITY a "b">]><foo>&a;</foo>"#;
+    let report = audit_xml_security(pi_smuggle);
+    assert!(
+        !report.safe,
+        "PI comment smuggling must not bypass DOCTYPE detection"
+    );
+    assert!(
+        report.findings.iter().any(|f| matches!(
+            f.code,
+            SecurityFindingCode::DoctypeInternalSubset
+                | SecurityFindingCode::DoctypeExternalSystem
+                | SecurityFindingCode::EntityExpansionRisk
+        )),
+        "expected DOCTYPE/ENTITY finding, got: {:?}",
+        report.findings
+    );
+
+    // Quote-aware pseudo-attribute parsing must not be fooled by `href=` inside `title="..."`.
+    let pi_href = br#"<?xml-stylesheet type="text/xsl" title=" href='safe.xsl' " href="https://evil.example/x.xsl"?><Doc/>"#;
+    let href_report = audit_xml_security(pi_href);
+    assert!(
+        !href_report.safe
+            && href_report
+                .findings
+                .iter()
+                .any(|f| f.code == SecurityFindingCode::ExternalStylesheetPi),
+        "external xml-stylesheet href must be detected despite quoted decoy: {:?}",
+        href_report.findings
+    );
+
+    // UTF-8 BOM followed by >256 bytes of whitespace and Shift_JIS declaration must fail strict decode.
+    let mut padded = vec![0xEF, 0xBB, 0xBF];
+    padded.extend(std::iter::repeat_n(b' ', 300));
+    padded.extend_from_slice(br#"<?xml version="1.0" encoding="Shift_JIS"?><Doc/>"#);
+    assert!(
+        decode_xml_bytes_strict(&padded).is_err(),
+        "whitespace-padded BOM/encoding mismatch must be rejected"
+    );
+}
+
+#[cfg(feature = "xslt")]
+#[test]
+fn xslt_hardening_blocks_attr_set_dag_nan_sort_dot_slash_schemes_and_rawtext_breakout() {
+    let engine = PureRustXslt1Engine;
+
+    // Empty-body exponential `xsl:attribute-set` DAG must hit step budget cleanly without hanging.
+    let mut dag_xsl = String::from(
+        r#"<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">"#,
+    );
+    for i in 0..24 {
+        let next = i + 1;
+        dag_xsl.push_str(&format!(
+            r#"<xsl:attribute-set name="s{i}" use-attribute-sets="s{next} s{next}"/>"#
+        ));
+    }
+    dag_xsl.push_str(
+        r#"<xsl:attribute-set name="s24"/>
+<xsl:template match="/"><div xsl:use-attribute-sets="s0">ok</div></xsl:template>
+</xsl:stylesheet>"#,
+    );
+    let opts = XsltOptions {
+        max_steps: 2_000,
+        ..XsltOptions::default()
+    };
+    let err = engine
+        .transform("<r/>", &dag_xsl, None, &opts)
+        .expect_err("exponential empty-body attribute-set DAG must hit step budget");
+    assert!(
+        matches!(err, sorane_xml::GovXmlError::Xslt(ref msg) if msg.contains("step limit")),
+        "expected Xslt step limit error, got {err:?}"
+    );
+
+    // Numeric `xsl:sort` containing NaN text values must not panic.
+    let nan_xml = "<r><i>abc</i><i>10</i><i>def</i><i>2</i></r>";
+    let nan_xsl = r#"<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+<xsl:output method="html"/>
+<xsl:template match="/"><p><xsl:for-each select="r/i"><xsl:sort select="." data-type="number"/><xsl:value-of select="."/>,</xsl:for-each></p></xsl:template>
+</xsl:stylesheet>"#;
+    let sorted = engine
+        .transform(nan_xml, nan_xsl, None, &XsltOptions::default())
+        .expect("NaN numeric sort must not panic")
+        .content;
+    assert!(sorted.contains("2,10,"), "unexpected sort output: {sorted}");
+
+    // `./`-prefixed schemes and drive letters must be rejected by `normalize_rel_path`.
+    assert!(sorane_xml::xslt::normalize_rel_path("", "./javascript:alert(1)").is_err());
+    assert!(sorane_xml::xslt::normalize_rel_path("", "./C:/evil.xsl").is_err());
+
+    // HTML5 abrupt comment (`<!-->`) and `<style>` raw-text `</style>` breakout must be neutralized.
+    let raw_xsl = r#"<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+<xsl:output method="html"/>
+<xsl:template match="/">
+  <xsl:comment>></xsl:comment>
+  <style><xsl:text>a{} &lt;/style&gt;&lt;img src=x onerror=1&gt;</xsl:text></style>
+</xsl:template>
+</xsl:stylesheet>"#;
+    let raw_out = engine
+        .transform("<r/>", raw_xsl, None, &XsltOptions::default())
+        .expect("serialize raw-text and abrupt comment")
+        .content;
+    assert!(
+        !raw_out.contains("<!-->"),
+        "abrupt comment must be neutralized: {raw_out}"
+    );
+    assert!(
+        !raw_out.contains("</style><img"),
+        "raw-text </style> breakout must be neutralized: {raw_out}"
+    );
+}
+
+#[cfg(feature = "zip")]
+#[test]
+fn zip_hardening_rejects_dot_slash_drive_nonzero_dir_and_macos_symlink() {
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for &b in bytes {
+            crc ^= b as u32;
+            for _ in 0..8 {
+                crc = if (crc & 1) != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+    fn build_custom_zip(entries: &[(&str, &[u8], u16, u32)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut cd = Vec::new();
+        for &(name, body, version_made_by, external_attrs) in entries {
+            let off = out.len() as u32;
+            let c = crc32(body);
+            let n = name.as_bytes();
+            let sz = body.len() as u32;
+            out.extend_from_slice(&[0x50, 0x4B, 0x03, 0x04]);
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0x0800u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&c.to_le_bytes());
+            out.extend_from_slice(&sz.to_le_bytes());
+            out.extend_from_slice(&sz.to_le_bytes());
+            out.extend_from_slice(&(n.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(n);
+            out.extend_from_slice(body);
+
+            cd.extend_from_slice(&[0x50, 0x4B, 0x01, 0x02]);
+            cd.extend_from_slice(&version_made_by.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&0x0800u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&c.to_le_bytes());
+            cd.extend_from_slice(&sz.to_le_bytes());
+            cd.extend_from_slice(&sz.to_le_bytes());
+            cd.extend_from_slice(&(n.len() as u16).to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&external_attrs.to_le_bytes());
+            cd.extend_from_slice(&off.to_le_bytes());
+            cd.extend_from_slice(n);
+        }
+        let cd_off = out.len() as u32;
+        let cd_len = cd.len() as u32;
+        out.extend_from_slice(&cd);
+        out.extend_from_slice(&[0x50, 0x4B, 0x05, 0x06]);
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        out.extend_from_slice(&cd_len.to_le_bytes());
+        out.extend_from_slice(&cd_off.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    // 1. `./C:/evil.xml` normalizes to `C:/evil.xml` and must be rejected.
+    let drive_zip = build_custom_zip(&[("./C:/evil.xml", b"<a/>", 0x0314, 0)]);
+    assert!(ZipArchive::open(&drive_zip).is_err());
+
+    // 2. Non-zero directory entry must be rejected.
+    let dir_payload_zip = build_custom_zip(&[("dir/", b"hidden", 0x0314, 0)]);
+    assert!(ZipArchive::open(&dir_payload_zip).is_err());
+
+    // 3. macOS (host OS 19 = 0x13) symlink must be rejected.
+    let macos_symlink = build_custom_zip(&[("link", b"/etc/passwd", 0x1314, 0o120777 << 16)]);
+    assert!(ZipArchive::open(&macos_symlink).is_err());
+}
+
+#[cfg(feature = "jp-gov")]
+#[test]
+fn plateau_svg_escapes_legend_lt_and_streaming_caps_root_open_tag() {
+    let sample = br#"<?xml version="1.0" encoding="UTF-8"?>
+<core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0"
+                xmlns:bldg="http://www.opengis.net/citygml/building/2.0"
+                xmlns:gml="http://www.opengis.net/gml">
+  <core:cityObjectMember>
+    <bldg:Building gml:id="b1">
+      <bldg:measuredHeight>10.0</bldg:measuredHeight>
+      <bldg:lod0FootPrint>
+        <gml:MultiSurface><gml:surfaceMember><gml:Polygon><gml:exterior><gml:LinearRing>
+          <gml:posList>35.6800 139.7600 0 35.6800 139.7605 0 35.6805 139.7605 0 35.6805 139.7600 0 35.6800 139.7600 0</gml:posList>
+        </gml:LinearRing></gml:exterior></gml:Polygon></gml:surfaceMember></gml:MultiSurface>
+      </bldg:lod0FootPrint>
+    </bldg:Building>
+  </core:cityObjectMember>
+</core:CityModel>"#;
+    let doc = sorane_xml::formats::plateau::inspect(sample).expect("inspect plateau");
+    let svg = doc.preview_svg.as_deref().expect("plateau preview svg");
+    assert!(
+        svg.contains("&lt;12m") && !svg.contains("><12m<"),
+        "SVG legend must XML-escape '<12m': {svg}"
+    );
+    // Ensure generated SVG parses cleanly as strict XML.
+    assert!(parse_xml_with_options(svg, XmlParseOptions::default()).is_ok());
+
+    // Streaming parser must reject oversized `<CityModel ...>` root open tag (>64 KiB).
+    let huge_attr = "a".repeat(70 * 1024);
+    let huge_root = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><core:CityModel xmlns:core="http://www.opengis.net/citygml/2.0" data="{huge_attr}"></core:CityModel>"#
+    );
+    assert!(sorane_xml::formats::plateau::inspect_streaming(huge_root.as_bytes(), None).is_err());
+}
+
+#[cfg(feature = "signature-verification")]
+#[test]
+fn tsl_strict_parser_ignores_wrapped_signature_tsp_and_handles_non_ascii_rfc3339() {
+    use sorane_xml::formats::etsi_trust::parse_etsi_trust_list;
+    use sorane_xml::signature::tsl::{TslVerificationOptions, verify_tsl_and_extract_trust};
+
+    // A `<TSPService>` smuggled inside `<ds:Signature><ds:Object>` must NOT be extracted.
+    let wrapped_tsl = r#"<?xml version="1.0" encoding="UTF-8"?>
+<TrustServiceStatusList xmlns="http://uri.etsi.org/02231/v2#"
+                        xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
+  <SchemeInformation>
+    <TSLVersionIdentifier>5</TSLVersionIdentifier>
+    <TSLSequenceNumber>1</TSLSequenceNumber>
+    <TSLType>http://uri.etsi.org/TrstSvc/TrustedList/TSLType/EUgeneric</TSLType>
+    <SchemeTerritory>JP</SchemeTerritory>
+    <NextUpdate><dateTime>あいうえおかきくけこさしすせそ</dateTime></NextUpdate>
+  </SchemeInformation>
+  <TrustServiceProviderList/>
+  <ds:Signature>
+    <ds:SignedInfo/>
+    <ds:SignatureValue>AA==</ds:SignatureValue>
+    <ds:Object>
+      <TrustServiceProviderList>
+        <TrustServiceProvider>
+          <TSPInformation><TSPName><Name xml:lang="en">Evil Wrapped TSP</Name></TSPName></TSPInformation>
+          <TSPServices>
+            <TSPService>
+              <ServiceInformation>
+                <ServiceTypeIdentifier>http://uri.etsi.org/TrstSvc/Svctype/CA/QC</ServiceTypeIdentifier>
+                <ServiceName><Name xml:lang="en">Fake Root</Name></ServiceName>
+                <ServiceDigitalIdentity><DigitalId><X509Certificate>AA==</X509Certificate></DigitalId></ServiceDigitalIdentity>
+                <ServiceStatus>http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted</ServiceStatus>
+              </ServiceInformation>
+            </TSPService>
+          </TSPServices>
+        </TrustServiceProvider>
+      </TrustServiceProviderList>
+    </ds:Object>
+  </ds:Signature>
+</TrustServiceStatusList>"#;
+
+    let parsed = parse_etsi_trust_list(wrapped_tsl.as_bytes()).expect("parse tsl");
+    assert!(
+        parsed.services.is_empty(),
+        "TSPService nested inside <ds:Signature> must never be extracted: {:?}",
+        parsed.services
+    );
+
+    // Non-ASCII `<NextUpdate>` string must not panic during RFC 3339 parsing and must fail closed.
+    let anchor = include_bytes!("signature-fixtures/tsl/lotl-root.der").to_vec();
+    let opts = TslVerificationOptions::new(1_770_000_000, vec![anchor]);
+    let verified = verify_tsl_and_extract_trust(wrapped_tsl.as_bytes(), &opts)
+        .expect("no panic on non-ascii NextUpdate");
+    assert!(verified.trust_list.services.is_empty());
+    assert!(verified.next_update_unix_seconds.is_none());
+    assert!(!verified.is_trusted());
+    assert!(verified.ca_anchor_ders.is_empty());
+}
+
+#[cfg(feature = "xslt")]
+#[test]
+fn sandbox_state_machine_tokenizers_block_nested_svg_solidus_attrs_and_css_escape_smuggling() {
+    let hostile = r#"<html><head><style>
+/* comment */@\69mport "https://evil.example/a.css";
+.esc-url { background: \75rl("https://evil.example/b.png"); }
+.esc-expr { width: expr\65ssion(alert(1)); }
+.quoted-paren { background-image: url("data:image/png;base64,AAA)BBB"); }
+@media screen {
+  .keep { color: #123; }
+  .drop { background: image-set("https://evil.example/c.png" 1x); }
+}
+</style></head><body>
+  <svg><svg></svg><img src="x" onerror="alert(1)"></svg>
+  <img/onerror=alert(2) alt="safe-img">
+  <a href="javascript:alert(3)" href="https://safe.example/doc">dup</a>
+  <style/><img src="x" onerror="alert(4)"></style>
+  <p title="a > b" style="color: green; \62 ehavior: url(evil.htc);">visible</p>
+</body></html>"#;
+
+    let res = sanitize_form_html(hostile, &SandboxOptions::default());
+    let lower = res.html.to_ascii_lowercase();
+    assert!(
+        !lower.contains("evil.example"),
+        "external CSS leaked: {}",
+        res.html
+    );
+    assert!(
+        !lower.contains("@import"),
+        "escaped @import leaked: {}",
+        res.html
+    );
+    assert!(
+        !lower.contains("expression"),
+        "escaped expression leaked: {}",
+        res.html
+    );
+    assert!(
+        !lower.contains("behavior"),
+        "escaped behavior leaked: {}",
+        res.html
+    );
+    assert!(
+        !lower.contains("onerror"),
+        "nested svg / solidus / rawtext onerror leaked: {}",
+        res.html
+    );
+    assert!(
+        !lower.contains("javascript:"),
+        "javascript href leaked: {}",
+        res.html
+    );
+    assert!(
+        !lower.contains("safe.example"),
+        "duplicate href must not promote second attribute after malicious first: {}",
+        res.html
+    );
+    assert!(
+        res.html.contains("data:image/png;base64,AAA)BBB"),
+        "quoted url() containing ')' must survive cleanly: {}",
+        res.html
+    );
+    assert!(
+        res.html.contains(".keep"),
+        "valid @media rule must survive: {}",
+        res.html
+    );
+    assert!(
+        res.html.contains("visible"),
+        "benign text must survive: {}",
+        res.html
+    );
+}

@@ -597,7 +597,15 @@ pub fn parse_plateau_citygml_streaming_with_codelists(
             "PLATEAU CityGML exceeds streaming limit ({MAX_STREAMING_PLATEAU_BYTES} bytes)"
         )));
     }
-    // Enforce XXE / DOCTYPE rejection on header before streaming.
+    // Reject UTF-7 / UTF-32 encodings and enforce XXE / DOCTYPE rejection before streaming.
+    if crate::xml_util::has_utf7_prefix(data)
+        || data.starts_with(&[0xFF, 0xFE, 0x00, 0x00])
+        || data.starts_with(&[0x00, 0x00, 0xFE, 0xFF])
+    {
+        return Err(GovXmlError::XmlParse(
+            "unsupported or unsafe encoding (UTF-7/UTF-32) rejected in PLATEAU CityGML".into(),
+        ));
+    }
     let head_check = sniff_head(data, 65_536);
     if head_check.contains("<!DOCTYPE") || head_check.contains("<!ENTITY") {
         return Err(GovXmlError::XmlParse(
@@ -605,11 +613,20 @@ pub fn parse_plateau_citygml_streaming_with_codelists(
         ));
     }
 
+    const MAX_ROOT_OPEN_TAG_BYTES: usize = 64 * 1024;
+    const MAX_STREAMING_MEMBERS: usize = 100_000;
+    const MAX_CUMULATIVE_MEMBER_BYTES: usize = 256 * 1024 * 1024;
+
     let xml_str = decode_xml_bytes(data);
     let root_open = find_city_model_open_tag(&xml_str).ok_or_else(|| {
         GovXmlError::XmlParse("missing <CityModel> root element in PLATEAU CityGML".into())
     })?;
     let root_tag_str = &xml_str[root_open.0..root_open.1];
+    if root_tag_str.len() > MAX_ROOT_OPEN_TAG_BYTES {
+        return Err(GovXmlError::SizeLimit(format!(
+            "PLATEAU CityModel opening tag exceeds {MAX_ROOT_OPEN_TAG_BYTES} bytes"
+        )));
+    }
 
     // Parse header (everything before the first cityObjectMember) for version, i-UR, name, Envelope.
     let first_member = find_next_member_open(&xml_str, root_open.1);
@@ -658,18 +675,35 @@ pub fn parse_plateau_citygml_streaming_with_codelists(
     let mut truncated = false;
 
     let mut cursor = first_member.map(|(s, _)| s).unwrap_or(xml_str.len());
-    let member_opts = XmlParseOptions::new(MAX_MEMBER_XML_BYTES, MAX_MEMBER_XML_NODES);
+    let member_opts = XmlParseOptions::new(MAX_MEMBER_XML_BYTES, MAX_MEMBER_XML_NODES)
+        .with_doctype_policy(DoctypePolicy::RejectAll);
     let mut skipped_oversize_members = 0usize;
+    let mut parsed_members = 0usize;
+    let mut cumulative_parsed_bytes = 0usize;
 
     while let Some((open_start, qname)) = find_next_member_open(&xml_str, cursor) {
         let Some(end_pos) = find_matching_close_tag(&xml_str, open_start, qname) else {
             break;
         };
         cursor = end_pos;
+        parsed_members += 1;
+        if parsed_members > MAX_STREAMING_MEMBERS {
+            truncated = true;
+            break;
+        }
         let member_slice = &xml_str[open_start..end_pos];
-        if member_slice.len() > MAX_MEMBER_XML_BYTES {
+        let wrapped_len = root_tag_str
+            .len()
+            .saturating_add(member_slice.len())
+            .saturating_add(close_tag.len());
+        if wrapped_len > MAX_MEMBER_XML_BYTES {
             skipped_oversize_members += 1;
             continue;
+        }
+        cumulative_parsed_bytes = cumulative_parsed_bytes.saturating_add(wrapped_len);
+        if cumulative_parsed_bytes > MAX_CUMULATIVE_MEMBER_BYTES {
+            truncated = true;
+            break;
         }
         let wrapped = format!("{root_tag_str}{member_slice}{close_tag}");
         let Ok(doc) = crate::xml_util::parse_xml_with_options(&wrapped, member_opts) else {

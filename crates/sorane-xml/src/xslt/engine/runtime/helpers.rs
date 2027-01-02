@@ -88,6 +88,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
         let total = nodes.len();
         let mut keyed: Vec<(XNode<'a, 'i>, Vec<SortKeyVal>)> = Vec::with_capacity(total);
         for (i, n) in nodes.iter().enumerate() {
+            self.tick()?;
             let mut vals = Vec::with_capacity(sorts.len());
             for (s, rs) in sorts.iter().zip(resolved.iter()) {
                 let v = self.eval_xpath(
@@ -105,6 +106,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                         text.trim().parse::<f64>().unwrap_or(f64::NAN),
                     ));
                 } else {
+                    self.charge_bytes(text.len())?;
                     vals.push(SortKeyVal::Text(text));
                 }
             }
@@ -113,9 +115,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
         keyed.sort_by(|a, b| {
             for (idx, s) in resolved.iter().enumerate() {
                 let ord = match (&a.1[idx], &b.1[idx]) {
-                    (SortKeyVal::Number(na), SortKeyVal::Number(nb)) => {
-                        na.partial_cmp(nb).unwrap_or(Ordering::Equal)
-                    }
+                    (SortKeyVal::Number(na), SortKeyVal::Number(nb)) => cmp_sort_f64(*na, *nb),
                     (SortKeyVal::Text(ta), SortKeyVal::Text(tb)) => {
                         if let Some(upper_first) = s.case_order {
                             cmp_case_order(ta, tb, upper_first)
@@ -151,6 +151,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
         visiting: &mut BTreeSet<String>,
         depth: usize,
     ) -> Result<(), GovXmlError> {
+        self.tick()?;
         if depth > self.options.max_depth {
             return Err(GovXmlError::Xslt(format!(
                 "XSLT attribute-set depth exceeded ({})",
@@ -158,6 +159,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
             )));
         }
         for name in names {
+            self.tick()?;
             if !visiting.insert(name.clone()) {
                 return Err(GovXmlError::Xslt(format!(
                     "cyclic xsl:attribute-set reference: '{name}'"
@@ -571,4 +573,17 @@ pub(super) fn cmp_case_order(a: &str, b: &str, upper_first: bool) -> Ordering {
         }
     }
     a.chars().count().cmp(&b.chars().count())
+}
+
+pub(super) fn cmp_sort_f64(a: f64, b: f64) -> Ordering {
+    match (a.is_nan(), b.is_nan()) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (false, false) => {
+            let norm_a = if a == 0.0 { 0.0 } else { a };
+            let norm_b = if b == 0.0 { 0.0 } else { b };
+            norm_a.total_cmp(&norm_b)
+        }
+    }
 }

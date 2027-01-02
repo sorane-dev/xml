@@ -370,8 +370,8 @@ fn extract_dem_summary(node: Node<'_, '_>) -> DemSummary {
                 .filter_map(|s| s.parse().ok())
                 .collect();
             if l_nums.len() >= 2 && h_nums.len() >= 2 {
-                let cols = (h_nums[0] - l_nums[0] + 1).max(0);
-                let rows = (h_nums[1] - l_nums[1] + 1).max(0);
+                let cols = h_nums[0].saturating_sub(l_nums[0]).saturating_add(1).max(0);
+                let rows = h_nums[1].saturating_sub(l_nums[1]).saturating_add(1).max(0);
                 grid_size = Some(format!("{cols} x {rows}"));
             } else {
                 grid_size = Some(format!("{l} .. {h}"));

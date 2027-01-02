@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::error::FilingError;
+use crate::xml_util::escape_xml;
 use serde::{Deserialize, Serialize};
 
 use crate::etax::deduction::{
@@ -378,7 +379,7 @@ impl ConsumptionTaxDraft {
         if let Some(reg) = &self.invoice_reg_number
             && !reg.trim().is_empty()
         {
-            let _ = writeln!(out, "  <TOUROKU_NO>{}</TOUROKU_NO>", reg.trim());
+            let _ = writeln!(out, "  <TOUROKU_NO>{}</TOUROKU_NO>", escape_xml(reg.trim()));
         }
         let _ = writeln!(
             out,
@@ -412,7 +413,7 @@ impl CorporateTaxDraft {
         if let Some(cn) = &self.corporate_number
             && !cn.trim().is_empty()
         {
-            let _ = writeln!(out, "  <HOJIN_NO>{}</HOJIN_NO>", cn.trim());
+            let _ = writeln!(out, "  <HOJIN_NO>{}</HOJIN_NO>", escape_xml(cn.trim()));
         }
         let _ = writeln!(
             out,
@@ -713,5 +714,35 @@ mod tests {
         let high_est = high_draft.estimate_tax();
         assert_eq!(high_est.basic_deduction_yen, 0);
         assert!(high_est.net_tax_delta_yen > 0);
+    }
+
+    #[test]
+    fn shz010_and_hoz600_escape_xml_special_chars_and_strip_control_chars() {
+        let shz = ConsumptionTaxDraft {
+            taxable_sales_yen: 1_000_000,
+            taxable_purchases_yen: 500_000,
+            invoice_reg_number: Some("T123</TOUROKU_NO><INJECT/>\x07&\"'".into()),
+        }
+        .build_shz010_fragment();
+        assert!(
+            !shz.contains("<INJECT/>"),
+            "raw XML injection must be escaped: {shz}"
+        );
+        assert!(
+            !shz.contains('\x07'),
+            "illegal XML 1.0 control char must be stripped: {shz}"
+        );
+        assert!(shz.contains("&lt;/TOUROKU_NO&gt;&lt;INJECT/&gt;&amp;&quot;&apos;"));
+
+        let hoz = CorporateTaxDraft {
+            corporate_number: Some("1234<HOJIN_ZEI>0</HOJIN_ZEI>".into()),
+            taxable_income_yen: 100,
+            corporate_tax_yen: 20,
+        }
+        .build_hoz600_fragment();
+        assert!(
+            hoz.contains("<HOJIN_NO>1234&lt;HOJIN_ZEI&gt;0&lt;/HOJIN_ZEI&gt;</HOJIN_NO>"),
+            "corporate_number must be XML-escaped: {hoz}"
+        );
     }
 }

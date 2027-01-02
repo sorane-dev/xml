@@ -66,10 +66,14 @@ export function createXslCatalogClient({
     if (!manifestPromise) {
       manifestPromise = fetcher(manifestHref, {
         credentials: "same-origin",
+        redirect: "error",
         headers: { Accept: "application/json" },
       }).then((res) => {
         if (!res.ok) throw new Error(`XSL catalog manifest HTTP ${res.status}`);
         return res.json();
+      });
+      manifestPromise.catch(() => {
+        manifestPromise = undefined;
       });
     }
     return manifestPromise;
@@ -91,18 +95,19 @@ export function createXslCatalogClient({
       if (!match) return null;
 
       const artifactHref = assertSameOriginEndpoint(match.url, baseHref);
-      if (!artifactCache.has(artifactHref)) {
-        const res = await fetcher(artifactHref, { credentials: "same-origin" });
+      const cacheKey = `${artifactHref}#${match.sha384 || ""}`;
+      if (!artifactCache.has(cacheKey)) {
+        const res = await fetcher(artifactHref, { credentials: "same-origin", redirect: "error" });
         if (!res.ok) throw new Error(`XSL catalog artifact HTTP ${res.status} (${match.id})`);
         const bytes = new Uint8Array(await res.arrayBuffer());
         await verifyIntegritySha384(bytes, match.sha384, subtle);
-        artifactCache.set(artifactHref, bytes);
+        artifactCache.set(cacheKey, bytes);
       }
       return {
         id: match.id,
         kind: match.kind === "xml_view" ? "xml_view" : "xsl",
         label: match.label || match.id,
-        bytes: artifactCache.get(artifactHref),
+        bytes: artifactCache.get(cacheKey),
       };
     },
   };
@@ -146,6 +151,7 @@ export async function sendZeroContentAuditTelemetry(
   const response = await fetcher(href, {
     method: "POST",
     credentials: "same-origin",
+    redirect: "error",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
@@ -173,6 +179,7 @@ export async function upgradeToLtvBundle({
     const res = await fetcher(tsaHref, {
       method: "POST",
       credentials: "same-origin",
+      redirect: "error",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
         tsa_id: tsaId,
@@ -192,6 +199,7 @@ export async function upgradeToLtvBundle({
     const res = await fetcher(revHref, {
       method: "POST",
       credentials: "same-origin",
+      redirect: "error",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
         certificates_sha256: ltvRequest.certificate_sha256s,
@@ -239,6 +247,7 @@ export async function submitHandoffToServer({
   const response = await fetcher(href, {
     method: "POST",
     credentials: "same-origin",
+    redirect: "error",
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json",

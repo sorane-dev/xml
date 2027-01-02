@@ -175,7 +175,18 @@ fn normalize_rel_path_single(
             "empty normalized resource path: '{orig_href}'"
         )));
     }
-    Ok(stack.join("/"))
+    let joined = stack.join("/");
+    if let Some((scheme, _)) = joined.split_once(':')
+        && !scheme.is_empty()
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    {
+        return Err(GovXmlError::Xslt(format!(
+            "external URI scheme or drive prefix rejected in normalized resource path: '{orig_href}'"
+        )));
+    }
+    Ok(joined)
 }
 
 /// Resource and safety limits for XSLT execution.

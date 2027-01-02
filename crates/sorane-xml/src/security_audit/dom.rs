@@ -462,8 +462,13 @@ fn find_external_document_call(expr: &str) -> Option<String> {
                     let val_start = &arg[1..];
                     if let Some(end_q) = val_start.find(q) {
                         let uri = &val_start[..end_q];
-                        if is_external_or_traversal_uri(uri) {
-                            return Some(uri.to_owned());
+                        let after_lit = val_start[end_q + 1..].trim_start();
+                        if is_external_or_traversal_uri(uri) || !after_lit.starts_with(')') {
+                            return Some(if is_external_or_traversal_uri(uri) {
+                                uri.to_owned()
+                            } else {
+                                truncated_snippet(arg, 60)
+                            });
                         }
                     } else {
                         return Some(format!("{func}(...)"));

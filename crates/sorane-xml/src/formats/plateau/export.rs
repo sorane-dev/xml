@@ -298,11 +298,18 @@ impl LocalFrame {
 }
 
 fn effective_height_m(b: &PlateauBuilding, max_height_m: f64) -> f64 {
-    let cap = max_height_m.clamp(20.0, 2_000.0);
-    b.measured_height_m
+    let cap = if max_height_m.is_finite() {
+        max_height_m.clamp(20.0, 2_000.0)
+    } else {
+        500.0
+    };
+    let h = b
+        .measured_height_m
         .filter(|&h| h.is_finite() && h > 0.0)
         .or(match (b.base_elevation_m, b.roof_elevation_m) {
-            (Some(bz), Some(rz)) if rz > bz + 0.5 => Some(rz - bz),
+            (Some(bz), Some(rz)) if bz.is_finite() && rz.is_finite() && rz > bz + 0.5 => {
+                Some(rz - bz)
+            }
             _ => None,
         })
         .or_else(|| {
@@ -310,8 +317,12 @@ fn effective_height_m(b: &PlateauBuilding, max_height_m: f64) -> f64 {
                 .filter(|&s| s > 0 && s < 200)
                 .map(|s| s as f64 * 3.5)
         })
-        .unwrap_or(6.0)
-        .clamp(0.5, cap)
+        .unwrap_or(6.0);
+    if h.is_finite() {
+        h.clamp(0.5, cap)
+    } else {
+        6.0
+    }
 }
 
 fn has_flood_risk(b: &PlateauBuilding) -> bool {
@@ -505,8 +516,18 @@ pub fn render_isometric_svg_with_options(
     }
 
     let frame = LocalFrame::from_buildings(model, &drawable)?;
-    let az = opts.azimuth_deg.rem_euclid(360.0).to_radians();
-    let el = opts.elevation_deg.clamp(5.0, 85.0).to_radians();
+    let az_deg = if opts.azimuth_deg.is_finite() {
+        opts.azimuth_deg.rem_euclid(360.0)
+    } else {
+        35.0
+    };
+    let el_deg = if opts.elevation_deg.is_finite() {
+        opts.elevation_deg.clamp(5.0, 85.0)
+    } else {
+        32.0
+    };
+    let az = az_deg.to_radians();
+    let el = el_deg.to_radians();
     let (sin_az, cos_az) = az.sin_cos();
     let (sin_el, cos_el) = el.sin_cos();
 
@@ -725,11 +746,7 @@ pub fn render_isometric_svg_with_options(
     }
 
     // Painter's algorithm: far (high depth) to near (low depth)
-    polys.sort_by(|a, b| {
-        b.depth
-            .partial_cmp(&a.depth)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    polys.sort_by(|a, b| b.depth.total_cmp(&a.depth));
 
     let width = 800.0_f64;
     let height = 520.0_f64;
@@ -817,13 +834,10 @@ pub fn render_isometric_svg_with_options(
     let z_note = if opts.use_true_elevation && (frame.max_ground_z - frame.min_ground_z) > 0.5 {
         format!(
             "地盤標高 {:.1}〜{:.1}m 反映 · 方位{:.0}° 仰角{:.0}°",
-            frame.min_ground_z, frame.max_ground_z, opts.azimuth_deg, opts.elevation_deg
+            frame.min_ground_z, frame.max_ground_z, az_deg, el_deg
         )
     } else {
-        format!(
-            "方位{:.0}° 仰角{:.0}°",
-            opts.azimuth_deg, opts.elevation_deg
-        )
+        format!("方位{:.0}° 仰角{:.0}°", az_deg, el_deg)
     };
     let legend_note = match opts.color_mode {
         PlateauColorMode::DisasterRisk => "赤=土砂+浸水 · 橙=土砂 · 黄=浸水想定",

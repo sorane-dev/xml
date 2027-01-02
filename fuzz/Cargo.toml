@@ -9,6 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+sorane-ooxml = { path = "../crates/sorane-ooxml" }
 sorane-xml = { path = "../crates/sorane-xml", features = ["xslt", "zip", "pdf", "jp-gov", "signature-verification"] }
 
 [[bin]]
@@ -35,6 +36,27 @@ bench = false
 [[bin]]
 name = "fuzz_plateau"
 path = "fuzz_targets/fuzz_plateau.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_sandbox"
+path = "fuzz_targets/fuzz_sandbox.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_ooxml"
+path = "fuzz_targets/fuzz_ooxml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_tsl_asic"
+path = "fuzz_targets/fuzz_tsl_asic.rs"
 test = false
 doc = false
 bench = false

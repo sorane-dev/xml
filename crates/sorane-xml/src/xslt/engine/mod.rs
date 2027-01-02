@@ -62,18 +62,21 @@ impl XsltEngine for PureRustXslt1Engine {
             0,
         )?;
 
+        let max_work_bytes = options.max_output_bytes.saturating_mul(4);
+        let (keys, init_steps, init_work_bytes) =
+            build_keys(&xml_doc, &sheet, options, max_work_bytes)?;
         let mut rt = Runtime {
             xml_doc: &xml_doc,
             stylesheet_doc: &xsl_doc,
             resolver,
             sheet: &sheet,
             options,
-            steps: 0,
-            work_bytes: 0,
-            max_work_bytes: options.max_output_bytes.saturating_mul(4),
+            steps: init_steps,
+            work_bytes: init_work_bytes,
+            max_work_bytes,
             next_owned_doc_id: 1,
             loaded_docs: BTreeMap::new(),
-            keys: build_keys(&xml_doc, &sheet, options.max_steps)?,
+            keys,
             active_templates: Vec::new(),
             warnings: Vec::new(),
         };

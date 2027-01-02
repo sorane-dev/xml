@@ -39,7 +39,10 @@ fn looks_like_html_entry(bytes: &[u8]) -> bool {
         return true;
     }
     crate::xml_util::sniff_root_tag_and_ns(&head).is_some_and(|(tag, ns)| {
-        tag.eq_ignore_ascii_case("html") || ns.as_deref() == Some("http://www.w3.org/1999/xhtml")
+        tag.eq_ignore_ascii_case("html")
+            || tag.eq_ignore_ascii_case("script")
+            || tag.eq_ignore_ascii_case("iframe")
+            || ns.as_deref() == Some("http://www.w3.org/1999/xhtml")
     })
 }
 

@@ -95,6 +95,8 @@ fn is_safe_doctype_literal(s: &str) -> bool {
         .any(|c| matches!(c, '"' | '\'' | '<' | '>' | '[' | ']') || c.is_control())
 }
 
+const MAX_SERIALIZE_DEPTH: usize = 128;
+
 fn is_allowed_doctype_system(method: OutputMethod, sys_id: &str) -> bool {
     let trimmed = sys_id.trim();
     if trimmed.is_empty() {
@@ -105,8 +107,17 @@ fn is_allowed_doctype_system(method: OutputMethod, sys_id: &str) -> bool {
     {
         return true;
     }
-    let pct = crate::xml_util::decode_percent_ascii_for_check(trimmed);
-    for candidate in [trimmed, pct.as_str()] {
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("%2e")
+        || lower.contains("%2f")
+        || lower.contains("%5c")
+        || lower.contains("%3a")
+    {
+        return false;
+    }
+    let pct1 = crate::xml_util::decode_percent_ascii_for_check(trimmed);
+    let pct2 = crate::xml_util::decode_percent_ascii_for_check(&pct1);
+    for candidate in [trimmed, pct1.as_str(), pct2.as_str()] {
         if candidate.chars().any(char::is_control)
             || candidate.starts_with("//")
             || candidate.starts_with('/')
@@ -115,27 +126,37 @@ fn is_allowed_doctype_system(method: OutputMethod, sys_id: &str) -> bool {
         {
             return false;
         }
-        let b = candidate.as_bytes();
-        if b.len() >= 3
-            && b[0].is_ascii_alphabetic()
-            && b[1] == b':'
-            && matches!(b[2], b'/' | b'\\')
-        {
-            return false;
+        let slash_norm = candidate.replace('\\', "/");
+        let mut norm_parts: Vec<&str> = Vec::new();
+        for seg in slash_norm.split('/') {
+            if !seg.is_empty() && seg != "." {
+                norm_parts.push(seg);
+            }
         }
-        let compact: String = candidate
-            .chars()
-            .filter(|c| !c.is_whitespace() && !c.is_control())
-            .collect();
-        if let Some((scheme, _)) = compact.split_once(':') {
-            let sb = scheme.as_bytes();
-            if !sb.is_empty()
-                && sb[0].is_ascii_alphabetic()
-                && sb[1..]
-                    .iter()
-                    .all(|&ch| ch.is_ascii_alphanumeric() || matches!(ch, b'+' | b'-' | b'.'))
+        let joined = norm_parts.join("/");
+        for check in [candidate, joined.as_str()] {
+            let b = check.as_bytes();
+            if b.len() >= 3
+                && b[0].is_ascii_alphabetic()
+                && b[1] == b':'
+                && matches!(b[2], b'/' | b'\\')
             {
                 return false;
+            }
+            let compact: String = check
+                .chars()
+                .filter(|c| !c.is_whitespace() && !c.is_control())
+                .collect();
+            if let Some((scheme, _)) = compact.split_once(':') {
+                let sb = scheme.as_bytes();
+                if !sb.is_empty()
+                    && sb[0].is_ascii_alphabetic()
+                    && sb[1..]
+                        .iter()
+                        .all(|&ch| ch.is_ascii_alphanumeric() || matches!(ch, b'+' | b'-' | b'.'))
+                {
+                    return false;
+                }
             }
         }
     }
@@ -147,10 +168,23 @@ fn sanitize_comment_body(body: &str) -> String {
     while s.contains("--") {
         s = s.replace("--", "- -");
     }
+    if s.starts_with('>') || s.starts_with('-') {
+        s.insert(0, ' ');
+    }
     if s.ends_with('-') {
         s.push(' ');
     }
     s
+}
+
+fn sanitize_html_raw_text(text: &str, raw_tag: &str) -> String {
+    // Neutralize `</` so raw text cannot prematurely close `<style>` / `<script>` elements.
+    let mut out = text.replace("</", "<\\/");
+    if raw_tag == "script" {
+        // Also neutralize HTML5 script-data escaped comment openers inside `<script>`.
+        out = out.replace("<!--", "<\\!--");
+    }
+    out
 }
 
 /// Serialize a result tree with an optional explicit `<!DOCTYPE ...>` declaration from `xsl:output`.
@@ -209,17 +243,17 @@ pub fn serialize_nodes_with_doctype(
     match method {
         OutputMethod::Text => {
             for node in nodes {
-                write_text_only(node, &mut out, max_output_bytes)?;
+                write_text_only(node, &mut out, max_output_bytes, 0)?;
             }
         }
         OutputMethod::Html => {
             for node in nodes {
-                write_html(node, &mut out, false, max_output_bytes)?;
+                write_html(node, &mut out, None, max_output_bytes, 0)?;
             }
         }
         OutputMethod::Xml => {
             for node in nodes {
-                write_xml(node, &mut out, max_output_bytes)?;
+                write_xml(node, &mut out, max_output_bytes, 0)?;
             }
         }
     }
@@ -244,12 +278,22 @@ fn sanitize_pi_data(data: &str) -> String {
     data.replace("?>", "? >")
 }
 
-fn write_text_only(node: &OutNode, out: &mut String, limit: usize) -> Result<(), GovXmlError> {
+fn write_text_only(
+    node: &OutNode,
+    out: &mut String,
+    limit: usize,
+    depth: usize,
+) -> Result<(), GovXmlError> {
+    if depth > MAX_SERIALIZE_DEPTH {
+        return Err(GovXmlError::Xslt(format!(
+            "XSLT output nesting depth exceeded ({MAX_SERIALIZE_DEPTH})"
+        )));
+    }
     match node {
         OutNode::Text { text, .. } => push_checked(out, text, limit)?,
         OutNode::Element { children, .. } => {
             for child in children {
-                write_text_only(child, out, limit)?;
+                write_text_only(child, out, limit, depth + 1)?;
             }
         }
         OutNode::Comment(_) | OutNode::ProcessingInstruction { .. } => {}
@@ -260,15 +304,23 @@ fn write_text_only(node: &OutNode, out: &mut String, limit: usize) -> Result<(),
 fn write_html(
     node: &OutNode,
     out: &mut String,
-    in_raw_text: bool,
+    raw_text_tag: Option<&str>,
     limit: usize,
+    depth: usize,
 ) -> Result<(), GovXmlError> {
+    if depth > MAX_SERIALIZE_DEPTH {
+        return Err(GovXmlError::Xslt(format!(
+            "XSLT output nesting depth exceeded ({MAX_SERIALIZE_DEPTH})"
+        )));
+    }
     match node {
         OutNode::Text {
             text,
             disable_escaping,
         } => {
-            if in_raw_text || *disable_escaping {
+            if let Some(raw_tag) = raw_text_tag {
+                push_checked(out, &sanitize_html_raw_text(text, raw_tag), limit)?;
+            } else if *disable_escaping {
                 push_checked(out, text, limit)?;
             } else {
                 push_checked(out, &escape_html_text(text), limit)?;
@@ -322,9 +374,11 @@ fn write_html(
             if HTML_VOID_ELEMENTS.contains(&lower.as_str()) {
                 return Ok(());
             }
-            let raw_child = HTML_RAW_TEXT_ELEMENTS.contains(&lower.as_str());
+            let raw_child = HTML_RAW_TEXT_ELEMENTS
+                .contains(&lower.as_str())
+                .then_some(lower.as_str());
             for child in children {
-                write_html(child, out, raw_child, limit)?;
+                write_html(child, out, raw_child, limit, depth + 1)?;
             }
             // Non-void empty elements (e.g. <span>, <td>, <div>) always emit explicit closing tags.
             push_checked(out, "</", limit)?;
@@ -335,7 +389,17 @@ fn write_html(
     Ok(())
 }
 
-fn write_xml(node: &OutNode, out: &mut String, limit: usize) -> Result<(), GovXmlError> {
+fn write_xml(
+    node: &OutNode,
+    out: &mut String,
+    limit: usize,
+    depth: usize,
+) -> Result<(), GovXmlError> {
+    if depth > MAX_SERIALIZE_DEPTH {
+        return Err(GovXmlError::Xslt(format!(
+            "XSLT output nesting depth exceeded ({MAX_SERIALIZE_DEPTH})"
+        )));
+    }
     match node {
         OutNode::Text {
             text,
@@ -395,7 +459,7 @@ fn write_xml(node: &OutNode, out: &mut String, limit: usize) -> Result<(), GovXm
             } else {
                 push_checked(out, ">", limit)?;
                 for child in children {
-                    write_xml(child, out, limit)?;
+                    write_xml(child, out, limit, depth + 1)?;
                 }
                 push_checked(out, "</", limit)?;
                 push_checked(out, tag, limit)?;
@@ -449,16 +513,18 @@ fn escape_xml_text(s: &str) -> String {
 
 /// Concatenate the plain-text content of a result-tree node list (skipping comments and PIs).
 pub(crate) fn nodes_plain_text(nodes: &[OutNode]) -> String {
-    fn push_plain_text(nodes: &[OutNode], out: &mut String) {
-        for node in nodes {
-            match node {
-                OutNode::Text { text, .. } => out.push_str(text),
-                OutNode::Element { children, .. } => push_plain_text(children, out),
-                OutNode::Comment(_) | OutNode::ProcessingInstruction { .. } => {}
+    let mut out = String::new();
+    let mut stack: Vec<&OutNode> = nodes.iter().rev().collect();
+    while let Some(node) = stack.pop() {
+        match node {
+            OutNode::Text { text, .. } => out.push_str(text),
+            OutNode::Element { children, .. } => {
+                for child in children.iter().rev() {
+                    stack.push(child);
+                }
             }
+            OutNode::Comment(_) | OutNode::ProcessingInstruction { .. } => {}
         }
     }
-    let mut out = String::new();
-    push_plain_text(nodes, &mut out);
     out
 }

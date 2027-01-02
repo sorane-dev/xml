@@ -325,3 +325,64 @@ where
         diagnostics,
     })
 }
+
+/// Compare client-supplied [`RenderEnvelope`] security and structural metadata against a
+/// server-recomputed [`RenderEnvelope`], recording diagnostics and downgrading `res` to
+/// [`RenderTrustState::VerificationMismatch`] if any field was tampered with.
+pub(crate) fn enforce_envelope_metadata_match(
+    recomputed: &RenderEnvelope,
+    supplied: &RenderEnvelope,
+    res: &mut RenderVerificationResult,
+) {
+    let mut mismatch = false;
+    if supplied.schema_version != recomputed.schema_version {
+        res.diagnostics.push(format!(
+            "envelope schema_version mismatch: supplied '{}', expected '{}'",
+            supplied.schema_version, recomputed.schema_version
+        ));
+        mismatch = true;
+    }
+    if supplied.input_kind != recomputed.input_kind {
+        res.diagnostics.push(format!(
+            "envelope input_kind mismatch: supplied '{}', expected '{}'",
+            supplied.input_kind, recomputed.input_kind
+        ));
+        mismatch = true;
+    }
+    if supplied.output.format != recomputed.output.format {
+        res.diagnostics.push(format!(
+            "envelope output.format mismatch: supplied '{}', expected '{}'",
+            supplied.output.format.as_str(),
+            recomputed.output.format.as_str()
+        ));
+        mismatch = true;
+    }
+    if supplied.renderer.engine != recomputed.renderer.engine
+        || !supplied
+            .renderer
+            .options_sha256
+            .eq_ignore_ascii_case(&recomputed.renderer.options_sha256)
+    {
+        res.diagnostics.push(format!(
+            "envelope renderer/options mismatch: supplied ({}, {}), expected ({}, {})",
+            supplied.renderer.engine,
+            supplied.renderer.options_sha256,
+            recomputed.renderer.engine,
+            recomputed.renderer.options_sha256
+        ));
+        mismatch = true;
+    }
+    if supplied.audit_summary != recomputed.audit_summary {
+        res.diagnostics
+            .push("envelope audit_summary does not match server-recomputed security audit".into());
+        mismatch = true;
+    }
+    if supplied.unrendered_objects != recomputed.unrendered_objects {
+        res.diagnostics
+            .push("envelope unrendered_objects does not match server-recomputed inventory".into());
+        mismatch = true;
+    }
+    if mismatch {
+        res.resulting_trust_state = RenderTrustState::VerificationMismatch;
+    }
+}

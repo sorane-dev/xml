@@ -104,9 +104,22 @@ fn verification_to_summary(
     } else {
         (None, None, None, None, Vec::new(), None)
     };
-    let reason = check_reason(&v.signature_value).or(path_reason);
+    let xades_binding_failed = v
+        .xades_signer_certificate
+        .as_ref()
+        .is_some_and(|c| *c != SignatureCheck::Match);
+    let xades_reason = v
+        .xades_signer_certificate
+        .as_ref()
+        .filter(|c| **c != SignatureCheck::Match)
+        .and_then(|c| {
+            check_reason(c).or_else(|| Some("XAdES signing certificate digest mismatch".into()))
+        });
+    let reason = check_reason(&v.signature_value)
+        .or(xades_reason)
+        .or(path_reason);
     crate::ir::SignatureVerificationSummary {
-        integrity_matches: v.integrity_matches(),
+        integrity_matches: v.integrity_matches() && !xades_binding_failed,
         signature_value_status: check_status_name(&v.signature_value).to_owned(),
         signer_trust: signer_trust_name(v.signer_trust).to_owned(),
         matched_preset_id,
@@ -123,16 +136,26 @@ fn merge_verifications_into_doc(
     verified: &[xml::XmlSignatureVerification],
 ) {
     let mut used = vec![false; doc.signatures.len()];
+    let count_matches = doc.signatures.len() == verified.len();
     for (idx, v) in verified.iter().enumerate() {
-        let target =
-            v.id.as_deref()
-                .and_then(|id| {
-                    doc.signatures
-                        .iter()
-                        .enumerate()
-                        .position(|(i, s)| !used[i] && s.id.as_deref() == Some(id))
-                })
-                .or_else(|| (idx < doc.signatures.len() && !used[idx]).then_some(idx));
+        let target = v
+            .id
+            .as_deref()
+            .and_then(|id| {
+                let mut matches = doc
+                    .signatures
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, s)| !used[*i] && s.id.as_deref() == Some(id));
+                let first = matches.next().map(|(i, _)| i)?;
+                // Only bind by Id when unique among remaining summaries.
+                if matches.next().is_some() {
+                    None
+                } else {
+                    Some(first)
+                }
+            })
+            .or_else(|| (count_matches && idx < doc.signatures.len() && !used[idx]).then_some(idx));
         let summary = verification_to_summary(v);
         if let Some(pos) = target {
             used[pos] = true;

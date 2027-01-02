@@ -761,11 +761,16 @@ pub fn preview_local_document_json_string(bytes: &[u8], kind: &str) -> Result<St
                         .as_deref()
                         .unwrap_or("application/octet-stream"),
                 ));
+                let safe_mime = if att_kind == "image" {
+                    att_mime
+                } else {
+                    ef.mime_type.as_deref().unwrap_or(att_mime)
+                };
                 attachments.push(serde_json::json!({
                     "path": ef.name,
                     "kind": att_kind,
                     "artifact_kind": ef.artifact_kind,
-                    "mime_type": ef.mime_type.as_deref().unwrap_or(att_mime),
+                    "mime_type": safe_mime,
                     "size_bytes": ef.size_bytes,
                     "sha256": ef.sha256,
                     "description": ef.description,

@@ -439,7 +439,7 @@ fn verify_asic_zip_inner(
                 "ASiC manifest XML limit exceeded".into(),
             ));
         }
-        let mut covered_by_signature = directly_covered.contains(name);
+        let mut covered_by_signature = covered.contains(name);
         let mut manifest = verify_asic_manifest_xml(
             name,
             &xml,
@@ -461,7 +461,7 @@ fn verify_asic_zip_inner(
                         "ASiC CMS signature count limit exceeded".into(),
                     ));
                 }
-                manifest_bound_artifacts.insert(sig_path.clone());
+                manifest_bound_artifacts.insert(sig_path.to_ascii_lowercase());
                 let cms_result = if let Some(sig_entry) = entries.get(sig_path.as_str()) {
                     let sig_bytes = archive.read_signed_entry(sig_entry)?;
                     metadata_bytes = metadata_bytes.saturating_add(sig_bytes.len());
@@ -497,7 +497,7 @@ fn verify_asic_zip_inner(
                         "ASiC timestamp count limit exceeded".into(),
                     ));
                 }
-                manifest_bound_artifacts.insert(sig_path.clone());
+                manifest_bound_artifacts.insert(sig_path.to_ascii_lowercase());
                 let tst_result = if let Some(tst_entry) = entries.get(sig_path.as_str()) {
                     let tst_bytes = archive.read_signed_entry(tst_entry)?;
                     metadata_bytes = metadata_bytes.saturating_add(tst_bytes.len());
@@ -539,23 +539,43 @@ fn verify_asic_zip_inner(
         manifests.push(manifest);
     }
 
+    // Fixed-point propagation for chained ASiCArchiveManifest -> ASiCManifest ordering.
+    loop {
+        let mut changed = false;
+        for manifest in &mut manifests {
+            if !manifest.covered_by_signature && covered.contains(&manifest.name) {
+                manifest.covered_by_signature = true;
+                changed = true;
+                if manifest.all_digests_match() {
+                    for item in &manifest.entries {
+                        if let Some(resolved) = &item.resolved_entry {
+                            covered.insert(resolved.clone());
+                        }
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
     // Handle standalone ASiC-S detached `.p7s` / `.tst` entries not referenced by any manifest.
-    let root_payloads: Vec<&str> = entries
+    let non_meta_payloads: Vec<&str> = entries
         .keys()
         .copied()
         .filter(|name| {
             !name.eq_ignore_ascii_case("mimetype")
-                && !name.contains('/')
                 && !name.to_ascii_lowercase().starts_with("meta-inf/")
         })
         .collect();
-    let single_root_payload = match root_payloads.as_slice() {
-        [only] => Some(*only),
+    let single_root_payload = match non_meta_payloads.as_slice() {
+        [only] if !only.contains('/') => Some(*only),
         _ => None,
     };
 
     for (name, entry) in cms_paths {
-        if manifest_bound_artifacts.contains(name) {
+        if manifest_bound_artifacts.contains(&name.to_ascii_lowercase()) {
             continue;
         }
         if cms_sources.len() >= MAX_CMS_OR_TST_SOURCES {
@@ -598,7 +618,7 @@ fn verify_asic_zip_inner(
     }
 
     for (name, entry) in tst_paths {
-        if manifest_bound_artifacts.contains(name) {
+        if manifest_bound_artifacts.contains(&name.to_ascii_lowercase()) {
             continue;
         }
         if timestamp_sources.len() >= MAX_CMS_OR_TST_SOURCES {
@@ -791,23 +811,53 @@ fn verify_asic_manifest_xml<'a>(
             .with_doctype_policy(DoctypePolicy::RejectAll),
     )?;
     let root = parsed.root_element();
-    if root.tag_name().name() != "ASiCManifest" {
+    if root.tag_name().name() != "ASiCManifest"
+        || root
+            .tag_name()
+            .namespace()
+            .is_some_and(|ns| ns != "http://uri.etsi.org/02918/v1.2.1#")
+    {
         return Err(GovXmlError::XmlParse(format!(
-            "ASiC manifest '{manifest_name}' must have <ASiCManifest> root element"
+            "ASiC manifest '{manifest_name}' must have <ASiCManifest> root element in ETSI ASiC namespace"
+        )));
+    }
+    if parsed.descendants().any(|n| {
+        n.is_element()
+            && n.attribute(("http://www.w3.org/XML/1998/namespace", "base"))
+                .is_some()
+    }) {
+        return Err(GovXmlError::XmlParse(format!(
+            "ASiC manifest '{manifest_name}' contains disallowed xml:base attribute"
         )));
     }
 
-    let sig_ref = root
+    let sig_refs: Vec<_> = root
         .children()
-        .find(|n| n.is_element() && n.tag_name().name() == "SigReference");
+        .filter(|n| {
+            n.is_element()
+                && n.tag_name().name() == "SigReference"
+                && n.tag_name()
+                    .namespace()
+                    .is_none_or(|ns| ns == "http://uri.etsi.org/02918/v1.2.1#")
+        })
+        .collect();
+    if sig_refs.len() > 1 {
+        return Err(GovXmlError::XmlParse(format!(
+            "ASiC manifest '{manifest_name}' contains multiple <SigReference> elements"
+        )));
+    }
+    let sig_ref = sig_refs.first().copied();
     let sig_reference_uri = sig_ref.and_then(|n| n.attribute("URI").map(str::to_owned));
     let sig_reference_mime_type = sig_ref.and_then(|n| n.attribute("MimeType").map(str::to_owned));
 
     let mut checks = Vec::new();
-    for node in root
-        .children()
-        .filter(|n| n.is_element() && n.tag_name().name() == "DataObjectReference")
-    {
+    for node in root.children().filter(|n| {
+        n.is_element()
+            && n.tag_name().name() == "DataObjectReference"
+            && n.tag_name()
+                .namespace()
+                .is_none_or(|ns| ns == "http://uri.etsi.org/02918/v1.2.1#")
+    }) {
         if checks.len() >= MAX_MANIFEST_ENTRIES {
             return Err(GovXmlError::SizeLimit(format!(
                 "ASiC manifest '{manifest_name}' exceeds {MAX_MANIFEST_ENTRIES} data object references"
@@ -815,20 +865,43 @@ fn verify_asic_manifest_xml<'a>(
         }
         let uri = node.attribute("URI").unwrap_or("").to_owned();
         let mime_type = node.attribute("MimeType").map(str::to_owned);
-        let digest_method = node
+        let digest_methods: Vec<_> = node
             .children()
-            .find(|n| n.is_element() && n.tag_name().name() == "DigestMethod");
-        let digest_value_node = node
+            .filter(|n| {
+                n.is_element()
+                    && n.tag_name().name() == "DigestMethod"
+                    && n.tag_name().namespace() == Some(crate::xml_util::XMLDSIG_NS)
+            })
+            .collect();
+        let digest_values: Vec<_> = node
             .children()
-            .find(|n| n.is_element() && n.tag_name().name() == "DigestValue");
-        let alg_uri = digest_method
-            .and_then(|n| n.attribute("Algorithm"))
-            .map(str::to_owned);
+            .filter(|n| {
+                n.is_element()
+                    && n.tag_name().name() == "DigestValue"
+                    && n.tag_name().namespace() == Some(crate::xml_util::XMLDSIG_NS)
+            })
+            .collect();
+        let alg_uri = match digest_methods.as_slice() {
+            [only] => only.attribute("Algorithm").map(str::to_owned),
+            _ => None,
+        };
+        let digest_value_node = match digest_values.as_slice() {
+            [only] => Some(*only),
+            _ => None,
+        };
 
         let (resolved_entry, digest) = if uri.is_empty() {
             (
                 None,
                 SignatureCheck::Unavailable("missing DataObjectReference URI".into()),
+            )
+        } else if digest_methods.len() != 1 || digest_values.len() != 1 {
+            (
+                None,
+                SignatureCheck::Unavailable(
+                    "DataObjectReference must have unique ds:DigestMethod and ds:DigestValue"
+                        .into(),
+                ),
             )
         } else {
             match normalize_container_relative_path(&uri) {
@@ -883,6 +956,9 @@ fn verify_manifest_entry_digest<'a>(
     let Some(dv_node) = digest_value_node else {
         return SignatureCheck::Unavailable("missing DigestValue element".into());
     };
+    if dv_node.children().any(|n| n.is_element()) {
+        return SignatureCheck::Unavailable("DigestValue must not contain child elements".into());
+    }
     let text: String = dv_node
         .children()
         .filter(|n| n.is_text())

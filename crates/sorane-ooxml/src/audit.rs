@@ -303,13 +303,15 @@ pub fn audit_ooxml_with_options(bytes: &[u8], options: &OoxmlAuditOptions) -> Oo
 
         if lower.ends_with("vbaproject.bin")
             || lower.ends_with("vbadata.xml")
+            || lower.starts_with("xl/macrosheets/")
             || declared_ct.contains("vbaproject")
+            || declared_ct.contains("macrosheet")
         {
             push_finding(
                 &mut findings,
                 OoxmlFindingCode::VbaMacroPresent,
                 Some(path.clone()),
-                format!("VBA macro part '{path}' detected inside OOXML package"),
+                format!("VBA or XLM macro part '{path}' detected inside OOXML package"),
             );
         }
 
@@ -361,9 +363,9 @@ pub fn audit_ooxml_with_options(bytes: &[u8], options: &OoxmlAuditOptions) -> Oo
         let raw = match pkg.read_part_with_budget(&path, &mut remaining_budget) {
             Ok(b) => b,
             Err(err) => {
-                if is_declared_xml || matches!(err, OoxmlError::SizeLimit(_)) {
-                    push_part_error(&mut findings, &path, err);
-                }
+                // Report read/CRC/compression/encryption/limit errors on all parts (not just
+                // declared XML) so corrupted or concealed payloads cannot bypass auditing.
+                push_part_error(&mut findings, &path, err);
                 continue;
             }
         };
@@ -548,6 +550,11 @@ fn audit_xml_dom_security(
     }
 }
 
+const OOXML_HYPERLINK_REL_2006: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+const OOXML_HYPERLINK_REL_STRICT: &str =
+    "http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink";
+
 fn audit_rels_doc(doc: &roxmltree::Document<'_>, path: &str, findings: &mut Vec<OoxmlFinding>) {
     for node in doc
         .descendants()
@@ -557,7 +564,7 @@ fn audit_rels_doc(doc: &roxmltree::Document<'_>, path: &str, findings: &mut Vec<
         let target = node.attribute("Target").unwrap_or("").trim();
         let is_external = node
             .attribute("TargetMode")
-            .is_some_and(|m| m.eq_ignore_ascii_case("External"));
+            .is_some_and(|m| m.trim().eq_ignore_ascii_case("External"));
         let rel_type_low = rel_type.to_ascii_lowercase();
 
         if rel_type_low.ends_with("/oleobject") || rel_type_low.ends_with("/control") {
@@ -569,17 +576,23 @@ fn audit_rels_doc(doc: &roxmltree::Document<'_>, path: &str, findings: &mut Vec<
             );
         }
 
-        if rel_type_low.ends_with("/vbaproject") {
+        if rel_type_low.ends_with("/vbaproject")
+            || rel_type_low.ends_with("/xlmacrosheet")
+            || rel_type_low.ends_with("/xlintlmacrosheet")
+            || rel_type_low.ends_with("/macrosheet")
+        {
             push_finding(
                 findings,
                 OoxmlFindingCode::VbaMacroPresent,
                 Some(path.to_owned()),
-                format!("VBA project relationship targeting '{target}'"),
+                format!("VBA/XLM macro relationship targeting '{target}'"),
             );
         }
 
         if is_external {
-            if rel_type_low.ends_with("/hyperlink") && is_safe_hyperlink_uri(target) {
+            let is_standard_hyperlink = rel_type.eq_ignore_ascii_case(OOXML_HYPERLINK_REL_2006)
+                || rel_type.eq_ignore_ascii_case(OOXML_HYPERLINK_REL_STRICT);
+            if is_standard_hyperlink && is_safe_hyperlink_uri(target) {
                 push_finding(
                     findings,
                     OoxmlFindingCode::ExternalHyperlink,
@@ -596,8 +609,67 @@ fn audit_rels_doc(doc: &roxmltree::Document<'_>, path: &str, findings: &mut Vec<
                     ),
                 );
             }
+        } else if is_external_scheme_or_escaping_rel_target(path, target) {
+            push_finding(
+                findings,
+                OoxmlFindingCode::ExternalActiveRelationship,
+                Some(path.to_owned()),
+                format!(
+                    "internal relationship uses external URI scheme or escapes package root (type='{rel_type}', target='{target}')"
+                ),
+            );
         }
     }
+}
+
+fn is_external_scheme_or_escaping_rel_target(rels_path: &str, target: &str) -> bool {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.chars().any(char::is_control) {
+        return true;
+    }
+    let slash_norm = trimmed.replace('\\', "/");
+    if slash_norm.starts_with("//") {
+        return true;
+    }
+    if let Some((scheme, _)) = slash_norm.split_once(':')
+        && !scheme.is_empty()
+        && scheme
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    {
+        return true;
+    }
+    // Verify relative target does not escape package root above source directory.
+    let base_dir = rels_path
+        .trim_start_matches('/')
+        .strip_suffix(".rels")
+        .unwrap_or(rels_path);
+    let source_dir = if let Some(idx) = base_dir.rfind("/_rels/") {
+        &base_dir[..idx]
+    } else {
+        ""
+    };
+    let mut depth: usize = if slash_norm.starts_with('/') {
+        0
+    } else {
+        source_dir.split('/').filter(|s| !s.is_empty()).count()
+    };
+    for seg in slash_norm.trim_start_matches('/').split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if depth == 0 {
+                    return true;
+                }
+                depth -= 1;
+            }
+            _ => depth += 1,
+        }
+    }
+    false
 }
 
 fn audit_office_xml_doc(
@@ -607,10 +679,22 @@ fn audit_office_xml_doc(
     findings: &mut Vec<OoxmlFinding>,
 ) {
     let root = doc.root_element();
+    let root_name = root.tag_name().name();
+    let root_ns = root.tag_name().namespace().unwrap_or("");
+
+    // Excel 4.0 XLM macro sheet root (`<macrosheet>`).
+    if root_name == "macrosheet" {
+        push_finding(
+            findings,
+            OoxmlFindingCode::VbaMacroPresent,
+            Some(path.to_owned()),
+            format!("Excel 4.0 XLM macro sheet (<macrosheet>) detected in '{path}'"),
+        );
+    }
 
     // PowerPoint hidden slide detection (`<p:sld show="0">`).
-    if lower_path.starts_with("ppt/slides/slide")
-        && root.tag_name().name() == "sld"
+    if root_name == "sld"
+        && (root_ns.contains("presentationml") || lower_path.starts_with("ppt/slides/slide"))
         && matches!(root.attribute("show"), Some("0" | "false"))
     {
         push_finding(
@@ -621,28 +705,69 @@ fn audit_office_xml_doc(
         );
     }
 
+    let is_spreadsheet_sheet = matches!(root_name, "worksheet" | "macrosheet" | "chartsheet")
+        || lower_path.starts_with("xl/worksheets/")
+        || lower_path.starts_with("xl/macrosheets/");
+    let is_workbook = root_name == "workbook" || lower_path == "xl/workbook.xml";
+
     let mut track_change_count: usize = 0;
     let mut hidden_row_count: usize = 0;
     let mut hidden_col_count: usize = 0;
     let mut dde_reported = false;
+    // Stack of accumulated `<w:instrText>` buffers for nested complex Word fields (`<w:fldChar>`).
+    let mut active_field_instrs: Vec<String> = Vec::new();
 
     for node in doc.descendants().filter(|n| n.is_element()) {
         let name = node.tag_name().name();
+        let ns = node.tag_name().namespace().unwrap_or("");
 
-        // Word tracked changes.
-        if matches!(name, "ins" | "del" | "moveFrom" | "moveTo")
-            && lower_path.starts_with("word/")
-            && node
-                .tag_name()
-                .namespace()
-                .is_some_and(|ns| ns.contains("wordprocessingml"))
+        // Word tracked changes (detected by WordprocessingML namespace regardless of part path).
+        if matches!(name, "ins" | "del" | "moveFrom" | "moveTo") && ns.contains("wordprocessingml")
         {
             track_change_count += 1;
         }
 
-        // Word DDE / INCLUDETEXT / INCLUDEPICTURE field instructions.
+        // Complex Word field boundaries (`<w:fldChar w:fldCharType="begin|separate|end"/>`) so
+        // DDE/LINK instructions split across multiple `<w:instrText>` runs are reassembled.
+        if !dde_reported && name == "fldChar" {
+            let fld_type = node
+                .attributes()
+                .find(|a| a.name() == "fldCharType")
+                .map(|a| a.value());
+            match fld_type {
+                Some("begin") => {
+                    if active_field_instrs.len() < 32 {
+                        active_field_instrs.push(String::new());
+                    }
+                }
+                Some("separate" | "end") => {
+                    if let Some(buf) = active_field_instrs.pop()
+                        && is_dangerous_word_field(&buf)
+                    {
+                        dde_reported = true;
+                        push_finding(
+                            findings,
+                            OoxmlFindingCode::DdeField,
+                            Some(path.to_owned()),
+                            format!(
+                                "dangerous split Word field instruction detected: '{}'",
+                                truncate_preview(buf.trim(), 120)
+                            ),
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Word DDE / LINK / INCLUDETEXT / INCLUDEPICTURE field instructions.
         if !dde_reported && name == "instrText" {
             let instr = collect_node_text(node);
+            if let Some(buf) = active_field_instrs.last_mut()
+                && buf.len() < 4096
+            {
+                buf.push_str(&instr);
+            }
             if is_dangerous_word_field(&instr) {
                 dde_reported = true;
                 push_finding(
@@ -676,8 +801,8 @@ fn audit_office_xml_doc(
             );
         }
 
-        // Excel hidden sheets in `xl/workbook.xml`.
-        if lower_path == "xl/workbook.xml"
+        // Excel hidden sheets in workbook parts (by root element or path).
+        if is_workbook
             && name == "sheet"
             && let Some(state) = node.attribute("state")
             && matches!(state, "hidden" | "veryHidden")
@@ -702,8 +827,8 @@ fn audit_office_xml_doc(
             );
         }
 
-        // Excel worksheet hidden rows/columns and dangerous DDE/network formulas.
-        if lower_path.starts_with("xl/worksheets/") {
+        // Excel worksheet/macrosheet hidden rows/columns and dangerous DDE/network/XLM formulas.
+        if is_spreadsheet_sheet {
             if name == "row" && matches!(node.attribute("hidden"), Some("1" | "true")) {
                 hidden_row_count += 1;
             }
@@ -724,6 +849,23 @@ fn audit_office_xml_doc(
                         ),
                     );
                 }
+            }
+        }
+    }
+
+    if !dde_reported {
+        for buf in active_field_instrs {
+            if is_dangerous_word_field(&buf) {
+                push_finding(
+                    findings,
+                    OoxmlFindingCode::DdeField,
+                    Some(path.to_owned()),
+                    format!(
+                        "dangerous unclosed Word field instruction detected: '{}'",
+                        truncate_preview(buf.trim(), 120)
+                    ),
+                );
+                break;
             }
         }
     }
@@ -759,7 +901,11 @@ fn is_comments_part(lower_path: &str) -> bool {
 }
 
 fn is_safe_hyperlink_uri(target: &str) -> bool {
-    let low = target.trim().to_ascii_lowercase();
+    let trimmed = target.trim();
+    if trimmed.chars().any(char::is_control) {
+        return false;
+    }
+    let low = trimmed.to_ascii_lowercase();
     low.starts_with("https://") || low.starts_with("http://") || low.starts_with("mailto:")
 }
 
@@ -771,20 +917,48 @@ fn is_dangerous_word_field(instr: &str) -> bool {
         .unwrap_or("");
     matches!(
         first_token.to_ascii_uppercase().as_str(),
-        "DDE" | "DDEAUTO" | "INCLUDETEXT" | "INCLUDEPICTURE" | "IMPORT"
+        "DDE" | "DDEAUTO" | "LINK" | "INCLUDETEXT" | "INCLUDEPICTURE" | "IMPORT"
     )
 }
 
 fn is_dangerous_excel_formula(formula: &str) -> bool {
-    let trimmed = formula.trim().trim_start_matches(['=', '+', '-', '@']);
-    let low = trimmed.to_ascii_lowercase();
-    low.contains("webservice(")
-        || low.starts_with("cmd|")
-        || low.starts_with("powershell|")
-        || low.starts_with("mshta|")
-        || low.starts_with("rundll32|")
-        || low.starts_with("regsvr32|")
-        || low.starts_with("dde(")
+    let compact: String = formula
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let stripped = compact.trim_start_matches(['=', '+', '-', '@', '\'', '"']);
+    if stripped.contains("webservice(")
+        || stripped.contains("filterxml(")
+        || stripped.contains("rtd(")
+        || stripped.contains("hyperlink(")
+        || stripped.contains("register.id(")
+        || stripped.contains("call(")
+        || stripped.starts_with("dde(")
+        || stripped.contains("=dde(")
+    {
+        return true;
+    }
+    // External DDE server invocation: `cmd|'...'`, `'cmd'|'...'`, `msexcel|...`, `excel|...`, etc.
+    if let Some((server, _)) = stripped.split_once('|') {
+        let server_clean = server.trim_matches(['\'', '"', '=', '+', '-', '@']);
+        if matches!(
+            server_clean,
+            "cmd"
+                | "powershell"
+                | "mshta"
+                | "rundll32"
+                | "regsvr32"
+                | "msexcel"
+                | "excel"
+                | "wscript"
+                | "cscript"
+        ) || server_clean.ends_with(".exe")
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn check_filename_extension(
@@ -925,7 +1099,9 @@ fn finalize_report(
 fn collect_node_text(node: roxmltree::Node<'_, '_>) -> String {
     let mut out = String::new();
     for desc in node.descendants() {
-        if let Some(t) = desc.text() {
+        if desc.is_text()
+            && let Some(t) = desc.text()
+        {
             out.push_str(t);
         }
     }

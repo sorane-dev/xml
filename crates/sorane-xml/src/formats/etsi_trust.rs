@@ -233,8 +233,22 @@ fn is_asic_head(head: &str) -> bool {
 
 /// Parse an ETSI TS 119 612 Trust Service Status List XML into a typed [`EtsiTrustList`].
 pub fn parse_etsi_trust_list(data: &[u8]) -> Result<EtsiTrustList, GovXmlError> {
-    let prepared = PreparedXml::from_bytes(data)?;
-    let parsed = prepared.parse(data)?;
+    parse_etsi_trust_list_with_options(data, crate::xml_util::XmlParseOptions::default())
+}
+
+/// Strictly parse an ETSI TS 119 612 TSL XML (`DoctypePolicy::RejectAll`, strict encoding)
+/// for cryptographic verification pipelines so parsing matches the signature verifier.
+#[cfg(feature = "signature-verification")]
+pub(crate) fn parse_etsi_trust_list_strict(data: &[u8]) -> Result<EtsiTrustList, GovXmlError> {
+    parse_etsi_trust_list_with_options(data, crate::xml_util::XmlParseOptions::strict())
+}
+
+fn parse_etsi_trust_list_with_options(
+    data: &[u8],
+    options: crate::xml_util::XmlParseOptions,
+) -> Result<EtsiTrustList, GovXmlError> {
+    let prepared = PreparedXml::from_bytes_with_options(data, options)?;
+    let parsed = prepared.parse_with_options(data, options)?;
     let root = parsed.root();
     if root.tag_name().name() != "TrustServiceStatusList" {
         return Err(GovXmlError::XmlParse(
@@ -497,11 +511,31 @@ fn inspect_asic_doc(root: Node<'_, '_>) -> (String, Vec<KeyValue>, Vec<TableSect
     (title, metadata, sections)
 }
 
+fn is_tsl_elem(node: Node<'_, '_>, local: &str) -> bool {
+    node.is_element()
+        && node.tag_name().name() == local
+        && node
+            .tag_name()
+            .namespace()
+            .is_none_or(|ns| ns == ETSI_TSL_NS || ns.starts_with("http://uri.etsi.org/02231/"))
+}
+
+fn is_inside_signature(node: Node<'_, '_>) -> bool {
+    node.ancestors().any(|anc| {
+        anc.is_element()
+            && anc.tag_name().name() == "Signature"
+            && anc
+                .tag_name()
+                .namespace()
+                .is_none_or(|ns| ns == crate::xml_util::XMLDSIG_NS)
+    })
+}
+
 fn extract_tsl(root: Node<'_, '_>) -> EtsiTrustList {
     let mut tsl = EtsiTrustList::default();
     if let Some(scheme_info) = root
         .children()
-        .find(|n| n.is_element() && n.tag_name().name() == "SchemeInformation")
+        .find(|n| is_tsl_elem(*n, "SchemeInformation"))
     {
         tsl.tsl_version = child_text(scheme_info, "TSLVersionIdentifier").map(str::to_owned);
         tsl.sequence_number =
@@ -511,101 +545,121 @@ fn extract_tsl(root: Node<'_, '_>) -> EtsiTrustList {
         tsl.issue_date = child_text(scheme_info, "ListIssueDateTime").map(str::to_owned);
         tsl.next_update = scheme_info
             .children()
-            .find(|n| n.is_element() && n.tag_name().name() == "NextUpdate")
+            .find(|n| is_tsl_elem(*n, "NextUpdate"))
             .and_then(|nu| first_descendant_text(nu, &["dateTime"]));
         tsl.scheme_operator = scheme_info
             .children()
-            .find(|n| n.is_element() && n.tag_name().name() == "SchemeOperatorName")
+            .find(|n| is_tsl_elem(*n, "SchemeOperatorName"))
             .and_then(pick_international_name);
 
-        for ptr in scheme_info
-            .descendants()
-            .filter(|n| n.is_element() && n.tag_name().name() == "OtherTSLPointer")
-            .take(MAX_TSL_POINTERS)
+        for pointers_list in scheme_info
+            .children()
+            .filter(|n| is_tsl_elem(*n, "PointersToOtherTSL"))
         {
-            let location = child_text(ptr, "TSLLocation")
-                .unwrap_or_default()
-                .to_owned();
-            if location.is_empty() {
-                continue;
+            for ptr in pointers_list
+                .children()
+                .filter(|n| is_tsl_elem(*n, "OtherTSLPointer") && !is_inside_signature(*n))
+            {
+                if tsl.pointers.len() >= MAX_TSL_POINTERS {
+                    break;
+                }
+                let location = child_text(ptr, "TSLLocation")
+                    .unwrap_or_default()
+                    .to_owned();
+                if location.is_empty() {
+                    continue;
+                }
+                let territory = first_descendant_text(ptr, &["SchemeTerritory"]);
+                let operator = ptr
+                    .descendants()
+                    .find(|n| {
+                        n.is_element()
+                            && n.tag_name().name() == "SchemeOperatorName"
+                            && !is_inside_signature(*n)
+                    })
+                    .and_then(pick_international_name);
+                let mime_type = first_descendant_text(ptr, &["MimeType"]);
+                let tsl_type = first_descendant_text(ptr, &["TSLType"]);
+                let signer_cert_ders = collect_x509_ders(ptr);
+                tsl.pointers.push(EtsiLotlPointer {
+                    territory,
+                    scheme_operator: operator,
+                    tsl_location: location,
+                    mime_type,
+                    tsl_type,
+                    signer_cert_ders,
+                });
             }
-            let territory = first_descendant_text(ptr, &["SchemeTerritory"]);
-            let operator = ptr
-                .descendants()
-                .find(|n| n.is_element() && n.tag_name().name() == "SchemeOperatorName")
-                .and_then(pick_international_name);
-            let mime_type = first_descendant_text(ptr, &["MimeType"]);
-            let tsl_type = first_descendant_text(ptr, &["TSLType"]);
-            let signer_cert_ders = collect_x509_ders(ptr);
-            tsl.pointers.push(EtsiLotlPointer {
-                territory,
-                scheme_operator: operator,
-                tsl_location: location,
-                mime_type,
-                tsl_type,
-                signer_cert_ders,
-            });
         }
     }
 
-    for tsp in root
-        .descendants()
-        .filter(|n| n.is_element() && n.tag_name().name() == "TrustServiceProvider")
+    for tsp_list in root
+        .children()
+        .filter(|n| is_tsl_elem(*n, "TrustServiceProviderList"))
     {
-        if tsl.services.len() >= MAX_TSL_SERVICES {
-            break;
-        }
-        let tsp_name = tsp
-            .descendants()
-            .find(|n| n.is_element() && n.tag_name().name() == "TSPName")
-            .and_then(pick_international_name)
-            .unwrap_or_else(|| "-".into());
-
-        for svc in tsp
-            .descendants()
-            .filter(|n| n.is_element() && n.tag_name().name() == "TSPService")
+        for tsp in tsp_list
+            .children()
+            .filter(|n| is_tsl_elem(*n, "TrustServiceProvider") && !is_inside_signature(*n))
         {
             if tsl.services.len() >= MAX_TSL_SERVICES {
                 break;
             }
-            let info = svc
+            let tsp_name = tsp
                 .children()
-                .find(|n| n.is_element() && n.tag_name().name() == "ServiceInformation")
-                .unwrap_or(svc);
-            let service_type_uri = child_text(info, "ServiceTypeIdentifier")
-                .unwrap_or_default()
-                .to_owned();
-            let service_name = info
-                .children()
-                .find(|n| n.is_element() && n.tag_name().name() == "ServiceName")
+                .find(|n| is_tsl_elem(*n, "TSPInformation"))
+                .and_then(|info| info.children().find(|n| is_tsl_elem(*n, "TSPName")))
                 .and_then(pick_international_name)
                 .unwrap_or_else(|| "-".into());
-            let status_uri = child_text(info, "ServiceStatus")
-                .unwrap_or_default()
-                .to_owned();
-            let status_starting_time = child_text(info, "StatusStartingTime").map(str::to_owned);
-            let cert_ders = collect_x509_ders(info);
-            let cert_summaries = cert_ders
-                .iter()
-                .filter_map(|der| parse_x509_der(der))
-                .collect();
-            let extensions = parse_service_extensions(info);
-            let history = parse_service_history(svc);
 
-            tsl.services.push(EtsiTrustService {
-                tsp_name: tsp_name.clone(),
-                service_name,
-                service_type_label: decode_service_type_uri(&service_type_uri).to_owned(),
-                service_type_uri,
-                status_label: decode_status_uri(&status_uri).to_owned(),
-                active: is_active_status_uri(&status_uri),
-                status_uri,
-                status_starting_time,
-                cert_summaries,
-                cert_ders,
-                extensions,
-                history,
-            });
+            for services_container in tsp.children().filter(|n| is_tsl_elem(*n, "TSPServices")) {
+                for svc in services_container
+                    .children()
+                    .filter(|n| is_tsl_elem(*n, "TSPService") && !is_inside_signature(*n))
+                {
+                    if tsl.services.len() >= MAX_TSL_SERVICES {
+                        break;
+                    }
+                    let info = svc
+                        .children()
+                        .find(|n| is_tsl_elem(*n, "ServiceInformation"))
+                        .unwrap_or(svc);
+                    let service_type_uri = child_text(info, "ServiceTypeIdentifier")
+                        .unwrap_or_default()
+                        .to_owned();
+                    let service_name = info
+                        .children()
+                        .find(|n| is_tsl_elem(*n, "ServiceName"))
+                        .and_then(pick_international_name)
+                        .unwrap_or_else(|| "-".into());
+                    let status_uri = child_text(info, "ServiceStatus")
+                        .unwrap_or_default()
+                        .to_owned();
+                    let status_starting_time =
+                        child_text(info, "StatusStartingTime").map(str::to_owned);
+                    let cert_ders = collect_x509_ders(info);
+                    let cert_summaries = cert_ders
+                        .iter()
+                        .filter_map(|der| parse_x509_der(der))
+                        .collect();
+                    let extensions = parse_service_extensions(info);
+                    let history = parse_service_history(svc);
+
+                    tsl.services.push(EtsiTrustService {
+                        tsp_name: tsp_name.clone(),
+                        service_name,
+                        service_type_label: decode_service_type_uri(&service_type_uri).to_owned(),
+                        service_type_uri,
+                        status_label: decode_status_uri(&status_uri).to_owned(),
+                        active: is_active_status_uri(&status_uri),
+                        status_uri,
+                        status_starting_time,
+                        cert_summaries,
+                        cert_ders,
+                        extensions,
+                        history,
+                    });
+                }
+            }
         }
     }
 

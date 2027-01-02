@@ -369,19 +369,24 @@ pub fn verify_pptx_svg_envelope(
     supplied_svg: &[u8],
     options: &PptxSvgOptions,
 ) -> Result<RenderVerificationResult, OoxmlError> {
-    let expected_opts_sha = canonical_options_sha256(options)?;
+    let mut recomputed_envelope: Option<RenderEnvelope> = None;
     let mut res =
         verify_render_envelope_deterministic(original_bytes, envelope, supplied_svg, |orig| {
-            Ok(render_pptx_slides_svg_with_options(orig, options)?
-                .combined_svg
-                .into_bytes())
+            let rendered = render_pptx_slides_svg_with_options(orig, options)?;
+            recomputed_envelope = Some(rendered.envelope);
+            Ok(rendered.combined_svg.into_bytes())
         })?;
-    if !expected_opts_sha.eq_ignore_ascii_case(&envelope.renderer.options_sha256) {
-        res.diagnostics.push(format!(
-            "renderer options SHA-256 mismatch: envelope declared {}, server options hash is {expected_opts_sha}",
-            envelope.renderer.options_sha256
-        ));
-        res.resulting_trust_state = RenderTrustState::VerificationMismatch;
+    if let Some(ref recomputed) = recomputed_envelope {
+        crate::envelope::enforce_envelope_metadata_match(recomputed, envelope, &mut res);
+    } else {
+        let expected_opts_sha = canonical_options_sha256(options)?;
+        if !expected_opts_sha.eq_ignore_ascii_case(&envelope.renderer.options_sha256) {
+            res.diagnostics.push(format!(
+                "renderer options SHA-256 mismatch: envelope declared {}, server options hash is {expected_opts_sha}",
+                envelope.renderer.options_sha256
+            ));
+            res.resulting_trust_state = RenderTrustState::VerificationMismatch;
+        }
     }
     Ok(res)
 }
@@ -464,16 +469,26 @@ fn render_slide_inner_svg(
                 "grpSp" => {
                     count += 1;
                     for sub in child.children().filter(|n| n.is_element()) {
+                        if count >= ctx.options.max_shapes_per_slide {
+                            break;
+                        }
                         match sub.tag_name().name() {
                             "sp" => {
+                                count += 1;
                                 if let Some(t) = render_sp(sub, ctx, &mut svg)
                                     && detected_title.is_none()
                                 {
                                     detected_title = Some(t);
                                 }
                             }
-                            "pic" => render_pic(sub, ctx, &mut svg),
-                            "cxnSp" => render_connector(sub, ctx, &mut svg),
+                            "pic" => {
+                                count += 1;
+                                render_pic(sub, ctx, &mut svg);
+                            }
+                            "cxnSp" => {
+                                count += 1;
+                                render_connector(sub, ctx, &mut svg);
+                            }
                             _ => {}
                         }
                     }
@@ -927,26 +942,31 @@ fn render_drawingml_table_svg(
     let col_weights: Vec<f64> = tbl
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "gridCol")
+        .take(64)
         .filter_map(|c| c.attribute("w").and_then(|v| v.parse::<f64>().ok()))
-        .filter(|&v| v > 0.0)
+        .filter(|&v| v.is_finite() && v > 0.0)
         .collect();
 
-    let max_cols = col_weights.len().max(
-        rows.iter()
-            .map(|r| {
-                r.children()
-                    .filter(|n| n.is_element() && n.tag_name().name() == "tc")
-                    .count()
-            })
-            .max()
-            .unwrap_or(1),
-    );
+    let max_cols = col_weights
+        .len()
+        .max(
+            rows.iter()
+                .map(|r| {
+                    r.children()
+                        .filter(|n| n.is_element() && n.tag_name().name() == "tc")
+                        .take(64)
+                        .count()
+                })
+                .max()
+                .unwrap_or(1),
+        )
+        .min(64);
     if max_cols == 0 {
         return;
     }
 
-    let col_widths: Vec<f64> = if col_weights.len() == max_cols {
-        let sum: f64 = col_weights.iter().sum();
+    let sum: f64 = col_weights.iter().sum();
+    let col_widths: Vec<f64> = if col_weights.len() == max_cols && sum.is_finite() && sum > 0.0 {
         col_weights.iter().map(|cw| w * (cw / sum)).collect()
     } else {
         vec![w / (max_cols as f64); max_cols]
@@ -960,6 +980,7 @@ fn render_drawingml_table_svg(
         for (c_idx, tc) in tr
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "tc")
+            .take(max_cols)
             .enumerate()
         {
             let cw = col_widths
@@ -1083,9 +1104,13 @@ fn extract_xfrm(node: roxmltree::Node<'_, '_>, scale: f64) -> Option<(f64, f64, 
     let y = off.attribute("y")?.parse::<f64>().ok()? * scale;
     let w = ext.attribute("cx")?.parse::<f64>().ok()? * scale;
     let h = ext.attribute("cy")?.parse::<f64>().ok()? * scale;
+    if !(x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite()) {
+        return None;
+    }
     let rot_deg = xfrm
         .attribute("rot")
         .and_then(|v| v.parse::<f64>().ok())
+        .filter(|r| r.is_finite())
         .map(|r| r / 60_000.0)
         .unwrap_or(0.0);
     Some((x, y, w.max(1.0), h.max(1.0), rot_deg))

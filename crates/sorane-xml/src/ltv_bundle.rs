@@ -93,11 +93,13 @@ pub fn build_ltv_upgrade_request(document_bytes: &[u8]) -> Result<LtvUpgradeRequ
     #[cfg(feature = "zip")]
     if crate::zip::is_zip_bytes(document_bytes) {
         if let Ok(archive) = crate::zip::ZipArchive::open(document_bytes) {
+            let mut remaining_budget = crate::zip::MAX_TOTAL_BYTES;
             for entry in archive.entries() {
                 let lower = entry.name.to_ascii_lowercase();
                 if lower.ends_with(".xml") || lower.ends_with(".xtx") {
                     if entry.uncompressed_size <= crate::xml_util::DEFAULT_MAX_XML_BYTES
-                        && let Ok(Some(entry_bytes)) = archive.read_entry(&entry.name)
+                        && let Ok(entry_bytes) =
+                            archive.read_entry_info_with_budget(entry, &mut remaining_budget)
                     {
                         collect_xml_ltv_hashes(
                             &entry_bytes,
@@ -109,7 +111,8 @@ pub fn build_ltv_upgrade_request(document_bytes: &[u8]) -> Result<LtvUpgradeRequ
                     #[cfg(feature = "signature-verification")]
                     if lower.ends_with(".p7s")
                         && entry.uncompressed_size <= crate::signature::cms::MAX_CMS_BYTES
-                        && let Ok(Some(entry_bytes)) = archive.read_entry(&entry.name)
+                        && let Ok(entry_bytes) =
+                            archive.read_entry_info_with_budget(entry, &mut remaining_budget)
                     {
                         collect_cms_ltv_hashes(
                             &entry_bytes,

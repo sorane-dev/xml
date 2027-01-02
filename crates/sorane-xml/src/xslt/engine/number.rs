@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-pub(super) fn format_xslt_number(nums: &[usize], fmt: &str) -> String {
+use crate::error::GovXmlError;
+
+const MAX_NUMBER_PAD_WIDTH: usize = 64;
+
+pub(super) fn format_xslt_number(
+    nums: &[usize],
+    fmt: &str,
+    max_bytes: usize,
+) -> Result<String, GovXmlError> {
     let mut tokens: Vec<&str> = Vec::new();
     let mut seps: Vec<&str> = Vec::new();
     let mut suffix = "";
@@ -60,7 +68,18 @@ pub(super) fn format_xslt_number(nums: &[usize], fmt: &str) -> String {
         tokens.push("1");
     }
 
-    let mut out = String::from(prefix);
+    let push_bounded = |out: &mut String, part: &str| -> Result<(), GovXmlError> {
+        if out.len().saturating_add(part.len()) > max_bytes {
+            return Err(GovXmlError::SizeLimit(format!(
+                "xsl:number output exceeds {max_bytes} bytes"
+            )));
+        }
+        out.push_str(part);
+        Ok(())
+    };
+
+    let mut out = String::new();
+    push_bounded(&mut out, prefix)?;
     for (i, &n) in nums.iter().enumerate() {
         if i > 0 {
             let sep = if i - 1 < seps.len() {
@@ -68,17 +87,18 @@ pub(super) fn format_xslt_number(nums: &[usize], fmt: &str) -> String {
             } else {
                 seps.last().copied().unwrap_or(".")
             };
-            out.push_str(sep);
+            push_bounded(&mut out, sep)?;
         }
         let tok = tokens
             .get(i)
             .or_else(|| tokens.last())
             .copied()
             .unwrap_or("1");
-        out.push_str(&format_single_token(n, tok));
+        let piece = format_single_token(n, tok);
+        push_bounded(&mut out, &piece)?;
     }
-    out.push_str(suffix);
-    out
+    push_bounded(&mut out, suffix)?;
+    Ok(out)
 }
 
 const HIRAGANA_GOJUON: &[char] = &[
@@ -107,10 +127,11 @@ const KATAKANA_IROHA: &[char] = &[
 
 fn format_single_token(n: usize, tok: &str) -> String {
     if tok.starts_with('0') && tok.bytes().all(|b| b == b'0' || b == b'1') {
-        return format!("{n:0>width$}", width = tok.len());
+        let width = tok.len().min(MAX_NUMBER_PAD_WIDTH);
+        return format!("{n:0>width$}");
     }
     if tok.chars().all(|c| c == '０' || c == '１') && !tok.is_empty() {
-        let width = tok.chars().count();
+        let width = tok.chars().count().min(MAX_NUMBER_PAD_WIDTH);
         let ascii = format!("{n:0>width$}");
         return ascii
             .chars()

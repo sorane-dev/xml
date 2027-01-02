@@ -35,6 +35,15 @@ export function readBundle(source, expected) {
     assert.equal(sigEnv.manifest_schema, "sorane-viewer-manifest/1", "Invalid manifest_schema in signature");
     assert.equal(sigEnv.manifest_sha384, manifestSri, "Signature manifest_sha384 mismatch");
     assert.ok(Array.isArray(sigEnv.signatures) && sigEnv.signatures.length > 0, "Empty signature envelope");
+    for (const entry of sigEnv.signatures) {
+      assert.ok(
+        entry && ["Ed25519", "ML-DSA-65", "ML-DSA-87"].includes(entry.alg),
+        `Unsupported signature algorithm: ${String(entry?.alg)}`,
+      );
+      assert.ok(typeof entry.key_id === "string" && entry.key_id.length > 0, "Missing signature key_id");
+      assert.ok(typeof entry.public_key_spki_b64 === "string" && entry.public_key_spki_b64.length > 0, "Missing public_key_spki_b64");
+      assert.ok(typeof entry.signature_b64 === "string" && entry.signature_b64.length > 0, "Missing signature_b64");
+    }
   }
   const sums = files.get(sumsName);
   assert.equal(hash(sums), expected, "Unapproved viewer checksums");
@@ -44,11 +53,12 @@ export function readBundle(source, expected) {
   assert.equal(manifest.mode, "strict-csp");
   assert.equal(manifest.webmcp, false);
   for (const name of ["revocation_proxy", "tsa_proxy", "font_bundle", "font_proxy",
-    "xsl_catalog", "audit_telemetry", "embed_parent_origin"]) {
-    assert.equal(manifest[name], null, "Unexpected integration: " + name);
+    "xsl_catalog", "audit_telemetry", "ingest_endpoint", "embed_parent_origin"]) {
+    assert.equal(manifest[name] ?? null, null, "Unexpected integration: " + name);
   }
   assert.equal(manifest.csp, pagePolicy);
   const page = files.get("index.html").toString();
+  assert.ok(!/data-(?:ingest|render)-endpoint\s*=/.test(page), "Unexpected endpoint data attribute in index.html");
   assert.ok(page.includes(`<meta http-equiv="Content-Security-Policy" content="${pagePolicy}">`));
   for (const name of ["viewer.css", "viewer.mjs", "public-trust.json", "sorane_xml_bg.wasm", "worker.js"]) {
     const sri = "sha384-" + createHash("sha384").update(files.get(name)).digest("base64");
@@ -91,6 +101,10 @@ export function headers(origin) {
 
 /viewer/worker.js
   Content-Security-Policy: ${worker}
+
+/viewer/index.html
+  Cache-Control: no-transform
+  Content-Security-Policy: ${page}
 `;
 }
 

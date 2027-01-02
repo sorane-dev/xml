@@ -2,7 +2,7 @@
 
 //! Verified ETSI TS 119 612 Trust Service Status List (TSL) dynamic trust-anchor pipeline.
 //!
-//! Per ADR-002, this module binds XML parsing ([`parse_etsi_trust_list`]) with mandatory
+//! Per ADR-002, this module binds XML parsing ([`crate::formats::etsi_trust::parse_etsi_trust_list`]) with mandatory
 //! Enveloped XMLDSig/XAdES verification against caller-supplied LOTL / national trust anchors
 //! and `NextUpdate` freshness validation. Downstream CA and TSA trust-anchor DER certificates
 //! are extracted **only** when signature integrity, PKI trust, and `NextUpdate` checks all pass
@@ -21,7 +21,7 @@ use super::{
 };
 use crate::{
     GovXmlError,
-    formats::etsi_trust::{EtsiTrustList, parse_etsi_trust_list},
+    formats::etsi_trust::{EtsiTrustList, parse_etsi_trust_list_strict},
 };
 
 /// Verification policy for validating an ETSI TS 119 612 Trust Service Status List (TSL / LOTL).
@@ -333,7 +333,7 @@ pub fn verify_tsl_and_extract_trust(
     xml_bytes: &[u8],
     options: &TslVerificationOptions,
 ) -> Result<VerifiedTslTrust, GovXmlError> {
-    let trust_list = parse_etsi_trust_list(xml_bytes)?;
+    let trust_list = parse_etsi_trust_list_strict(xml_bytes)?;
 
     let mut cert_opts = CertificateValidationOptions::new(
         options.verification_time_unix_seconds,
@@ -416,6 +416,8 @@ pub fn verify_tsl_and_extract_trust(
                 ));
             }
         }
+    } else if !options.allow_expired_next_update {
+        rejection_reasons.push("TSL XML is missing mandatory <NextUpdate> timestamp".into());
     }
 
     let (ca_anchor_ders, tsa_anchor_ders) = if rejection_reasons.is_empty() {
@@ -485,7 +487,7 @@ pub fn verify_lotl_and_child_tsls(
 
     let mut child_tsls = Vec::with_capacity(child_tsl_xmls.len());
     for (idx, child_xml) in child_tsl_xmls.iter().enumerate() {
-        let parsed_child = parse_etsi_trust_list(child_xml)?;
+        let parsed_child = parse_etsi_trust_list_strict(child_xml)?;
         if let Some(expected_terr) = territory_filter
             && !parsed_child
                 .territory
@@ -499,7 +501,12 @@ pub fn verify_lotl_and_child_tsls(
             continue;
         }
 
-        let target_territory = territory_filter.or(parsed_child.territory.as_deref());
+        let Some(target_territory) = territory_filter.or(parsed_child.territory.as_deref()) else {
+            rejection_reasons.push(format!(
+                "child TSL #{idx} is missing mandatory <SchemeTerritory> for LOTL pointer authorization"
+            ));
+            continue;
+        };
         let pointer_certs: Vec<Vec<u8>> = lotl
             .trust_list
             .pointers
@@ -513,13 +520,9 @@ pub fn verify_lotl_and_child_tsls(
                 if is_lotl_ptr {
                     return false;
                 }
-                match target_territory {
-                    Some(terr) => ptr
-                        .territory
-                        .as_deref()
-                        .is_some_and(|pt| pt.eq_ignore_ascii_case(terr)),
-                    None => true,
-                }
+                ptr.territory
+                    .as_deref()
+                    .is_some_and(|pt| pt.eq_ignore_ascii_case(target_territory))
             })
             .flat_map(|ptr| ptr.signer_cert_ders.iter().cloned())
             .collect();
@@ -567,7 +570,7 @@ pub fn verify_lotl_and_child_tsls(
 pub(crate) fn parse_rfc3339_utc_unix_seconds(input: &str) -> Option<u64> {
     let s = input.trim();
     let bytes = s.as_bytes();
-    if bytes.len() < 20 {
+    if !s.is_ascii() || bytes.len() < 20 {
         return None;
     }
     let year: i64 = parse_digits(&s[0..4])?;

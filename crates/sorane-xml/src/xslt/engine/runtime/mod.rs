@@ -42,18 +42,24 @@ pub(super) struct Runtime<'a, 'i, 's, 'r> {
     pub(super) warnings: Vec<String>,
 }
 
+pub(super) type KeyTable<'a, 'i> = BTreeMap<(String, String), Vec<XNode<'a, 'i>>>;
+pub(super) type BuiltKeyIndex<'a, 'i> = (KeyTable<'a, 'i>, usize, usize);
+
 pub(super) fn build_keys<'a, 'i>(
     doc: &'a Document<'i>,
     sheet: &CompiledStylesheet,
-    max_steps: usize,
-) -> Result<BTreeMap<(String, String), Vec<XNode<'a, 'i>>>, GovXmlError> {
+    options: &XsltOptions,
+    max_work_bytes: usize,
+) -> Result<BuiltKeyIndex<'a, 'i>, GovXmlError> {
     let mut table: BTreeMap<(String, String), Vec<XNode<'a, 'i>>> = BTreeMap::new();
     if sheet.keys.is_empty() {
-        return Ok(table);
+        return Ok((table, 0, 0));
     }
+    let max_steps = options.max_steps;
     let empty_vars = BTreeMap::new();
     let empty_keys = BTreeMap::new();
     let mut steps = 0usize;
+    let mut work_bytes = 0usize;
     let mut next_owned_doc_id = 1u64;
     let mut loaded_docs = BTreeMap::new();
     for key_def in &sheet.keys {
@@ -83,7 +89,7 @@ pub(super) fn build_keys<'a, 'i>(
                 space_rules: &sheet.space_rules,
                 steps: &mut steps,
                 max_steps,
-                max_string_bytes: crate::xml_util::DEFAULT_MAX_XML_BYTES,
+                max_string_bytes: options.max_output_bytes,
             };
             let mut matched = false;
             for b in &key_def.match_branches {
@@ -97,15 +103,41 @@ pub(super) fn build_keys<'a, 'i>(
                 match val {
                     XVal::NodeSet(ns) => {
                         for item in ns {
+                            steps += 1;
+                            if steps > max_steps {
+                                return Err(GovXmlError::Xslt(format!(
+                                    "XSLT step limit exceeded ({max_steps})"
+                                )));
+                            }
+                            let key_str = item.string_value();
+                            work_bytes = work_bytes
+                                .saturating_add(key_def.name.len())
+                                .saturating_add(key_str.len())
+                                .saturating_add(32);
+                            if work_bytes > max_work_bytes {
+                                return Err(GovXmlError::SizeLimit(format!(
+                                    "XSLT key index memory limit exceeded ({max_work_bytes} bytes)"
+                                )));
+                            }
                             table
-                                .entry((key_def.name.clone(), item.string_value()))
+                                .entry((key_def.name.clone(), key_str))
                                 .or_default()
                                 .push(xn.clone());
                         }
                     }
                     other => {
+                        let key_str = other.to_xpath_string();
+                        work_bytes = work_bytes
+                            .saturating_add(key_def.name.len())
+                            .saturating_add(key_str.len())
+                            .saturating_add(32);
+                        if work_bytes > max_work_bytes {
+                            return Err(GovXmlError::SizeLimit(format!(
+                                "XSLT key index memory limit exceeded ({max_work_bytes} bytes)"
+                            )));
+                        }
                         table
-                            .entry((key_def.name.clone(), other.to_xpath_string()))
+                            .entry((key_def.name.clone(), key_str))
                             .or_default()
                             .push(xn);
                     }
@@ -113,7 +145,7 @@ pub(super) fn build_keys<'a, 'i>(
             }
         }
     }
-    Ok(table)
+    Ok((table, steps, work_bytes))
 }
 
 impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
@@ -169,6 +201,15 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
         Ok(())
     }
 
+    fn charge_xval(&mut self, val: &XVal<'_, '_>) -> Result<(), GovXmlError> {
+        match val {
+            XVal::String(s) => self.charge_bytes(s.len().max(1)),
+            XVal::Rtf(nodes) => self.charge_out_nodes(nodes),
+            XVal::NodeSet(ns) => self.charge_bytes(ns.len().saturating_mul(16).max(1)),
+            XVal::Bool(_) | XVal::Number(_) => self.charge_bytes(8),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn eval_xpath(
         &mut self,
@@ -216,10 +257,11 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
         depth: usize,
     ) -> Result<XVal<'a, 'i>, GovXmlError> {
         if let Some(v) = override_val {
+            self.charge_xval(v)?;
             return Ok(v.clone());
         }
         if let Some(ref expr) = binding.select {
-            return self.eval_xpath(
+            let val = self.eval_xpath(
                 expr,
                 node,
                 current_node,
@@ -227,7 +269,9 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                 last,
                 vars,
                 &binding.namespaces,
-            );
+            )?;
+            self.charge_xval(&val)?;
+            return Ok(val);
         }
         let mut temp = Vec::new();
         let mut attrs = Vec::new();
@@ -485,7 +529,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
         let mut out = BTreeMap::new();
         for wp in with_params {
             let val = if let Some(ref expr) = wp.select {
-                self.eval_xpath(
+                let v = self.eval_xpath(
                     expr,
                     node.clone(),
                     current_node.clone(),
@@ -493,7 +537,9 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                     last,
                     vars,
                     &wp.namespaces,
-                )?
+                )?;
+                self.charge_xval(&v)?;
+                v
             } else {
                 let mut temp = Vec::new();
                 let mut attrs = Vec::new();
@@ -1034,29 +1080,46 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                 } => match &node {
                     XNode::Attr { owner, index } => {
                         if let Some(a) = owner.attributes().nth(*index) {
-                            upsert_attr(elem_attrs, a.name().to_owned(), a.value().to_owned());
+                            let k = a.name().to_owned();
+                            let v = a.value().to_owned();
+                            self.charge_bytes(k.len().saturating_add(v.len()).saturating_add(4))?;
+                            upsert_attr(elem_attrs, k, v);
                         }
                     }
                     XNode::OwnedAttr { doc, owner, index } => {
                         if let OwnedNodeKind::Element { attrs, .. } = &doc.nodes[*owner].kind
                             && let Some(a) = attrs.get(*index)
                         {
+                            self.charge_bytes(
+                                a.local
+                                    .len()
+                                    .saturating_add(a.value.len())
+                                    .saturating_add(4),
+                            )?;
                             upsert_attr(elem_attrs, a.local.clone(), a.value.clone());
                         }
                     }
-                    XNode::Node(n) if n.is_text() => out.push(OutNode::Text {
-                        text: n.text().unwrap_or("").to_owned(),
-                        disable_escaping: false,
-                    }),
+                    XNode::Node(n) if n.is_text() => {
+                        let text = n.text().unwrap_or("").to_owned();
+                        self.charge_bytes(text.len().max(1))?;
+                        out.push(OutNode::Text {
+                            text,
+                            disable_escaping: false,
+                        });
+                    }
                     XNode::Node(n) if n.is_comment() => {
-                        out.push(OutNode::Comment(n.text().unwrap_or("").to_owned()))
+                        let text = n.text().unwrap_or("").to_owned();
+                        self.charge_bytes(text.len().saturating_add(7))?;
+                        out.push(OutNode::Comment(text));
                     }
                     XNode::Node(n) if n.is_pi() => {
                         if let Some(pi) = n.pi() {
-                            out.push(OutNode::ProcessingInstruction {
-                                target: pi.target.to_owned(),
-                                data: pi.value.unwrap_or("").to_owned(),
-                            });
+                            let target = pi.target.to_owned();
+                            let data = pi.value.unwrap_or("").to_owned();
+                            self.charge_bytes(
+                                target.len().saturating_add(data.len()).saturating_add(5),
+                            )?;
+                            out.push(OutNode::ProcessingInstruction { target, data });
                         }
                     }
                     XNode::Node(n) if n.is_element() => {
@@ -1087,22 +1150,34 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                             &mut rendered_attrs,
                             depth + 1,
                         )?;
+                        let tag = n.tag_name().name().to_owned();
+                        self.charge_bytes(tag.len().saturating_mul(2).saturating_add(5))?;
                         out.push(OutNode::Element {
-                            tag: n.tag_name().name().to_owned(),
+                            tag,
                             attrs: rendered_attrs,
                             children: rendered_children,
                         });
                     }
                     XNode::Owned { doc, idx } => match &doc.nodes[*idx].kind {
-                        OwnedNodeKind::Text(t) => out.push(OutNode::Text {
-                            text: t.clone(),
-                            disable_escaping: false,
-                        }),
-                        OwnedNodeKind::Comment(c) => out.push(OutNode::Comment(c.clone())),
+                        OwnedNodeKind::Text(t) => {
+                            self.charge_bytes(t.len().max(1))?;
+                            out.push(OutNode::Text {
+                                text: t.clone(),
+                                disable_escaping: false,
+                            });
+                        }
+                        OwnedNodeKind::Comment(c) => {
+                            self.charge_bytes(c.len().saturating_add(7))?;
+                            out.push(OutNode::Comment(c.clone()));
+                        }
                         OwnedNodeKind::Pi { target, value } => {
+                            let data = value.clone().unwrap_or_default();
+                            self.charge_bytes(
+                                target.len().saturating_add(data.len()).saturating_add(5),
+                            )?;
                             out.push(OutNode::ProcessingInstruction {
                                 target: target.clone(),
-                                data: value.clone().unwrap_or_default(),
+                                data,
                             });
                         }
                         OwnedNodeKind::Element { local, .. } => {
@@ -1133,6 +1208,7 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                                 &mut rendered_attrs,
                                 depth + 1,
                             )?;
+                            self.charge_bytes(local.len().saturating_mul(2).saturating_add(5))?;
                             out.push(OutNode::Element {
                                 tag: local.clone(),
                                 attrs: rendered_attrs,
@@ -1179,6 +1255,13 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                             }
                         }
                         XVal::Rtf(nodes) => {
+                            let rtf_depth = out_nodes_max_depth(&nodes);
+                            if depth.saturating_add(rtf_depth) > self.options.max_depth {
+                                return Err(GovXmlError::Xslt(format!(
+                                    "XSLT recursion depth exceeded ({})",
+                                    self.options.max_depth
+                                )));
+                            }
                             self.charge_out_nodes(&nodes)?;
                             out.extend(nodes);
                         }
@@ -1235,7 +1318,8 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
                             last,
                             &local_vars,
                         )?;
-                        let text = format_xslt_number(&nums, &fmt_str);
+                        let text =
+                            format_xslt_number(&nums, &fmt_str, self.options.max_output_bytes)?;
                         self.charge_bytes(text.len())?;
                         out.push(OutNode::Text {
                             text,
@@ -1247,6 +1331,22 @@ impl<'a, 'i, 's, 'r> Runtime<'a, 'i, 's, 'r> {
         }
         Ok(())
     }
+}
+
+fn out_nodes_max_depth(nodes: &[OutNode]) -> usize {
+    let mut max_depth = 0usize;
+    let mut stack: Vec<(&OutNode, usize)> = nodes.iter().map(|n| (n, 1usize)).collect();
+    while let Some((node, d)) = stack.pop() {
+        if d > max_depth {
+            max_depth = d;
+        }
+        if let OutNode::Element { children, .. } = node {
+            for child in children {
+                stack.push((child, d.saturating_add(1)));
+            }
+        }
+    }
+    max_depth
 }
 
 fn temp_to_xval<'a, 'i>(temp: Vec<OutNode>) -> XVal<'a, 'i> {

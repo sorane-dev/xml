@@ -98,6 +98,8 @@ impl<'a> ZipArchive<'a> {
         let mut lfh_spans: Vec<(usize, usize)> = Vec::with_capacity(total_entries);
         let mut pos = cd_offset;
         let mut total_uncompressed: usize = 0;
+        let mut total_deflated_uncompressed: usize = 0;
+        let mut total_deflated_compressed: usize = 0;
 
         for _ in 0..total_entries {
             if pos + 46 > cd_end {
@@ -142,14 +144,32 @@ impl<'a> ZipArchive<'a> {
             let is_dir = decoded_name.ends_with('/') || decoded_name.ends_with('\\');
             let name = normalize_entry_path(&decoded_name, is_dir)?;
 
-            // Reject Unix symlink entries (Central Directory host OS == 3 and st_mode S_IFLNK == 0o120000).
-            if (version_made_by >> 8) == 3 && ((external_attrs >> 16) & 0o170000) == 0o120000 {
+            // Reject Unix/macOS symlinks and special device/FIFO/socket files, as well as Windows
+            // NTFS reparse points (`FILE_ATTRIBUTE_REPARSE_POINT == 0x0400`).
+            let host_os = version_made_by >> 8;
+            if matches!(host_os, 3 | 19) {
+                let mode_type = (external_attrs >> 16) & 0o170000;
+                if matches!(
+                    mode_type,
+                    0o120000 | 0o010000 | 0o020000 | 0o060000 | 0o140000
+                ) {
+                    return Err(GovXmlError::Zip(format!(
+                        "unsafe ZIP symlink or special file entry rejected: '{name}'"
+                    )));
+                }
+            } else if matches!(host_os, 0 | 10 | 11 | 14) && (external_attrs & 0x0400) != 0 {
                 return Err(GovXmlError::Zip(format!(
-                    "unsafe ZIP symlink entry rejected: '{name}'"
+                    "unsafe ZIP reparse point entry rejected: '{name}'"
                 )));
             }
 
-            if !is_dir {
+            if is_dir {
+                if compressed_size != 0 || uncompressed_size != 0 {
+                    return Err(GovXmlError::Zip(format!(
+                        "directory ZIP entry '{name}' must not carry payload bytes"
+                    )));
+                }
+            } else {
                 if uncompressed_size > MAX_ENTRY_BYTES {
                     return Err(GovXmlError::SizeLimit(format!(
                         "ZIP entry '{name}' declares {uncompressed_size} bytes (limit {MAX_ENTRY_BYTES})"
@@ -160,15 +180,20 @@ impl<'a> ZipArchive<'a> {
                         "stored ZIP entry '{name}' has mismatched compressed ({compressed_size}) and uncompressed ({uncompressed_size}) sizes"
                     )));
                 }
-                if method != 0
-                    && uncompressed_size >= COMPRESSION_RATIO_MIN_UNCOMPRESSED_BYTES
-                    && (compressed_size == 0
-                        || uncompressed_size
-                            > compressed_size.saturating_mul(MAX_COMPRESSION_RATIO))
-                {
-                    return Err(GovXmlError::SizeLimit(format!(
-                        "ZIP entry '{name}' compression ratio exceeds limit ({MAX_COMPRESSION_RATIO}:1; compressed={compressed_size}, uncompressed={uncompressed_size})"
-                    )));
+                if method != 0 {
+                    if uncompressed_size >= COMPRESSION_RATIO_MIN_UNCOMPRESSED_BYTES
+                        && (compressed_size == 0
+                            || uncompressed_size
+                                > compressed_size.saturating_mul(MAX_COMPRESSION_RATIO))
+                    {
+                        return Err(GovXmlError::SizeLimit(format!(
+                            "ZIP entry '{name}' compression ratio exceeds limit ({MAX_COMPRESSION_RATIO}:1; compressed={compressed_size}, uncompressed={uncompressed_size})"
+                        )));
+                    }
+                    total_deflated_uncompressed =
+                        total_deflated_uncompressed.saturating_add(uncompressed_size);
+                    total_deflated_compressed =
+                        total_deflated_compressed.saturating_add(compressed_size);
                 }
                 total_uncompressed = total_uncompressed
                     .checked_add(uncompressed_size)
@@ -178,8 +203,19 @@ impl<'a> ZipArchive<'a> {
                         "ZIP total uncompressed size exceeds {MAX_TOTAL_BYTES} bytes"
                     )));
                 }
-                // Validate Local File Header span to defeat overlapping-LFH ZIP bombs.
-                let span_end = lfh_data_span(data, local_header_offset, compressed_size, &name)?.1;
+                // Validate Local File Header span and CD/LFH consistency to defeat overlapping-LFH
+                // ZIP bombs and header-mismatch smuggling.
+                let span_end = lfh_data_span_checked(
+                    data,
+                    local_header_offset,
+                    method,
+                    crc32,
+                    compressed_size,
+                    uncompressed_size,
+                    raw_name,
+                    &name,
+                )?
+                .1;
                 if span_end > cd_offset {
                     return Err(GovXmlError::Zip(format!(
                         "ZIP entry '{name}' overlaps central directory"
@@ -202,6 +238,22 @@ impl<'a> ZipArchive<'a> {
                 is_dir,
             });
             pos = next_pos;
+        }
+
+        if pos != cd_end {
+            return Err(GovXmlError::Zip(
+                "trailing unparsed bytes in ZIP central directory".into(),
+            ));
+        }
+
+        if total_deflated_uncompressed >= COMPRESSION_RATIO_MIN_UNCOMPRESSED_BYTES
+            && (total_deflated_compressed == 0
+                || total_deflated_uncompressed
+                    > total_deflated_compressed.saturating_mul(MAX_COMPRESSION_RATIO))
+        {
+            return Err(GovXmlError::SizeLimit(format!(
+                "ZIP archive cumulative compression ratio exceeds limit ({MAX_COMPRESSION_RATIO}:1)"
+            )));
         }
 
         lfh_spans.sort_unstable();
@@ -571,7 +623,53 @@ pub(crate) fn cd_has_entry(data: &[u8], mut predicate: impl FnMut(&str) -> bool)
 
 pub(crate) fn nested_zip_stem(path: &str) -> Option<&str> {
     let (stem, extension) = path.rsplit_once('.')?;
-    extension.eq_ignore_ascii_case("zip").then_some(stem)
+    if !extension.eq_ignore_ascii_case("zip") || stem.is_empty() || stem.ends_with('/') {
+        return None;
+    }
+    Some(stem)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lfh_data_span_checked(
+    data: &[u8],
+    lfh_offset: usize,
+    cd_method: u16,
+    cd_crc32: u32,
+    cd_compressed_size: usize,
+    cd_uncompressed_size: usize,
+    cd_raw_name: &[u8],
+    name: &str,
+) -> Result<(usize, usize), GovXmlError> {
+    let (data_start, data_end) = lfh_data_span(data, lfh_offset, cd_compressed_size, name)?;
+    let lfh_flags = read_u16(data, lfh_offset + 6);
+    let lfh_method = read_u16(data, lfh_offset + 8);
+    let lfh_crc32 = read_u32(data, lfh_offset + 14);
+    let lfh_comp = read_u32(data, lfh_offset + 18) as usize;
+    let lfh_uncomp = read_u32(data, lfh_offset + 22) as usize;
+    let lfh_name_len = read_u16(data, lfh_offset + 26) as usize;
+    let lfh_name_start = lfh_offset + 30;
+    let lfh_name_end = lfh_name_start
+        .checked_add(lfh_name_len)
+        .ok_or_else(|| GovXmlError::Zip(format!("ZIP local header name overflow for '{name}'")))?;
+    let lfh_raw_name = data
+        .get(lfh_name_start..lfh_name_end)
+        .ok_or_else(|| GovXmlError::Zip(format!("truncated ZIP local header name for '{name}'")))?;
+    if lfh_method != cd_method || lfh_raw_name != cd_raw_name {
+        return Err(GovXmlError::Zip(format!(
+            "inconsistent ZIP local/central headers for '{name}'"
+        )));
+    }
+    // When bit 3 (data descriptor) is clear, LFH CRC/sizes must match the Central Directory.
+    if (lfh_flags & 0x08) == 0
+        && (lfh_crc32 != cd_crc32
+            || lfh_comp != cd_compressed_size
+            || lfh_uncomp != cd_uncompressed_size)
+    {
+        return Err(GovXmlError::Zip(format!(
+            "inconsistent ZIP local/central header metadata for '{name}'"
+        )));
+    }
+    Ok((data_start, data_end))
 }
 
 fn lfh_data_span(
@@ -679,6 +777,12 @@ fn normalize_entry_path(raw: &str, is_dir: bool) -> Result<String, GovXmlError> 
     }
     if clean_parts.is_empty() {
         return Err(GovXmlError::Zip(format!("empty ZIP entry path: {raw:?}")));
+    }
+    let first_bytes = clean_parts[0].as_bytes();
+    if first_bytes.len() >= 2 && first_bytes[0].is_ascii_alphabetic() && first_bytes[1] == b':' {
+        return Err(GovXmlError::Zip(format!(
+            "drive-prefixed ZIP entry path rejected: {raw:?}"
+        )));
     }
     Ok(clean_parts.join("/"))
 }

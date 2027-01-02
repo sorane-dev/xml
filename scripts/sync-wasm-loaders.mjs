@@ -227,6 +227,16 @@ export async function ${t.initFn}(options = {}) {
     let wasmInitArg;
 
     if (options.wasmModule) {
+      if (options.wasmIntegrity !== undefined && options.wasmIntegrity !== null) {
+        throw new Error(
+          "Cannot verify SHA-384 wasmIntegrity on a precompiled WebAssembly.Module for ${t.pkgName}; pass wasmBytes or wasmUrl instead",
+        );
+      }
+      if (options.allowUnverified !== true) {
+        throw new Error(
+          "Precompiled wasmModule cannot be SHA-384 verified for ${t.pkgName}; pass wasmBytes/wasmUrl with wasmIntegrity or explicitly set allowUnverified: true",
+        );
+      }
       wasmInitArg = options.wasmModule;
     } else if (options.wasmBytes) {
       const expectedSri = await resolveExpectedIntegrity(options, variant);

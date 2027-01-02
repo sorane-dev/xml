@@ -23,8 +23,9 @@ const ECDSA_SHA384_ALG: &str = "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha
 const ML_DSA_65_ALG: &str = "urn:ietf:params:xml:ns:dsig-pqc:ml-dsa-65";
 const ML_DSA_87_ALG: &str = "urn:ietf:params:xml:ns:dsig-pqc:ml-dsa-87";
 const SHA256_ALG: &str = "http://www.w3.org/2001/04/xmlenc#sha256";
-const SHA384_ALG: &str = "http://www.w3.org/2001/04/xmlenc#sha384";
+const SHA384_ALG: &str = "http://www.w3.org/2001/04/xmldsig-more#sha384";
 const MAX_C14N_BYTES: usize = 32 * 1024 * 1024;
+const MAX_C14N_ESTIMATED_BYTES: usize = 64 * 1024 * 1024;
 
 /// Maximum accepted raw XML input size for XML-DSig canonicalization/signing (16 MiB).
 pub const MAX_XMLDSIG_INPUT_BYTES: usize = 16 * 1024 * 1024;
@@ -95,6 +96,12 @@ pub trait XmlSigner {
 
     /// Sign canonicalized `<SignedInfo>` bytes according to [`Self::signature_profile`].
     fn sign_signed_info(&self, signed_info_c14n: &[u8]) -> Result<Vec<u8>, FilingError> {
+        if self.signature_profile() != XmlSignatureProfile::RsaSha256 {
+            return Err(FilingError::Signing(format!(
+                "signer declared {:?} profile but did not override sign_signed_info",
+                self.signature_profile()
+            )));
+        }
         self.sign_rsa_sha256(signed_info_c14n)
     }
 
@@ -144,6 +151,26 @@ fn element_matches_target_id(
         || doc.get_attribute_exact(node, None, "id") == Some(id)
         || doc.get_attribute_exact(node, None, "ID") == Some(id)
         || doc.get_attribute_exact(node, Some(XML_NS), "id") == Some(id)
+}
+
+fn check_c14n_namespace_footprint(doc: &roxmltree::Document<'_>) -> Result<(), FilingError> {
+    let mut estimated: usize = 0;
+    for node in doc.descendants().filter(|n| n.is_element()) {
+        let mut ns_bytes: usize = 0;
+        for ns in node.namespaces() {
+            ns_bytes = ns_bytes
+                .saturating_add(ns.name().map_or(0, |p| p.len() + 1))
+                .saturating_add(ns.uri().len())
+                .saturating_add(9);
+        }
+        estimated = estimated.saturating_add(ns_bytes);
+        if estimated > MAX_C14N_ESTIMATED_BYTES {
+            return Err(FilingError::LimitExceeded(format!(
+                "XML C14N namespace footprint exceeds {MAX_C14N_ESTIMATED_BYTES} bytes"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn canonicalize_inclusive(xml: &str, target_id: Option<&str>) -> Result<Vec<u8>, FilingError> {
@@ -208,6 +235,7 @@ fn canonicalize_inclusive_with_limit(
     }
     let prevalidated = parse_xml_bounded(xml, "XML for canonicalization")?;
     reject_unsafe_xml_for_signing(&prevalidated)?;
+    check_c14n_namespace_footprint(&prevalidated)?;
     let parsed = XmlDocument::parse(xml.to_owned())
         .map_err(|e| FilingError::Xml(format!("failed to parse XML for canonicalization: {e}")))?;
     let doc = parsed
@@ -236,15 +264,10 @@ fn canonicalize_inclusive_with_limit(
                 }
             }
         }
-        None => doc
-            .children(root)
-            .iter()
-            .copied()
-            .find(|&n| matches!(doc.node_kind(n), Some(NodeKind::Element(_))))
-            .ok_or_else(|| FilingError::Xml("XML has no root element".to_string()))?,
+        None => root,
     };
 
-    let nodes = NodeSet::tree_with_comments(target_node, &doc);
+    let nodes = NodeSet::tree_without_comments(target_node, &doc);
     let mut sink = VecSink::with_limit(max_c14n_bytes);
     let prefixes: &[&str] = &[];
     canonicalize_doc_to(&doc, C14nMode::Inclusive, Some(&nodes), prefixes, &mut sink)
@@ -252,6 +275,75 @@ fn canonicalize_inclusive_with_limit(
     if sink.overflowed {
         return Err(FilingError::LimitExceeded(format!(
             "canonicalized XML exceeds {max_c14n_bytes} bytes"
+        )));
+    }
+    Ok(sink.buf)
+}
+
+fn insert_before_root_close(
+    xml_str: &str,
+    root_range: std::ops::Range<usize>,
+    block: &str,
+) -> Result<String, FilingError> {
+    let root_slice = &xml_str[root_range.clone()];
+    if let Some(before_self_close) = root_slice.strip_suffix("/>") {
+        let qname = before_self_close
+            .get(1..)
+            .and_then(|s| s.split(|c: char| c.is_ascii_whitespace()).next())
+            .filter(|q| !q.is_empty())
+            .ok_or_else(|| FilingError::Xml("malformed self-closing root element".to_string()))?;
+        let mut out = String::with_capacity(xml_str.len() + block.len() + qname.len() + 4);
+        out.push_str(&xml_str[..root_range.start]);
+        out.push_str(before_self_close);
+        out.push('>');
+        out.push_str(block);
+        out.push_str("</");
+        out.push_str(qname);
+        out.push('>');
+        out.push_str(&xml_str[root_range.end..]);
+        return Ok(out);
+    }
+
+    let rel_close = root_slice
+        .rfind("</")
+        .ok_or_else(|| FilingError::Xml("XML root element has no closing tag".to_string()))?;
+    let close_pos = root_range.start + rel_close;
+
+    let mut out = String::with_capacity(xml_str.len() + block.len());
+    out.push_str(&xml_str[..close_pos]);
+    out.push_str(block);
+    out.push_str(&xml_str[close_pos..]);
+    Ok(out)
+}
+
+fn canonicalize_last_signed_info_in_context(
+    xml_with_sig: &str,
+    max_c14n_bytes: usize,
+) -> Result<Vec<u8>, FilingError> {
+    let parsed = XmlDocument::parse(xml_with_sig.to_owned())
+        .map_err(|e| FilingError::Xml(format!("failed to parse SignedInfo context: {e}")))?;
+    let doc = parsed
+        .parse_doc()
+        .map_err(|e| FilingError::Xml(format!("failed to build SignedInfo DOM: {e}")))?;
+    let signed_info_node = doc
+        .descendants(doc.root())
+        .into_iter()
+        .rev()
+        .find(|&n| {
+            matches!(
+                doc.node_kind(n),
+                Some(NodeKind::Element(el)) if el.matches_name_ns(DS_NS, "SignedInfo")
+            )
+        })
+        .ok_or_else(|| FilingError::Xml("inserted <SignedInfo> element not found".into()))?;
+    let nodes = NodeSet::tree_without_comments(signed_info_node, &doc);
+    let mut sink = VecSink::with_limit(max_c14n_bytes);
+    let prefixes: &[&str] = &[];
+    canonicalize_doc_to(&doc, C14nMode::Inclusive, Some(&nodes), prefixes, &mut sink)
+        .map_err(|e| FilingError::Xml(format!("SignedInfo canonicalization failed: {e}")))?;
+    if sink.overflowed {
+        return Err(FilingError::LimitExceeded(format!(
+            "canonicalized SignedInfo exceeds {max_c14n_bytes} bytes"
         )));
     }
     Ok(sink.buf)
@@ -303,12 +395,26 @@ pub fn sign_xml_with_profile(
     // element byte range.
     let prevalidated = parse_xml_bounded(xml_str, "XML to sign")?;
     reject_unsafe_xml_for_signing(&prevalidated)?;
-    let root_range = prevalidated.root_element().range();
+    check_c14n_namespace_footprint(&prevalidated)?;
+    let root_elem = prevalidated.root_element();
+    let root_range = root_elem.range();
+    let target_is_root = target_id.is_some_and(|id| {
+        root_elem.attribute("Id") == Some(id)
+            || root_elem.attribute("id") == Some(id)
+            || root_elem.attribute("ID") == Some(id)
+            || root_elem.attribute((XML_NS, "id")) == Some(id)
+    });
 
     let (ref_uri, transforms_xml) = match target_id {
-        Some(id) => (
+        Some(id) if !target_is_root => (
             format!("#{id}"),
             format!("<Transforms><Transform Algorithm=\"{C14N_ALG}\"/></Transforms>"),
+        ),
+        Some(id) => (
+            format!("#{id}"),
+            format!(
+                "<Transforms><Transform Algorithm=\"{ENVELOPED_TRANSFORM}\"/><Transform Algorithm=\"{C14N_ALG}\"/></Transforms>"
+            ),
         ),
         None => (
             String::new(),
@@ -326,32 +432,6 @@ pub fn sign_xml_with_profile(
     };
     let sig_alg_uri = profile.signature_method_uri();
     let dig_alg_uri = profile.digest_method_uri();
-
-    let signed_info_xml = format!(
-        concat!(
-            "<SignedInfo xmlns=\"{ds}\">",
-            "<CanonicalizationMethod Algorithm=\"{c14n}\"/>",
-            "<SignatureMethod Algorithm=\"{sig_alg}\"/>",
-            "<Reference URI=\"{ref_uri}\">",
-            "{transforms}",
-            "<DigestMethod Algorithm=\"{dig_alg}\"/>",
-            "<DigestValue>{digest}</DigestValue>",
-            "</Reference>",
-            "</SignedInfo>"
-        ),
-        ds = DS_NS,
-        c14n = C14N_ALG,
-        sig_alg = sig_alg_uri,
-        ref_uri = escape_xml(&ref_uri),
-        transforms = transforms_xml,
-        dig_alg = dig_alg_uri,
-        digest = digest_b64,
-    );
-
-    let signed_info_c14n = canonicalize_inclusive(&signed_info_xml, None)?;
-    let sig_bytes = signer.sign_signed_info(&signed_info_c14n)?;
-    let sig_b64 = BASE64.encode(sig_bytes);
-    let cert_b64 = BASE64.encode(signer.certificate_der());
 
     let signed_info_inner = format!(
         concat!(
@@ -378,6 +458,22 @@ pub fn sign_xml_with_profile(
         _ => String::new(),
     };
 
+    // Canonicalize <SignedInfo> in its actual document context so Inclusive C14N captures any
+    // inherited prefixed namespaces and xml:* attributes from the root element.
+    let placeholder_sig = format!(
+        "<Signature xmlns=\"{ds}\"{id_attr}>{signed_info}</Signature>",
+        ds = DS_NS,
+        id_attr = id_attr,
+        signed_info = signed_info_inner,
+    );
+    let doc_with_placeholder =
+        insert_before_root_close(xml_str, root_range.clone(), &placeholder_sig)?;
+    let signed_info_c14n =
+        canonicalize_last_signed_info_in_context(&doc_with_placeholder, MAX_C14N_BYTES)?;
+    let sig_bytes = signer.sign_signed_info(&signed_info_c14n)?;
+    let sig_b64 = BASE64.encode(sig_bytes);
+    let cert_b64 = BASE64.encode(signer.certificate_der());
+
     let signature_block = format!(
         "<Signature xmlns=\"{ds}\"{id_attr}>{signed_info}<SignatureValue>{sig}</SignatureValue><KeyInfo><X509Data><X509Certificate>{cert}</X509Certificate></X509Data></KeyInfo></Signature>",
         ds = DS_NS,
@@ -387,35 +483,7 @@ pub fn sign_xml_with_profile(
         cert = cert_b64,
     );
 
-    let root_slice = &xml_str[root_range.clone()];
-    if let Some(before_self_close) = root_slice.strip_suffix("/>") {
-        let qname = before_self_close
-            .get(1..)
-            .and_then(|s| s.split(|c: char| c.is_ascii_whitespace()).next())
-            .filter(|q| !q.is_empty())
-            .ok_or_else(|| FilingError::Xml("malformed self-closing root element".to_string()))?;
-        let mut out =
-            String::with_capacity(xml_str.len() + signature_block.len() + qname.len() + 4);
-        out.push_str(&xml_str[..root_range.start]);
-        out.push_str(before_self_close);
-        out.push('>');
-        out.push_str(&signature_block);
-        out.push_str("</");
-        out.push_str(qname);
-        out.push('>');
-        out.push_str(&xml_str[root_range.end..]);
-        return Ok(out.into_bytes());
-    }
-
-    let rel_close = root_slice
-        .rfind("</")
-        .ok_or_else(|| FilingError::Xml("XML root element has no closing tag".to_string()))?;
-    let close_pos = root_range.start + rel_close;
-
-    let mut out = String::with_capacity(xml_str.len() + signature_block.len());
-    out.push_str(&xml_str[..close_pos]);
-    out.push_str(&signature_block);
-    out.push_str(&xml_str[close_pos..]);
+    let out = insert_before_root_close(xml_str, root_range, &signature_block)?;
     Ok(out.into_bytes())
 }
 
@@ -594,5 +662,41 @@ mod tests {
             profile: XmlSignatureProfile::MlDsa87,
         };
         assert!(sign_xml_with_profile(&oversized, None, &signer, None).is_err());
+    }
+
+    #[test]
+    fn signs_and_verifies_prefixed_namespace_xml_and_default_sign_signed_info_fails_closed() {
+        // 1. Prefixed-namespace XML round-trip (C14N of SignedInfo in actual document context).
+        let signer = TestSigner::new();
+        let prefixed = br#"<?xml version="1.0" encoding="UTF-8"?>
+<ns:Application xmlns:ns="urn:example:gov:prefixed" xmlns:ext="urn:example:ext">
+  <ns:Body ext:flag="1">ok</ns:Body>
+</ns:Application>"#;
+        let signed = sign_enveloped_xml_sha256(prefixed, &signer, Some("SigPrefixed"))
+            .expect("sign prefixed namespace xml");
+        let reports = verify_xml_signatures(&signed).expect("verify prefixed xml");
+        assert_eq!(reports.len(), 1);
+        assert!(
+            reports[0].integrity_matches(),
+            "prefixed namespace XML signature must verify cleanly: {reports:?}"
+        );
+
+        // 2. Default `XmlSigner::sign_signed_info` must fail closed for non-RsaSha256 profiles.
+        struct NonRsaDefaultSigner;
+        impl XmlSigner for NonRsaDefaultSigner {
+            fn sign_rsa_sha256(&self, _signed_info_c14n: &[u8]) -> Result<Vec<u8>, FilingError> {
+                Ok(vec![0xaa; 32])
+            }
+            fn signature_profile(&self) -> XmlSignatureProfile {
+                XmlSignatureProfile::EcdsaSha384
+            }
+            fn certificate_der(&self) -> &[u8] {
+                TEST_CERT_DER
+            }
+        }
+        let xml = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><Doc><V>1</V></Doc>";
+        let err = sign_xml_with_profile(xml, None, &NonRsaDefaultSigner, None)
+            .expect_err("default sign_signed_info must reject non-RsaSha256 profile");
+        assert!(matches!(err, FilingError::Signing(_)), "got {err:?}");
     }
 }

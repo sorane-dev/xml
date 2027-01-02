@@ -258,7 +258,13 @@ pub fn evaluate_xml_signature_eidas(
     trust_pool: &TrustListPool,
     crypto_policy: Option<&CryptoPolicy>,
 ) -> EidasValidationReport {
-    let integrity = if verification.integrity_matches() {
+    let integrity = if let Some(check) = verification
+        .xades_signer_certificate
+        .as_ref()
+        .filter(|c| **c != SignatureCheck::Match)
+    {
+        check.clone()
+    } else if verification.integrity_matches() {
         SignatureCheck::Match
     } else if verification.signature_value != SignatureCheck::Match {
         verification.signature_value.clone()
@@ -685,15 +691,15 @@ fn verify_signature(
                 && *check != SignatureCheck::Match
             {
                 result.matching_certificate_sha256 = key_match;
+                result.signer_trust = if *check == SignatureCheck::Mismatch {
+                    SignerTrust::Rejected
+                } else {
+                    SignerTrust::Indeterminate
+                };
                 if let Some(validator) = effective_signer {
                     result.certificate_path = Some(validator.indeterminate(
                         "XAdES signer certificate binding could not be established",
                     ));
-                    result.signer_trust = if *check == SignatureCheck::Mismatch {
-                        SignerTrust::Rejected
-                    } else {
-                        SignerTrust::Indeterminate
-                    };
                 }
                 return Ok((result, None));
             }
@@ -1267,14 +1273,18 @@ fn reference_digest(
     };
     let (enveloped, mode, prefixes) = reference_transforms(doc, transforms)?;
     let mut nodes = NodeSet::tree_without_comments(target, doc);
-    if enveloped && nodes.contains_id(signature) {
-        if signature == target || doc.document_element() == Some(signature) {
+    if enveloped {
+        let target_in_signature =
+            std::iter::successors(Some(target), |&n| doc.parent(n)).any(|n| n == signature);
+        if target_in_signature || doc.document_element() == Some(signature) {
             return Err(unsupported(
                 "enveloped transform would remove its entire target",
             ));
         }
-        nodes = nodes.subtract(&NodeSet::tree_without_comments(signature, doc));
-        report.excludes_containing_signature = true;
+        if nodes.contains_id(signature) {
+            nodes = nodes.subtract(&NodeSet::tree_without_comments(signature, doc));
+            report.excludes_containing_signature = true;
+        }
     }
     report.target = Some(coverage);
 
@@ -1394,6 +1404,7 @@ fn canonicalization_parameters(
     doc: &Document<'_>,
     method: NodeId,
 ) -> Result<(C14nMode, Vec<String>), SignatureCheck> {
+    const MAX_C14N_PREFIXES: usize = 64;
     let uri = attr(doc, method, "Algorithm")
         .ok_or_else(|| unavailable("missing canonicalization algorithm"))?;
     let mode =
@@ -1410,13 +1421,30 @@ fn canonicalization_parameters(
         {
             let prefixes = attr(doc, *parameter, "PrefixList")
                 .ok_or_else(|| unavailable("missing InclusiveNamespaces PrefixList"))?;
-            Ok((
-                mode,
-                prefixes
-                    .split_ascii_whitespace()
-                    .map(str::to_owned)
-                    .collect(),
-            ))
+            let mut deduped = Vec::new();
+            for token in prefixes.split_ascii_whitespace() {
+                let valid = token == "#default"
+                    || (!token.contains(':')
+                        && token
+                            .chars()
+                            .next()
+                            .is_some_and(|c| c.is_alphabetic() || c == '_')
+                        && token
+                            .chars()
+                            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.')));
+                if !valid {
+                    return Err(unavailable("invalid InclusiveNamespaces PrefixList token"));
+                }
+                if !deduped.iter().any(|existing: &String| existing == token) {
+                    if deduped.len() >= MAX_C14N_PREFIXES {
+                        return Err(unsupported(
+                            "InclusiveNamespaces PrefixList exceeds maximum prefix count",
+                        ));
+                    }
+                    deduped.push(token.to_owned());
+                }
+            }
+            Ok((mode, deduped))
         }
         _ => Err(unsupported("canonicalization parameters")),
     }

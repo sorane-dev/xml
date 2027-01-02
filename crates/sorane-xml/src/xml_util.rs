@@ -479,7 +479,7 @@ pub(crate) fn sniff_xml_declared_encoding(data: &[u8]) -> Option<String> {
     xml_declared_encoding(&data[..data.len().min(256)])
 }
 
-fn xml_declared_encoding(data: &[u8]) -> Option<String> {
+pub(crate) fn xml_declared_encoding(data: &[u8]) -> Option<String> {
     let start_pos = data.iter().position(|b| !b.is_ascii_whitespace())?;
     let rest = &data[start_pos..];
     if !rest.starts_with(b"<?xml") {
@@ -494,40 +494,58 @@ fn xml_declared_encoding(data: &[u8]) -> Option<String> {
     parse_pseudo_attr(decl, "encoding")
 }
 
-/// Parse a pseudo-attribute such as `encoding="Shift_JIS"` or `href='notice.xsl'` from an XML PI.
+/// Parse a pseudo-attribute such as `encoding="Shift_JIS"` or `href='notice.xsl'` from an XML PI,
+/// properly skipping quoted attribute values so embedded `name='...'` text cannot spoof attributes.
 pub(crate) fn parse_pseudo_attr(pi_body: &str, name: &str) -> Option<String> {
     let bytes = pi_body.as_bytes();
-    let name_bytes = name.as_bytes();
-    let mut i = 0;
-    while i + name_bytes.len() < bytes.len() {
-        let prev_ok = i == 0 || bytes[i - 1].is_ascii_whitespace();
-        if prev_ok && bytes[i..].len() >= name_bytes.len() {
-            let candidate = &bytes[i..i + name_bytes.len()];
-            if candidate.eq_ignore_ascii_case(name_bytes) {
-                let mut pos = i + name_bytes.len();
-                while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-                    pos += 1;
-                }
-                if bytes.get(pos) == Some(&b'=') {
-                    pos += 1;
-                    while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
-                        pos += 1;
-                    }
-                    let quote = *bytes.get(pos)?;
-                    if quote == b'"' || quote == b'\'' {
-                        pos += 1;
-                        let value_start = pos;
-                        let rel_end = bytes[value_start..].iter().position(|&b| b == quote)?;
-                        return Some(
-                            pi_body[value_start..value_start + rel_end]
-                                .trim()
-                                .to_owned(),
-                        );
-                    }
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let key_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && !matches!(bytes[i], b'=' | b'"' | b'\'' | b'<' | b'>' | b'?')
+        {
+            i += 1;
+        }
+        if i == key_start {
+            // Skip stray quoted strings or delimiters safely.
+            if matches!(bytes.get(i), Some(b'"' | b'\'')) {
+                let q = bytes[i];
+                i += 1;
+                while i < bytes.len() && bytes[i] != q {
+                    i += 1;
                 }
             }
+            if i < bytes.len() {
+                i += 1;
+            }
+            continue;
+        }
+        let key = &pi_body[key_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if bytes.get(i) != Some(&b'=') {
+            continue;
         }
         i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let Some(&quote @ (b'"' | b'\'')) = bytes.get(i) else {
+            continue;
+        };
+        i += 1;
+        let value_start = i;
+        let rel_end = bytes[value_start..].iter().position(|&b| b == quote)?;
+        let value_end = value_start + rel_end;
+        if key.eq_ignore_ascii_case(name) {
+            return Some(pi_body[value_start..value_end].trim().to_owned());
+        }
+        i = value_end + 1;
     }
     None
 }
@@ -984,18 +1002,28 @@ fn is_safe_relative_href_single(href: &str) -> bool {
     {
         return false;
     }
-    let bytes = trimmed.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+    let normalized = trimmed
+        .split('/')
+        .filter(|seg| !seg.is_empty() && *seg != ".")
+        .collect::<Vec<_>>()
+        .join("/");
+    if normalized.is_empty() {
         return false;
     }
-    if let Some((scheme, _)) = trimmed.split_once(':')
-        && let Some(&first) = scheme.as_bytes().first()
-        && first.is_ascii_alphabetic()
-        && scheme
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-    {
-        return false;
+    for candidate in [trimmed, normalized.as_str()] {
+        let bytes = candidate.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return false;
+        }
+        if let Some((scheme, _)) = candidate.split_once(':')
+            && let Some(&first) = scheme.as_bytes().first()
+            && first.is_ascii_alphabetic()
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        {
+            return false;
+        }
     }
     true
 }

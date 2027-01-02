@@ -493,7 +493,7 @@ fn collect_fill_targets(
                 let replacement = format!("{stripped}>{escaped}</{tag_name}>");
                 targets.push((range.start, range.end, replacement));
             } else {
-                let open_end = raw.find('>').ok_or_else(|| {
+                let open_end = find_start_tag_end(raw).ok_or_else(|| {
                     FilingError::Xml(format!("malformed start tag at {current_xpath}"))
                 })?;
                 let close_start = raw.rfind("</").ok_or_else(|| {
@@ -516,6 +516,22 @@ fn collect_fill_targets(
         collect_fill_targets(child, &child_xpath, xml_str, values, depth + 1, targets)?;
     }
     Ok(())
+}
+
+fn find_start_tag_end(raw: &str) -> Option<usize> {
+    let mut quote: Option<u8> = None;
+    for (idx, &b) in raw.as_bytes().iter().enumerate() {
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None => match b {
+                b'"' | b'\'' => quote = Some(b),
+                b'>' => return Some(idx),
+                _ => {}
+            },
+        }
+    }
+    None
 }
 
 fn indexed_child_xpaths(

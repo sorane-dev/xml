@@ -360,11 +360,18 @@ export function createFontProvider({
     if (!fontBundleUrl || !fetcher) return null;
     if (!manifestPromise) {
       const href = assertSameOrigin(fontBundleUrl, baseHref);
-      manifestPromise = fetcher(href, { credentials: "same-origin", headers: { Accept: "application/json" } })
+      manifestPromise = fetcher(href, {
+        credentials: "same-origin",
+        redirect: "error",
+        headers: { Accept: "application/json" },
+      })
         .then((res) => {
           if (!res.ok) throw new Error(`Font bundle manifest HTTP ${res.status}`);
           return res.json();
         });
+      manifestPromise.catch(() => {
+        manifestPromise = undefined;
+      });
     }
     return manifestPromise;
   }
@@ -422,6 +429,7 @@ export function createFontProvider({
           const response = await fetcher(href, {
             method: "POST",
             credentials: "same-origin",
+            redirect: "error",
             headers: { "Content-Type": "application/json", Accept: "font/woff2, application/json" },
             body: JSON.stringify({
               family: safeFamily,
@@ -464,9 +472,10 @@ export function createFontProvider({
         const faceRules = [];
         for (const chunk of needed) {
           const chunkHref = assertSameOrigin(chunk.url, baseHref);
-          let b64 = chunkCache.get(chunkHref);
+          const chunkCacheKey = `${chunkHref}#${chunk.sha384 || ""}`;
+          let b64 = chunkCache.get(chunkCacheKey);
           if (!b64) {
-            const res = await fetcher(chunkHref, { credentials: "same-origin" });
+            const res = await fetcher(chunkHref, { credentials: "same-origin", redirect: "error" });
             if (!res.ok) throw new Error(`Font chunk HTTP ${res.status} (${chunk.id})`);
             const bytes = new Uint8Array(await res.arrayBuffer());
             if (!bytes.length || bytes.length > MAX_FONT_BYTES) {
@@ -474,7 +483,7 @@ export function createFontProvider({
             }
             await verifySha384Integrity(bytes, chunk.sha384, subtle);
             b64 = uint8ToBase64(bytes);
-            chunkCache.set(chunkHref, b64);
+            chunkCache.set(chunkCacheKey, b64);
           }
           const validatedRange = chunk.unicode_range ? validateFontUnicodeRange(chunk.unicode_range) : "";
           const rangeDecl = validatedRange ? ` unicode-range: ${validatedRange};` : "";

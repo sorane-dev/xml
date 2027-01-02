@@ -71,9 +71,10 @@ try {
   const expectedSri = `sha384-${createHash("sha384").update(MIN_WASM).digest("base64")}`;
   assert.equal(manifest.files["full/sorane_xml_bg.wasm"].integrity, expectedSri);
   assert.equal(manifest.files["compact/sorane_xml_bg.wasm"].integrity, expectedSri);
+  assert.ok(manifest.files["loader.mjs"]?.integrity?.startsWith("sha384-"));
 
   const sums = readFileSync(join(bundleDir, "SHA256SUMS.txt"), "utf8").trim().split("\n");
-  assert.equal(sums.length, 5);
+  assert.equal(sums.length, 6);
   for (const line of sums) {
     const [hash, file] = line.split("  ");
     assert.equal(createHash("sha256").update(readFileSync(join(bundleDir, file))).digest("hex"), hash);

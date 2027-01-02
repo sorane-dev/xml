@@ -560,3 +560,145 @@ fn ooxml_rejects_high_compression_ratio_bomb_below_entry_limit() {
     );
     assert!(render_ooxml_html(&bomb).is_err());
 }
+
+#[test]
+fn ooxml_detects_split_word_dde_field_and_excel4_xlm_macrosheet() {
+    // 1. Word field instruction split across multiple `<w:instrText>` runs inside `<w:fldChar>`.
+    let docx_ct = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+    let docx_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+    let split_dde_doc = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+      <w:r><w:instrText> D</w:instrText></w:r>
+      <w:r><w:instrText>DEAUTO c:\\windows\\system32\\cmd.exe "/c calc"</w:instrText></w:r>
+      <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+      <w:r><w:t>click</w:t></w:r>
+      <w:r><w:fldChar w:fldCharType="end"/></w:r>
+    </w:p>
+  </w:body>
+</w:document>"#;
+    let docx = build_stored_zip(&[
+        ("[Content_Types].xml", docx_ct),
+        ("_rels/.rels", docx_rels),
+        ("word/document.xml", split_dde_doc),
+    ]);
+    let docx_audit = audit_ooxml(&docx);
+    assert!(
+        !docx_audit.safe
+            && docx_audit
+                .findings
+                .iter()
+                .any(|f| f.code == OoxmlFindingCode::DdeField),
+        "split <w:instrText> DDEAUTO field must trigger DdeField: {:?}",
+        docx_audit.findings
+    );
+
+    // 2. Excel 4.0 XLM `<macrosheet>` part must trigger VbaMacroPresent.
+    let xlsx_ct = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/macrosheets/sheet1.xml" ContentType="application/vnd.ms-excel.macrosheet+xml"/>
+</Types>"#;
+    let xlsx_rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>"#;
+    let wb = br#"<?xml version="1.0" encoding="UTF-8"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>"#;
+    let macro_sheet = br#"<?xml version="1.0" encoding="UTF-8"?>
+<xm:macrosheet xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">
+  <sheetData><row r="1"><c r="A1"><f>EXEC("calc.exe")</f></c></row></sheetData>
+</xm:macrosheet>"#;
+    let xlsx = build_stored_zip(&[
+        ("[Content_Types].xml", xlsx_ct),
+        ("_rels/.rels", xlsx_rels),
+        ("xl/workbook.xml", wb),
+        ("xl/macrosheets/sheet1.xml", macro_sheet),
+    ]);
+    let xlsx_audit = audit_ooxml(&xlsx);
+    assert!(
+        !xlsx_audit.safe
+            && xlsx_audit
+                .findings
+                .iter()
+                .any(|f| f.code == OoxmlFindingCode::VbaMacroPresent),
+        "Excel 4.0 XLM macrosheet must trigger VbaMacroPresent: {:?}",
+        xlsx_audit.findings
+    );
+}
+
+#[test]
+fn mode_a_envelope_verification_rejects_tampered_audit_summary_or_unrendered_objects() {
+    let ct = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>"#;
+    let rels = br#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>"#;
+    let doc = br#"<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+      <w:r><w:instrText>DDEAUTO cmd "/c calc"</w:instrText></w:r>
+      <w:r><w:fldChar w:fldCharType="end"/></w:r>
+    </w:p>
+  </w:body>
+</w:document>"#;
+    let docx = build_stored_zip(&[
+        ("[Content_Types].xml", ct),
+        ("_rels/.rels", rels),
+        ("word/document.xml", doc),
+    ]);
+
+    let rendered = render_ooxml_html(&docx).expect("render docx");
+    assert!(!rendered.envelope.audit_summary.safe);
+
+    // Honest envelope verifies cleanly.
+    let ok = sorane_ooxml::verify_ooxml_html_envelope(
+        &docx,
+        &rendered.envelope,
+        rendered.document_html.as_bytes(),
+        &sorane_ooxml::OoxmlRenderOptions::default(),
+    )
+    .expect("honest envelope");
+    assert_eq!(
+        ok.resulting_trust_state,
+        sorane_ooxml::RenderTrustState::ServerVerified,
+        "honest envelope must verify: {ok:?}"
+    );
+
+    // Forging `audit_summary.safe = true` must be rejected by Mode A verification.
+    let mut forged_audit = rendered.envelope.clone();
+    forged_audit.audit_summary.safe = true;
+    forged_audit.audit_summary.finding_count = 0;
+    forged_audit.audit_summary.has_dde = false;
+    let bad_audit = sorane_ooxml::verify_ooxml_html_envelope(
+        &docx,
+        &forged_audit,
+        rendered.document_html.as_bytes(),
+        &sorane_ooxml::OoxmlRenderOptions::default(),
+    )
+    .expect("verify tampered audit");
+    assert_eq!(
+        bad_audit.resulting_trust_state,
+        sorane_ooxml::RenderTrustState::VerificationMismatch,
+        "tampered audit_summary.safe must be rejected: {bad_audit:?}"
+    );
+}

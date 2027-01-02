@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 use crate::{
-    ir::GovDocument,
+    ir::{GovDocument, SignatureSummary, SignatureVerificationSummary},
     xml_util::{escape_html, escape_md_cell, escape_xml, short_algorithm_name, truncate_chars},
 };
 
@@ -176,9 +176,13 @@ impl GovDocument {
                     if let Some(rev) = v.revocation_status.as_deref() {
                         let _ = writeln!(md, "| 失効状態 | `{}` |", escape_md_cell(rev));
                     }
-                    if !v.certificate_chain.is_empty() {
-                        let _ =
-                            writeln!(md, "| 証明書チェーン | {} 段 |", v.certificate_chain.len());
+                    let SignatureVerificationSummary {
+                        certificate_chain: chain,
+                        ..
+                    } = v;
+                    let chain_depth = chain.len();
+                    if chain_depth > 0 {
+                        let _ = writeln!(md, "| 証明書チェーン | {chain_depth} 段 |");
                     }
                 }
                 if let Some(id) = sig.id.as_deref() {
@@ -201,14 +205,14 @@ impl GovDocument {
                 if let Some(sub) = sig.x509_subject_name.as_deref() {
                     let _ = writeln!(md, "| X.509 Subject | {} |", escape_md_cell(sub));
                 }
+                let SignatureSummary {
+                    has_x509_certificate: x509_present,
+                    ..
+                } = sig;
                 let _ = writeln!(
                     md,
                     "| X.509 証明書同梱 | {} |",
-                    if sig.has_x509_certificate {
-                        "あり"
-                    } else {
-                        "なし"
-                    }
+                    if *x509_present { "あり" } else { "なし" }
                 );
                 if let Some(cert) = sig.x509_cert.as_ref() {
                     if let Some(hint) = cert.authority_hint.as_deref() {

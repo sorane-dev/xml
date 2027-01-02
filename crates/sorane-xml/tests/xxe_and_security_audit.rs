@@ -644,6 +644,7 @@ fn schema_location_checks_pairs_and_traversal_and_detects_utf32_utf16be_and_malf
     }
 }
 
+#[cfg(feature = "xslt")]
 #[test]
 fn normalize_rel_path_rejects_percent_encoded_traversal_and_schemes() {
     use sorane_xml::normalize_rel_path;

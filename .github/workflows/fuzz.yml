@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+name: Continuous Fuzzing
+
+on:
+  pull_request:
+    paths:
+      - 'crates/**'
+      - 'fuzz/**'
+      - '.github/workflows/fuzz.yml'
+  schedule:
+    - cron: '17 3 * * 0'
+  workflow_dispatch:
+    inputs:
+      max_total_time:
+        description: 'Per-target fuzzing duration in seconds (1-600)'
+        required: false
+        default: '30'
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  fuzz:
+    name: Fuzz (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - fuzz_xml_audit
+          - fuzz_zip_audit
+          - fuzz_xslt
+          - fuzz_plateau
+          - fuzz_sandbox
+          - fuzz_ooxml
+          - fuzz_tsl_asic
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust nightly toolchain
+        run: |
+          rustup toolchain install nightly --profile minimal --component llvm-tools-preview
+          rustup override set nightly
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: "xml-fuzz"
+          workspaces: "fuzz -> target"
+      - uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2.91.11
+        with:
+          tool: cargo-fuzz
+      - name: Run cargo-fuzz target
+        env:
+          FUZZ_TARGET: ${{ matrix.target }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SECONDS: ${{ inputs.max_total_time }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_SECONDS" ]; then
+            if ! [[ "$INPUT_SECONDS" =~ ^[0-9]+$ ]] || [ "$INPUT_SECONDS" -lt 1 ] || [ "$INPUT_SECONDS" -gt 600 ]; then
+              echo "Invalid max_total_time: must be integer 1..600" >&2
+              exit 1
+            fi
+            FUZZ_SECONDS="$INPUT_SECONDS"
+          elif [ "$EVENT_NAME" = "schedule" ]; then
+            FUZZ_SECONDS="60"
+          else
+            FUZZ_SECONDS="15"
+          fi
+          cargo +nightly fuzz run "$FUZZ_TARGET" -- \
+            -max_total_time="$FUZZ_SECONDS" \
+            -max_len=65536 \
+            -rss_limit_mb=2048
+      - name: Upload crash artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: fuzz/artifacts/${{ matrix.target }}
+          if-no-files-found: ignore
+          retention-days: 14

@@ -33,6 +33,6 @@ fuzz_target!(|data: &[u8]| {
     let _ = verify_xml_signatures(data);
 
     // 3. ASiC-E / ASiC-S and Japanese e-Gov ZIP verification.
-    let _ = verify_asic_zip(data);
-    let _ = verify_egov_zip(data);
+    let _ = verify_asic_zip(data, None);
+    let _ = verify_egov_zip(data, None);
 });

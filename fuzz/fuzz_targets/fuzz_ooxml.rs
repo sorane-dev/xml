@@ -31,10 +31,15 @@ fuzz_target!(|data: &[u8]| {
 
     // 2. Standalone ChartML and OMML XML parsers.
     if let Ok(xml) = std::str::from_utf8(data) {
-        if let Ok(chart) = parse_drawingml_chart(xml) {
-            let _ = render_chart_standalone_svg(&chart);
+        if let Ok(Some(chart)) = parse_drawingml_chart(xml) {
+            let _ = render_chart_standalone_svg(&chart, 640, 360);
         }
-        let _ = render_omml_html(xml);
-        let _ = render_omml_mathml(xml);
+        if let Ok(doc) =
+            sorane_xml::parse_xml_with_options(xml, sorane_xml::XmlParseOptions::strict())
+        {
+            let root = doc.root_element();
+            let _ = render_omml_html(root, true);
+            let _ = render_omml_mathml(root, false);
+        }
     }
 });

@@ -812,10 +812,10 @@ fn verify_asic_manifest_xml<'a>(
     )?;
     let root = parsed.root_element();
     if root.tag_name().name() != "ASiCManifest"
-        || !root
+        || root
             .tag_name()
             .namespace()
-            .is_none_or(|ns| ns == "http://uri.etsi.org/02918/v1.2.1#")
+            .is_some_and(|ns| ns != "http://uri.etsi.org/02918/v1.2.1#")
     {
         return Err(GovXmlError::XmlParse(format!(
             "ASiC manifest '{manifest_name}' must have <ASiCManifest> root element in ETSI ASiC namespace"

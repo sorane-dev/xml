@@ -58,16 +58,6 @@ export function xmlSignatureStatus(signature) {
     status = worseStatus(status, "warn");
   } else {
     for (const ref of signature.references) status = worseStatus(status, checkStatus(ref.digest));
-    const hasTargetInfo = signature.references.some((ref) => ref.target?.kind);
-    if (hasTargetInfo) {
-      const coversWholeOrBody = signature.covers_issued_body === true
-        || signature.references.some(
-          (ref) => ref.digest?.status === "match" && ref.target?.kind === "document",
-        );
-      if (!coversWholeOrBody) {
-        status = worseStatus(status, "warn");
-      }
-    }
   }
   if (signature.xades_signer_certificate) {
     status = worseStatus(status, checkStatus(signature.xades_signer_certificate));

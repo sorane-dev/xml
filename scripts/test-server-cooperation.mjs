@@ -1047,7 +1047,14 @@ function sha256Hex(buf) {
     covers_issued_body: false,
     references: [{ digest: { status: "match" }, target: { kind: "element" } }],
   };
-  assert.equal(xmlSignatureStatus(partialOnlySig), "warn");
+  assert.equal(xmlSignatureStatus(partialOnlySig), "ok");
+  assert.ok(
+    evaluatePresentationCoverage({ kind: "xml", report: [partialOnlySig] }).codes.includes("partial_xml_signature"),
+  );
+  assert.equal(
+    xmlSignatureStatus({ ...partialOnlySig, xades_signer_certificate: { status: "mismatch" } }),
+    "bad",
+  );
 
   const zipCov = evaluatePresentationCoverage({
     kind: "zip",

@@ -952,4 +952,167 @@ function sha256Hex(buf) {
   }
 }
 
+// 10. Security hardening regressions: Embed SDK v2 reply-type & unsolicited attestation, WYSIWYS status, print-fit CSS
+{
+  const { evaluatePresentationCoverage, xmlSignatureStatus } = await import(
+    "../crates/sorane-xml/wasm/viewer/modules/status.mjs"
+  );
+  const { buildPreviewSrcdoc } = await import(
+    "../crates/sorane-xml/wasm/viewer/modules/print-fit.mjs"
+  );
+
+  // 10a. Embed SDK v2 rejects spoofed reply message type and unsolicited sorane:loaded without viewer_attestation.
+  const expectedSri = "sha384-" + Buffer.alloc(48, 0x22).toString("base64");
+  const mockListeners = new Set();
+  const mockTarget = {
+    addEventListener(type, fn) {
+      if (type === "message") mockListeners.add(fn);
+    },
+    removeEventListener(type, fn) {
+      if (type === "message") mockListeners.delete(fn);
+    },
+  };
+  let spoofPort = null;
+  let unsolicitedCount = 0;
+  let errorCount = 0;
+  const spoofIframe = {
+    contentWindow: {
+      postMessage: (msg, _origin, transfer = []) => {
+        if (msg.type === EMBED_MESSAGES.CONNECT) {
+          spoofPort = transfer[0];
+          const nonce = msg.payload.sessionNonce;
+          spoofPort.onmessage = (ev) => {
+            if (ev.data.type === EMBED_MESSAGES.LOAD) {
+              // Reply with wrong message type (CONNECTED instead of LOADED) reusing requestId.
+              spoofPort.postMessage({
+                protocol: 2,
+                type: EMBED_MESSAGES.CONNECTED,
+                requestId: ev.data.requestId,
+                payload: { protocol: 2, mode: "strict-csp", sessionNonce: nonce, wasm_sha384: expectedSri },
+              });
+            }
+          };
+          spoofPort.postMessage({
+            protocol: 2,
+            type: EMBED_MESSAGES.CONNECTED,
+            requestId: msg.requestId,
+            payload: { protocol: 2, mode: "strict-csp", sessionNonce: nonce, wasm_sha384: expectedSri },
+          });
+        }
+      },
+    },
+  };
+  const spoofCtrl = createEmbeddedViewer(spoofIframe, {
+    targetOrigin: "https://viewer.example.go.jp",
+    eventTarget: mockTarget,
+    onLoaded: () => {
+      unsolicitedCount += 1;
+    },
+    onError: () => {
+      errorCount += 1;
+    },
+  });
+  // Pin expectedWasmSha384 via connectChannel options and verify it persists.
+  await spoofCtrl.connectChannel({ expectedWasmSha384: expectedSri });
+  await assert.rejects(
+    () => spoofCtrl.loadBytes(new TextEncoder().encode("<Doc/>"), "doc.xml"),
+    /Unexpected embedded viewer reply type/,
+  );
+  // Unsolicited LOADED event lacking viewer_attestation must be rejected, not passed to onLoaded.
+  spoofPort.postMessage({
+    protocol: 2,
+    type: EMBED_MESSAGES.LOADED,
+    payload: { file: "unsolicited.xml", kind: "xml" },
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(unsolicitedCount, 0, "unsolicited LOADED without attestation must not invoke onLoaded");
+  assert.ok(errorCount >= 1, "unsolicited LOADED without attestation must invoke onError");
+  spoofCtrl.destroy();
+  spoofPort?.close?.();
+
+  // 10b. WYSIWYS coverage & xmlSignatureStatus fail closed on bad signature_value and PDF content_modified.
+  const partialBadSig = {
+    signature_value: { status: "mismatch" },
+    signer_trust: "path_validated",
+    covers_issued_body: true,
+    references: [{ digest: { status: "match" }, target: { kind: "document" } }],
+  };
+  assert.equal(xmlSignatureStatus(partialBadSig), "bad");
+  const xmlCov = evaluatePresentationCoverage({ kind: "xml", report: [partialBadSig] });
+  assert.ok(xmlCov.codes.includes("partial_xml_signature"));
+
+  const partialOnlySig = {
+    signature_value: { status: "match" },
+    signer_trust: "path_validated",
+    covers_issued_body: false,
+    references: [{ digest: { status: "match" }, target: { kind: "element" } }],
+  };
+  assert.equal(xmlSignatureStatus(partialOnlySig), "warn");
+
+  const zipCov = evaluatePresentationCoverage({
+    kind: "zip",
+    report: {
+      covered_entries: [],
+      sources: [],
+      pdf_sources: [
+        {
+          name: "doc.pdf",
+          signatures: [{ check: { status: "match" }, post_signature_update: "content_modified" }],
+        },
+      ],
+    },
+    selectedAttachment: { path: "doc.pdf" },
+  });
+  assert.ok(
+    zipCov.codes.includes("uncovered_zip_entry"),
+    "PDF with post_signature_update=content_modified must not be treated as covered",
+  );
+
+  // 10c. print-fit Strict-CSP inline style extractor strips `{`/`}` and merges multiple style attributes.
+  let capturedCss = "";
+  const srcdoc = buildPreviewSrcdoc(
+    {
+      html: `<p style="color:red}body{background:url(x)" style="font-weight:bold">Hi</p>`,
+      structured: false,
+    },
+    {
+      createStyleUrl: (css) => {
+        capturedCss = css;
+        return "blob:test-style";
+      },
+    },
+  );
+  assert.ok(!srcdoc.includes("style="), "all style attributes must be extracted");
+  assert.ok(
+    !capturedCss.includes("color:red}")
+      && !capturedCss.includes("body{background:")
+      && capturedCss.includes("font-weight:bold"),
+    `braces must be stripped and duplicate style attrs merged: ${capturedCss}`,
+  );
+
+  // 10d. print-fit HTML5/CSS state-machine tokenizer handles '>' inside attrs, unquoted styles,
+  // RCDATA preservation, and CSS escape/at-import smuggling.
+  let tokCss = "";
+  const tokSrcdoc = buildPreviewSrcdoc(
+    {
+      html: `<style>@\\69mport "https://evil.example/a.css"; .ok{color:teal;}</style>`
+        + `<p title="a > b" style="color:green; \\7d body{background:url(https://evil.example/b.png)}">gt</p>`
+        + `<span style=color:blue>uq</span>`
+        + `<textarea><style>keep-rcdata</style><b style="keep:1">txt</b></textarea>`,
+      structured: false,
+    },
+    {
+      createStyleUrl: (css) => {
+        tokCss = css;
+        return "blob:test-tok";
+      },
+    },
+  );
+  assert.ok(tokSrcdoc.includes('title="a &gt; b"'), `attr containing '>' must stay intact: ${tokSrcdoc}`);
+  assert.ok(tokSrcdoc.includes("<textarea><style>keep-rcdata</style>"), `RCDATA textarea body must not be mutated: ${tokSrcdoc}`);
+  assert.ok(!tokCss.includes("evil.example") && !tokCss.includes("@import"), `CSS escape smuggling must be blocked: ${tokCss}`);
+  assert.ok(tokCss.includes(".ok{color:teal;}") && tokCss.includes("color:green;") && tokCss.includes("color:blue;"), `valid styles must be extracted: ${tokCss}`);
+}
+
 console.log("All browser-server cooperation, font provider, Embeddable SDK, two-lane ingestion, OOXML viewer detection, and real Mode A E2E tests passed.");
+

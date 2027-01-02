@@ -118,7 +118,7 @@ impl DisarmOptions {
     pub fn strict() -> Self {
         Self {
             profile: DisarmProfile::Strict,
-            xml_options: XmlParseOptions::default(),
+            xml_options: XmlParseOptions::default().with_strict_encoding(true),
             strip_comments: true,
             strip_processing_instructions: true,
             allow_safe_local_stylesheet_pi: false,

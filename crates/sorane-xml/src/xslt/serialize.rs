@@ -80,9 +80,66 @@ fn is_valid_xml_name(name: &str) -> bool {
     })
 }
 
+const ALLOWED_HTML_DOCTYPE_SYSTEM_URIS: &[&str] = &[
+    "http://www.w3.org/tr/html4/strict.dtd",
+    "http://www.w3.org/tr/html4/loose.dtd",
+    "http://www.w3.org/tr/html4/frameset.dtd",
+    "http://www.w3.org/tr/xhtml1/dtd/xhtml1-strict.dtd",
+    "http://www.w3.org/tr/xhtml1/dtd/xhtml1-transitional.dtd",
+    "http://www.w3.org/tr/xhtml1/dtd/xhtml1-frameset.dtd",
+    "http://www.w3.org/tr/xhtml11/dtd/xhtml11.dtd",
+];
+
 fn is_safe_doctype_literal(s: &str) -> bool {
     !s.chars()
         .any(|c| matches!(c, '"' | '\'' | '<' | '>' | '[' | ']') || c.is_control())
+}
+
+fn is_allowed_doctype_system(method: OutputMethod, sys_id: &str) -> bool {
+    let trimmed = sys_id.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if method == OutputMethod::Html
+        && ALLOWED_HTML_DOCTYPE_SYSTEM_URIS.contains(&trimmed.to_ascii_lowercase().as_str())
+    {
+        return true;
+    }
+    let pct = crate::xml_util::decode_percent_ascii_for_check(trimmed);
+    for candidate in [trimmed, pct.as_str()] {
+        if candidate.chars().any(char::is_control)
+            || candidate.starts_with("//")
+            || candidate.starts_with('/')
+            || candidate.starts_with('\\')
+            || candidate.split(['/', '\\']).any(|seg| seg == "..")
+        {
+            return false;
+        }
+        let b = candidate.as_bytes();
+        if b.len() >= 3
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && matches!(b[2], b'/' | b'\\')
+        {
+            return false;
+        }
+        let compact: String = candidate
+            .chars()
+            .filter(|c| !c.is_whitespace() && !c.is_control())
+            .collect();
+        if let Some((scheme, _)) = compact.split_once(':') {
+            let sb = scheme.as_bytes();
+            if !sb.is_empty()
+                && sb[0].is_ascii_alphabetic()
+                && sb[1..]
+                    .iter()
+                    .all(|&ch| ch.is_ascii_alphanumeric() || matches!(ch, b'+' | b'-' | b'.'))
+            {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn sanitize_comment_body(body: &str) -> String {
@@ -127,12 +184,17 @@ pub fn serialize_nodes_with_doctype(
                 "invalid characters in xsl:output doctype-public".into(),
             ));
         }
-        if let Some(sys_id) = doctype_system
-            && !is_safe_doctype_literal(sys_id)
-        {
-            return Err(GovXmlError::Xslt(
-                "invalid characters in xsl:output doctype-system".into(),
-            ));
+        if let Some(sys_id) = doctype_system {
+            if !is_safe_doctype_literal(sys_id) {
+                return Err(GovXmlError::Xslt(
+                    "invalid characters in xsl:output doctype-system".into(),
+                ));
+            }
+            if !is_allowed_doctype_system(method, sys_id) {
+                return Err(GovXmlError::Xslt(
+                    "disallowed external or traversal URI in xsl:output doctype-system".into(),
+                ));
+            }
         }
         let decl = match (doctype_public, doctype_system) {
             (Some(pub_id), Some(sys_id)) => {

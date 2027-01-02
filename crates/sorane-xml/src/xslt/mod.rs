@@ -74,27 +74,72 @@ impl ResourceResolver for MemoryResourceResolver {
     }
 }
 
-/// Resolve and normalize a relative href against `base_dir`, rejecting URI schemes and `..` escapes.
+/// Resolve and normalize a relative href against `base_dir`, rejecting URI schemes,
+/// control characters, and percent-encoded or literal `..` escapes.
 pub fn normalize_rel_path(base_dir: &str, href: &str) -> Result<String, GovXmlError> {
-    let raw = href.trim().replace('\\', "/");
+    let raw = href.trim();
     if raw.is_empty() {
         return Err(GovXmlError::Xslt("empty relative resource path".into()));
     }
-    let raw_no_frag = raw.split('#').next().unwrap_or(&raw);
+    let raw_no_frag = raw.split('#').next().unwrap_or(raw);
     let raw_no_query = raw_no_frag.split('?').next().unwrap_or(raw_no_frag);
-    if raw_no_query.starts_with('/') {
+
+    // Decode ASCII percent-escapes (up to two passes) so obfuscated traversal
+    // (`%2e%2e%2f`, `%252e%252e%252f`, `%5c`), NUL bytes (`%00`), or encoded schemes
+    // (`http%3a%2f%2f`) cannot bypass path normalization. Non-ASCII UTF-8 percent sequences
+    // remain intact.
+    let decoded_once = crate::xml_util::decode_percent_ascii_for_check(raw_no_query);
+    let decoded_twice = crate::xml_util::decode_percent_ascii_for_check(&decoded_once);
+
+    // Reject percent-encoded path delimiters or dots (`%2e`, `%2f`, `%5c` at single or double
+    // encoding depth), which are never emitted for RFC 3986 unreserved `.` or valid path segments
+    // and indicate path-traversal obfuscation even inside subdirectories.
+    if has_percent_encoded_path_syntax(raw_no_query)
+        || has_percent_encoded_path_syntax(&decoded_once)
+    {
         return Err(GovXmlError::Xslt(format!(
-            "absolute resource path rejected: '{href}'"
+            "percent-encoded path delimiter or dot segment rejected: '{href}'"
         )));
     }
-    if let Some((scheme, _)) = raw_no_query.split_once(':')
+
+    let normalized = normalize_rel_path_single(base_dir, &decoded_once, href)?;
+    if decoded_twice != decoded_once {
+        // Also ensure a second decode pass cannot smuggle schemes, absolute paths,
+        // control characters, or traversal escapes.
+        let _ = normalize_rel_path_single(base_dir, &decoded_twice, href)?;
+    }
+    Ok(normalized)
+}
+
+fn has_percent_encoded_path_syntax(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    lower.contains("%2e") || lower.contains("%2f") || lower.contains("%5c")
+}
+
+fn normalize_rel_path_single(
+    base_dir: &str,
+    candidate: &str,
+    orig_href: &str,
+) -> Result<String, GovXmlError> {
+    if candidate.chars().any(char::is_control) {
+        return Err(GovXmlError::Xslt(format!(
+            "control character in resource path: '{orig_href}'"
+        )));
+    }
+    let slash_norm = candidate.replace('\\', "/");
+    if slash_norm.starts_with('/') {
+        return Err(GovXmlError::Xslt(format!(
+            "absolute resource path rejected: '{orig_href}'"
+        )));
+    }
+    if let Some((scheme, _)) = slash_norm.split_once(':')
         && !scheme.is_empty()
         && scheme
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
     {
         return Err(GovXmlError::Xslt(format!(
-            "external URI scheme rejected in resource path: '{href}'"
+            "external URI scheme rejected in resource path: '{orig_href}'"
         )));
     }
 
@@ -105,20 +150,20 @@ pub fn normalize_rel_path(base_dir: &str, href: &str) -> Result<String, GovXmlEr
             stack.push(seg);
         }
     }
-    for seg in raw_no_query.split('/') {
+    for seg in slash_norm.split('/') {
         match seg {
             "" | "." => {}
             ".." => {
                 if stack.pop().is_none() {
                     return Err(GovXmlError::Xslt(format!(
-                        "resource path escapes package root: '{href}'"
+                        "resource path escapes package root: '{orig_href}'"
                     )));
                 }
             }
             other => {
                 if other.chars().any(char::is_control) {
                     return Err(GovXmlError::Xslt(format!(
-                        "control character in resource path: '{href}'"
+                        "control character in resource path: '{orig_href}'"
                     )));
                 }
                 stack.push(other);
@@ -127,7 +172,7 @@ pub fn normalize_rel_path(base_dir: &str, href: &str) -> Result<String, GovXmlEr
     }
     if stack.is_empty() {
         return Err(GovXmlError::Xslt(format!(
-            "empty normalized resource path: '{href}'"
+            "empty normalized resource path: '{orig_href}'"
         )));
     }
     Ok(stack.join("/"))

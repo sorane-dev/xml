@@ -425,6 +425,8 @@ fn cdr_disarm_report_schema_matches_all_finding_codes_and_real_outputs() {
         SecurityFindingCode::XIncludeDirective,
         SecurityFindingCode::ExternalSchemaLocation,
         SecurityFindingCode::ExternalStylesheetPi,
+        SecurityFindingCode::ExternalXmlBase,
+        SecurityFindingCode::ExternalXlinkReference,
         SecurityFindingCode::XsltExternalDocument,
         SecurityFindingCode::XsltScriptExtension,
         SecurityFindingCode::DuplicateIdAttribute,

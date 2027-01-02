@@ -14,9 +14,16 @@ use crate::{
     error::OoxmlError,
     opc::{
         ContentTypes, OoxmlKind, OpcLimits, OpcPackage, decode_xml_strict, is_cfb_container,
-        is_cfb_encrypted_ooxml, parse_roxml_bounded, scan_xml_lexical_risks, sha256_hex,
+        is_cfb_encrypted_ooxml, is_dangerous_xlink_scheme, is_external_or_traversal_uri,
+        looks_like_xml_or_utf7, parse_roxml_bounded_with_depth, scan_xml_lexical_risks, sha256_hex,
     },
 };
+
+const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
+const XLINK_NS: &str = "http://www.w3.org/1999/xlink";
+const XINCLUDE_NS: &str = "http://www.w3.org/2001/XInclude";
+const XINCLUDE_2003_NS: &str = "http://www.w3.org/2003/XInclude";
+const XSI_NS: &str = "http://www.w3.org/2001/XMLSchema-instance";
 
 /// Severity rating of an [`OoxmlFinding`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -283,6 +290,10 @@ pub fn audit_ooxml_with_options(bytes: &[u8], options: &OoxmlAuditOptions) -> Oo
 
     let (kind, _) = pkg.classify(&content_types, &root_rels);
 
+    // Reset cumulative budget for the single-pass full part scan so `[Content_Types].xml`
+    // and `_rels/.rels` are not double-counted.
+    remaining_budget = options.limits.max_total_bytes;
+
     for path in pkg.part_paths_sorted() {
         let lower = path.to_ascii_lowercase();
         let declared_ct = content_types
@@ -335,29 +346,51 @@ pub fn audit_ooxml_with_options(bytes: &[u8], options: &OoxmlAuditOptions) -> Oo
             );
         }
 
-        let is_xml_like =
-            lower.ends_with(".xml") || lower.ends_with(".rels") || lower.ends_with(".vml");
-        if !is_xml_like {
-            continue;
-        }
+        let is_rels_part = lower.ends_with(".rels") || declared_ct.contains("relationships+xml");
+        let is_declared_xml = is_rels_part
+            || lower.ends_with(".xml")
+            || lower.ends_with(".vml")
+            || lower.ends_with(".svg")
+            || lower.ends_with(".xsl")
+            || lower.ends_with(".xslt")
+            || lower.ends_with(".xsd")
+            || declared_ct.contains("+xml")
+            || declared_ct.contains("/xml")
+            || declared_ct.contains("vmldrawing");
 
         let raw = match pkg.read_part_with_budget(&path, &mut remaining_budget) {
             Ok(b) => b,
             Err(err) => {
-                push_part_error(&mut findings, &path, err);
+                if is_declared_xml || matches!(err, OoxmlError::SizeLimit(_)) {
+                    push_part_error(&mut findings, &path, err);
+                }
                 continue;
             }
         };
 
+        if !is_declared_xml && !looks_like_xml_or_utf7(&raw) {
+            continue;
+        }
+
         let text = match decode_xml_strict(&raw) {
             Ok(t) => t,
             Err(err) => {
-                let code = if err.to_string().contains("UTF-7") {
-                    OoxmlFindingCode::XmlSecurityRisk
-                } else {
-                    OoxmlFindingCode::MalformedXmlPart
-                };
-                push_finding(&mut findings, code, Some(path.clone()), err.to_string());
+                let msg = err.to_string();
+                if msg.contains("UTF-7") || msg.contains("UTF-32") {
+                    push_finding(
+                        &mut findings,
+                        OoxmlFindingCode::XmlSecurityRisk,
+                        Some(path.clone()),
+                        msg,
+                    );
+                } else if is_declared_xml {
+                    push_finding(
+                        &mut findings,
+                        OoxmlFindingCode::MalformedXmlPart,
+                        Some(path.clone()),
+                        msg,
+                    );
+                }
                 continue;
             }
         };
@@ -375,20 +408,37 @@ pub fn audit_ooxml_with_options(bytes: &[u8], options: &OoxmlAuditOptions) -> Oo
             continue;
         }
 
-        let doc = match parse_roxml_bounded(&text, options.limits.max_xml_nodes) {
+        let doc = match parse_roxml_bounded_with_depth(
+            &text,
+            options.limits.max_xml_nodes,
+            options.limits.max_xml_depth,
+        ) {
             Ok(d) => d,
-            Err(err) => {
+            Err(OoxmlError::SizeLimit(msg)) => {
                 push_finding(
                     &mut findings,
-                    OoxmlFindingCode::MalformedXmlPart,
+                    OoxmlFindingCode::SizeLimitExceeded,
                     Some(path.clone()),
-                    err.to_string(),
+                    msg,
                 );
+                continue;
+            }
+            Err(err) => {
+                if is_declared_xml {
+                    push_finding(
+                        &mut findings,
+                        OoxmlFindingCode::MalformedXmlPart,
+                        Some(path.clone()),
+                        err.to_string(),
+                    );
+                }
                 continue;
             }
         };
 
-        if lower.ends_with(".rels") {
+        audit_xml_dom_security(&doc, &path, &mut findings);
+
+        if is_rels_part {
             audit_rels_doc(&doc, &path, &mut findings);
         } else {
             audit_office_xml_doc(&doc, &path, &lower, &mut findings);
@@ -403,6 +453,99 @@ pub fn audit_ooxml_with_options(bytes: &[u8], options: &OoxmlAuditOptions) -> Oo
     }
 
     finalize_report(bytes.len(), input_sha256, Some(kind), false, findings)
+}
+
+fn audit_xml_dom_security(
+    doc: &roxmltree::Document<'_>,
+    path: &str,
+    findings: &mut Vec<OoxmlFinding>,
+) {
+    for node in doc.descendants().filter(|n| n.is_element()) {
+        let ns = node.tag_name().namespace();
+        let local = node.tag_name().name();
+
+        // XInclude elements in 2001 or legacy 2003 namespaces (any prefix or default namespace).
+        if matches!(ns, Some(XINCLUDE_NS | XINCLUDE_2003_NS))
+            && matches!(local, "include" | "fallback")
+        {
+            let href = node.attribute("href").unwrap_or("");
+            push_finding(
+                findings,
+                OoxmlFindingCode::XmlSecurityRisk,
+                Some(path.to_owned()),
+                format!("XInclude element <{local}> detected in OOXML XML part (href='{href}')"),
+            );
+        }
+
+        for attr in node.attributes() {
+            let attr_ns = attr.namespace();
+            let attr_name = attr.name();
+            let attr_val = attr.value();
+
+            if attr_ns == Some(XML_NS)
+                && attr_name == "base"
+                && is_external_or_traversal_uri(attr_val)
+            {
+                push_finding(
+                    findings,
+                    OoxmlFindingCode::XmlSecurityRisk,
+                    Some(path.to_owned()),
+                    format!(
+                        "external or traversal xml:base='{}' detected in OOXML XML part",
+                        truncate_preview(attr_val, 120)
+                    ),
+                );
+            }
+
+            if (attr_ns == Some(XSI_NS)
+                || matches!(attr_name, "schemaLocation" | "noNamespaceSchemaLocation"))
+                && matches!(attr_name, "schemaLocation" | "noNamespaceSchemaLocation")
+            {
+                let tokens: Vec<&str> = attr_val.split_whitespace().collect();
+                let locations: Vec<&str> = if attr_name == "schemaLocation" {
+                    // xsi:schemaLocation is pairs of (namespace_uri location_uri).
+                    tokens.iter().skip(1).step_by(2).copied().collect()
+                } else {
+                    tokens
+                };
+                for loc in locations {
+                    if is_external_or_traversal_uri(loc) {
+                        push_finding(
+                            findings,
+                            OoxmlFindingCode::XmlSecurityRisk,
+                            Some(path.to_owned()),
+                            format!(
+                                "external or traversal {attr_name} URI '{}' detected in OOXML XML part",
+                                truncate_preview(loc, 120)
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+
+        if let Some(xlink_href) = node.attribute((XLINK_NS, "href")) {
+            let actuate_onload = node
+                .attribute((XLINK_NS, "actuate"))
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("onload"));
+            let show_embed = node
+                .attribute((XLINK_NS, "show"))
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("embed"));
+            if is_dangerous_xlink_scheme(xlink_href)
+                || ((actuate_onload || show_embed) && is_external_or_traversal_uri(xlink_href))
+            {
+                push_finding(
+                    findings,
+                    OoxmlFindingCode::XmlSecurityRisk,
+                    Some(path.to_owned()),
+                    format!(
+                        "active or dangerous XLink reference (xlink:href='{}') detected in OOXML XML part",
+                        truncate_preview(xlink_href, 120)
+                    ),
+                );
+            }
+        }
+    }
 }
 
 fn audit_rels_doc(doc: &roxmltree::Document<'_>, path: &str, findings: &mut Vec<OoxmlFinding>) {

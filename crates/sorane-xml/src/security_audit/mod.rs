@@ -73,6 +73,10 @@ pub enum SecurityFindingCode {
     ExternalSchemaLocation,
     /// External or traversal URI in `<?xml-stylesheet href="..."?>`.
     ExternalStylesheetPi,
+    /// External or traversal URI in `xml:base` attribute.
+    ExternalXmlBase,
+    /// Active auto-loading/embedding or dangerous-scheme XLink reference (`xlink:href`).
+    ExternalXlinkReference,
     /// External or traversal URI in XSLT `<xsl:include>`, `<xsl:import>`, or `document(...)`.
     XsltExternalDocument,
     /// Dangerous XSLT extension namespace or element (`msxsl:script`, Xalan Java, Saxon, PHP, write).
@@ -124,6 +128,8 @@ impl SecurityFindingCode {
             | Self::EntityExpansionRisk
             | Self::XIncludeDirective
             | Self::ExternalStylesheetPi
+            | Self::ExternalXmlBase
+            | Self::ExternalXlinkReference
             | Self::DuplicateIdAttribute
             | Self::SignatureWrappingRisk
             | Self::UnsafeXmlEncoding
@@ -152,6 +158,8 @@ impl SecurityFindingCode {
             Self::XIncludeDirective => "x_include_directive",
             Self::ExternalSchemaLocation => "external_schema_location",
             Self::ExternalStylesheetPi => "external_stylesheet_pi",
+            Self::ExternalXmlBase => "external_xml_base",
+            Self::ExternalXlinkReference => "external_xlink_reference",
             Self::XsltExternalDocument => "xslt_external_document",
             Self::XsltScriptExtension => "xslt_script_extension",
             Self::DuplicateIdAttribute => "duplicate_id_attribute",
@@ -350,12 +358,28 @@ pub fn audit_xml_security_with_options(
             snippet_prefix_ascii(bytes, 80),
         ));
     }
+    if crate::xml_util::is_utf32_bom(bytes) {
+        findings.push(finding(
+            SecurityFindingCode::UnsafeXmlEncoding,
+            "UTF-32 BOM detected; UTF-32 can bypass naïve XML security filters".into(),
+            Some("prolog".into()),
+            snippet_prefix_ascii(bytes, 80),
+        ));
+    }
 
     let decoded = decode_xml_bytes(bytes);
     if let Some(conflict) = bom_encoding_conflict(bytes, &decoded) {
         findings.push(finding(
             SecurityFindingCode::UnsafeXmlEncoding,
             conflict,
+            Some("prolog".into()),
+            snippet_prefix_ascii(bytes, 80),
+        ));
+    }
+    if let Some(malformed_enc) = declared_utf8_malformed_bytes(bytes) {
+        findings.push(finding(
+            SecurityFindingCode::UnsafeXmlEncoding,
+            malformed_enc,
             Some("prolog".into()),
             snippet_prefix_ascii(bytes, 80),
         ));
@@ -430,6 +454,9 @@ pub(super) fn finding(
 }
 
 fn bom_encoding_conflict(bytes: &[u8], decoded: &str) -> Option<String> {
+    if crate::xml_util::is_utf32_bom(bytes) {
+        return None;
+    }
     let declared = crate::xml_util::sniff_xml_declared_encoding(decoded.as_bytes())?;
     let decl_lower = declared.trim().to_ascii_lowercase();
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
@@ -454,14 +481,55 @@ fn bom_encoding_conflict(bytes: &[u8], decoded: &str) -> Option<String> {
     None
 }
 
+fn declared_utf8_malformed_bytes(bytes: &[u8]) -> Option<String> {
+    if crate::xml_util::is_utf32_bom(bytes)
+        || bytes.starts_with(&[0xFF, 0xFE])
+        || bytes.starts_with(&[0xFE, 0xFF])
+        || bytes.starts_with(&[0x3C, 0x00, 0x3F, 0x00])
+        || bytes.starts_with(&[0x00, 0x3C, 0x00, 0x3F])
+    {
+        return None;
+    }
+    let rest = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let declared = crate::xml_util::sniff_xml_declared_encoding(rest)?;
+    let lower = declared.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "utf-8" | "utf8" if std::str::from_utf8(rest).is_err() => Some(format!(
+            "XML declares encoding '{declared}' but contains malformed UTF-8 byte sequences"
+        )),
+        "us-ascii" if !rest.is_ascii() => Some(format!(
+            "XML declares encoding '{declared}' but contains non-ASCII bytes"
+        )),
+        _ => None,
+    }
+}
+
 fn detect_encoding_label(bytes: &[u8]) -> Option<String> {
+    if bytes.starts_with(&[0xFF, 0xFE, 0x00, 0x00]) {
+        return Some("UTF-32LE".into());
+    }
+    if bytes.starts_with(&[0x00, 0x00, 0xFE, 0xFF]) {
+        return Some("UTF-32BE".into());
+    }
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         return Some("UTF-8".into());
     }
-    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0x3C, 0x00, 0x3F, 0x00]) {
+    if bytes.starts_with(&[0xFF, 0xFE])
+        || (bytes.len() >= 4
+            && bytes[0] == b'<'
+            && bytes[1] == 0
+            && (bytes[2].is_ascii_alphabetic() || matches!(bytes[2], b'?' | b'!'))
+            && bytes[3] == 0)
+    {
         return Some("UTF-16LE".into());
     }
-    if bytes.starts_with(&[0xFE, 0xFF]) || bytes.starts_with(&[0x00, 0x3C, 0x00, 0x3F]) {
+    if bytes.starts_with(&[0xFE, 0xFF])
+        || (bytes.len() >= 4
+            && bytes[0] == 0
+            && bytes[1] == b'<'
+            && bytes[2] == 0
+            && (bytes[3].is_ascii_alphabetic() || matches!(bytes[3], b'?' | b'!')))
+    {
         return Some("UTF-16BE".into());
     }
     if let Some(decl) = crate::xml_util::sniff_xml_declared_encoding(bytes) {

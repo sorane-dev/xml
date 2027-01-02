@@ -252,7 +252,11 @@ fn disarm_zip_inner(
                     detail: "blocked HTML entry because HTML sandbox feature is disabled".into(),
                 });
             }
-        } else if is_xml_ext || crate::xml_util::looks_like_xml(&raw) {
+        } else if is_xml_ext
+            || crate::xml_util::looks_like_xml(&raw)
+            || crate::xml_util::has_utf7_prefix(&raw)
+            || crate::xml_util::is_utf32_bom(&raw)
+        {
             match disarm_xml(&raw, options) {
                 Ok(d) => {
                     signature_present |= d.report.signature_present;

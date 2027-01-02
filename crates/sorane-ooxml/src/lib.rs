@@ -48,9 +48,10 @@ pub use inspect::{
 };
 pub use omml::{MAX_OMML_DEPTH, render_omml_html, render_omml_mathml, render_omml_plain_text};
 pub use opc::{
-    ContentTypes, MAX_OPC_ENTRIES, MAX_OPC_ENTRY_BYTES, MAX_OPC_TOTAL_BYTES, MAX_OPC_XML_NODES,
-    OoxmlKind, OpcEntryInfo, OpcLimits, OpcPackage, OpcRelationship, is_cfb_container,
-    is_cfb_encrypted_ooxml, is_ooxml_bytes, rels_path_for_part, sha256_hex, sniff_media_mime,
+    ContentTypes, MAX_OPC_COMPRESSION_RATIO, MAX_OPC_ENTRIES, MAX_OPC_ENTRY_BYTES,
+    MAX_OPC_TOTAL_BYTES, MAX_OPC_XML_DEPTH, MAX_OPC_XML_NODES, OoxmlKind, OpcEntryInfo, OpcLimits,
+    OpcPackage, OpcRelationship, is_cfb_container, is_cfb_encrypted_ooxml, is_ooxml_bytes,
+    rels_path_for_part, sha256_hex, sniff_media_mime,
 };
 pub use pptx_svg::{
     PptxSvgOptions, RenderedPptx, RenderedPptxSlide, render_pptx_slides_svg,

@@ -152,5 +152,8 @@ fn should_audit_zip_entry(path: &str, bytes: &[u8]) -> bool {
         ".xml", ".xsl", ".xslt", ".svg", ".xhtml", ".rels", ".xtx", ".gml", ".kml", ".gpx",
         ".xbrl", ".xsd",
     ];
-    XML_EXTS.iter().any(|ext| lower.ends_with(ext)) || crate::xml_util::looks_like_xml(bytes)
+    XML_EXTS.iter().any(|ext| lower.ends_with(ext))
+        || crate::xml_util::looks_like_xml(bytes)
+        || crate::xml_util::has_utf7_prefix(bytes)
+        || crate::xml_util::is_utf32_bom(bytes)
 }

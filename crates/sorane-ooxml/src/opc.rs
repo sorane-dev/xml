@@ -20,6 +20,19 @@ pub const MAX_OPC_ENTRY_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_OPC_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 /// Default maximum XML nodes permitted when parsing an individual OPC XML part.
 pub const MAX_OPC_XML_NODES: usize = 250_000;
+/// Default maximum XML element nesting depth permitted when parsing an individual OPC XML part.
+pub const MAX_OPC_XML_DEPTH: usize = 128;
+/// Default maximum uncompressed-to-compressed ratio permitted for deflated OPC entries (`100:1`).
+pub const MAX_OPC_COMPRESSION_RATIO: usize = 100;
+const OPC_COMPRESSION_RATIO_MIN_UNCOMPRESSED_BYTES: usize = 64 * 1024;
+
+const fn default_max_xml_depth() -> usize {
+    MAX_OPC_XML_DEPTH
+}
+
+const fn default_max_compression_ratio() -> usize {
+    MAX_OPC_COMPRESSION_RATIO
+}
 
 const EOCD_SIG: [u8; 4] = [0x50, 0x4B, 0x05, 0x06];
 const CD_SIG: [u8; 4] = [0x50, 0x4B, 0x01, 0x02];
@@ -43,6 +56,12 @@ pub struct OpcLimits {
     pub max_total_bytes: usize,
     /// Maximum XML DOM node count per XML part.
     pub max_xml_nodes: usize,
+    /// Maximum XML element nesting depth per XML part.
+    #[serde(default = "default_max_xml_depth")]
+    pub max_xml_depth: usize,
+    /// Maximum uncompressed-to-compressed ratio for deflated entries >= 64 KiB (`0` disables ratio limit).
+    #[serde(default = "default_max_compression_ratio")]
+    pub max_compression_ratio: usize,
 }
 
 impl Default for OpcLimits {
@@ -52,6 +71,8 @@ impl Default for OpcLimits {
             max_entry_bytes: MAX_OPC_ENTRY_BYTES,
             max_total_bytes: MAX_OPC_TOTAL_BYTES,
             max_xml_nodes: MAX_OPC_XML_NODES,
+            max_xml_depth: MAX_OPC_XML_DEPTH,
+            max_compression_ratio: MAX_OPC_COMPRESSION_RATIO,
         }
     }
 }
@@ -343,20 +364,39 @@ impl<'a> OpcPackage<'a> {
             let is_dir = decoded_name.ends_with('/') || decoded_name.ends_with('\\');
             let normalized = normalize_opc_path(&decoded_name)?;
 
-            if uncompressed_size > limits.max_entry_bytes {
-                return Err(OoxmlError::SizeLimit(format!(
-                    "OPC entry '{normalized}' uncompressed size {uncompressed_size} exceeds limit {}",
-                    limits.max_entry_bytes
-                )));
-            }
-            declared_total_uncompressed = declared_total_uncompressed
-                .checked_add(uncompressed_size)
-                .ok_or_else(|| OoxmlError::SizeLimit("cumulative OPC size overflow".into()))?;
-            if declared_total_uncompressed > limits.max_total_bytes {
-                return Err(OoxmlError::SizeLimit(format!(
-                    "OPC cumulative uncompressed size {declared_total_uncompressed} exceeds limit {}",
-                    limits.max_total_bytes
-                )));
+            if !is_dir {
+                if uncompressed_size > limits.max_entry_bytes {
+                    return Err(OoxmlError::SizeLimit(format!(
+                        "OPC entry '{normalized}' uncompressed size {uncompressed_size} exceeds limit {}",
+                        limits.max_entry_bytes
+                    )));
+                }
+                if method == 0 && compressed_size != uncompressed_size {
+                    return Err(OoxmlError::Zip(format!(
+                        "stored OPC entry '{normalized}' has mismatched compressed ({compressed_size}) and uncompressed ({uncompressed_size}) sizes"
+                    )));
+                }
+                if method != 0
+                    && uncompressed_size >= OPC_COMPRESSION_RATIO_MIN_UNCOMPRESSED_BYTES
+                    && limits.max_compression_ratio > 0
+                    && (compressed_size == 0
+                        || uncompressed_size
+                            > compressed_size.saturating_mul(limits.max_compression_ratio))
+                {
+                    return Err(OoxmlError::SizeLimit(format!(
+                        "OPC entry '{normalized}' compression ratio exceeds limit ({}:1; compressed={compressed_size}, uncompressed={uncompressed_size})",
+                        limits.max_compression_ratio
+                    )));
+                }
+                declared_total_uncompressed = declared_total_uncompressed
+                    .checked_add(uncompressed_size)
+                    .ok_or_else(|| OoxmlError::SizeLimit("cumulative OPC size overflow".into()))?;
+                if declared_total_uncompressed > limits.max_total_bytes {
+                    return Err(OoxmlError::SizeLimit(format!(
+                        "OPC cumulative uncompressed size {declared_total_uncompressed} exceeds limit {}",
+                        limits.max_total_bytes
+                    )));
+                }
             }
 
             if local_header_offset >= cd_offset {
@@ -536,6 +576,28 @@ impl<'a> OpcPackage<'a> {
                 entry.path, entry.crc32, computed_crc
             )));
         }
+        if out.len() != entry.uncompressed_size {
+            return Err(OoxmlError::SizeLimit(format!(
+                "OPC part '{}' decompressed size ({}) does not match declared size ({})",
+                entry.path,
+                out.len(),
+                entry.uncompressed_size
+            )));
+        }
+        if entry.method != 0
+            && out.len() >= OPC_COMPRESSION_RATIO_MIN_UNCOMPRESSED_BYTES
+            && self.limits.max_compression_ratio > 0
+            && (entry.compressed_size == 0
+                || out.len()
+                    > entry
+                        .compressed_size
+                        .saturating_mul(self.limits.max_compression_ratio))
+        {
+            return Err(OoxmlError::SizeLimit(format!(
+                "OPC part '{}' compression ratio exceeds limit ({}:1)",
+                entry.path, self.limits.max_compression_ratio
+            )));
+        }
 
         *remaining_budget = remaining_budget.saturating_sub(out.len());
         Ok(out)
@@ -548,7 +610,11 @@ impl<'a> OpcPackage<'a> {
     ) -> Result<ContentTypes, OoxmlError> {
         let bytes = self.read_part_with_budget("[Content_Types].xml", remaining_budget)?;
         let text = decode_xml_strict(&bytes)?;
-        let doc = parse_roxml_bounded(&text, self.limits.max_xml_nodes)?;
+        let doc = parse_roxml_bounded_with_depth(
+            &text,
+            self.limits.max_xml_nodes,
+            self.limits.max_xml_depth,
+        )?;
         let mut ct = ContentTypes::default();
         for node in doc.descendants().filter(|n| n.is_element()) {
             match node.tag_name().name() {
@@ -585,7 +651,11 @@ impl<'a> OpcPackage<'a> {
         }
         let bytes = self.read_part_with_budget(rels_path, remaining_budget)?;
         let text = decode_xml_strict(&bytes)?;
-        let doc = parse_roxml_bounded(&text, self.limits.max_xml_nodes)?;
+        let doc = parse_roxml_bounded_with_depth(
+            &text,
+            self.limits.max_xml_nodes,
+            self.limits.max_xml_depth,
+        )?;
         let base_dir = rels_source_base_dir(rels_path);
 
         let mut rels = Vec::new();
@@ -674,30 +744,137 @@ pub fn rels_path_for_part(part_path: &str) -> String {
     }
 }
 
-/// Decode XML bytes safely (rejecting UTF-7) into a UTF-8 `String`.
+/// Return `true` when raw bytes start with an UTF-7 BOM or UTF-7 shifted `<` prefix.
+pub(crate) fn has_utf7_prefix(bytes: &[u8]) -> bool {
+    if bytes.starts_with(b"+/v8")
+        || bytes.starts_with(b"+/v9")
+        || bytes.starts_with(b"+/v+")
+        || bytes.starts_with(b"+/v/")
+    {
+        return true;
+    }
+    let head = &bytes[..bytes.len().min(64)];
+    let trimmed = head.trim_ascii_start();
+    trimmed.starts_with(b"+ADw")
+        || trimmed.starts_with(b"+ADx")
+        || trimmed.starts_with(b"+ADy")
+        || trimmed.starts_with(b"+ADz")
+}
+
+/// Return `true` if raw bytes appear to be XML (UTF-8, UTF-16 BOM/BOM-less, or UTF-7 XML).
+pub(crate) fn looks_like_xml_or_utf7(bytes: &[u8]) -> bool {
+    if bytes.is_empty() {
+        return false;
+    }
+    if has_utf7_prefix(bytes) {
+        return true;
+    }
+    // UTF-32 BOMs (`FF FE 00 00` / `00 00 FE FF`)
+    if bytes.starts_with(&[0xFF, 0xFE, 0x00, 0x00]) || bytes.starts_with(&[0x00, 0x00, 0xFE, 0xFF])
+    {
+        return true;
+    }
+    // UTF-16 BOMs or BOM-less UTF-16 leading `<` (`<?`, `<!`, `<tag`)
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .take(64)
+            .find(|&u| !matches!(u, [b' ' | b'\t' | b'\r' | b'\n', 0]))
+            .is_some_and(|u| u == [b'<', 0]);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .take(64)
+            .find(|&u| !matches!(u, [0, b' ' | b'\t' | b'\r' | b'\n']))
+            .is_some_and(|u| u == [0, b'<']);
+    }
+    if bytes.len() >= 4 {
+        let is_utf16le_lt = bytes[0] == b'<'
+            && bytes[1] == 0
+            && (bytes[2].is_ascii_alphabetic() || matches!(bytes[2], b'?' | b'!'))
+            && bytes[3] == 0;
+        let is_utf16be_lt = bytes[0] == 0
+            && bytes[1] == b'<'
+            && bytes[2] == 0
+            && (bytes[3].is_ascii_alphabetic() || matches!(bytes[3], b'?' | b'!'));
+        if is_utf16le_lt || is_utf16be_lt {
+            return true;
+        }
+    }
+    let rest = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    rest.iter()
+        .take(256)
+        .copied()
+        .find(|b| !b.is_ascii_whitespace())
+        .is_some_and(|b| b == b'<')
+}
+
+/// Decode XML bytes safely (rejecting UTF-7 and UTF-32) into a UTF-8 `String`.
 pub(crate) fn decode_xml_strict(bytes: &[u8]) -> Result<String, OoxmlError> {
     if bytes.is_empty() {
         return Err(OoxmlError::XmlParse("empty XML part".into()));
     }
-    if bytes.starts_with(b"+ADw-") || bytes.starts_with(b"+/v8") || bytes.starts_with(b"+/v9") {
+    if has_utf7_prefix(bytes) {
         return Err(OoxmlError::XmlParse(
             "disallowed UTF-7 encoded XML part".into(),
         ));
     }
+    if bytes.starts_with(&[0xFF, 0xFE, 0x00, 0x00]) || bytes.starts_with(&[0x00, 0x00, 0xFE, 0xFF])
+    {
+        return Err(OoxmlError::XmlParse(
+            "unsupported UTF-32 encoded XML part".into(),
+        ));
+    }
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        return std::str::from_utf8(rest)
-            .map(str::to_owned)
-            .map_err(|e| OoxmlError::XmlParse(format!("invalid UTF-8 XML: {e}")));
+        let s = std::str::from_utf8(rest)
+            .map_err(|e| OoxmlError::XmlParse(format!("invalid UTF-8 XML: {e}")))?;
+        if declares_utf7(s) {
+            return Err(OoxmlError::XmlParse(
+                "disallowed UTF-7 encoding declaration".into(),
+            ));
+        }
+        return Ok(s.to_owned());
     }
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         let (decoded, _, had_errors) = UTF_16LE.decode(rest);
         if had_errors {
             return Err(OoxmlError::XmlParse("invalid UTF-16LE XML".into()));
         }
+        if declares_utf7(&decoded) {
+            return Err(OoxmlError::XmlParse(
+                "disallowed UTF-7 encoding declaration".into(),
+            ));
+        }
         return Ok(decoded.into_owned());
     }
     if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
         let (decoded, _, had_errors) = UTF_16BE.decode(rest);
+        if had_errors {
+            return Err(OoxmlError::XmlParse("invalid UTF-16BE XML".into()));
+        }
+        if declares_utf7(&decoded) {
+            return Err(OoxmlError::XmlParse(
+                "disallowed UTF-7 encoding declaration".into(),
+            ));
+        }
+        return Ok(decoded.into_owned());
+    }
+    if bytes.starts_with(&[0x3C, 0x00, 0x3F, 0x00]) {
+        let (decoded, _, had_errors) = UTF_16LE.decode(bytes);
+        if had_errors {
+            return Err(OoxmlError::XmlParse("invalid UTF-16LE XML".into()));
+        }
+        return Ok(decoded.into_owned());
+    }
+    if bytes.starts_with(&[0x00, 0x3C, 0x00, 0x3F]) {
+        let (decoded, _, had_errors) = UTF_16BE.decode(bytes);
         if had_errors {
             return Err(OoxmlError::XmlParse("invalid UTF-16BE XML".into()));
         }
@@ -743,11 +920,11 @@ pub(crate) struct XmlLexicalRisk {
     pub(crate) detail: String,
 }
 
-/// Scan raw XML text for XXE / DTD / XInclude / UTF-7 constructs.
+/// Scan raw XML text for XXE / DTD / XInclude / UTF-7 / external xml-stylesheet constructs.
 pub(crate) fn scan_xml_lexical_risks(text: &str) -> Vec<XmlLexicalRisk> {
     let mut risks = Vec::new();
     let lower = text.to_ascii_lowercase();
-    if declares_utf7(text) || text.trim_start().starts_with("+ADw-") {
+    if declares_utf7(text) || has_utf7_prefix(text.as_bytes()) {
         risks.push(XmlLexicalRisk {
             kind: "utf7_encoding",
             detail: "disallowed UTF-7 encoding in XML part".into(),
@@ -766,27 +943,292 @@ pub(crate) fn scan_xml_lexical_risks(text: &str) -> Vec<XmlLexicalRisk> {
                 .into(),
         });
     }
-    if lower.contains("http://www.w3.org/2001/xinclude") || lower.contains("<xi:include") {
+    if lower.contains("http://www.w3.org/2001/xinclude")
+        || lower.contains("http://www.w3.org/2003/xinclude")
+        || lower.contains("<xi:include")
+    {
         risks.push(XmlLexicalRisk {
             kind: "xinclude_directive",
             detail: "XInclude directive detected inside OOXML XML part".into(),
         });
     }
+    if has_external_stylesheet_pi(text) {
+        risks.push(XmlLexicalRisk {
+            kind: "external_stylesheet_pi",
+            detail: "external or traversal <?xml-stylesheet?> PI detected inside OOXML XML part"
+                .into(),
+        });
+    }
     risks
 }
 
-/// Parse an XML string with `roxmltree`, rejecting DTDs and enforcing a strict node count bound.
+/// Parse an XML string with `roxmltree`, rejecting DTDs and enforcing strict node count and
+/// default element nesting depth (`MAX_OPC_XML_DEPTH`) bounds.
 pub(crate) fn parse_roxml_bounded(
     text: &str,
     max_nodes: usize,
+) -> Result<roxmltree::Document<'_>, OoxmlError> {
+    parse_roxml_bounded_with_depth(text, max_nodes, MAX_OPC_XML_DEPTH)
+}
+
+/// Parse an XML string with `roxmltree`, rejecting DTDs and enforcing explicit node count and
+/// iterative element nesting depth bounds.
+pub(crate) fn parse_roxml_bounded_with_depth(
+    text: &str,
+    max_nodes: usize,
+    max_depth: usize,
 ) -> Result<roxmltree::Document<'_>, OoxmlError> {
     let opts = roxmltree::ParsingOptions {
         allow_dtd: false,
         nodes_limit: u32::try_from(max_nodes).unwrap_or(u32::MAX),
         ..roxmltree::ParsingOptions::default()
     };
-    roxmltree::Document::parse_with_options(text, opts)
-        .map_err(|e| OoxmlError::XmlParse(e.to_string()))
+    let doc = roxmltree::Document::parse_with_options(text, opts)
+        .map_err(|e| OoxmlError::XmlParse(e.to_string()))?;
+    check_max_xml_depth(&doc, max_depth)?;
+    Ok(doc)
+}
+
+fn check_max_xml_depth(doc: &roxmltree::Document<'_>, max_depth: usize) -> Result<(), OoxmlError> {
+    let mut stack: Vec<(roxmltree::Node<'_, '_>, usize)> = vec![(doc.root(), 0)];
+    while let Some((node, depth)) = stack.pop() {
+        if depth > max_depth {
+            return Err(OoxmlError::SizeLimit(format!(
+                "XML nesting depth exceeds limit ({max_depth})"
+            )));
+        }
+        let next_depth = depth + 1;
+        for child in node.children() {
+            if child.is_element() {
+                stack.push((child, next_depth));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn decode_xml_char_refs(input: &str) -> String {
+    if !input.contains('&') {
+        return input.to_owned();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        if let Some(semi) = after.as_bytes().iter().take(12).position(|&b| b == b';') {
+            let ent = &after[..semi];
+            let decoded = match ent {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                _ if ent.starts_with("#x") || ent.starts_with("#X") => {
+                    u32::from_str_radix(&ent[2..], 16)
+                        .ok()
+                        .and_then(char::from_u32)
+                }
+                _ if ent.starts_with('#') => ent[1..].parse::<u32>().ok().and_then(char::from_u32),
+                _ => None,
+            };
+            if let Some(ch) = decoded {
+                out.push(ch);
+                rest = &after[semi + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+pub(crate) fn decode_percent_ascii_for_check(input: &str) -> String {
+    if !input.contains('%') {
+        return input.to_owned();
+    }
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            let val = (hi << 4) | lo;
+            if val <= 0x7F {
+                out.push(char::from(val));
+                i += 3;
+                continue;
+            }
+        }
+        let Some(ch) = input[i..].chars().next() else {
+            break;
+        };
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn is_external_or_traversal_uri_single(uri: &str) -> bool {
+    let trimmed = uri.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if uri.chars().any(char::is_control)
+        || trimmed.starts_with("//")
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.split(['/', '\\']).any(|seg| seg == "..")
+    {
+        return true;
+    }
+    let b = trimmed.as_bytes();
+    if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\') {
+        return true;
+    }
+    let compact: String = trimmed
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect();
+    if let Some((scheme, _)) = compact.split_once(':') {
+        let sb = scheme.as_bytes();
+        if !sb.is_empty()
+            && sb[0].is_ascii_alphabetic()
+            && sb[1..]
+                .iter()
+                .all(|&ch| ch.is_ascii_alphanumeric() || matches!(ch, b'+' | b'-' | b'.'))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn is_external_or_traversal_uri(uri: &str) -> bool {
+    let pct = decode_percent_ascii_for_check(uri);
+    is_external_or_traversal_uri_single(uri) || is_external_or_traversal_uri_single(&pct)
+}
+
+pub(crate) fn is_dangerous_xlink_scheme(uri: &str) -> bool {
+    let pct = decode_percent_ascii_for_check(uri);
+    [uri, pct.as_str()].into_iter().any(|candidate| {
+        let compact: String = candidate
+            .to_ascii_lowercase()
+            .chars()
+            .filter(|c| !c.is_whitespace() && !c.is_control())
+            .collect();
+        compact.starts_with("javascript:")
+            || compact.starts_with("vbscript:")
+            || compact.starts_with("file:")
+            || compact.starts_with("data:")
+            || compact.starts_with("blob:")
+            || compact.starts_with("gopher:")
+            || compact.starts_with("php:")
+            || compact.starts_with("expect:")
+            || compact.starts_with("jar:")
+            || compact.starts_with("netdoc:")
+            || compact.starts_with("ldap:")
+            || compact.starts_with("ldaps:")
+            || compact.starts_with("dict:")
+            || compact.starts_with("smb:")
+    })
+}
+
+fn has_external_stylesheet_pi(xml: &str) -> bool {
+    let bytes = xml.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"<!--") {
+            if let Some(end) = bytes[i + 4..].windows(3).position(|w| w == b"-->") {
+                i += 4 + end + 3;
+                continue;
+            }
+            break;
+        }
+        if bytes[i..].starts_with(b"<![CDATA[") {
+            if let Some(end) = bytes[i + 9..].windows(3).position(|w| w == b"]]>") {
+                i += 9 + end + 3;
+                continue;
+            }
+            break;
+        }
+        if bytes.len() - i >= 16 && bytes[i..i + 16].eq_ignore_ascii_case(b"<?xml-stylesheet") {
+            let end = bytes[i + 2..]
+                .windows(2)
+                .position(|w| w == b"?>")
+                .map_or(bytes.len(), |p| i + 2 + p + 2);
+            let pi = &xml[i..end];
+            if let Some(raw_href) = extract_pseudo_attr(pi, "href") {
+                let decoded = decode_xml_char_refs(&raw_href);
+                if decoded.chars().any(char::is_control) || is_external_or_traversal_uri(&decoded) {
+                    return true;
+                }
+            }
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn extract_pseudo_attr(pi: &str, name: &str) -> Option<String> {
+    let bytes = pi.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let start = i;
+        while i < bytes.len()
+            && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':'))
+        {
+            i += 1;
+        }
+        if i == start {
+            i += 1;
+            continue;
+        }
+        let key = &pi[start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if bytes.get(i) != Some(&b'=') {
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let Some(&q @ (b'"' | b'\'')) = bytes.get(i) else {
+            continue;
+        };
+        i += 1;
+        let vstart = i;
+        while i < bytes.len() && bytes[i] != q {
+            i += 1;
+        }
+        if key.eq_ignore_ascii_case(name) {
+            return Some(pi[vstart..i].to_owned());
+        }
+        if i < bytes.len() {
+            i += 1;
+        }
+    }
+    None
 }
 
 /// Sniff media asset MIME type from magic bytes and return `(mime, is_safe_web_image)`.
@@ -991,9 +1433,14 @@ fn read_u32(data: &[u8], offset: usize) -> Result<u32, OoxmlError> {
 }
 
 fn declares_utf7(s: &str) -> bool {
-    let head: String = s.chars().take(160).collect();
+    let head: String = s.chars().take(256).collect();
+    if let Some(enc) = extract_pseudo_attr(&head, "encoding")
+        && enc.trim().eq_ignore_ascii_case("utf-7")
+    {
+        return true;
+    }
     let lower = head.to_ascii_lowercase();
-    lower.contains("encoding=\"utf-7\"") || lower.contains("encoding='utf-7'")
+    lower.contains("utf-7\"") || lower.contains("utf-7'")
 }
 
 fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {

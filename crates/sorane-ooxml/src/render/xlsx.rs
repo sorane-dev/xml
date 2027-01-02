@@ -53,7 +53,7 @@ pub(super) fn render_xlsx_body(
     unrendered: &mut Vec<UnrenderedObjectNotice>,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), OoxmlError> {
-    let wb_xml = read_safe_xml(pkg, wb_path, options.limits.max_xml_nodes, remaining_budget)?;
+    let wb_xml = read_safe_xml_text(pkg, wb_path, remaining_budget)?;
     let wb_doc = parse_roxml_bounded(&wb_xml, options.limits.max_xml_nodes)?;
     let wb_rels = pkg
         .parse_rels(&rels_path_for_part(wb_path), remaining_budget)
@@ -125,7 +125,7 @@ pub(super) fn render_xlsx_body(
             diagnostics.push(format!("missing worksheet part '{spath}'"));
             continue;
         }
-        let sheet_xml = read_safe_xml(pkg, &spath, options.limits.max_xml_nodes, remaining_budget)?;
+        let sheet_xml = read_safe_xml_text(pkg, &spath, remaining_budget)?;
         let sheet_doc = parse_roxml_bounded(&sheet_xml, options.limits.max_xml_nodes)?;
 
         let is_landscape = sheet_doc
@@ -267,16 +267,12 @@ pub(super) fn render_xlsx_drawing(
     if !pkg.has_part(drawing_path) {
         return;
     }
-    let Ok(dxml) = read_safe_xml(
-        pkg,
-        drawing_path,
-        options.limits.max_xml_nodes,
-        remaining_budget,
-    ) else {
+    let Ok(dxml) = read_safe_xml_text(pkg, drawing_path, remaining_budget) else {
         diagnostics.push(format!("failed to read XLSX drawing '{drawing_path}'"));
         return;
     };
     let Ok(ddoc) = parse_roxml_bounded(&dxml, options.limits.max_xml_nodes) else {
+        diagnostics.push(format!("failed to read XLSX drawing '{drawing_path}'"));
         return;
     };
     let drels = pkg
@@ -427,12 +423,7 @@ pub(super) fn load_xlsx_comments(
     if !pkg.has_part(comment_path) {
         return Vec::new();
     }
-    let Ok(xml) = read_safe_xml(
-        pkg,
-        comment_path,
-        options.limits.max_xml_nodes,
-        remaining_budget,
-    ) else {
+    let Ok(xml) = read_safe_xml_text(pkg, comment_path, remaining_budget) else {
         return Vec::new();
     };
     let Ok(doc) = parse_roxml_bounded(&xml, options.limits.max_xml_nodes) else {
@@ -738,16 +729,12 @@ pub(super) fn load_xlsx_shared_strings(
     if !pkg.has_part("xl/sharedStrings.xml") {
         return Vec::new();
     }
-    let Ok(xml) = read_safe_xml(
-        pkg,
-        "xl/sharedStrings.xml",
-        options.limits.max_xml_nodes,
-        remaining_budget,
-    ) else {
+    let Ok(xml) = read_safe_xml_text(pkg, "xl/sharedStrings.xml", remaining_budget) else {
         diagnostics.push("failed to parse xl/sharedStrings.xml during render".into());
         return Vec::new();
     };
     let Ok(doc) = parse_roxml_bounded(&xml, options.limits.max_xml_nodes) else {
+        diagnostics.push("failed to parse xl/sharedStrings.xml during render".into());
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -778,12 +765,7 @@ pub(super) fn load_xlsx_cell_styles(
     if !pkg.has_part("xl/styles.xml") {
         return Vec::new();
     }
-    let Ok(xml) = read_safe_xml(
-        pkg,
-        "xl/styles.xml",
-        options.limits.max_xml_nodes,
-        remaining_budget,
-    ) else {
+    let Ok(xml) = read_safe_xml_text(pkg, "xl/styles.xml", remaining_budget) else {
         return Vec::new();
     };
     let Ok(doc) = parse_roxml_bounded(&xml, options.limits.max_xml_nodes) else {

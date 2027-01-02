@@ -15,7 +15,7 @@ use sorane_trust::eidas::{
     QscdStatus, SignatureQualification, TimestampQualification,
 };
 
-use crate::{error::GovXmlError, xml_util::escape_html};
+use crate::{error::GovXmlError, xml_util::escape_xml};
 
 /// ETSI TS 119 102-2 Validation Report XML namespace URI.
 pub const ETSI_VR_NS: &str = "http://uri.etsi.org/19102/v1.2.1#";
@@ -280,7 +280,7 @@ pub fn render_etsi_validation_report_xml(entries: &[EtsiSignatureReportEntry<'_>
                 let _ = writeln!(
                     xml,
                     "      <vr:SignersDocumentRepresentation>{}</vr:SignersDocumentRepresentation>",
-                    escape_html(doc_name)
+                    escape_xml(doc_name)
                 );
             }
             xml.push_str("    </vr:SignersDocument>\n");
@@ -329,7 +329,7 @@ pub fn render_etsi_validation_report_xml(entries: &[EtsiSignatureReportEntry<'_>
                     let _ = writeln!(
                         xml,
                         "          <vr:NotAfterReason>{}</vr:NotAfterReason>",
-                        escape_html(reason)
+                        escape_xml(reason)
                     );
                 }
                 xml.push_str("        </vr:CryptoInformation>\n");
@@ -469,18 +469,18 @@ fn push_report_data(xml: &mut String, data_type: &str, value: &str) {
     let _ = writeln!(
         xml,
         "            <vr:Type>{}</vr:Type>",
-        escape_html(data_type)
+        escape_xml(data_type)
     );
     let _ = writeln!(
         xml,
         "            <vr:Value>{}</vr:Value>",
-        escape_html(value)
+        escape_xml(value)
     );
     xml.push_str("          </vr:ReportData>\n");
 }
 
 fn escape_xml_attr(value: &str) -> String {
-    escape_html(value)
+    escape_xml(value)
 }
 
 fn hex_to_base64(hex_str: &str) -> Option<String> {
@@ -602,5 +602,32 @@ mod tests {
         assert!(failed_xml.contains("urn:etsi:019102:mainindication:total-failed"));
         assert!(failed_xml.contains("urn:etsi:019102:subindication:REVOKED"));
         assert!(failed_xml.contains("urn:etsi:019102:signature-qualification:NotAdES"));
+    }
+
+    #[test]
+    fn escapes_xml_1_0_apostrophes_and_strips_illegal_control_chars() {
+        let report: EidasValidationReport = serde_json::from_value(serde_json::json!({
+            "main_indication": "TOTAL_PASSED",
+            "signature_qualification": "qes",
+            "best_signature_time_unix": 1_801_440_000u64,
+            "diagnostics": ["Signer's note\u{0000}\u{000B} ok"]
+        }))
+        .expect("deserialize eidas report");
+
+        let entry = EtsiSignatureReportEntry::new(&report)
+            .with_signature_id("sig'\"<\u{0007}1")
+            .with_document_name("O'Brien\u{0001}.xml");
+
+        let xml = render_single_etsi_validation_report_xml(&entry);
+        let parsed = roxmltree::Document::parse(&xml).expect("valid XML 1.0");
+        let sig_id_attr = parsed
+            .descendants()
+            .find(|n| n.is_element() && n.tag_name().name() == "SignatureIdentifier")
+            .and_then(|n| n.attribute("id"));
+        assert_eq!(sig_id_attr, Some("sig'\"<1"));
+        assert!(xml.contains("id=\"sig&apos;&quot;&lt;1\""));
+        assert!(xml.contains("O&apos;Brien.xml"));
+        assert!(xml.contains("Signer&apos;s note ok"));
+        assert!(!xml.contains("&#39;"));
     }
 }

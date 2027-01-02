@@ -9,7 +9,7 @@ export interface InitXmlOptions {
   variant?: XmlVariant;
   moduleUrl?: string | URL;
   wasmUrl?: string | URL;
-  wasmBytes?: Uint8Array | ArrayBuffer | WebAssembly.Module;
+  wasmBytes?: Uint8Array | ArrayBuffer | ArrayBufferView;
   wasmModule?: WebAssembly.Module;
   wasmIntegrity?: string;
   manifestUrl?: string | URL;

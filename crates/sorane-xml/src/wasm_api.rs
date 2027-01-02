@@ -10,13 +10,20 @@ use crate::signature::pki::{
     MAX_REVOCATION_EVIDENCE_BYTES, MAX_TOTAL_TRUST_INPUT_BYTES, MAX_TRUST_INPUTS_PER_TYPE,
 };
 
+fn to_js_err(err: impl std::fmt::Display) -> JsValue {
+    JsValue::from_str(&err.to_string())
+}
+
+fn to_json_js(value: &impl serde::Serialize) -> Result<String, JsValue> {
+    serde_json::to_string(value).map_err(to_js_err)
+}
+
 /// Verify the XMLDSig signature values and same-document reference digests.
 #[cfg(feature = "signature-verification")]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn verify_xml_signatures_json(bytes: &[u8]) -> Result<String, JsValue> {
-    let report =
-        crate::verify_xml_signatures(bytes).map_err(|err| JsValue::from_str(&err.to_string()))?;
-    serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
+    let report = crate::verify_xml_signatures(bytes).map_err(to_js_err)?;
+    to_json_js(&report)
 }
 
 #[cfg(feature = "signature-verification")]
@@ -41,7 +48,7 @@ fn build_validator_from_js(
         &mut remaining,
     )?;
     options.require_revocation = require_revocation;
-    CertificateValidator::new(&options).map_err(|err| JsValue::from_str(&err.to_string()))
+    CertificateValidator::new(&options).map_err(to_js_err)
 }
 
 /// Verify XMLDSig integrity and certificate paths using offline DER inputs.
@@ -64,9 +71,8 @@ pub fn verify_xml_signatures_with_trust_json(
         verification_time_unix_seconds,
         require_revocation,
     )?;
-    let report = crate::verify_xml_signatures_with_trust(bytes, &validator)
-        .map_err(|err| JsValue::from_str(&err.to_string()))?;
-    serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
+    let report = crate::verify_xml_signatures_with_trust(bytes, &validator).map_err(to_js_err)?;
+    to_json_js(&report)
 }
 
 /// Verify detached XAdES, CAdES (`.p7s`), RFC 3161 (`.tst`), and `ASiCManifest` digests
@@ -74,9 +80,8 @@ pub fn verify_xml_signatures_with_trust_json(
 #[cfg(all(feature = "signature-verification", feature = "zip"))]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn verify_asic_zip_json(bytes: &[u8]) -> Result<String, JsValue> {
-    let report =
-        crate::verify_asic_zip(bytes, None).map_err(|err| JsValue::from_str(&err.to_string()))?;
-    serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
+    let report = crate::verify_asic_zip(bytes, None).map_err(to_js_err)?;
+    to_json_js(&report)
 }
 
 /// Verify an ETSI TS 119 612 Trust Service Status List (TSL) XML against explicit LOTL trust
@@ -110,8 +115,7 @@ pub fn verify_tsl_and_extract_trust_json(
     opts.require_revocation = require_revocation;
     opts.allow_expired_next_update = allow_expired_next_update;
 
-    let verified = crate::verify_tsl_and_extract_trust(bytes, &opts)
-        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+    let verified = crate::verify_tsl_and_extract_trust(bytes, &opts).map_err(to_js_err)?;
     let payload = serde_json::json!({
         "is_trusted": verified.is_trusted(),
         "next_update_unix_seconds": verified.next_update_unix_seconds,
@@ -122,7 +126,7 @@ pub fn verify_tsl_and_extract_trust_json(
         "trust_list": verified.trust_list,
         "tsl_signatures": verified.tsl_signatures,
     });
-    serde_json::to_string(&payload).map_err(|err| JsValue::from_str(&err.to_string()))
+    to_json_js(&payload)
 }
 
 /// Perform 2-stage offline verification of an ETSI TS 119 612 LOTL XML followed by a referenced
@@ -151,7 +155,7 @@ pub fn verify_lotl_and_child_tsl_json(
         &opts,
         territory_filter.as_deref(),
     )
-    .map_err(|err| JsValue::from_str(&err.to_string()))?;
+    .map_err(to_js_err)?;
     let ca_anchor_count: usize = verified
         .child_tsls
         .iter()
@@ -170,7 +174,7 @@ pub fn verify_lotl_and_child_tsl_json(
         "lotl": verified.lotl,
         "child_tsls": verified.child_tsls,
     });
-    serde_json::to_string(&payload).map_err(|err| JsValue::from_str(&err.to_string()))
+    to_json_js(&payload)
 }
 
 /// Parse an ETSI TS 119 602 JSON List of Trusted Entities (LoTE) payload into a JSON-serialized
@@ -178,9 +182,8 @@ pub fn verify_lotl_and_child_tsl_json(
 /// `verify_lote_jades_json` before trusting anchors).
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn parse_lote_json_str(lote_json: &str) -> Result<String, JsValue> {
-    let snapshot = crate::lote::parse_lote_json(lote_json.as_bytes())
-        .map_err(|err| JsValue::from_str(&err.to_string()))?;
-    serde_json::to_string(&snapshot).map_err(|err| JsValue::from_str(&err.to_string()))
+    let snapshot = crate::lote::parse_lote_json(lote_json.as_bytes()).map_err(to_js_err)?;
+    to_json_js(&snapshot)
 }
 
 /// Verify a Compact JAdES (`ETSI TS 119 182-1`) token against explicit DER trust anchors and
@@ -207,8 +210,7 @@ pub fn verify_jades_json(
         &mut remaining,
     )?;
 
-    let parsed = crate::signature::jades::parse_compact_jades(compact_jades)
-        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+    let parsed = crate::signature::jades::parse_compact_jades(compact_jades).map_err(to_js_err)?;
 
     let payload = if !parsed.x5c_ders.is_empty() && !anchors.is_empty() {
         let mut opts = CertificateValidationOptions::new(verification_time_unix_seconds, anchors);
@@ -218,15 +220,14 @@ pub fn verify_jades_json(
         opts.require_revocation = require_revocation;
         opts.allow_end_entity_trust_anchors = true;
         opts.eku_policy = crate::SigningEkuPolicy::EidasQualified;
-        let validator =
-            CertificateValidator::new(&opts).map_err(|err| JsValue::from_str(&err.to_string()))?;
+        let validator = CertificateValidator::new(&opts).map_err(to_js_err)?;
         let res = crate::signature::jades::verify_compact_jades_with_validator(
             compact_jades,
             &validator,
             None,
             None,
         )
-        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+        .map_err(to_js_err)?;
         let lote_snapshot = crate::lote::parse_lote_json(&res.verified.payload).ok();
         serde_json::json!({
             "valid": true,
@@ -239,7 +240,7 @@ pub fn verify_jades_json(
         })
     } else {
         let verified = crate::signature::jades::verify_compact_jades(compact_jades, &anchors)
-            .map_err(|err| JsValue::from_str(&err.to_string()))?;
+            .map_err(to_js_err)?;
         let lote_snapshot = crate::lote::parse_lote_json(&verified.payload).ok();
         serde_json::json!({
             "valid": true,
@@ -250,7 +251,7 @@ pub fn verify_jades_json(
             "lote_snapshot": lote_snapshot,
         })
     };
-    serde_json::to_string(&payload).map_err(|err| JsValue::from_str(&err.to_string()))
+    to_json_js(&payload)
 }
 
 /// Verify a Compact JAdES-signed ETSI TS 119 602 JSON LoTE against explicit DER trust anchors,
@@ -278,8 +279,7 @@ pub fn verify_lote_jades_json(
         &mut remaining,
     )?;
 
-    let parsed = crate::signature::jades::parse_compact_jades(compact_jades)
-        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+    let parsed = crate::signature::jades::parse_compact_jades(compact_jades).map_err(to_js_err)?;
 
     let (verified_list, certificate_path) = if !parsed.x5c_ders.is_empty() {
         let mut opts = CertificateValidationOptions::new(verification_time_unix_seconds, anchors);
@@ -289,14 +289,13 @@ pub fn verify_lote_jades_json(
         opts.require_revocation = require_revocation;
         opts.allow_end_entity_trust_anchors = true;
         opts.eku_policy = crate::SigningEkuPolicy::EidasQualified;
-        let validator =
-            CertificateValidator::new(&opts).map_err(|err| JsValue::from_str(&err.to_string()))?;
+        let validator = CertificateValidator::new(&opts).map_err(to_js_err)?;
         let (list, path) = crate::signature::lote::verify_and_parse_jades_lote_with_validator(
             compact_jades,
             &validator,
             None,
         )
-        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+        .map_err(to_js_err)?;
         (list, Some(path))
     } else {
         let list = crate::signature::lote::verify_and_parse_jades_lote(
@@ -305,7 +304,7 @@ pub fn verify_lote_jades_json(
             verification_time_unix_seconds,
             None,
         )
-        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+        .map_err(to_js_err)?;
         (list, None)
     };
 
@@ -327,15 +326,14 @@ pub fn verify_lote_jades_json(
         "certificate_path": certificate_path,
         "snapshot": verified_list.snapshot(),
     });
-    serde_json::to_string(&payload).map_err(|err| JsValue::from_str(&err.to_string()))
+    to_json_js(&payload)
 }
 
 /// Render an ETSI TS 119 102-2 XML `<vr:ValidationReport>` string from a JSON-serialized
 /// `EidasValidationReport` (or JSON array of `{ report, signature_id?, document_name?, ... }`).
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn render_etsi_validation_report_xml_json(eidas_reports_json: &str) -> Result<String, JsValue> {
-    crate::render_etsi_validation_report_xml_from_json(eidas_reports_json)
-        .map_err(|err| JsValue::from_str(&err.to_string()))
+    crate::render_etsi_validation_report_xml_from_json(eidas_reports_json).map_err(to_js_err)
 }
 
 /// Verify standalone XMLDSig/XAdES signatures with offline DER trust inputs and render the
@@ -366,7 +364,7 @@ pub fn verify_xml_to_etsi_report_xml(
         tsa: None,
     };
     let assessments = crate::verify_xml_signatures_with_trust_pool(bytes, policy, &pool, None)
-        .map_err(|err| JsValue::from_str(&err.to_string()))?;
+        .map_err(to_js_err)?;
     let doc_hash = crate::sha256_hex(bytes);
     let entries: Vec<crate::EtsiSignatureReportEntry<'_>> = assessments
         .iter()
@@ -421,64 +419,60 @@ pub fn trust_buffers(
 pub fn audit_xml_security_json(bytes: &[u8]) -> Result<String, JsValue> {
     #[cfg(feature = "zip")]
     if crate::zip::is_zip_bytes(bytes) {
-        let report = crate::audit_zip_security(bytes);
-        return serde_json::to_string(&report).map_err(|e| JsValue::from_str(&e.to_string()));
+        return to_json_js(&crate::audit_zip_security(bytes));
     }
     #[cfg(feature = "pdf")]
     if crate::is_pdf_bytes(bytes) {
-        let report = crate::audit_pdf_security(bytes);
-        return serde_json::to_string(&report).map_err(|e| JsValue::from_str(&e.to_string()));
+        return to_json_js(&crate::audit_pdf_security(bytes));
     }
-    let report = crate::audit_xml_security(bytes);
-    serde_json::to_string(&report).map_err(|e| JsValue::from_str(&e.to_string()))
+    to_json_js(&crate::audit_xml_security(bytes))
 }
 
 /// Inspect raw XML or ZIP bytes and return a JSON-serialized [`crate::GovDocument`].
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_xml_json(bytes: &[u8]) -> Result<String, JsValue> {
-    let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
-    serde_json::to_string(&doc).map_err(|e| JsValue::from_str(&e.to_string()))
+    let doc = crate::formats::inspect(bytes).map_err(to_js_err)?;
+    to_json_js(&doc)
 }
 
 /// Inspect raw XML or ZIP bytes and return rendered Markdown.
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_xml_markdown(bytes: &[u8]) -> Result<String, JsValue> {
-    let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let doc = crate::formats::inspect(bytes).map_err(to_js_err)?;
     Ok(doc.to_markdown())
 }
 
 /// Inspect raw XML or ZIP bytes and return rendered HTML summary markup.
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_xml_html(bytes: &[u8]) -> Result<String, JsValue> {
-    let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let doc = crate::formats::inspect(bytes).map_err(to_js_err)?;
     Ok(doc.to_html())
 }
 
 /// Inspect raw XML or ZIP bytes and return a standalone printable HTML document with `@page` print CSS.
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_xml_printable_html(bytes: &[u8]) -> Result<String, JsValue> {
-    let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let doc = crate::formats::inspect(bytes).map_err(to_js_err)?;
     Ok(doc.to_printable_html())
 }
 
 /// Inspect raw XML or ZIP bytes and return a summary SVG card.
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_xml_svg(bytes: &[u8]) -> Result<String, JsValue> {
-    let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let doc = crate::formats::inspect(bytes).map_err(to_js_err)?;
     Ok(doc.to_summary_svg())
 }
 
 fn registry_with_views(views_json: &str) -> Result<crate::FormatRegistry, JsValue> {
     let mut reg = crate::FormatRegistry::builtin();
-    reg.register_views_json_str(views_json)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    reg.register_views_json_str(views_json).map_err(to_js_err)?;
     Ok(reg)
 }
 
 fn inspect_with_views_inner(bytes: &[u8], views_json: &str) -> Result<crate::GovDocument, JsValue> {
     registry_with_views(views_json)?
         .inspect(bytes)
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+        .map_err(to_js_err)
 }
 
 /// Inspect raw XML or ZIP bytes with one or more custom JSON view definitions (object or array)
@@ -486,7 +480,7 @@ fn inspect_with_views_inner(bytes: &[u8], views_json: &str) -> Result<crate::Gov
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_xml_with_views_json(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
     let doc = inspect_with_views_inner(bytes, views_json)?;
-    serde_json::to_string(&doc).map_err(|e| JsValue::from_str(&e.to_string()))
+    to_json_js(&doc)
 }
 
 /// Inspect raw XML or ZIP bytes with custom JSON view definitions and return rendered Markdown.
@@ -518,8 +512,7 @@ pub fn list_formats_json(views_json: Option<String>) -> Result<String, JsValue> 
     if let Some(json) = views_json.as_deref()
         && !json.trim().is_empty()
     {
-        reg.register_views_json_str(json)
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        reg.register_views_json_str(json).map_err(to_js_err)?;
     }
     let entries: Vec<serde_json::Value> = reg
         .handlers()
@@ -532,7 +525,7 @@ pub fn list_formats_json(views_json: Option<String>) -> Result<String, JsValue> 
             })
         })
         .collect();
-    serde_json::to_string(&entries).map_err(|e| JsValue::from_str(&e.to_string()))
+    to_json_js(&entries)
 }
 
 /// Validate one or more declarative JSON view definitions (object or array) and return
@@ -540,16 +533,14 @@ pub fn list_formats_json(views_json: Option<String>) -> Result<String, JsValue> 
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn validate_view_json(views_json: &str) -> Result<String, JsValue> {
     let mut reg = crate::FormatRegistry::empty();
-    let count = reg
-        .register_views_json_str(views_json)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let count = reg.register_views_json_str(views_json).map_err(to_js_err)?;
     let ids: Vec<String> = reg.handlers().map(|h| h.id().to_owned()).collect();
     let payload = serde_json::json!({
         "valid": true,
         "count": count,
         "ids": ids,
     });
-    serde_json::to_string(&payload).map_err(|e| JsValue::from_str(&e.to_string()))
+    to_json_js(&payload)
 }
 
 /// Match raw XML bytes against one or more declarative JSON view definitions (object or array),
@@ -557,11 +548,8 @@ pub fn validate_view_json(views_json: &str) -> Result<String, JsValue> {
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn match_views_json(bytes: &[u8], views_json: &str) -> Result<String, JsValue> {
     let mut reg = crate::FormatRegistry::empty();
-    reg.register_views_json_str(views_json)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    let outcome = reg
-        .match_views(bytes)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    reg.register_views_json_str(views_json).map_err(to_js_err)?;
+    let outcome = reg.match_views(bytes).map_err(to_js_err)?;
     let payload = match outcome {
         crate::XmlViewMatch::None => serde_json::json!({ "status": "none" }),
         crate::XmlViewMatch::Unique { id, document } => serde_json::json!({
@@ -574,7 +562,7 @@ pub fn match_views_json(bytes: &[u8], views_json: &str) -> Result<String, JsValu
             "ids": ids,
         }),
     };
-    serde_json::to_string(&payload).map_err(|e| JsValue::from_str(&e.to_string()))
+    to_json_js(&payload)
 }
 
 #[cfg(feature = "xslt")]
@@ -607,10 +595,9 @@ pub fn render_xml_with_xsl_json(xml_bytes: &[u8], xsl_bytes: &[u8]) -> Result<St
         &crate::xslt::XsltOptions::default(),
         &crate::sandbox::SandboxOptions::default(),
     )
-    .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    .map_err(to_js_err)?;
 
-    serde_json::to_string(&rendered_form_to_json(doc))
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+    to_json_js(&rendered_form_to_json(doc))
 }
 
 /// Transform a single XML document using an explicit XSL stylesheet and custom JSON view
@@ -633,10 +620,9 @@ pub fn render_xml_with_xsl_with_views_json(
         &crate::sandbox::SandboxOptions::default(),
         &reg,
     )
-    .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    .map_err(to_js_err)?;
 
-    serde_json::to_string(&rendered_form_to_json(doc))
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+    to_json_js(&rendered_form_to_json(doc))
 }
 
 #[cfg(all(feature = "xslt", feature = "zip"))]
@@ -664,10 +650,9 @@ pub fn render_package_json(bytes: &[u8]) -> Result<String, JsValue> {
         &crate::xslt::XsltOptions::default(),
         &crate::sandbox::SandboxOptions::default(),
     )
-    .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    .map_err(to_js_err)?;
 
-    serde_json::to_string(&rendered_package_to_json(pkg))
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+    to_json_js(&rendered_package_to_json(pkg))
 }
 
 /// Transform and sanitize an official document ZIP package using custom JSON view definitions
@@ -684,10 +669,9 @@ pub fn render_package_with_views_json(bytes: &[u8], views_json: &str) -> Result<
         &crate::sandbox::SandboxOptions::default(),
         &reg,
     )
-    .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    .map_err(to_js_err)?;
 
-    serde_json::to_string(&rendered_package_to_json(pkg))
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+    to_json_js(&rendered_package_to_json(pkg))
 }
 
 #[cfg(feature = "local-viewer")]
@@ -714,7 +698,6 @@ pub fn verify_local_document_json(
     use js_sys::Array;
     use wasm_bindgen::JsCast;
 
-    let js_error = |error: Box<dyn std::fmt::Display>| JsValue::from_str(&error.to_string());
     let invalid_inputs = || {
         JsValue::from_str("expected four DER input groups (anchors, intermediates, CRLs and OCSP)")
     };
@@ -758,44 +741,36 @@ pub fn verify_local_document_json(
     .as_ref()
     .map(CertificateValidator::new)
     .transpose()
-    .map_err(|e| js_error(Box::new(e)))?;
+    .map_err(to_js_err)?;
     let tsa = read_options(tsa_inputs, verification_time, true, &mut remaining)?
         .as_ref()
         .map(TimestampValidator::new)
         .transpose()
-        .map_err(|e| js_error(Box::new(e)))?;
+        .map_err(to_js_err)?;
     let policy = SignatureValidation {
         signer: signer.as_ref(),
         tsa: tsa.as_ref(),
     };
-    let report = match kind {
-        "xml" => serde_json::to_string(
-            &verify_xml_signatures_with_policy(bytes, policy).map_err(|e| js_error(Box::new(e)))?,
-        ),
-        "asic" => serde_json::to_string(
-            &verify_asic_zip_with_policy(bytes, policy).map_err(|e| js_error(Box::new(e)))?,
-        ),
-        "zip" if is_asic_zip(bytes) => serde_json::to_string(
-            &verify_asic_zip_with_policy(bytes, policy).map_err(|e| js_error(Box::new(e)))?,
-        ),
-        "zip" => serde_json::to_string(
-            &verify_egov_zip_with_policy(bytes, policy).map_err(|e| js_error(Box::new(e)))?,
-        ),
-        "pdf" => serde_json::to_string(
-            &verify_pdf_signatures(bytes, policy).map_err(|e| js_error(Box::new(e)))?,
-        ),
+    match kind {
+        "xml" => to_json_js(&verify_xml_signatures_with_policy(bytes, policy).map_err(to_js_err)?),
+        "asic" => to_json_js(&verify_asic_zip_with_policy(bytes, policy).map_err(to_js_err)?),
+        "zip" if is_asic_zip(bytes) => {
+            to_json_js(&verify_asic_zip_with_policy(bytes, policy).map_err(to_js_err)?)
+        }
+        "zip" => to_json_js(&verify_egov_zip_with_policy(bytes, policy).map_err(to_js_err)?),
+        "pdf" => to_json_js(&verify_pdf_signatures(bytes, policy).map_err(to_js_err)?),
         "jades" => {
             let compact = std::str::from_utf8(bytes)
                 .map_err(|_| JsValue::from_str("Compact JAdES input is not valid UTF-8"))?;
-            let parsed = crate::signature::jades::parse_compact_jades(compact)
-                .map_err(|e| js_error(Box::new(e)))?;
+            let parsed =
+                crate::signature::jades::parse_compact_jades(compact).map_err(to_js_err)?;
             let payload = if let Some(validator) = policy.signer
                 && !parsed.x5c_ders.is_empty()
             {
                 let res = crate::signature::jades::verify_compact_jades_with_validator(
                     compact, validator, None, None,
                 )
-                .map_err(|e| js_error(Box::new(e)))?;
+                .map_err(to_js_err)?;
                 let lote_snapshot = crate::lote::parse_lote_json(&res.verified.payload).ok();
                 serde_json::json!({
                     "valid": true,
@@ -811,7 +786,7 @@ pub fn verify_local_document_json(
                     compact,
                     std::slice::from_ref(leaf),
                 )
-                .map_err(|e| js_error(Box::new(e)))?;
+                .map_err(to_js_err)?;
                 let lote_snapshot = crate::lote::parse_lote_json(&verified.payload).ok();
                 serde_json::json!({
                     "valid": true,
@@ -827,15 +802,12 @@ pub fn verify_local_document_json(
                     "Compact JAdES has no x5c certificate; supply trust anchors via verify_jades_json",
                 ));
             };
-            serde_json::to_string(&payload)
+            to_json_js(&payload)
         }
-        _ => {
-            return Err(JsValue::from_str(
-                "unsupported local viewer document format",
-            ));
-        }
-    };
-    report.map_err(|e| js_error(Box::new(e)))
+        _ => Err(JsValue::from_str(
+            "unsupported local viewer document format",
+        )),
+    }
 }
 
 /// Disarm and reconstruct raw XML, SVG, or ZIP bytes using Content Disarm & Reconstruction (CDR),
@@ -843,8 +815,7 @@ pub fn verify_local_document_json(
 /// and optional `sarif_json`.
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn disarm_document_json(bytes: &[u8], options_json: Option<String>) -> Result<String, JsValue> {
-    crate::pipeline::disarm_document_json_string(bytes, options_json.as_deref())
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+    crate::pipeline::disarm_document_json_string(bytes, options_json.as_deref()).map_err(to_js_err)
 }
 
 /// Run the unified one-shot security audit, inspection/Markdown extraction, and CDR pipeline
@@ -854,15 +825,13 @@ pub fn process_document_json(
     bytes: &[u8],
     options_json: Option<String>,
 ) -> Result<String, JsValue> {
-    crate::pipeline::process_document_json_string(bytes, options_json.as_deref())
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+    crate::pipeline::process_document_json_string(bytes, options_json.as_deref()).map_err(to_js_err)
 }
 
 #[cfg(feature = "local-viewer")]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn preview_local_document_json(bytes: &[u8], kind: &str) -> Result<String, JsValue> {
-    crate::pipeline::preview_local_document_json_string(bytes, kind)
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+    crate::pipeline::preview_local_document_json_string(bytes, kind).map_err(to_js_err)
 }
 
 #[cfg(feature = "local-viewer")]
@@ -872,37 +841,34 @@ pub fn disarm_local_document_json(
     kind: &str,
     profile: &str,
 ) -> Result<String, JsValue> {
-    crate::pipeline::disarm_local_document_json_string(bytes, kind, profile)
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+    crate::pipeline::disarm_local_document_json_string(bytes, kind, profile).map_err(to_js_err)
 }
 
 #[cfg(feature = "local-viewer")]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn extract_local_zip_entry_bytes(bytes: &[u8], entry_path: &str) -> Result<Vec<u8>, JsValue> {
-    crate::pipeline::extract_local_zip_entry_bytes(bytes, entry_path)
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+    crate::pipeline::extract_local_zip_entry_bytes(bytes, entry_path).map_err(to_js_err)
 }
 
 /// Extract full-document character and IVS coverage from raw XML bytes (for unified Bunsen Mincho
 /// static chunk loading or dynamic `sorane-font` subsetting).
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn extract_font_coverage_xml_json(bytes: &[u8]) -> Result<String, JsValue> {
-    let cov = crate::ivs::extract_font_coverage_xml(bytes)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    serde_json::to_string(&cov).map_err(|e| JsValue::from_str(&e.to_string()))
+    let cov = crate::ivs::extract_font_coverage_xml(bytes).map_err(to_js_err)?;
+    to_json_js(&cov)
 }
 
 /// Extract full-document character and IVS coverage from rendered HTML.
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn extract_font_coverage_html_json(html: &str) -> Result<String, JsValue> {
     let cov = crate::ivs::extract_font_coverage_html(html);
-    serde_json::to_string(&cov).map_err(|e| JsValue::from_str(&e.to_string()))
+    to_json_js(&cov)
 }
 
 /// Detect and redact or pseudonymize PII in an inspected XML document (`mode`: `"mask"` or `"pseudonymize"`).
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn redact_document_json(bytes: &[u8], mode: Option<String>) -> Result<String, JsValue> {
-    let doc = crate::formats::inspect(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let doc = crate::formats::inspect(bytes).map_err(to_js_err)?;
     let redaction_mode = match mode.as_deref() {
         Some("pseudonymize") => crate::pii::RedactionMode::Pseudonymize,
         _ => crate::pii::RedactionMode::Mask,
@@ -913,34 +879,31 @@ pub fn redact_document_json(bytes: &[u8], mode: Option<String>) -> Result<String
         "markdown": redacted_doc.to_markdown(),
         "pii_report": report,
     });
-    serde_json::to_string(&payload).map_err(|e| JsValue::from_str(&e.to_string()))
+    to_json_js(&payload)
 }
 
 /// Compute a semantic XML diff report comparing two XML documents.
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn diff_xml_json(before_bytes: &[u8], after_bytes: &[u8]) -> Result<String, JsValue> {
-    let report = crate::diff::diff_xml(before_bytes, after_bytes)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    serde_json::to_string(&report).map_err(|e| JsValue::from_str(&e.to_string()))
+    let report = crate::diff::diff_xml(before_bytes, after_bytes).map_err(to_js_err)?;
+    to_json_js(&report)
 }
 
 /// Build a zero-upload LTV upgrade request (SHA-256 digests + RFC 3161 TimeStampReq DER only).
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn build_ltv_upgrade_request_json(bytes: &[u8]) -> Result<String, JsValue> {
-    let req = crate::ltv_bundle::build_ltv_upgrade_request(bytes)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    serde_json::to_string(&req).map_err(|e| JsValue::from_str(&e.to_string()))
+    let req = crate::ltv_bundle::build_ltv_upgrade_request(bytes).map_err(to_js_err)?;
+    to_json_js(&req)
 }
 
 /// Extract a compact local-metric 3D scene JSON for interactive client-side PLATEAU rendering.
 #[cfg(feature = "jp-gov")]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_plateau_3d_scene_json(bytes: &[u8]) -> Result<String, JsValue> {
-    let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes).map_err(to_js_err)?;
     let scene = crate::formats::plateau_export::build_plateau_3d_scene(&model)
         .ok_or_else(|| JsValue::from_str("PLATEAU 3D シーンに描画可能な建築物がありません。"))?;
-    serde_json::to_string(&scene).map_err(|e| JsValue::from_str(&e.to_string()))
+    to_json_js(&scene)
 }
 
 /// Render an isometric 3D SVG for a PLATEAU CityGML document with optional JSON camera/color options.
@@ -951,13 +914,10 @@ pub fn render_plateau_isometric_svg(
     options_json: Option<String>,
 ) -> Result<String, JsValue> {
     let opts: crate::formats::plateau_export::Plateau3dOptions = match options_json {
-        Some(raw) if !raw.trim().is_empty() => {
-            serde_json::from_str(&raw).map_err(|e| JsValue::from_str(&e.to_string()))?
-        }
+        Some(raw) if !raw.trim().is_empty() => serde_json::from_str(&raw).map_err(to_js_err)?,
         _ => crate::formats::plateau_export::Plateau3dOptions::default(),
     };
-    let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes).map_err(to_js_err)?;
     crate::formats::plateau_export::render_isometric_svg_with_options(&model, &opts)
         .ok_or_else(|| JsValue::from_str("PLATEAU 擬似3D SVG を生成できる建築物がありません。"))
 }
@@ -966,8 +926,7 @@ pub fn render_plateau_isometric_svg(
 #[cfg(feature = "jp-gov")]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn export_plateau_geojson(bytes: &[u8]) -> Result<String, JsValue> {
-    let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes).map_err(to_js_err)?;
     Ok(crate::formats::plateau_export::export_plateau_geojson(
         &model,
     ))
@@ -977,8 +936,7 @@ pub fn export_plateau_geojson(bytes: &[u8]) -> Result<String, JsValue> {
 #[cfg(feature = "jp-gov")]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn export_plateau_obj(bytes: &[u8]) -> Result<String, JsValue> {
-    let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes).map_err(to_js_err)?;
     crate::formats::plateau_export::export_plateau_obj(&model)
         .ok_or_else(|| JsValue::from_str("OBJ に変換できる 3D 建築物ジオメトリがありません。"))
 }
@@ -991,8 +949,7 @@ pub fn export_plateau_glb(bytes: &[u8], color_mode: Option<String>) -> Result<Ve
         .as_deref()
         .map(crate::formats::plateau_export::PlateauColorMode::parse)
         .unwrap_or_default();
-    let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let model = crate::formats::plateau_citygml::parse_plateau_citygml(bytes).map_err(to_js_err)?;
     crate::formats::plateau_export::export_plateau_glb(&model, mode)
         .ok_or_else(|| JsValue::from_str("GLB に変換できる 3D 建築物ジオメトリがありません。"))
 }
@@ -1000,38 +957,35 @@ pub fn export_plateau_glb(bytes: &[u8], color_mode: Option<String>) -> Result<Ve
 /// Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML or ZIP) and return a unified tagged 3D scene JSON.
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_3d_scene_json(bytes: &[u8]) -> Result<String, JsValue> {
-    let scene = crate::scene3d::build_3d_scene_from_bytes(bytes)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    serde_json::to_string(&scene).map_err(|e| JsValue::from_str(&e.to_string()))
+    let scene = crate::scene3d::build_3d_scene_from_bytes(bytes).map_err(to_js_err)?;
+    to_json_js(&scene)
 }
 
 /// Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML or ZIP) and export as Wavefront OBJ.
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn export_3d_obj(bytes: &[u8]) -> Result<String, JsValue> {
-    crate::scene3d::export_3d_obj_from_bytes(bytes).map_err(|e| JsValue::from_str(&e.to_string()))
+    crate::scene3d::export_3d_obj_from_bytes(bytes).map_err(to_js_err)
 }
 
 /// Auto-detect PLATEAU CityGML, LandXML, or GSI DEM (XML or ZIP) and export as Binary glTF 2.0 (GLB).
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn export_3d_glb(bytes: &[u8], color_mode: Option<String>) -> Result<Vec<u8>, JsValue> {
-    crate::scene3d::export_3d_glb_from_bytes(bytes, color_mode.as_deref())
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+    crate::scene3d::export_3d_glb_from_bytes(bytes, color_mode.as_deref()).map_err(to_js_err)
 }
 
 /// Statically audit raw PDF bytes for JS, active actions, XFA, URIs, embedded files, and Shadow Attacks.
 #[cfg(feature = "pdf")]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn audit_pdf_security_json(bytes: &[u8]) -> Result<String, JsValue> {
-    let report = crate::audit_pdf_security(bytes);
-    serde_json::to_string(&report).map_err(|e| JsValue::from_str(&e.to_string()))
+    to_json_js(&crate::audit_pdf_security(bytes))
 }
 
 /// Inspect raw PDF bytes and return structured metadata, XMP, text, and embedded file list as JSON.
 #[cfg(feature = "pdf")]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_pdf_json(bytes: &[u8]) -> Result<String, JsValue> {
-    let info = crate::pdf::inspect_pdf(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
-    serde_json::to_string(&info).map_err(|e| JsValue::from_str(&e.to_string()))
+    let info = crate::pdf::inspect_pdf(bytes).map_err(to_js_err)?;
+    to_json_js(&info)
 }
 
 /// Render up to `max_pages` (default 16) PDF pages into pure-Rust Strict-CSP-safe SVG markup as JSON.
@@ -1042,17 +996,15 @@ pub fn render_pdf_pages_svg_json(
     max_pages: Option<usize>,
 ) -> Result<String, JsValue> {
     let limit = max_pages.unwrap_or(16).clamp(1, 64);
-    let pages = crate::pdf::render_pdf_pages_svg(bytes, limit)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    serde_json::to_string(&pages).map_err(|e| JsValue::from_str(&e.to_string()))
+    let pages = crate::pdf::render_pdf_pages_svg(bytes, limit).map_err(to_js_err)?;
+    to_json_js(&pages)
 }
 
 /// Render a single 1-indexed PDF page into a pure-Rust Strict-CSP-safe SVG string.
 #[cfg(feature = "pdf")]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn render_pdf_page_svg(bytes: &[u8], page_number: u32) -> Result<String, JsValue> {
-    let page = crate::pdf::render_pdf_page_svg(bytes, page_number)
-        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let page = crate::pdf::render_pdf_page_svg(bytes, page_number).map_err(to_js_err)?;
     Ok(page.svg)
 }
 
@@ -1063,8 +1015,7 @@ pub fn extract_local_pdf_embedded_bytes(
     bytes: &[u8],
     entry_name: &str,
 ) -> Result<Vec<u8>, JsValue> {
-    crate::pipeline::extract_local_pdf_embedded_bytes(bytes, entry_name)
-        .map_err(|e| JsValue::from_str(&e.to_string()))
+    crate::pipeline::extract_local_pdf_embedded_bytes(bytes, entry_name).map_err(to_js_err)
 }
 
 /// Verify PDF / PAdES signatures (ByteRange, CMS/CAdES, RFC 3161 DocTimeStamp, Shadow Attack check) as JSON.
@@ -1073,8 +1024,8 @@ pub fn extract_local_pdf_embedded_bytes(
 pub fn verify_pdf_signatures_json(bytes: &[u8]) -> Result<String, JsValue> {
     let report =
         crate::verify_pdf_signatures(bytes, crate::signature::SignatureValidation::default())
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
-    serde_json::to_string(&report).map_err(|e| JsValue::from_str(&e.to_string()))
+            .map_err(to_js_err)?;
+    to_json_js(&report)
 }
 
 /// Verify PDF / PAdES signatures and certificate paths using offline DER inputs.
@@ -1101,9 +1052,8 @@ pub fn verify_pdf_signatures_with_trust_json(
         signer: Some(&validator),
         tsa: None,
     };
-    let report = crate::verify_pdf_signatures(bytes, policy)
-        .map_err(|err| JsValue::from_str(&err.to_string()))?;
-    serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
+    let report = crate::verify_pdf_signatures(bytes, policy).map_err(to_js_err)?;
+    to_json_js(&report)
 }
 
 /// Audit an OOXML (`.docx` / `.xlsx` / `.pptx`) attachment for macros, active external links,
@@ -1113,17 +1063,15 @@ pub fn verify_pdf_signatures_with_trust_json(
 pub fn audit_ooxml_json(bytes: &[u8], filename: Option<String>) -> Result<String, JsValue> {
     let mut opts = crate::OoxmlAuditOptions::default();
     opts.filename = filename;
-    let report = crate::audit_ooxml_with_options(bytes, &opts);
-    serde_json::to_string(&report).map_err(|err| JsValue::from_str(&err.to_string()))
+    to_json_js(&crate::audit_ooxml_with_options(bytes, &opts))
 }
 
 /// Inspect an OOXML attachment's OPC metadata, structure, media assets, and unrendered objects as JSON.
 #[cfg(feature = "ooxml")]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn inspect_ooxml_json(bytes: &[u8]) -> Result<String, JsValue> {
-    let inspected =
-        crate::inspect_ooxml(bytes).map_err(|err| JsValue::from_str(&err.to_string()))?;
-    serde_json::to_string(&inspected).map_err(|err| JsValue::from_str(&err.to_string()))
+    let inspected = crate::inspect_ooxml(bytes).map_err(to_js_err)?;
+    to_json_js(&inspected)
 }
 
 /// Render an OOXML attachment (DOCX / XLSX / PPTX) into deterministic Strict-CSP HTML5 + CSS Paged Media
@@ -1131,9 +1079,8 @@ pub fn inspect_ooxml_json(bytes: &[u8]) -> Result<String, JsValue> {
 #[cfg(feature = "ooxml")]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn render_ooxml_html_json(bytes: &[u8]) -> Result<String, JsValue> {
-    let rendered =
-        crate::render_ooxml_html(bytes).map_err(|err| JsValue::from_str(&err.to_string()))?;
-    serde_json::to_string(&rendered).map_err(|err| JsValue::from_str(&err.to_string()))
+    let rendered = crate::render_ooxml_html(bytes).map_err(to_js_err)?;
+    to_json_js(&rendered)
 }
 
 /// Render a PPTX attachment into deterministic Strict-CSP SVGs together with its Mode A
@@ -1141,9 +1088,8 @@ pub fn render_ooxml_html_json(bytes: &[u8]) -> Result<String, JsValue> {
 #[cfg(feature = "ooxml")]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn render_pptx_slides_svg_json(bytes: &[u8]) -> Result<String, JsValue> {
-    let rendered =
-        crate::render_pptx_slides_svg(bytes).map_err(|err| JsValue::from_str(&err.to_string()))?;
-    serde_json::to_string(&rendered).map_err(|err| JsValue::from_str(&err.to_string()))
+    let rendered = crate::render_pptx_slides_svg(bytes).map_err(to_js_err)?;
+    to_json_js(&rendered)
 }
 
 /// Render an OOXML attachment into deterministic Lane C IR JSON together with its Mode A
@@ -1151,7 +1097,6 @@ pub fn render_pptx_slides_svg_json(bytes: &[u8]) -> Result<String, JsValue> {
 #[cfg(feature = "ooxml")]
 #[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn render_ooxml_ir_json(bytes: &[u8]) -> Result<String, JsValue> {
-    let rendered =
-        crate::render_ooxml_ir_json(bytes).map_err(|err| JsValue::from_str(&err.to_string()))?;
-    serde_json::to_string(&rendered).map_err(|err| JsValue::from_str(&err.to_string()))
+    let rendered = crate::render_ooxml_ir_json(bytes).map_err(to_js_err)?;
+    to_json_js(&rendered)
 }

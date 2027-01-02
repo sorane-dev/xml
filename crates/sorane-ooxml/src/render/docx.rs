@@ -34,12 +34,7 @@ pub(super) fn render_docx_body(
     unrendered: &mut Vec<UnrenderedObjectNotice>,
     diagnostics: &mut Vec<String>,
 ) -> Result<(), OoxmlError> {
-    let doc_xml = read_safe_xml(
-        pkg,
-        doc_path,
-        options.limits.max_xml_nodes,
-        remaining_budget,
-    )?;
+    let doc_xml = read_safe_xml_text(pkg, doc_path, remaining_budget)?;
     let doc = parse_roxml_bounded(&doc_xml, options.limits.max_xml_nodes)?;
 
     let doc_rels = pkg
@@ -98,12 +93,8 @@ pub(super) fn render_docx_body(
 
     // Optional headers (text-only summary band at top).
     for hp in &header_paths {
-        if let Ok(hxml) = read_safe_xml(
-            ctx.pkg,
-            hp,
-            ctx.options.limits.max_xml_nodes,
-            ctx.remaining_budget,
-        ) && let Ok(hdoc) = parse_roxml_bounded(&hxml, ctx.options.limits.max_xml_nodes)
+        if let Ok(hxml) = read_safe_xml_text(ctx.pkg, hp, ctx.remaining_budget)
+            && let Ok(hdoc) = parse_roxml_bounded(&hxml, ctx.options.limits.max_xml_nodes)
         {
             let mut hbuf = String::new();
             render_docx_block_children(hdoc.root_element(), &mut ctx, &mut hbuf, 64);
@@ -125,12 +116,7 @@ pub(super) fn render_docx_body(
 
     // Optional footnotes.
     if let Some(fp) = footnote_path
-        && let Ok(fxml) = read_safe_xml(
-            ctx.pkg,
-            &fp,
-            ctx.options.limits.max_xml_nodes,
-            ctx.remaining_budget,
-        )
+        && let Ok(fxml) = read_safe_xml_text(ctx.pkg, &fp, ctx.remaining_budget)
         && let Ok(fdoc) = parse_roxml_bounded(&fxml, ctx.options.limits.max_xml_nodes)
     {
         let mut notes = Vec::new();
@@ -172,12 +158,7 @@ pub(super) fn render_docx_body(
 
     // Optional endnotes.
     if let Some(ep) = endnote_path
-        && let Ok(exml) = read_safe_xml(
-            ctx.pkg,
-            &ep,
-            ctx.options.limits.max_xml_nodes,
-            ctx.remaining_budget,
-        )
+        && let Ok(exml) = read_safe_xml_text(ctx.pkg, &ep, ctx.remaining_budget)
         && let Ok(edoc) = parse_roxml_bounded(&exml, ctx.options.limits.max_xml_nodes)
     {
         let mut notes = Vec::new();
@@ -219,12 +200,7 @@ pub(super) fn render_docx_body(
 
     // Optional comments disclosure (reviewer visibility in electronic filing).
     if let Some(cp) = comments_path
-        && let Ok(cxml) = read_safe_xml(
-            ctx.pkg,
-            &cp,
-            ctx.options.limits.max_xml_nodes,
-            ctx.remaining_budget,
-        )
+        && let Ok(cxml) = read_safe_xml_text(ctx.pkg, &cp, ctx.remaining_budget)
         && let Ok(cdoc) = parse_roxml_bounded(&cxml, ctx.options.limits.max_xml_nodes)
     {
         let mut comments = Vec::new();
@@ -276,12 +252,8 @@ pub(super) fn render_docx_body(
 
     // Optional footers.
     for fp in &footer_paths {
-        if let Ok(fxml) = read_safe_xml(
-            ctx.pkg,
-            fp,
-            ctx.options.limits.max_xml_nodes,
-            ctx.remaining_budget,
-        ) && let Ok(fdoc) = parse_roxml_bounded(&fxml, ctx.options.limits.max_xml_nodes)
+        if let Ok(fxml) = read_safe_xml_text(ctx.pkg, fp, ctx.remaining_budget)
+            && let Ok(fdoc) = parse_roxml_bounded(&fxml, ctx.options.limits.max_xml_nodes)
         {
             let mut fbuf = String::new();
             render_docx_block_children(fdoc.root_element(), &mut ctx, &mut fbuf, 64);
@@ -1415,12 +1387,7 @@ pub(super) fn parse_docx_heading_styles(
     if !pkg.has_part("word/styles.xml") {
         return map;
     }
-    let Ok(xml) = read_safe_xml(
-        pkg,
-        "word/styles.xml",
-        options.limits.max_xml_nodes,
-        remaining_budget,
-    ) else {
+    let Ok(xml) = read_safe_xml_text(pkg, "word/styles.xml", remaining_budget) else {
         return map;
     };
     let Ok(doc) = parse_roxml_bounded(&xml, options.limits.max_xml_nodes) else {
@@ -1493,12 +1460,7 @@ pub(super) fn parse_docx_numbering(
     if !pkg.has_part("word/numbering.xml") {
         return result;
     }
-    let Ok(xml) = read_safe_xml(
-        pkg,
-        "word/numbering.xml",
-        options.limits.max_xml_nodes,
-        remaining_budget,
-    ) else {
+    let Ok(xml) = read_safe_xml_text(pkg, "word/numbering.xml", remaining_budget) else {
         return result;
     };
     let Ok(doc) = parse_roxml_bounded(&xml, options.limits.max_xml_nodes) else {

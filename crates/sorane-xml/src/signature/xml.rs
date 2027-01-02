@@ -919,6 +919,66 @@ fn ecdsa_raw_to_der(raw: &[u8]) -> Result<Vec<u8>, SignatureCheck> {
     Ok(der_tlv(0x30, &seq))
 }
 
+fn embedded_certificate_nodes(
+    doc: &Document<'_>,
+    signature: NodeId,
+) -> Result<Vec<NodeId>, SignatureCheck> {
+    let key_info = required_child(doc, signature, "KeyInfo")?;
+    let certificates: Vec<_> = doc
+        .child_elements_by_name_ns(key_info, XMLDSIG_NS, "X509Data")
+        .into_iter()
+        .flat_map(|x509| doc.child_elements_by_name_ns(x509, XMLDSIG_NS, "X509Certificate"))
+        .take(MAX_CERTIFICATES + 1)
+        .collect();
+    if certificates.is_empty() || certificates.len() > MAX_CERTIFICATES {
+        return Err(unavailable(
+            "expected one to eight embedded X.509 certificates",
+        ));
+    }
+    Ok(certificates)
+}
+
+fn match_embedded_certificates(
+    doc: &Document<'_>,
+    certificates: &[NodeId],
+    no_usable_message: &str,
+    mut verify_spki: impl FnMut(&x509_cert::spki::SubjectPublicKeyInfoOwned) -> Option<bool>,
+) -> Result<SignatureCertificates, SignatureCheck> {
+    let mut checked = false;
+    let mut result = SignatureCertificates::default();
+    for &node in certificates {
+        let Ok(der) = decode_base64(doc, node, MAX_CERTIFICATE_TEXT_BYTES) else {
+            continue;
+        };
+        let Ok(cert) = Certificate::from_der(&der) else {
+            continue;
+        };
+        let spki = cert.tbs_certificate().subject_public_key_info();
+        let matching = match verify_spki(spki) {
+            Some(ok) => {
+                checked = true;
+                ok
+            }
+            None => false,
+        };
+        let pool = if matching {
+            &mut result.matching
+        } else {
+            &mut result.other
+        };
+        if !pool.contains(&der) {
+            pool.push(der);
+        }
+    }
+    if !result.matching.is_empty() {
+        Ok(result)
+    } else if checked {
+        Err(SignatureCheck::Mismatch)
+    } else {
+        Err(unavailable(no_usable_message))
+    }
+}
+
 fn verify_extended_signature_value(
     doc: &Document<'_>,
     signature: NodeId,
@@ -946,19 +1006,7 @@ fn verify_extended_signature_value(
     let sig_bits = BitString::from_bytes(&sig_bytes)
         .map_err(|_| unavailable("invalid signature value bytes"))?;
     let alg_id = alg.algorithm_identifier()?;
-
-    let key_info = required_child(doc, signature, "KeyInfo")?;
-    let certificates: Vec<_> = doc
-        .child_elements_by_name_ns(key_info, XMLDSIG_NS, "X509Data")
-        .into_iter()
-        .flat_map(|x509| doc.child_elements_by_name_ns(x509, XMLDSIG_NS, "X509Certificate"))
-        .take(MAX_CERTIFICATES + 1)
-        .collect();
-    if certificates.is_empty() || certificates.len() > MAX_CERTIFICATES {
-        return Err(unavailable(
-            "expected one to eight embedded X.509 certificates",
-        ));
-    }
+    let certificates = embedded_certificate_nodes(doc, signature)?;
 
     let signed_info_bytes = canonical_bytes(
         doc,
@@ -969,48 +1017,22 @@ fn verify_extended_signature_value(
     )?;
 
     let env = PkiEnvironment::new();
-    let mut checked = false;
-    let mut result = SignatureCertificates::default();
-    for node in certificates {
-        let Ok(der) = decode_base64(doc, node, MAX_CERTIFICATE_TEXT_BYTES) else {
-            continue;
-        };
-        let Ok(cert) = Certificate::from_der(&der) else {
-            continue;
-        };
-        let spki = cert.tbs_certificate().subject_public_key_info();
+    let no_usable_msg = if alg.is_ecdsa() {
+        "no usable embedded ECDSA certificate"
+    } else {
+        "no usable embedded RSA certificate"
+    };
+    match_embedded_certificates(doc, &certificates, no_usable_msg, |spki| {
         let key_compatible = if alg.is_ecdsa() {
             spki.algorithm.oid == OID_EC_PUBLIC_KEY
         } else {
             spki.algorithm.oid == OID_RSA_ENCRYPTION || spki.algorithm.oid == OID_RSASSA_PSS
         };
-        let matching = if key_compatible {
-            checked = true;
+        key_compatible.then(|| {
             verify_signature_message_rust_crypto(&env, &signed_info_bytes, &sig_bits, &alg_id, spki)
                 .is_ok()
-        } else {
-            false
-        };
-        let pool = if matching {
-            &mut result.matching
-        } else {
-            &mut result.other
-        };
-        if !pool.contains(&der) {
-            pool.push(der);
-        }
-    }
-    if !result.matching.is_empty() {
-        Ok(result)
-    } else if checked {
-        Err(SignatureCheck::Mismatch)
-    } else {
-        Err(unavailable(if alg.is_ecdsa() {
-            "no usable embedded ECDSA certificate"
-        } else {
-            "no usable embedded RSA certificate"
-        }))
-    }
+        })
+    })
 }
 
 fn verify_signature_value(
@@ -1060,18 +1082,7 @@ fn verify_signature_value(
     let bytes = decode_base64(doc, value, 2048)?;
     let signature_value = Signature::try_from(bytes.as_slice())
         .map_err(|_| unavailable("invalid RSA signature value"))?;
-    let key_info = required_child(doc, signature, "KeyInfo")?;
-    let certificates: Vec<_> = doc
-        .child_elements_by_name_ns(key_info, XMLDSIG_NS, "X509Data")
-        .into_iter()
-        .flat_map(|x509| doc.child_elements_by_name_ns(x509, XMLDSIG_NS, "X509Certificate"))
-        .take(MAX_CERTIFICATES + 1)
-        .collect();
-    if certificates.is_empty() || certificates.len() > MAX_CERTIFICATES {
-        return Err(unavailable(
-            "expected one to eight embedded X.509 certificates",
-        ));
-    }
+    let certificates = embedded_certificate_nodes(doc, signature)?;
 
     let digest = canonical_digest(
         doc,
@@ -1081,41 +1092,18 @@ fn verify_signature_value(
         XmlDigestAlgorithm::Sha256,
         c14n_budget,
     )?;
-    let mut checked = false;
-    let mut result = SignatureCertificates::default();
-    for node in certificates {
-        let Ok(der) = decode_base64(doc, node, MAX_CERTIFICATE_TEXT_BYTES) else {
-            continue;
-        };
-        let Ok(cert) = Certificate::from_der(&der) else {
-            continue;
-        };
-        let spki = cert.tbs_certificate().subject_public_key_info();
-        let matching = match PublicKey::try_from(spki.owned_to_ref()) {
-            Ok(key) => {
-                checked = true;
+    match_embedded_certificates(
+        doc,
+        &certificates,
+        "no usable embedded RSA certificate",
+        |spki| {
+            PublicKey::try_from(spki.owned_to_ref()).ok().map(|key| {
                 VerifyingKey::<Sha256>::new(key)
                     .verify_prehash(&digest, &signature_value)
                     .is_ok()
-            }
-            Err(_) => false,
-        };
-        let pool = if matching {
-            &mut result.matching
-        } else {
-            &mut result.other
-        };
-        if !pool.contains(&der) {
-            pool.push(der);
-        }
-    }
-    if !result.matching.is_empty() {
-        Ok(result)
-    } else if checked {
-        Err(SignatureCheck::Mismatch)
-    } else {
-        Err(unavailable("no usable embedded RSA certificate"))
-    }
+            })
+        },
+    )
 }
 
 #[cfg(feature = "experimental-pqc")]
@@ -1138,18 +1126,7 @@ fn verify_pqc_signature_value(
     let bytes = decode_base64(doc, value, MAX_PQC_SIGNATURE_TEXT_BYTES)?;
     let sig_bits =
         BitString::from_bytes(&bytes).map_err(|_| unavailable("invalid PQC signature value"))?;
-    let key_info = required_child(doc, signature, "KeyInfo")?;
-    let certificates: Vec<_> = doc
-        .child_elements_by_name_ns(key_info, XMLDSIG_NS, "X509Data")
-        .into_iter()
-        .flat_map(|x509| doc.child_elements_by_name_ns(x509, XMLDSIG_NS, "X509Certificate"))
-        .take(MAX_CERTIFICATES + 1)
-        .collect();
-    if certificates.is_empty() || certificates.len() > MAX_CERTIFICATES {
-        return Err(unavailable(
-            "expected one to eight embedded X.509 certificates",
-        ));
-    }
+    let certificates = embedded_certificate_nodes(doc, signature)?;
 
     let signed_info_bytes = canonical_bytes(
         doc,
@@ -1165,39 +1142,17 @@ fn verify_pqc_signature_value(
     let mut env = PkiEnvironment::new();
     env.populate_5280_pki_environment();
 
-    let mut checked = false;
-    let mut result = SignatureCertificates::default();
-    for node in certificates {
-        let Ok(der) = decode_base64(doc, node, MAX_CERTIFICATE_TEXT_BYTES) else {
-            continue;
-        };
-        let Ok(cert) = Certificate::from_der(&der) else {
-            continue;
-        };
-        let spki = cert.tbs_certificate().subject_public_key_info();
-        let matching = if spki.algorithm.oid == pqc_oid && spki.algorithm.parameters.is_none() {
-            checked = true;
-            env.verify_signature_message(&env, &signed_info_bytes, &sig_bits, &alg_id, spki)
-                .is_ok()
-        } else {
-            false
-        };
-        let pool = if matching {
-            &mut result.matching
-        } else {
-            &mut result.other
-        };
-        if !pool.contains(&der) {
-            pool.push(der);
-        }
-    }
-    if !result.matching.is_empty() {
-        Ok(result)
-    } else if checked {
-        Err(SignatureCheck::Mismatch)
-    } else {
-        Err(unavailable("no usable embedded PQC certificate"))
-    }
+    match_embedded_certificates(
+        doc,
+        &certificates,
+        "no usable embedded PQC certificate",
+        |spki| {
+            (spki.algorithm.oid == pqc_oid && spki.algorithm.parameters.is_none()).then(|| {
+                env.verify_signature_message(&env, &signed_info_bytes, &sig_bits, &alg_id, spki)
+                    .is_ok()
+            })
+        },
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

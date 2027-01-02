@@ -693,8 +693,8 @@ fn audit_office_xml_doc(
     }
 
     // PowerPoint hidden slide detection (`<p:sld show="0">`).
-    if ((root_name == "sld" && root_ns.contains("presentationml"))
-        || (lower_path.starts_with("ppt/slides/slide") && root_name == "sld"))
+    if root_name == "sld"
+        && (root_ns.contains("presentationml") || lower_path.starts_with("ppt/slides/slide"))
         && matches!(root.attribute("show"), Some("0" | "false"))
     {
         push_finding(

@@ -227,9 +227,12 @@ pub(super) fn compile_stylesheet_doc(
                 }
                 let order = sheet.next_order;
                 sheet.next_order += 1;
+                let tpl_idx = sheet.templates.len();
+                if let Some(tpl_name) = name {
+                    sheet.named_templates.entry(tpl_name).or_insert(tpl_idx);
+                }
                 sheet.templates.push(Template {
                     match_branches,
-                    name,
                     mode,
                     explicit_priority,
                     import_precedence,

@@ -11,7 +11,8 @@ use crate::{
     error::GovXmlError,
     ir::{DocKind, GovDocument, KeyValue, TableSection},
     xml_util::{
-        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, collect_leaf_fields, looks_like_xml, sniff_head,
+        DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, collect_leaf_fields, looks_like_xml, push_kv,
+        sniff_head,
     },
 };
 
@@ -204,18 +205,6 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
         preview_svg: None,
         diagnostics: Vec::new(),
     })
-}
-
-fn push_kv(meta: &mut Vec<KeyValue>, label: &str, value: Option<String>) {
-    if let Some(v) = value {
-        let trimmed = v.trim();
-        if !trimmed.is_empty() {
-            meta.push(KeyValue {
-                label: label.into(),
-                value: trimmed.to_owned(),
-            });
-        }
-    }
 }
 
 #[cfg(test)]

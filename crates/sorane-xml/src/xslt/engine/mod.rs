@@ -133,6 +133,7 @@ impl XsltEngine for PureRustXslt1Engine {
 #[derive(Default)]
 pub(super) struct CompiledStylesheet {
     templates: Vec<Template>,
+    named_templates: BTreeMap<String, usize>,
     top_level_vars: Vec<VarBinding>,
     decimal_formats: BTreeMap<String, DecimalFormat>,
     keys: Vec<KeyDef>,
@@ -153,7 +154,6 @@ pub(super) struct AttributeSetDef {
 
 pub(super) struct Template {
     match_branches: Vec<PatternBranch>,
-    name: Option<String>,
     mode: Option<String>,
     explicit_priority: Option<f64>,
     import_precedence: usize,

@@ -652,8 +652,16 @@ fn format_context_display(ctx: Option<&XbrlContext>, ctx_ref: &str) -> String {
 fn collect_ix_text(node: Node<'_, '_>, continuations: &BTreeMap<&str, Node<'_, '_>>) -> String {
     let mut raw = String::new();
     let mut visited: Vec<&str> = Vec::new();
-    append_ix_node_text(node, continuations, 0, &mut visited, &mut raw);
-    raw.split_whitespace().collect::<Vec<_>>().join(" ")
+    let mut remaining_chars = MAX_IX_TEXT_CHARS;
+    append_ix_node_text(
+        node,
+        continuations,
+        0,
+        &mut visited,
+        &mut raw,
+        &mut remaining_chars,
+    );
+    crate::xml_util::collapse_ws(&raw)
 }
 
 fn append_ix_node_text<'a>(
@@ -662,23 +670,32 @@ fn append_ix_node_text<'a>(
     depth: usize,
     visited: &mut Vec<&'a str>,
     out: &mut String,
+    remaining_chars: &mut usize,
 ) {
-    if depth > MAX_IX_CONTINUATION_DEPTH || out.chars().count() >= MAX_IX_TEXT_CHARS {
+    if depth > MAX_IX_CONTINUATION_DEPTH || *remaining_chars == 0 {
         return;
     }
     for child in node.children() {
-        if out.chars().count() >= MAX_IX_TEXT_CHARS {
+        if *remaining_chars == 0 {
             return;
         }
         if child.is_text() {
             if let Some(text) = child.text() {
                 out.push_str(text);
+                *remaining_chars = remaining_chars.saturating_sub(text.chars().count());
             }
         } else if child.is_element() {
             if is_ixbrl_ns(child.tag_name().namespace()) && child.tag_name().name() == "exclude" {
                 continue;
             }
-            append_ix_node_text(child, continuations, depth + 1, visited, out);
+            append_ix_node_text(
+                child,
+                continuations,
+                depth + 1,
+                visited,
+                out,
+                remaining_chars,
+            );
         }
     }
     if let Some(next_id) = node.attribute("continuedAt").filter(|s| !s.is_empty())
@@ -686,7 +703,14 @@ fn append_ix_node_text<'a>(
         && let Some(&cont_node) = continuations.get(next_id)
     {
         visited.push(next_id);
-        append_ix_node_text(cont_node, continuations, depth + 1, visited, out);
+        append_ix_node_text(
+            cont_node,
+            continuations,
+            depth + 1,
+            visited,
+            out,
+            remaining_chars,
+        );
     }
 }
 

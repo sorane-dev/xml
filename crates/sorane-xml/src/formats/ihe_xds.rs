@@ -10,7 +10,7 @@ use crate::{
     ir::{DocKind, GovDocument, KeyValue, TableSection},
     xml_util::{
         DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, collect_leaf_fields, collect_text,
-        first_descendant_text, looks_like_xml, sniff_head,
+        first_descendant_text, looks_like_xml, push_kv, sniff_head,
     },
 };
 
@@ -191,18 +191,6 @@ fn external_id_value(node: Node<'_, '_>, hint: &str) -> Option<String> {
         }
     }
     None
-}
-
-fn push_kv(meta: &mut Vec<KeyValue>, label: &str, value: Option<String>) {
-    if let Some(v) = value {
-        let trimmed = v.trim();
-        if !trimmed.is_empty() {
-            meta.push(KeyValue {
-                label: label.into(),
-                value: trimmed.to_owned(),
-            });
-        }
-    }
 }
 
 #[cfg(test)]

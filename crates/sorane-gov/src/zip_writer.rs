@@ -97,16 +97,17 @@ impl ZipWriter {
         }
 
         let crc = crc32_ieee(data);
-        let (method, compressed_cow): (u16, Vec<u8>) = if meta.store || data.is_empty() {
-            (METHOD_STORE, data.to_vec())
-        } else {
-            let deflated = compress_to_vec(data, 6);
-            if deflated.len() < data.len() {
-                (METHOD_DEFLATE, deflated)
+        let (method, compressed_cow): (u16, std::borrow::Cow<'_, [u8]>) =
+            if meta.store || data.is_empty() {
+                (METHOD_STORE, std::borrow::Cow::Borrowed(data))
             } else {
-                (METHOD_STORE, data.to_vec())
-            }
-        };
+                let deflated = compress_to_vec(data, 6);
+                if deflated.len() < data.len() {
+                    (METHOD_DEFLATE, std::borrow::Cow::Owned(deflated))
+                } else {
+                    (METHOD_STORE, std::borrow::Cow::Borrowed(data))
+                }
+            };
         let compressed_size = u32::try_from(compressed_cow.len())
             .map_err(|_| "compressed ZIP entry exceeds 4 GiB limit".to_string())?;
 

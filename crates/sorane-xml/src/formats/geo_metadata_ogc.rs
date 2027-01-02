@@ -14,7 +14,7 @@ use crate::{
     ir::{DocKind, GovDocument, KeyValue, TableSection},
     xml_util::{
         DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, collect_leaf_fields, collect_text, escape_xml,
-        first_descendant_text, looks_like_xml, sniff_head, truncate_chars,
+        first_descendant_text, looks_like_xml, push_kv, sniff_head, truncate_chars,
     },
 };
 
@@ -87,13 +87,13 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
     let namespace = root.tag_name().namespace().map(str::to_owned);
     let stylesheet_href = parsed.stylesheet_href.map(str::to_owned);
     let signatures = parsed.signatures();
-    let head = sniff_head(parsed.bytes, 4096);
+    let head = parsed.head;
 
-    let (title, metadata, sections, preview_svg) = if is_iso19115_head(&head) {
+    let (title, metadata, sections, preview_svg) = if is_iso19115_head(head) {
         inspect_iso19115(root)
-    } else if is_ogc_service_head(&head) {
+    } else if is_ogc_service_head(head) {
         inspect_ogc_service(root)
-    } else if is_maritime_head(&head) {
+    } else if is_maritime_head(head) {
         inspect_maritime(root)
     } else {
         inspect_jp_survey(root)
@@ -498,18 +498,6 @@ fn render_bbox_svg(west: f64, east: f64, south: f64, north: f64) -> String {
   <text x="336" y="24" font-size="11" font-weight="bold" fill="#334155">N ↑</text>
 </svg>"##
     )
-}
-
-fn push_kv(meta: &mut Vec<KeyValue>, label: &str, value: Option<String>) {
-    if let Some(v) = value {
-        let trimmed = v.trim();
-        if !trimmed.is_empty() {
-            meta.push(KeyValue {
-                label: label.into(),
-                value: trimmed.to_owned(),
-            });
-        }
-    }
 }
 
 #[cfg(test)]

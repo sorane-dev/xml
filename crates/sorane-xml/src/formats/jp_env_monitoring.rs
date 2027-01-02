@@ -62,11 +62,11 @@ pub(crate) fn inspect_parsed(parsed: &ParsedXml<'_>) -> Result<GovDocument, GovX
     let root = parsed.root();
     let stylesheet_href = parsed.stylesheet_href.map(str::to_owned);
     let signatures = parsed.signatures();
-    let head = sniff_head(parsed.bytes, 4096);
+    let head = parsed.head;
 
-    if is_prtr_head(&head) {
+    if is_prtr_head(head) {
         Ok(inspect_prtr(root, stylesheet_href, signatures))
-    } else if is_jwnet_head(&head) {
+    } else if is_jwnet_head(head) {
         Ok(inspect_jwnet(root, stylesheet_href, signatures))
     } else {
         Ok(inspect_radiation(root, stylesheet_href, signatures))

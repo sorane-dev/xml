@@ -1141,11 +1141,18 @@ pub fn builtin_procedure_profiles() -> Vec<ProcedureProfile> {
     ]
 }
 
+fn cached_procedure_profiles() -> &'static [ProcedureProfile] {
+    static PROFILES: std::sync::OnceLock<Vec<ProcedureProfile>> = std::sync::OnceLock::new();
+    PROFILES.get_or_init(builtin_procedure_profiles).as_slice()
+}
+
 /// Find a built-in procedure profile by `proc_id`.
 pub fn find_procedure_profile(proc_id: &str) -> Option<ProcedureProfile> {
-    builtin_procedure_profiles()
-        .into_iter()
-        .find(|p| p.proc_id == proc_id.trim())
+    let target = proc_id.trim();
+    cached_procedure_profiles()
+        .iter()
+        .find(|p| p.proc_id == target)
+        .cloned()
 }
 
 fn normalize_proc_hint(s: &str) -> String {
@@ -1169,7 +1176,7 @@ pub fn find_procedure_profile_by_name_or_root(hint: &str) -> Option<ProcedurePro
     if norm.is_empty() {
         return None;
     }
-    let all = builtin_procedure_profiles();
+    let all = cached_procedure_profiles();
     if let Some(found) = all
         .iter()
         .find(|p| normalize_proc_hint(&p.proc_name) == norm)
@@ -1177,12 +1184,13 @@ pub fn find_procedure_profile_by_name_or_root(hint: &str) -> Option<ProcedurePro
         return Some(found.clone());
     }
     // Prefer the longest matching procedure name when matching substrings.
-    all.into_iter()
+    all.iter()
         .filter(|p| {
             let p_norm = normalize_proc_hint(&p.proc_name);
             p_norm.contains(&norm) || norm.contains(&p_norm)
         })
         .max_by_key(|p| p.proc_name.len())
+        .cloned()
 }
 
 /// Search built-in procedure profiles by optional keyword and/or category.
@@ -1193,8 +1201,8 @@ pub fn search_procedure_profiles(
     let kw = keyword.map(str::trim).filter(|s| !s.is_empty());
     let cat = category.map(str::trim).filter(|s| !s.is_empty());
 
-    builtin_procedure_profiles()
-        .into_iter()
+    cached_procedure_profiles()
+        .iter()
         .filter(|p| {
             let cat_ok = cat.is_none_or(|c| p.category == c);
             let kw_ok = kw.is_none_or(|k| {
@@ -1202,6 +1210,7 @@ pub fn search_procedure_profiles(
             });
             cat_ok && kw_ok
         })
+        .cloned()
         .collect()
 }
 

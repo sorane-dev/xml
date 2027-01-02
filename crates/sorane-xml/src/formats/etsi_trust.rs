@@ -23,7 +23,7 @@ use crate::{
     ir::{DocKind, GovDocument, KeyValue, TableSection},
     xml_util::{
         DEFAULT_MAX_FIELDS, ParsedXml, PreparedXml, child_text, collect_leaf_fields, collect_text,
-        first_descendant_text, looks_like_xml, sniff_head,
+        first_descendant_text, looks_like_xml, push_kv, sniff_head,
     },
 };
 
@@ -889,18 +889,6 @@ fn decode_status_uri(uri: &str) -> &'static str {
         "監督終了・取消"
     } else {
         "その他"
-    }
-}
-
-fn push_kv(meta: &mut Vec<KeyValue>, label: &str, value: Option<String>) {
-    if let Some(v) = value {
-        let trimmed = v.trim();
-        if !trimmed.is_empty() {
-            meta.push(KeyValue {
-                label: label.into(),
-                value: trimmed.to_owned(),
-            });
-        }
     }
 }
 

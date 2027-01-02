@@ -1041,28 +1041,47 @@ pub(super) fn render_docx_run(
         return;
     }
 
-    let mut wrapped = content;
-    if tcy {
-        wrapped = format!("<span class=\"ooxml-tcy\">{wrapped}</span>");
-    }
-    if strike {
-        wrapped = format!("<s>{wrapped}</s>");
-    }
-    if underline {
-        wrapped = format!("<u>{wrapped}</u>");
-    }
-    if italic {
-        wrapped = format!("<em>{wrapped}</em>");
-    }
-    if bold {
-        wrapped = format!("<strong>{wrapped}</strong>");
-    }
     match vert_align {
-        Some("superscript") => wrapped = format!("<sup>{wrapped}</sup>"),
-        Some("subscript") => wrapped = format!("<sub>{wrapped}</sub>"),
+        Some("superscript") => out.push_str("<sup>"),
+        Some("subscript") => out.push_str("<sub>"),
         _ => {}
     }
-    out.push_str(&wrapped);
+    if bold {
+        out.push_str("<strong>");
+    }
+    if italic {
+        out.push_str("<em>");
+    }
+    if underline {
+        out.push_str("<u>");
+    }
+    if strike {
+        out.push_str("<s>");
+    }
+    if tcy {
+        out.push_str("<span class=\"ooxml-tcy\">");
+    }
+    out.push_str(&content);
+    if tcy {
+        out.push_str("</span>");
+    }
+    if strike {
+        out.push_str("</s>");
+    }
+    if underline {
+        out.push_str("</u>");
+    }
+    if italic {
+        out.push_str("</em>");
+    }
+    if bold {
+        out.push_str("</strong>");
+    }
+    match vert_align {
+        Some("superscript") => out.push_str("</sup>"),
+        Some("subscript") => out.push_str("</sub>"),
+        _ => {}
+    }
 }
 
 pub(super) fn render_docx_drawing(

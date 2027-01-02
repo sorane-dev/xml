@@ -92,14 +92,23 @@ export function setupEmbedBridge({
     }
   }
 
-  async function handleCommand(msg, ports = []) {
+  async function handleCommand(msg, ports = [], isFromPort = false) {
     if (!msg || typeof msg !== "object" || (msg.protocol !== 1 && msg.protocol !== 2) || typeof msg.type !== "string") {
+      return;
+    }
+    // Once a dedicated Protocol v2 MessageChannel is established, ignore window.postMessage
+    // commands so the channel cannot be silently hijacked or rebound.
+    if (activePort && !isFromPort) {
       return;
     }
     const reqId = typeof msg.requestId === "string" ? msg.requestId : undefined;
     try {
       switch (msg.type) {
         case "sorane:connect": {
+          if (activePort || isFromPort) {
+            postToHost("sorane:error", null, reqId, "Protocol v2 channel is already established");
+            return;
+          }
           const port = ports[0];
           if (!port || typeof port.postMessage !== "function") {
             postToHost("sorane:error", null, reqId, "Missing MessagePort for sorane:connect", true);
@@ -121,19 +130,11 @@ export function setupEmbedBridge({
           const nonce = typeof msg.payload?.sessionNonce === "string" && msg.payload.sessionNonce.trim()
             ? msg.payload.sessionNonce.trim()
             : null;
-          if (activePort) {
-            try {
-              activePort.onmessage = null;
-              activePort.close?.();
-            } catch {
-              // Ignore cleanup errors on previous port.
-            }
-          }
           activePort = port;
           activeProtocol = 2;
           activeSessionNonce = nonce;
           activePort.onmessage = (portEvent) => {
-            void handleCommand(portEvent.data, portEvent.ports ? [...portEvent.ports] : []);
+            void handleCommand(portEvent.data, portEvent.ports ? [...portEvent.ports] : [], true);
           };
           activePort.start?.();
           postToHost(
@@ -169,6 +170,15 @@ export function setupEmbedBridge({
           }
           const bytes = new Uint8Array(buf);
           const actualInputSha384 = await computeSha384Sri(bytes);
+          if (activeProtocol >= 2 && !actualInputSha384) {
+            postToHost(
+              "sorane:error",
+              null,
+              reqId,
+              "SubtleCrypto is required to attest input Blob SHA-384 in Protocol v2",
+            );
+            return;
+          }
           const expectedInputSha384 = typeof msg.payload?.input_sha384 === "string"
             ? msg.payload.input_sha384.trim()
             : "";
@@ -232,7 +242,7 @@ export function setupEmbedBridge({
 
   window.addEventListener("message", (event) => {
     if (event.origin !== allowedOrigin || event.source !== window.parent) return;
-    void handleCommand(event.data, event.ports ? [...event.ports] : []);
+    void handleCommand(event.data, event.ports ? [...event.ports] : [], false);
   });
 
   postToHost(

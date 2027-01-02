@@ -765,6 +765,8 @@ pub(super) fn pdf_report_matches(
     tsa_requested: bool,
 ) -> bool {
     report.check == SignatureCheck::Match
+        && report.post_signature_update != Some(PdfRevisionPostUpdate::ContentModified)
+        && report.coverage != PdfCoverage::Unverified
         && (!tsa_requested
             || report
                 .timestamp
@@ -784,6 +786,10 @@ pub(super) fn xml_signature_matches(
     tsa_requested: bool,
 ) -> bool {
     sig.integrity_matches()
+        && sig
+            .xades_signer_certificate
+            .as_ref()
+            .is_none_or(|c| *c == SignatureCheck::Match)
         && (!tsa_requested
             || sig
                 .timestamps

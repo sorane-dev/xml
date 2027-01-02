@@ -582,7 +582,8 @@ fn has_unsafe_xslt_document_call(value: &str) -> bool {
                     let val_start = &arg[1..];
                     if let Some(end_q) = val_start.find(q) {
                         let uri = val_start[..end_q].trim();
-                        if is_unsafe_resource_uri(uri) {
+                        let after_lit = val_start[end_q + 1..].trim_start();
+                        if is_unsafe_resource_uri(uri) || !after_lit.starts_with(')') {
                             return true;
                         }
                     } else {
@@ -810,7 +811,14 @@ fn reconstruct_xml_node(
                     }
                     if matches!(
                         alower.as_str(),
-                        "href" | "src" | "action" | "formaction" | "data" | "poster" | "cite"
+                        "href"
+                            | "src"
+                            | "action"
+                            | "formaction"
+                            | "data"
+                            | "poster"
+                            | "cite"
+                            | "background"
                     ) && is_unsafe_xhtml_uri(attr_val)
                     {
                         actions.push(DisarmAction {
@@ -818,6 +826,20 @@ fn reconstruct_xml_node(
                             rule_id: "CDR-XHTML-URI".into(),
                             location: Some(qname.clone()),
                             detail: format!("stripped unsafe XHTML URI attribute @{attr_name}"),
+                        });
+                        continue;
+                    }
+                    if alower == "srcset"
+                        && attr_val.split(',').any(|candidate| {
+                            let url = candidate.split_whitespace().next().unwrap_or("");
+                            is_unsafe_xhtml_uri(url)
+                        })
+                    {
+                        actions.push(DisarmAction {
+                            kind: DisarmActionKind::Stripped,
+                            rule_id: "CDR-XHTML-URI".into(),
+                            location: Some(qname.clone()),
+                            detail: "stripped unsafe XHTML srcset attribute".into(),
                         });
                         continue;
                     }

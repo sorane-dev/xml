@@ -389,10 +389,10 @@ pub(super) fn render_docx_block_children(
     ctx: &mut DocxContext<'_>,
     out: &mut String,
     max_blocks: usize,
-) {
+) -> usize {
     let nodes: Vec<roxmltree::Node<'_, '_>> =
         container.children().filter(|n| n.is_element()).collect();
-    let _ = render_docx_block_nodes(&nodes, ctx, out, max_blocks);
+    render_docx_block_nodes(&nodes, ctx, out, max_blocks)
 }
 
 pub(super) fn render_docx_block_nodes(
@@ -487,12 +487,13 @@ pub(super) fn render_docx_block_nodes(
                     .find(|n| n.is_element() && n.tag_name().name() == "sdtContent")
                 {
                     close_open_list(&mut open_list, out);
-                    render_docx_block_children(
+                    let rendered = render_docx_block_children(
                         content,
                         ctx,
                         out,
                         max_blocks.saturating_sub(blocks_rendered),
                     );
+                    blocks_rendered = blocks_rendered.saturating_add(rendered);
                 }
             }
             "oMathPara" | "oMath" => {
@@ -509,6 +510,9 @@ pub(super) fn render_docx_block_nodes(
                 }
             }
             _ => {}
+        }
+        if out.len() >= ctx.options.max_output_bytes {
+            break;
         }
     }
 
@@ -616,8 +620,8 @@ pub(super) fn inspect_docx_ppr(p: roxmltree::Node<'_, '_>, ctx: &DocxContext<'_>
         }
 
         let pad_em = left_chars
-            .map(|c| (c + 50) / 100)
-            .or_else(|| left_twips.map(|t| (t + 100) / 200))
+            .map(|c| c.saturating_add(50) / 100)
+            .or_else(|| left_twips.map(|t| t.saturating_add(100) / 200))
             .unwrap_or(0);
         if hang_chars.is_none() && hang_twips.is_none() {
             match pad_em {
@@ -1013,12 +1017,12 @@ pub(super) fn render_docx_run(
             "ruby" => render_docx_ruby(child, ctx, &mut content),
             "footnoteReference" => {
                 if let Some(id) = word_attr(child, "id") {
-                    let _ = write!(out, "<sup>[{}]</sup>", escape_html(id));
+                    let _ = write!(content, "<sup>[{}]</sup>", escape_html(id));
                 }
             }
             "endnoteReference" => {
                 if let Some(id) = word_attr(child, "id") {
-                    let _ = write!(out, "<sup>[E{}]</sup>", escape_html(id));
+                    let _ = write!(content, "<sup>[E{}]</sup>", escape_html(id));
                 }
             }
             "drawing" => render_docx_drawing(child, ctx, &mut content),
@@ -1264,7 +1268,7 @@ pub(super) fn inspect_docx_tc_pr_classes(tc_pr: roxmltree::Node<'_, '_>) -> Vec<
                         side.tag_name().name(),
                         "top" | "bottom" | "left" | "right" | "start" | "end"
                     ) {
-                        sides_checked += 1;
+                        sides_checked = sides_checked.saturating_add(1);
                         if !matches!(word_attr(side, "val"), Some("none" | "nil")) {
                             all_none = false;
                         }
@@ -1291,7 +1295,11 @@ pub(super) fn render_docx_table(
     for tr in tbl
         .children()
         .filter(|n| n.is_element() && n.tag_name().name() == "tr")
+        .take(ctx.options.max_rows_per_sheet)
     {
+        if out.len() >= ctx.options.max_output_bytes {
+            break;
+        }
         let is_header_row = tr
             .children()
             .find(|n| n.is_element() && n.tag_name().name() == "trPr")
@@ -1307,6 +1315,7 @@ pub(super) fn render_docx_table(
         for tc in tr
             .children()
             .filter(|n| n.is_element() && n.tag_name().name() == "tc")
+            .take(ctx.options.max_cols_per_sheet)
         {
             let tc_pr = tc
                 .children()
@@ -1335,7 +1344,7 @@ pub(super) fn render_docx_table(
             match vmerge {
                 Some("restart") => {
                     let cell_idx = row_cells.len();
-                    for c in logical_col..logical_col + colspan {
+                    for c in logical_col..logical_col.saturating_add(colspan) {
                         vmerge_anchors.insert(c, (row_idx, cell_idx));
                     }
                 }
@@ -1344,12 +1353,12 @@ pub(super) fn render_docx_table(
                         && let Some(r) = grid.get_mut(anchor_row)
                         && let Some(c) = r.get_mut(anchor_cell)
                     {
-                        c.rowspan += 1;
+                        c.rowspan = c.rowspan.saturating_add(1);
                         covered = true;
                     }
                 }
                 None => {
-                    for c in logical_col..logical_col + colspan {
+                    for c in logical_col..logical_col.saturating_add(colspan) {
                         vmerge_anchors.remove(&c);
                     }
                 }
@@ -1363,7 +1372,7 @@ pub(super) fn render_docx_table(
                 covered,
                 classes: cell_classes,
             });
-            logical_col += colspan;
+            logical_col = logical_col.saturating_add(colspan);
         }
         grid.push(row_cells);
     }
@@ -1374,6 +1383,9 @@ pub(super) fn render_docx_table(
 
     out.push_str("<table>\n<tbody>\n");
     for row in grid {
+        if out.len() >= ctx.options.max_output_bytes {
+            break;
+        }
         out.push_str("<tr>");
         for cell in row {
             if cell.covered {
@@ -1424,7 +1436,7 @@ pub(super) fn parse_docx_heading_styles(
             .find(|n| n.is_element() && n.tag_name().name() == "outlineLvl")
             .and_then(|n| word_attr(n, "val"))
             .and_then(|v| v.parse::<u8>().ok())
-            .map(|lvl| (lvl + 1).min(6));
+            .map(|lvl| lvl.saturating_add(1).min(6));
         if let Some(level) = outline {
             map.insert(style_id.to_owned(), level);
             continue;

@@ -246,7 +246,7 @@ impl GovDocument {
                     let _ = writeln!(
                         md,
                         "| XAdES | あり（署名時刻: {} / タイムスタンプ: {}） |",
-                        sig.xades_signing_time.as_deref().unwrap_or("-"),
+                        escape_md_cell(sig.xades_signing_time.as_deref().unwrap_or("-")),
                         if sig.xades_has_timestamp {
                             "あり"
                         } else {

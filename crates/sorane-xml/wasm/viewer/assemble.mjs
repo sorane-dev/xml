@@ -292,18 +292,18 @@ async function runCli(argv) {
     ].filter(Boolean).join(" ");
 
     let indexHtml = html
-      .replace('<html lang="ja">', `<html lang="ja" ${dataAttrs}>`)
+      .replace('<html lang="ja">', () => `<html lang="ja" ${dataAttrs}>`)
       .replace(
         /<meta http-equiv="Content-Security-Policy" content="[^"]*">/,
-        `<meta http-equiv="Content-Security-Policy" content="${strictCspPolicy}">`,
+        () => `<meta http-equiv="Content-Security-Policy" content="${strictCspPolicy}">`,
       )
       .replace(
         "<style><!-- @STYLE@ --></style>",
-        `<link rel="stylesheet" href="./viewer.css" integrity="${cssSri}" crossorigin="anonymous">`,
+        () => `<link rel="stylesheet" href="./viewer.css" integrity="${cssSri}" crossorigin="anonymous">`,
       )
       .replace(
         /\s*<script id="public-trust"[\s\S]*?<script type="text\/plain" id="licenses"><!-- @LICENSES@ --><\/script>/,
-        `\n  <script type="module" src="./viewer.mjs" integrity="${uiSri}" crossorigin="anonymous"></script>`,
+        () => `\n  <script type="module" src="./viewer.mjs" integrity="${uiSri}" crossorigin="anonymous"></script>`,
       );
 
     if (indexHtml.includes("unsafe-inline")) {
@@ -351,6 +351,7 @@ async function runCli(argv) {
       font_proxy: fontProxy || null,
       xsl_catalog: xslCatalog || null,
       audit_telemetry: auditTelemetry || null,
+      ingest_endpoint: ingestEndpoint || null,
       embed_parent_origin: embedParentOrigin || null,
       webmcp: webMcp,
       files: manifestFiles,
@@ -413,24 +414,27 @@ async function runCli(argv) {
       ["STYLE", css], ["APP", ui], ["WORKER", worker], ["BINDINGS", glue],
       ["WASM", wasm.toString("base64")], ["TRUST", trustEmbedded], ["LICENSES", licenses],
     ]);
-    for (const key of ["APP", "WORKER", "BINDINGS"]) {
+    for (const key of ["APP", "WORKER", "BINDINGS", "LICENSES"]) {
       if (/<\/script[\s>/]/i.test(embed.get(key))) {
         throw new Error(`Unsafe script end tag in ${key}`);
       }
     }
+    if (/<\/style[\s>/]/i.test(embed.get("STYLE"))) {
+      throw new Error("Unsafe style end tag in STYLE");
+    }
     // Browsers normalize line endings before hashing inline script text.
     const scriptHash = sriSha384(ui.replace(/\r\n?/g, "\n"));
-    let standalone = html.replace("@APP_HASH@", scriptHash).replace(/<!-- @([A-Z]+)@ -->/g, (_, key) => {
+    let standalone = html.replace("@APP_HASH@", () => scriptHash).replace(/<!-- @([A-Z]+)@ -->/g, (_, key) => {
       if (!embed.has(key)) throw new Error(`Unknown viewer asset ${key}`);
       return embed.get(key);
     });
     if (embeddedFontBase64) {
       standalone = standalone.replace(
         '<html lang="ja">',
-        `<html lang="ja" data-embedded-font-format="${embeddedFontFormat}">`,
+        () => `<html lang="ja" data-embedded-font-format="${embeddedFontFormat}">`,
       ).replace(
         "</body>",
-        `  <script type="text/plain" id="embedded-font">${embeddedFontBase64}</script>\n</body>`,
+        () => `  <script type="text/plain" id="embedded-font">${embeddedFontBase64}</script>\n</body>`,
       );
     }
     await mkdir(dirname(resolve(dest)), { recursive: true });

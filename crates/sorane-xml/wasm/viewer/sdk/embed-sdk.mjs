@@ -90,7 +90,7 @@ export function createEmbeddedViewer(
     throw new Error("createEmbeddedViewer requires a mounted iframe with contentWindow.");
   }
   const origin = normalizeTargetOrigin(targetOrigin);
-  const pinnedWasmSha384 = typeof expectedWasmSha384 === "string" && expectedWasmSha384.trim()
+  let pinnedWasmSha384 = typeof expectedWasmSha384 === "string" && expectedWasmSha384.trim()
     ? expectedWasmSha384.trim()
     : undefined;
   let seq = 0;
@@ -126,16 +126,30 @@ export function createEmbeddedViewer(
     return null;
   }
 
+  const ATTESTED_REPLY_TYPES = new Set([
+    EMBED_MESSAGES.LOADED,
+    EMBED_MESSAGES.DISARMED,
+    EMBED_MESSAGES.HANDOFF,
+    EMBED_MESSAGES.RENDER_EXPORTED,
+  ]);
+
   function dispatchMessage(msg) {
     if (destroyed) return;
     if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
 
+    let handledPending = false;
     if (msg.requestId && pending.has(msg.requestId)) {
+      handledPending = true;
       const entry = pending.get(msg.requestId);
       pending.delete(msg.requestId);
       clearTimeout(entry.timer);
       if (msg.type === EMBED_MESSAGES.ERROR) {
         entry.reject(new Error(msg.error || "Embedded viewer error"));
+      } else if (entry.expectedType && msg.type !== entry.expectedType) {
+        entry.reject(
+          new Error(`Unexpected embedded viewer reply type '${msg.type}' (expected '${entry.expectedType}')`),
+        );
+        return;
       } else {
         const payload = msg.payload ?? msg;
         const attErr = msg.type === EMBED_MESSAGES.CONNECTED
@@ -146,6 +160,13 @@ export function createEmbeddedViewer(
           return;
         }
         entry.resolve(payload);
+      }
+    } else if (ATTESTED_REPLY_TYPES.has(msg.type)) {
+      const payload = msg.payload ?? msg;
+      const attErr = verifyAttestation(payload, undefined);
+      if (attErr) {
+        onError?.(attErr, payload);
+        return;
       }
     }
 
@@ -172,6 +193,7 @@ export function createEmbeddedViewer(
         onError?.(msg.error || "Embedded viewer error", msg.payload);
         break;
       default:
+        void handledPending;
         break;
     }
   }
@@ -179,6 +201,8 @@ export function createEmbeddedViewer(
   function handleWindowMessage(event) {
     if (destroyed) return;
     if (event.origin !== origin || event.source !== iframe.contentWindow) return;
+    // Once Protocol v2 MessageChannel is active, reject non-handshake window.postMessage replies.
+    if (activePort && event.data?.type !== EMBED_MESSAGES.READY) return;
     dispatchMessage(event.data);
   }
 
@@ -187,7 +211,7 @@ export function createEmbeddedViewer(
   function sendCommand(
     type,
     payload = {},
-    { expectReply = false, transfer = [], expectedInputSha384, forceWindow = false, protocolOverride } = {},
+    { expectReply = false, expectedType, transfer = [], expectedInputSha384, forceWindow = false, protocolOverride } = {},
   ) {
     if (destroyed) {
       return Promise.reject(new Error("Embedded viewer controller has been destroyed."));
@@ -215,7 +239,7 @@ export function createEmbeddedViewer(
         pending.delete(requestId);
         reject(new Error(`Embedded viewer command '${type}' timed out after ${timeoutMs}ms`));
       }, timeoutMs);
-      pending.set(requestId, { resolve, reject, timer, expectedInputSha384 });
+      pending.set(requestId, { resolve, reject, timer, expectedInputSha384, expectedType });
       post();
     });
   }
@@ -252,6 +276,7 @@ export function createEmbeddedViewer(
           },
           {
             expectReply: true,
+            expectedType: EMBED_MESSAGES.CONNECTED,
             transfer: [channel.port2],
             forceWindow: true,
             protocolOverride: EMBED_PROTOCOL_V2,
@@ -270,6 +295,9 @@ export function createEmbeddedViewer(
         activePort = channel.port1;
         activeProtocol = EMBED_PROTOCOL_V2;
         sessionNonce = nonce;
+        if (expected) {
+          pinnedWasmSha384 = expected;
+        }
         return res;
       } catch (err) {
         channel.port1.onmessage = null;
@@ -284,6 +312,9 @@ export function createEmbeddedViewer(
     async loadBytes(bytes, filename = "document.xml", options = {}) {
       const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
       const inputSha384 = await sdkComputeSha384Sri(u8);
+      if (activeProtocol >= EMBED_PROTOCOL_V2 && !inputSha384) {
+        throw new Error("SubtleCrypto is required for Protocol v2 input SHA-384 attestation");
+      }
       const copy = new Uint8Array(u8.byteLength);
       copy.set(u8);
       return sendCommand(
@@ -295,17 +326,30 @@ export function createEmbeddedViewer(
           ...(pinnedWasmSha384 ? { expected_wasm_sha384: pinnedWasmSha384 } : {}),
           options,
         },
-        { expectReply: true, transfer: [copy.buffer], expectedInputSha384: inputSha384 },
+        {
+          expectReply: true,
+          expectedType: EMBED_MESSAGES.LOADED,
+          transfer: [copy.buffer],
+          expectedInputSha384: inputSha384,
+        },
       );
     },
     selectDocument(indexOrPath) {
       return sendCommand(EMBED_MESSAGES.SELECT_DOCUMENT, { target: indexOrPath });
     },
     disarm(profile = "gov_document") {
-      return sendCommand(EMBED_MESSAGES.DISARM, { profile }, { expectReply: true });
+      return sendCommand(
+        EMBED_MESSAGES.DISARM,
+        { profile },
+        { expectReply: true, expectedType: EMBED_MESSAGES.DISARMED },
+      );
     },
     exportHandoff(options = {}) {
-      return sendCommand(EMBED_MESSAGES.EXPORT_HANDOFF, options, { expectReply: true });
+      return sendCommand(
+        EMBED_MESSAGES.EXPORT_HANDOFF,
+        options,
+        { expectReply: true, expectedType: EMBED_MESSAGES.HANDOFF },
+      );
     },
     exportRender(options = {}) {
       const normalized = {
@@ -321,7 +365,11 @@ export function createEmbeddedViewer(
           ? { include_hidden_slides: Boolean(options.include_hidden_slides) }
           : {}),
       };
-      return sendCommand(EMBED_MESSAGES.EXPORT_RENDER, normalized, { expectReply: true });
+      return sendCommand(
+        EMBED_MESSAGES.EXPORT_RENDER,
+        normalized,
+        { expectReply: true, expectedType: EMBED_MESSAGES.RENDER_EXPORTED },
+      );
     },
     setRedaction(enabled) {
       return sendCommand(EMBED_MESSAGES.SET_REDACTION, { enabled: Boolean(enabled) });

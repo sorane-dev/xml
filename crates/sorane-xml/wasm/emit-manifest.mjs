@@ -123,6 +123,27 @@ function main() {
     throw new Error(`No .wasm artifacts found in ${bundleDir}`);
   }
 
+  const loaderPath = join(bundleDir, "loader.mjs");
+  if (existsSync(loaderPath)) {
+    const loaderSrc = readFileSync(loaderPath, "utf8");
+    if (!loaderSrc.includes(PLACEHOLDER)) {
+      throw new Error(`Expected placeholder not found in ${loaderPath}`);
+    }
+    const stamped = loaderSrc.replace(
+      PLACEHOLDER,
+      () => `const BUILTIN_WASM_INTEGRITY = Object.freeze(${JSON.stringify(builtinIntegrityMap)});`,
+    );
+    writeFileSync(loaderPath, stamped, "utf8");
+    const loaderBytes = Buffer.from(stamped, "utf8");
+    const loaderSha256 = sha256Hex(loaderBytes);
+    files["loader.mjs"] = {
+      bytes: loaderBytes.byteLength,
+      sha256: loaderSha256,
+      integrity: sha384Sri(loaderBytes),
+    };
+    checksumLines.push(`${loaderSha256}  loader.mjs`);
+  }
+
   const primaryWasm = files["full/sorane_xml_bg.wasm"]
     ? "full/sorane_xml_bg.wasm"
     : Object.keys(wasmMap)[0];
@@ -141,19 +162,6 @@ function main() {
   writeFileSync(join(bundleDir, "manifest.json"), manifestBytes);
   checksumLines.push(`${sha256Hex(manifestBytes)}  manifest.json`);
   writeFileSync(join(bundleDir, "SHA256SUMS.txt"), `${checksumLines.join("\n")}\n`);
-
-  const loaderPath = join(bundleDir, "loader.mjs");
-  if (existsSync(loaderPath)) {
-    const loaderSrc = readFileSync(loaderPath, "utf8");
-    if (!loaderSrc.includes(PLACEHOLDER)) {
-      throw new Error(`Expected placeholder not found in ${loaderPath}`);
-    }
-    const stamped = loaderSrc.replace(
-      PLACEHOLDER,
-      `const BUILTIN_WASM_INTEGRITY = Object.freeze(${JSON.stringify(builtinIntegrityMap)});`,
-    );
-    writeFileSync(loaderPath, stamped, "utf8");
-  }
 
   if (signers.length > 0) {
     const manifestSha384 = sha384Sri(manifestBytes);

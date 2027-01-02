@@ -711,6 +711,11 @@ fn scan_xlsx_sheet(
         }
     }
 
+    let max_sample_bytes = options
+        .max_extracted_chars
+        .saturating_mul(4)
+        .max(256 * 1024);
+    let mut sample_bytes = 0usize;
     let mut rows_processed = 0usize;
     for row in doc
         .descendants()
@@ -757,11 +762,20 @@ fn scan_xlsx_sheet(
                 .map(str::trim);
 
             let display = match cell_type {
-                "s" => raw_val
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .and_then(|idx| shared_strings.get(idx))
-                    .cloned()
-                    .unwrap_or_default(),
+                "s" => {
+                    let s_ref = raw_val
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .and_then(|idx| shared_strings.get(idx))
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    let cap = max_sample_bytes.saturating_sub(sample_bytes);
+                    if s_ref.len() > cap {
+                        summary.truncated = true;
+                        s_ref.chars().take(cap.min(4096)).collect()
+                    } else {
+                        s_ref.to_owned()
+                    }
+                }
                 "inlineStr" => {
                     let mut s = String::new();
                     for t in cell
@@ -769,6 +783,14 @@ fn scan_xlsx_sheet(
                         .filter(|n| n.is_element() && n.tag_name().name() == "t")
                     {
                         if let Some(txt) = t.text() {
+                            if sample_bytes
+                                .saturating_add(s.len())
+                                .saturating_add(txt.len())
+                                > max_sample_bytes
+                            {
+                                summary.truncated = true;
+                                break;
+                            }
                             s.push_str(txt);
                         }
                     }
@@ -806,6 +828,11 @@ fn scan_xlsx_sheet(
             } else {
                 trimmed
             };
+            sample_bytes = sample_bytes.saturating_add(cell_text.len());
+            if sample_bytes > max_sample_bytes {
+                summary.truncated = true;
+                break;
+            }
             row_cells.insert(col_idx, cell_text);
         }
 
@@ -831,7 +858,9 @@ fn scan_xlsx_sheet(
             }
         }
 
-        if summary.truncated && *total_cells_seen >= options.max_cells_total {
+        if summary.truncated
+            && (*total_cells_seen >= options.max_cells_total || sample_bytes > max_sample_bytes)
+        {
             break;
         }
     }
@@ -1088,28 +1117,37 @@ pub fn verify_ooxml_ir_json_envelope(
     claimed_ir_bytes: &[u8],
     options: &OoxmlInspectOptions,
 ) -> Result<crate::envelope::RenderVerificationResult, OoxmlError> {
-    let expected_options_sha256 = crate::envelope::canonical_options_sha256(options)?;
+    let mut recomputed_envelope: Option<crate::envelope::RenderEnvelope> = None;
     let mut res = crate::envelope::verify_render_envelope_deterministic(
         original_bytes,
         claimed_envelope,
         claimed_ir_bytes,
         |orig| {
-            Ok(render_ooxml_ir_json_with_options(orig, options)?
-                .ir_json
-                .into_bytes())
+            let rendered = render_ooxml_ir_json_with_options(orig, options)?;
+            recomputed_envelope = Some(rendered.envelope);
+            Ok(rendered.ir_json.into_bytes())
         },
     )?;
-    if claimed_envelope.output.format != crate::envelope::RenderOutputFormat::IrJson {
-        res.diagnostics.push(format!(
-            "expected ir-json envelope format, got {}",
-            claimed_envelope.output.format.as_str()
-        ));
-        res.resulting_trust_state = crate::envelope::RenderTrustState::VerificationMismatch;
-    }
-    if claimed_envelope.renderer.options_sha256 != expected_options_sha256 {
-        res.diagnostics
-            .push("renderer.options_sha256 does not match server inspection options".into());
-        res.resulting_trust_state = crate::envelope::RenderTrustState::VerificationMismatch;
+    if let Some(ref recomputed) = recomputed_envelope {
+        crate::envelope::enforce_envelope_metadata_match(recomputed, claimed_envelope, &mut res);
+    } else {
+        if claimed_envelope.output.format != crate::envelope::RenderOutputFormat::IrJson {
+            res.diagnostics.push(format!(
+                "expected ir-json envelope format, got {}",
+                claimed_envelope.output.format.as_str()
+            ));
+            res.resulting_trust_state = crate::envelope::RenderTrustState::VerificationMismatch;
+        }
+        let expected_options_sha256 = crate::envelope::canonical_options_sha256(options)?;
+        if !claimed_envelope
+            .renderer
+            .options_sha256
+            .eq_ignore_ascii_case(&expected_options_sha256)
+        {
+            res.diagnostics
+                .push("renderer.options_sha256 does not match server inspection options".into());
+            res.resulting_trust_state = crate::envelope::RenderTrustState::VerificationMismatch;
+        }
     }
     Ok(res)
 }

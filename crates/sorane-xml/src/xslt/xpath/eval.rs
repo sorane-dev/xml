@@ -569,8 +569,22 @@ fn compare_values<'a, 'i, 'e>(
             if a.is_empty() || b.is_empty() {
                 return Ok(false);
             }
-            let b_strings: Vec<String> = b.iter().map(XNode::string_value).collect();
+            let max_compare_bytes = ctx.max_string_bytes.saturating_mul(4);
+            let mut b_bytes = 0usize;
+            let mut b_strings = Vec::with_capacity(b.len().min(1024));
+            for n in b {
+                ctx.tick()?;
+                let s = n.string_value();
+                b_bytes = b_bytes.saturating_add(s.len().max(1));
+                if b_bytes > max_compare_bytes {
+                    return Err(GovXmlError::SizeLimit(format!(
+                        "XPath node-set comparison exceeds {max_compare_bytes} bytes"
+                    )));
+                }
+                b_strings.push(s);
+            }
             for x in a {
+                ctx.tick()?;
                 let xs = x.string_value();
                 for ys in &b_strings {
                     ctx.tick()?;

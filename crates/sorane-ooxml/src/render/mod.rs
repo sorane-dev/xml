@@ -434,19 +434,24 @@ pub fn verify_ooxml_html_envelope(
     supplied_html: &[u8],
     options: &OoxmlRenderOptions,
 ) -> Result<RenderVerificationResult, OoxmlError> {
-    let expected_opts_sha = canonical_options_sha256(options)?;
+    let mut recomputed_envelope: Option<RenderEnvelope> = None;
     let mut res =
         verify_render_envelope_deterministic(original_bytes, envelope, supplied_html, |orig| {
-            Ok(render_ooxml_html_with_options(orig, options)?
-                .document_html
-                .into_bytes())
+            let rendered = render_ooxml_html_with_options(orig, options)?;
+            recomputed_envelope = Some(rendered.envelope);
+            Ok(rendered.document_html.into_bytes())
         })?;
-    if !expected_opts_sha.eq_ignore_ascii_case(&envelope.renderer.options_sha256) {
-        res.diagnostics.push(format!(
-            "renderer options SHA-256 mismatch: envelope declared {}, server options hash is {expected_opts_sha}",
-            envelope.renderer.options_sha256
-        ));
-        res.resulting_trust_state = RenderTrustState::VerificationMismatch;
+    if let Some(ref recomputed) = recomputed_envelope {
+        crate::envelope::enforce_envelope_metadata_match(recomputed, envelope, &mut res);
+    } else {
+        let expected_opts_sha = canonical_options_sha256(options)?;
+        if !expected_opts_sha.eq_ignore_ascii_case(&envelope.renderer.options_sha256) {
+            res.diagnostics.push(format!(
+                "renderer options SHA-256 mismatch: envelope declared {}, server options hash is {expected_opts_sha}",
+                envelope.renderer.options_sha256
+            ));
+            res.resulting_trust_state = RenderTrustState::VerificationMismatch;
+        }
     }
     Ok(res)
 }

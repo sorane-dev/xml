@@ -457,7 +457,7 @@ fn bom_encoding_conflict(bytes: &[u8], decoded: &str) -> Option<String> {
     if crate::xml_util::is_utf32_bom(bytes) {
         return None;
     }
-    let declared = crate::xml_util::sniff_xml_declared_encoding(decoded.as_bytes())?;
+    let declared = crate::xml_util::xml_declared_encoding(decoded.as_bytes())?;
     let decl_lower = declared.trim().to_ascii_lowercase();
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         if !matches!(decl_lower.as_str(), "utf-8" | "utf8") {
@@ -491,7 +491,7 @@ fn declared_utf8_malformed_bytes(bytes: &[u8]) -> Option<String> {
         return None;
     }
     let rest = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
-    let declared = crate::xml_util::sniff_xml_declared_encoding(rest)?;
+    let declared = crate::xml_util::xml_declared_encoding(rest)?;
     let lower = declared.trim().to_ascii_lowercase();
     match lower.as_str() {
         "utf-8" | "utf8" if std::str::from_utf8(rest).is_err() => Some(format!(

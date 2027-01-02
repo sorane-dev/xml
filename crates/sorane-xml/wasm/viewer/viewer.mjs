@@ -806,8 +806,12 @@ async function showAttachmentPreview(attachment, selectVal, renderToken) {
     $("preview-message").replaceChildren();
     let html;
     if (attachment.kind === "image") {
-      const dataUrl = `data:${attachment.mime_type};base64,${bytesToBase64(bytes)}`;
-      html = `<!doctype html><html><body style="margin:0;padding:16px;background:#e7ebef;text-align:center;"><img src="${dataUrl}" alt="${escapeHtmlText(baseName)}" style="max-width:100%;height:auto;background:#fff;box-shadow:0 1px 3px #0003;"></body></html>`;
+      const SAFE_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+      const rawMime = String(attachment.mime_type || "").toLowerCase().trim();
+      const safeMime = SAFE_IMAGE_MIMES.has(rawMime) ? rawMime : "image/png";
+      const dataUrl = `data:${safeMime};base64,${bytesToBase64(bytes)}`;
+      html = `<!doctype html><html><body style="margin:0;padding:16px;background:#e7ebef;text-align:center;"><img src="${escapeHtmlText(dataUrl)}" alt="${escapeHtmlText(baseName)}" style="max-width:100%;height:auto;background:#fff;box-shadow:0 1px 3px #0003;"></body></html>`;
+      renderDocumentPreview({ html, structured: false });
     } else {
       let decoded;
       try {
@@ -816,8 +820,8 @@ async function showAttachmentPreview(attachment, selectVal, renderToken) {
         decoded = new TextDecoder("shift_jis").decode(bytes);
       }
       html = `<!doctype html><html><body style="margin:0;padding:20px;background:#fff;font-family:monospace;line-height:1.6;"><pre style="margin:0;white-space:pre-wrap;overflow-wrap:anywhere;">${escapeHtmlText(decoded)}</pre></body></html>`;
+      await renderPreparedPreview({ html, structured: false }, renderToken);
     }
-    renderDocumentPreview({ html, structured: false });
   } catch (error) {
     if (renderToken !== previewRenderSeq) return;
     $("preview-message").textContent = `添付ファイルを表示できませんでした。 ${error instanceof Error ? error.message : String(error)}`;
@@ -1503,7 +1507,9 @@ async function verify() {
   const requestedTime = $("verification-time").value;
   const time = Math.floor((requestedTime ? new Date(requestedTime).getTime() : Date.now()) / 1000);
   if (!Number.isSafeInteger(time) || time <= 0) {
-    setStatus("検証日時は1970年以降の有効な日時を指定してください。");
+    const msg = "検証日時は1970年以降の有効な日時を指定してください。";
+    setStatus(msg);
+    embedBridge?.emitError(msg);
     return;
   }
 
@@ -1525,13 +1531,16 @@ async function verify() {
     workerTimeoutId = setTimeout(() => {
       if (generation !== revision) return;
       stopWorker();
-      setStatus("処理がタイムアウトしました（60秒）。", true);
+      const msg = "処理がタイムアウトしました（60秒）。";
+      setStatus(msg, true);
+      embedBridge?.emitError(msg);
     }, WORKER_TIMEOUT_MS);
     worker.onmessage = ({ data: result }) => {
       if (generation !== revision) return;
       stopWorker();
       if (result.fatalError) {
         setStatus(result.fatalError);
+        embedBridge?.emitError(result.fatalError);
         return;
       }
       showReport(result);
@@ -1539,6 +1548,13 @@ async function verify() {
         showPreview(result);
         showMetadata(result);
         hasPreview = true;
+      } else {
+        const selectVal = $("preview-select")?.value ?? "";
+        if (selectVal.startsWith("att:")) {
+          updateWysiwysBanner(null, attachments[Number(selectVal.slice(4))] ?? null);
+        } else {
+          updateWysiwysBanner(documents[Number(selectVal)] ?? documents[0] ?? null, null);
+        }
       }
       if (result.verificationError) {
         setDetails(true);
@@ -1552,14 +1568,18 @@ async function verify() {
     worker.onerror = (error) => {
       if (generation !== revision) return;
       stopWorker();
-      setStatus(`検証エンジンが処理を完了できませんでした。 ${error.message}`);
+      const msg = `検証エンジンが処理を完了できませんでした。 ${error.message}`;
+      setStatus(msg);
+      embedBridge?.emitError(msg);
     };
     const transfer = [input.bytes, ...(input.signer ?? []).flat(), ...(input.tsa ?? []).flat()];
     worker.postMessage({ ...input, previewNeeded }, transfer.map((bytes) => bytes.buffer));
   } catch (error) {
     if (generation !== revision) return;
     stopWorker();
-    setStatus(error.message);
+    const msg = error instanceof Error ? error.message : String(error);
+    setStatus(msg);
+    embedBridge?.emitError(msg);
   }
 }
 
@@ -2012,6 +2032,7 @@ $("print-report")?.addEventListener("click", () => {
   });
   const printFrame = document.createElement("iframe");
   printFrame.setAttribute("sandbox", "allow-same-origin allow-modals");
+  printFrame.setAttribute("referrerpolicy", "no-referrer");
   printFrame.className = "print-report-frame";
   const cleanup = () => {
     printFrame.remove();

@@ -90,11 +90,20 @@ export function certificateDetails(root, certificates = [], selected, prefix = "
 
 export function timestampRow(view, stamp) {
   const path = stamp.certificate_path;
+  const rejected = path?.status === "rejected" || path?.revocation === "revoked";
   const trusted = stamp.check.status === "match" && path?.status === "validated" && path.revocation === "good";
   const time = stamp.generation_time_unix_seconds;
   row(
     view.table, "タイムスタンプ",
-    pill(trusted ? ["時刻を確認済み", "ok"] : stamp.check.status === "match" ? ["信頼未確定", "unknown"] : checks[stamp.check.status]),
+    pill(
+      trusted
+        ? ["時刻を確認済み", "ok"]
+        : rejected
+          ? ["信頼不可", "bad"]
+          : stamp.check.status === "match"
+            ? ["信頼未確定", "unknown"]
+            : checks[stamp.check.status],
+    ),
     [time != null ? when.format(time * 1000) : "", stamp.check.reason, path?.reason].filter(Boolean).join("　"),
   );
   certificateDetails(view.result, stamp.embedded_certificates, undefined, "タイムスタンプ局の");

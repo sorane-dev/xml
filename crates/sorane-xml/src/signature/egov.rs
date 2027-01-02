@@ -7,7 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "pdf-signature-verification")]
-use super::pdf::{MAX_PDF_SIGNATURE_INPUT_BYTES, PdfSignatureVerification, verify_pdf_signatures};
+use super::pdf::{
+    MAX_PDF_SIGNATURE_INPUT_BYTES, PdfCoverage, PdfRevisionPostUpdate, PdfSignatureVerification,
+    verify_pdf_signatures,
+};
 use super::{
     SignatureCheck, SignatureValidation,
     pki::CertificateValidator,
@@ -92,10 +95,12 @@ impl EgovZipVerification {
                 .any(|src| !src.signatures.is_empty() || src.error.is_some());
             let pdf_ok = self.pdf_sources.iter().all(|src| {
                 src.error.is_none()
-                    && src
-                        .signatures
-                        .iter()
-                        .all(|sig| sig.check == SignatureCheck::Match)
+                    && src.signatures.iter().all(|sig| {
+                        sig.check == SignatureCheck::Match
+                            && sig.post_signature_update
+                                != Some(PdfRevisionPostUpdate::ContentModified)
+                            && sig.coverage != PdfCoverage::Unverified
+                    })
             });
             (xml_covered || pdf_present) && xml_ok && pdf_ok
         }
@@ -207,15 +212,33 @@ impl ZipVerification {
             if file
                 .rsplit_once('.')
                 .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("pdf"))
-                && self.pdf_checked_count < MAX_PDF_ENTRIES_PER_ZIP
-                && entry.uncompressed_size <= MAX_PDF_SIGNATURE_INPUT_BYTES
             {
-                self.pdf_checked_count += 1;
+                if entry.uncompressed_size > MAX_PDF_SIGNATURE_INPUT_BYTES {
+                    self.pdf_sources.push(EgovPdfSignatureSource {
+                        name: format!("{prefix}{name}"),
+                        signatures: Vec::new(),
+                        error: Some(format!(
+                            "PDF entry exceeds signature verification size limit ({MAX_PDF_SIGNATURE_INPUT_BYTES} bytes)"
+                        )),
+                    });
+                    continue;
+                }
                 let pdf_bytes = archive.read_signed_entry(entry)?;
                 if pdf_bytes[..pdf_bytes.len().min(1024)]
                     .windows(5)
                     .any(|w| w == b"%PDF-")
                 {
+                    if self.pdf_checked_count >= MAX_PDF_ENTRIES_PER_ZIP {
+                        self.pdf_sources.push(EgovPdfSignatureSource {
+                            name: format!("{prefix}{name}"),
+                            signatures: Vec::new(),
+                            error: Some(format!(
+                                "PDF signature verification entry limit ({MAX_PDF_ENTRIES_PER_ZIP}) exceeded"
+                            )),
+                        });
+                        continue;
+                    }
+                    self.pdf_checked_count += 1;
                     match verify_pdf_signatures(&pdf_bytes, policy) {
                         Ok(signatures) if !signatures.is_empty() => {
                             self.pdf_sources.push(EgovPdfSignatureSource {
@@ -312,7 +335,9 @@ fn may_be_issued_xml(xml: &[u8]) -> bool {
 }
 
 fn is_configuration_xml(name: &str) -> bool {
-    name.strip_prefix("kousei")
+    let lower = name.to_ascii_lowercase();
+    lower
+        .strip_prefix("kousei")
         .and_then(|suffix| suffix.strip_suffix(".xml"))
         .is_some_and(|stamp| {
             stamp.is_empty() || (stamp.len() == 17 && stamp.bytes().all(|b| b.is_ascii_digit()))

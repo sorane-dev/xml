@@ -170,8 +170,9 @@ pub(super) fn render_plateau_svg(
         );
         let _ = writeln!(
             svg,
-            r##"<text x="{:.0}" y="504" fill="#334155" font-size="10">{lbl}</text>"##,
-            lx + 16.0
+            r##"<text x="{:.0}" y="504" fill="#334155" font-size="10">{}</text>"##,
+            lx + 16.0,
+            crate::xml_util::escape_xml(lbl)
         );
         lx += 66.0;
     }

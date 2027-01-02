@@ -58,6 +58,12 @@ pub(super) fn lexical_scan(xml: &str, findings: &mut Vec<SecurityFinding>) {
             i = end;
             continue;
         }
+        if bytes[i..].starts_with(b"<?") {
+            let end = find_bytes(bytes, i + 2, b"?>").map_or(bytes.len(), |p| p + 2);
+            line += bytes[i..end].iter().filter(|&&b| b == b'\n').count();
+            i = end;
+            continue;
+        }
         if starts_with_ignore_ascii_case(&bytes[i..], b"<!doctype") {
             let decl_start = i;
             let decl_line = line;
@@ -295,49 +301,11 @@ fn contains_non_predefined_entity_ref(s: &str) -> bool {
 }
 
 pub(super) fn extract_attr_value(tag_or_pi: &str, name: &str) -> Option<String> {
-    let bytes = tag_or_pi.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        let start = i;
-        while i < bytes.len()
-            && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b':'))
-        {
-            i += 1;
-        }
-        if i == start {
-            i += 1;
-            continue;
-        }
-        let key = &tag_or_pi[start..i];
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if bytes.get(i) != Some(&b'=') {
-            continue;
-        }
-        i += 1;
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        let Some(&q @ (b'"' | b'\'')) = bytes.get(i) else {
-            continue;
-        };
-        i += 1;
-        let vstart = i;
-        while i < bytes.len() && bytes[i] != q {
-            i += 1;
-        }
-        if key.eq_ignore_ascii_case(name) {
-            return Some(tag_or_pi[vstart..i].to_owned());
-        }
-        if i < bytes.len() {
-            i += 1;
-        }
-    }
-    None
+    let body = tag_or_pi
+        .strip_prefix("<?")
+        .and_then(|s| s.strip_suffix("?>").or(Some(s)))
+        .unwrap_or(tag_or_pi);
+    crate::xml_util::parse_pseudo_attr(body, name)
 }
 
 fn scan_doctype(bytes: &[u8], start: usize) -> (usize, bool) {

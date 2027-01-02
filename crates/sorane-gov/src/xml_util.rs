@@ -50,7 +50,8 @@ pub(crate) fn parse_xml_bounded<'a>(
     Ok(doc)
 }
 
-/// Escape XML text and double-quoted attribute special characters (`&`, `<`, `>`, `"`, `'`).
+/// Escape XML text and double-quoted attribute special characters (`&`, `<`, `>`, `"`, `'`),
+/// stripping illegal XML 1.0 control characters.
 pub(crate) fn escape_xml(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
@@ -60,6 +61,7 @@ pub(crate) fn escape_xml(input: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
+            c if c.is_control() && !matches!(c, '\n' | '\r' | '\t') => {}
             _ => out.push(ch),
         }
     }

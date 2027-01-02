@@ -198,6 +198,7 @@ impl ContentTypes {
                 let low = ct.to_ascii_lowercase();
                 low.contains("vbaproject")
                     || low.contains("macroenabled")
+                    || low.contains("macrosheet")
                     || low.contains("ms-office.activex")
             })
     }
@@ -297,6 +298,7 @@ impl<'a> OpcPackage<'a> {
         }
 
         let mut entries = Vec::with_capacity(total_entries);
+        let mut lfh_spans: Vec<(usize, usize)> = Vec::with_capacity(total_entries);
         let mut index_by_lower = BTreeMap::new();
         let mut duplicate_paths = Vec::new();
         let mut seen_dups = BTreeSet::new();
@@ -350,10 +352,21 @@ impl<'a> OpcPackage<'a> {
                 ));
             }
 
-            // Reject Unix symlinks inside archives.
-            if (version_made_by >> 8) == 3 && ((external_attrs >> 16) & 0o170000) == 0o120000 {
+            // Reject Unix/macOS symlinks & special files, and Windows NTFS reparse points.
+            let host_os = version_made_by >> 8;
+            if matches!(host_os, 3 | 19) {
+                let mode_type = (external_attrs >> 16) & 0o170000;
+                if matches!(
+                    mode_type,
+                    0o120000 | 0o010000 | 0o020000 | 0o060000 | 0o140000
+                ) {
+                    return Err(OoxmlError::Zip(
+                        "symbolic link or special file entry inside OPC archive rejected".into(),
+                    ));
+                }
+            } else if matches!(host_os, 0 | 10 | 11 | 14) && (external_attrs & 0x0400) != 0 {
                 return Err(OoxmlError::Zip(
-                    "symbolic link entry inside OPC archive rejected".into(),
+                    "reparse point entry inside OPC archive rejected".into(),
                 ));
             }
 
@@ -364,7 +377,19 @@ impl<'a> OpcPackage<'a> {
             let is_dir = decoded_name.ends_with('/') || decoded_name.ends_with('\\');
             let normalized = normalize_opc_path(&decoded_name)?;
 
-            if !is_dir {
+            if local_header_offset >= cd_offset {
+                return Err(OoxmlError::Zip(format!(
+                    "OPC entry '{normalized}' local header offset out of bounds"
+                )));
+            }
+
+            if is_dir {
+                if compressed_size != 0 || uncompressed_size != 0 {
+                    return Err(OoxmlError::Zip(format!(
+                        "directory OPC entry '{normalized}' must not carry payload bytes"
+                    )));
+                }
+            } else {
                 if uncompressed_size > limits.max_entry_bytes {
                     return Err(OoxmlError::SizeLimit(format!(
                         "OPC entry '{normalized}' uncompressed size {uncompressed_size} exceeds limit {}",
@@ -397,12 +422,63 @@ impl<'a> OpcPackage<'a> {
                         limits.max_total_bytes
                     )));
                 }
-            }
 
-            if local_header_offset >= cd_offset {
-                return Err(OoxmlError::Zip(format!(
-                    "OPC entry '{normalized}' local header offset out of bounds"
-                )));
+                // Validate LFH span and CD/LFH consistency to defeat overlapping-LFH bombs and
+                // header-mismatch smuggling.
+                let lfh_end = local_header_offset
+                    .checked_add(30)
+                    .ok_or_else(|| OoxmlError::Zip("local header offset overflow".into()))?;
+                if lfh_end > cd_offset
+                    || data.get(local_header_offset..local_header_offset + 4) != Some(&LFH_SIG[..])
+                {
+                    return Err(OoxmlError::Zip(format!(
+                        "invalid local file header for OPC entry '{normalized}'"
+                    )));
+                }
+                let lfh_flags = read_u16(data, local_header_offset + 6)?;
+                if (lfh_flags & 1) != 0 {
+                    return Err(OoxmlError::EncryptedPackage(format!(
+                        "encrypted OPC local header for '{normalized}' is not supported"
+                    )));
+                }
+                let lfh_method = read_u16(data, local_header_offset + 8)?;
+                let lfh_crc32 = read_u32(data, local_header_offset + 14)?;
+                let lfh_comp = read_u32(data, local_header_offset + 18)? as usize;
+                let lfh_uncomp = read_u32(data, local_header_offset + 22)? as usize;
+                let lfh_name_len = usize::from(read_u16(data, local_header_offset + 26)?);
+                let lfh_extra_len = usize::from(read_u16(data, local_header_offset + 28)?);
+                let lfh_name_end = lfh_end
+                    .checked_add(lfh_name_len)
+                    .ok_or_else(|| OoxmlError::Zip("local header name length overflow".into()))?;
+                let payload_start = lfh_name_end
+                    .checked_add(lfh_extra_len)
+                    .ok_or_else(|| OoxmlError::Zip("local header extra length overflow".into()))?;
+                let payload_end = payload_start
+                    .checked_add(compressed_size)
+                    .ok_or_else(|| OoxmlError::Zip("compressed payload length overflow".into()))?;
+                if payload_end > cd_offset {
+                    return Err(OoxmlError::Zip(format!(
+                        "OPC entry '{normalized}' payload overlaps central directory"
+                    )));
+                }
+                let lfh_raw_name = data
+                    .get(lfh_end..lfh_name_end)
+                    .ok_or_else(|| OoxmlError::Zip("local header name out of bounds".into()))?;
+                if lfh_method != method || lfh_raw_name != raw_name {
+                    return Err(OoxmlError::Zip(format!(
+                        "inconsistent OPC local/central headers for '{normalized}'"
+                    )));
+                }
+                if (lfh_flags & 0x08) == 0
+                    && (lfh_crc32 != crc32
+                        || lfh_comp != compressed_size
+                        || lfh_uncomp != uncompressed_size)
+                {
+                    return Err(OoxmlError::Zip(format!(
+                        "inconsistent OPC local/central header metadata for '{normalized}'"
+                    )));
+                }
+                lfh_spans.push((local_header_offset, payload_end));
             }
 
             let idx = entries.len();
@@ -430,6 +506,21 @@ impl<'a> OpcPackage<'a> {
                 is_dir,
             });
             pos = next_pos;
+        }
+
+        if pos != cd_end {
+            return Err(OoxmlError::Zip(
+                "trailing unparsed bytes in OPC central directory".into(),
+            ));
+        }
+
+        lfh_spans.sort_unstable();
+        for pair in lfh_spans.windows(2) {
+            if pair[0].1 > pair[1].0 {
+                return Err(OoxmlError::SizeLimit(
+                    "overlapping OPC entry payloads detected (ZIP bomb risk)".into(),
+                ));
+            }
         }
 
         duplicate_paths.sort();
@@ -536,10 +627,18 @@ impl<'a> OpcPackage<'a> {
             ))
         })?;
 
-        let max_allowed = self.limits.max_entry_bytes.min(*remaining_budget);
+        let budget_cap = self.limits.max_entry_bytes.min(*remaining_budget);
+        if entry.uncompressed_size > budget_cap {
+            return Err(OoxmlError::SizeLimit(format!(
+                "OPC part '{}' exceeds remaining decompression budget ({budget_cap} bytes)",
+                entry.path
+            )));
+        }
+        let max_allowed = entry.uncompressed_size.min(budget_cap);
         let out = match entry.method {
             0 => {
                 if compressed.len() > max_allowed {
+                    *remaining_budget = remaining_budget.saturating_sub(max_allowed);
                     return Err(OoxmlError::SizeLimit(format!(
                         "OPC part '{}' exceeds remaining decompression budget ({max_allowed} bytes)",
                         entry.path
@@ -548,6 +647,7 @@ impl<'a> OpcPackage<'a> {
                 compressed.to_vec()
             }
             8 => decompress_to_vec_with_limit(compressed, max_allowed).map_err(|err| {
+                *remaining_budget = remaining_budget.saturating_sub(max_allowed.max(1));
                 let msg = format!("{err:?}");
                 if msg.contains("OutputTooLarge") {
                     OoxmlError::SizeLimit(format!(
@@ -568,6 +668,8 @@ impl<'a> OpcPackage<'a> {
                 )));
             }
         };
+
+        *remaining_budget = remaining_budget.saturating_sub(out.len());
 
         let computed_crc = crc32_ieee(&out);
         if computed_crc != entry.crc32 {
@@ -599,7 +701,6 @@ impl<'a> OpcPackage<'a> {
             )));
         }
 
-        *remaining_budget = remaining_budget.saturating_sub(out.len());
         Ok(out)
     }
 
@@ -668,7 +769,7 @@ impl<'a> OpcPackage<'a> {
             let target = node.attribute("Target").unwrap_or("").trim().to_owned();
             let target_mode_external = node
                 .attribute("TargetMode")
-                .is_some_and(|m| m.eq_ignore_ascii_case("External"));
+                .is_some_and(|m| m.trim().eq_ignore_ascii_case("External"));
             let resolved_target = if target_mode_external {
                 None
             } else {

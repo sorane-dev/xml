@@ -485,25 +485,42 @@ pub(super) fn render_xlsx_sheet_table(
     unrendered: &mut Vec<UnrenderedObjectNotice>,
     diagnostics: &mut Vec<String>,
 ) {
-    // Parse `<mergeCells><mergeCell ref="A1:C2"/></mergeCells>`.
+    // Parse `<mergeCells><mergeCell ref="A1:C2"/></mergeCells>` within bounded row/col/cell limits.
+    const MAX_MERGE_CELLS: usize = 10_000;
     let mut merge_spans: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new(); // (r, c) -> (rowspan, colspan)
     let mut merge_covered: BTreeSet<(usize, usize)> = BTreeSet::new();
     for mc in doc
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "mergeCell")
+        .take(MAX_MERGE_CELLS)
     {
+        if merge_covered.len() >= options.max_cells_total {
+            break;
+        }
         if let Some(ref_attr) = mc.attribute("ref")
             && let Some((start_ref, end_ref)) = ref_attr.split_once(':')
             && let (Some((r1, c1)), Some((r2, c2))) =
                 (parse_a1_ref(start_ref), parse_a1_ref(end_ref))
+            && r1 <= options.max_rows_per_sheet
+            && c1 <= options.max_cols_per_sheet
             && r2 >= r1
             && c2 >= c1
             && r2 - r1 < 500
             && c2 - c1 < 64
         {
-            merge_spans.insert((r1, c1), (r2 - r1 + 1, c2 - c1 + 1));
-            for r in r1..=r2 {
-                for c in c1..=c2 {
+            let r2_clamped = r2.min(options.max_rows_per_sheet);
+            let c2_clamped = c2.min(options.max_cols_per_sheet);
+            let span_cells = (r2_clamped - r1 + 1).saturating_mul(c2_clamped - c1 + 1);
+            if merge_covered
+                .len()
+                .saturating_add(span_cells.saturating_sub(1))
+                > options.max_cells_total
+            {
+                break;
+            }
+            merge_spans.insert((r1, c1), (r2_clamped - r1 + 1, c2_clamped - c1 + 1));
+            for r in r1..=r2_clamped {
+                for c in c1..=c2_clamped {
                     if (r, c) != (r1, c1) {
                         merge_covered.insert((r, c));
                     }
@@ -512,13 +529,14 @@ pub(super) fn render_xlsx_sheet_table(
         }
     }
 
-    // Collect non-empty cells bounded by limits (neutralizes `XFD1048576` empty-cell bombs).
+    // Collect non-empty cells bounded by limits (neutralizes `XFD1048576` and sharedStrings bombs).
     let mut cells: BTreeMap<(usize, usize), XlsxCellEntry> = BTreeMap::new();
     let mut max_row = 0usize;
     let mut max_col = 0usize;
     let mut uncached_formulas = 0usize;
     let mut truncated = false;
     let mut rows_seen = 0usize;
+    let mut cell_text_bytes = 0usize;
 
     for row in doc
         .descendants()
@@ -560,11 +578,18 @@ pub(super) fn render_xlsx_sheet_table(
 
             let mut is_num = false;
             let display = match cell_type {
-                "s" => raw_val
-                    .and_then(|v| v.parse::<usize>().ok())
-                    .and_then(|i| shared_strings.get(i))
-                    .cloned()
-                    .unwrap_or_default(),
+                "s" => {
+                    let s_ref = raw_val
+                        .and_then(|v| v.parse::<usize>().ok())
+                        .and_then(|i| shared_strings.get(i))
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    if cell_text_bytes.saturating_add(s_ref.len()) > options.max_output_bytes {
+                        truncated = true;
+                        break;
+                    }
+                    s_ref.to_owned()
+                }
                 "inlineStr" => {
                     let mut s = String::new();
                     for t in cell
@@ -572,6 +597,14 @@ pub(super) fn render_xlsx_sheet_table(
                         .filter(|n| n.is_element() && n.tag_name().name() == "t")
                     {
                         if let Some(txt) = t.text() {
+                            if cell_text_bytes
+                                .saturating_add(s.len())
+                                .saturating_add(txt.len())
+                                > options.max_output_bytes
+                            {
+                                truncated = true;
+                                break;
+                            }
                             s.push_str(txt);
                         }
                     }
@@ -617,11 +650,14 @@ pub(super) fn render_xlsx_sheet_table(
                 truncated = true;
                 continue;
             }
-            if *total_cells_rendered >= options.max_cells_total {
+            if *total_cells_rendered >= options.max_cells_total
+                || cell_text_bytes.saturating_add(display.len()) > options.max_output_bytes
+            {
                 truncated = true;
                 break;
             }
             *total_cells_rendered += 1;
+            cell_text_bytes = cell_text_bytes.saturating_add(display.len());
             max_row = max_row.max(r_idx);
             max_col = max_col.max(c_idx);
             cells.insert(
@@ -634,7 +670,10 @@ pub(super) fn render_xlsx_sheet_table(
                 },
             );
         }
-        if truncated && *total_cells_rendered >= options.max_cells_total {
+        if truncated
+            && (*total_cells_rendered >= options.max_cells_total
+                || cell_text_bytes >= options.max_output_bytes)
+        {
             break;
         }
     }
@@ -656,8 +695,16 @@ pub(super) fn render_xlsx_sheet_table(
 
     out.push_str("<table>\n<tbody>\n");
     for r in 1..=max_row {
+        if out.len() >= options.max_output_bytes {
+            truncated = true;
+            break;
+        }
         out.push_str("<tr>");
         for c in 1..=max_col {
+            if out.len() >= options.max_output_bytes {
+                truncated = true;
+                break;
+            }
             if merge_covered.contains(&(r, c)) {
                 continue;
             }
